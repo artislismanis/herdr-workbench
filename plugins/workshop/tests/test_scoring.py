@@ -27,11 +27,16 @@ from workshop.tools import Tools, UsageLimit  # noqa: E402
 LABELS = {"good": 1.0, "fair": 0.5, "poor": 0.0}
 
 
+LOOKED = mock.patch("workshop.updates.missing", return_value=[])
+
+
 def setUpModule():
     """No test asks GitHub for a newer workshop."""
-    looked = mock.patch("workshop.updates.missing", return_value=[])
-    looked.start()
-    unittest.addModuleCleanup(looked.stop)
+    LOOKED.start()
+
+
+def tearDownModule():
+    LOOKED.stop()
 
 
 def spent(model, usd=0.2):

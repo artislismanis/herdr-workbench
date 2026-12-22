@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .cost import breakdown, total
-from .engine_base import BUDGET_NOTICE, Park, SETTINGS, STOPS, _same_json, hooks_of
+from .engine_base import BUDGET_NOTICE, COMMITTED_SECRET, Park, SETTINGS, STOPS, _same_json, hooks_of
 from .quarantine import label_for, latest, outcomes, standing, streak
 from .shell import write_private
 from .sources import owner
@@ -101,7 +101,7 @@ class Safety:
         run.unchecked = ""  # told once: a retry or pass goes on
         if found:
             raise Park(
-                f"{step['id']} committed what looks like a secret: {', '.join(found)}. To take it out, rewrite the commits in {run.worktree}, "
+                f"{step['id']} {COMMITTED_SECRET}: {', '.join(found)}. To take it out, rewrite the commits in {run.worktree}, "
                 f"such as with git reset --soft {since}, then commit again without the secret. Then retry. A retry or pass without that keeps it. "
                 "If the agent already pushed it, workshop can only report it: rewriting here doesn't take it back, so change the secret."
             )

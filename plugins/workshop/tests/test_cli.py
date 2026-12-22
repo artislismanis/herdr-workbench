@@ -35,6 +35,7 @@ def merging_engine(**more):
     engine.tools.pr_state.return_value = {"isDraft": False}
     engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
     engine.tools.stale_below.return_value = None
+    engine.tools.in_stack.return_value = False
     engine.clock.return_value = 1000.0
     engine.tools.required_checks.return_value = []
     return engine
@@ -75,7 +76,7 @@ class Merge(unittest.TestCase):
 
     def test_a_merge_makes_its_repo_due_and_a_refused_one_does_not(self):
         engine, _ = self.merge({"merge": "admin"}, "")
-        engine.store.write.assert_called_once_with("checkouts-merged.json", {"r": 1000.0})
+        engine.store.write.assert_any_call("checkouts-merged.json", {"r": 1000.0})
         with mock.patch("workshop.merging.mark_merged") as marked, self.assertRaises(ToolError):
             self.merge({}, "")
         marked.assert_not_called()
@@ -188,7 +189,8 @@ class StaleMerge(unittest.TestCase):
         self.engine.tools.merge.assert_not_called()
 
     def test_a_second_go_merges_past_a_check_that_never_reran(self):
-        self.engine.store.read.return_value = {self.URL: {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": ["ci", "evals"], "since": 1000.0, "rounds": 1, "run": ""}}
+        waiting = {self.URL: {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": ["ci", "evals"], "since": 1000.0, "rounds": 1, "run": ""}}
+        self.engine.store.read.side_effect = lambda name: waiting if name == "merging.json" else {}
         self.engine.clock.return_value = 1000.0 + CI_SETTLE
         self.engine.tools.checks.return_value = ("update12", [{"name": "ci", "state": "SUCCESS", "link": ""}])
         self.engine.tools.parents.return_value = ["head1234", "base1"]
@@ -253,7 +255,8 @@ class DraftMerge(unittest.TestCase):
         self.merge()
         self.assertTrue(0 < self.waited() <= CI_SETTLE)
         self.engine.tools.merge.assert_called_once_with(self.URL, True, "head1234")
-        self.engine.store.write.assert_called_once_with("checkouts-merged.json", {"r": 1000.0})
+        self.engine.store.write.assert_any_call("checkouts-merged.json", {"r": 1000.0})
+        self.assertNotIn("merging.json", [c.args[0] for c in self.engine.store.write.call_args_list])
 
     def test_a_push_during_the_wait_is_refused(self):
         heads = iter(["head1234"])
@@ -356,11 +359,11 @@ class BaseTools(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, (HeadMoved, MergeConflict))
 
     def test_behind_is_read_by_comparing_with_the_base(self):
-        answers = [{"baseRefName": "main", "mergeable": "MERGEABLE"}, {"behind_by": 3, "base_commit": {"sha": "base1"}}]
+        answers = [{"baseRefName": "main", "mergeable": "MERGEABLE"}, {"behind_by": 3, "base_commit": {"sha": "base1"}, "files": [{"filename": "new.py", "previous_filename": "old.py"}]}, {"files": [{"filename": "f"}] * 300}]
         with mock.patch("workshop.tools.run_json", side_effect=answers) as asked:
             found = self.tools().against_base(self.URL, "abc1234")
-        self.assertEqual(found, {"behind": 3, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"})
-        self.assertEqual(asked.call_args.args, ("gh", "api", "repos/o/r/compare/main...abc1234"))
+        self.assertEqual(found, {"behind": 3, "base": "base1", "branch": "main", "mergeable": "MERGEABLE", "files": ["new.py", "old.py"], "theirs": None})
+        self.assertEqual(asked.call_args.args, ("gh", "api", "repos/o/r/compare/abc1234...base1"))
 
     def test_parents_come_in_order(self):
         with mock.patch("workshop.tools.run_json", return_value={"parents": [{"sha": "one"}, {"sha": "two"}]}):
@@ -806,11 +809,12 @@ class JsonOutput(unittest.TestCase):
         engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
         engine.next_action.return_value = "a on the board"
         engine.choices_data.return_value = {"options": [], "typed": {"label": "Your answer", "command": "retry"}}
-        engine.store.read.return_value = {"https://github.com/o/r/pull/9": {"why": "DE-1 was rejected and is back at work", "run": "", "told": True}}
+        dropped = {"https://github.com/o/r/pull/9": {"why": "DE-1 was rejected and is back at work", "run": "", "told": True}}
+        engine.store.read.side_effect = lambda name: dropped if name == "dropped-merges.json" else {}
         engine.store.history.return_value = []
         code, out, _ = self.run_main("needs-you", "--json", engine=engine)
         shown = json.loads(out)
-        self.assertEqual((code, set(shown)), (0, {"runs", "dropped_merges"}))
+        self.assertEqual((code, set(shown)), (0, {"runs", "dropped_merges", "red_bases"}))
         self.assertEqual(shown["dropped_merges"], [{"pr": "https://github.com/o/r/pull/9", "why": "DE-1 was rejected and is back at work"}])
         self.assertEqual([r["key"] for r in shown["runs"]], ["1", "2", "3"])
         self.assertTrue(all(set(r) == RUN_KEYS | {"next", "choices"} for r in shown["runs"]))

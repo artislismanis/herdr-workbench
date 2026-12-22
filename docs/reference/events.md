@@ -70,13 +70,23 @@ You reset a source's auto-approve record, so its eligibility counts from here. S
 |---|---|---|---|
 | `source` | always |  | `ticket`, or a sweep's name |
 
+## `base_red`
+
+CI failed on the commit of a merge workshop made, so no more PRs merge into that base. Since 2026-12-21.
+
+| Field | When it's there | Since | What it holds |
+|---|---|---|---|
+| `pr` | always |  | the merged PR's URL |
+| `commit` | always |  | the merge commit |
+| `checks` | always |  | the names of the failed checks |
+
 ## `board_ask`
 
 What you did about a run's question on the board. It is logged under the run, and holds no text: not the question, an option or your words. Since 2026-12-21.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered |
+| `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered. `Send it back` and `Drop it` log once their second card sends, with the `chose` and `options` of the first |
 | `waited` | sometimes |  | on `answered`, the seconds from the run's stop to the answer, null where no stop was logged |
 | `took` | sometimes |  | on `answered`, the seconds from the card opening to the answer |
 | `chose` | sometimes |  | on `answered`, `recommended` for the option the card recommends, `first` for the first option of a card with no recommendation, `other` for another, `own` for your own words or `talk` for a talk |

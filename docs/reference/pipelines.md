@@ -47,6 +47,18 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 
 `security` is a second reviewer, run after `ai-review` in every medium and high cell, on `opus` at `high`. It looks for security faults alone, marks each finding `blocking`, `note` or `pre-existing`, and sends the work back to `implement` for a `blocking` one. Its findings are handled like [`ai-review`'s](#pipelines): a new `blocking` one is checked, each gets its outcome in `findings.json`, hunk shows its notes marked `security:`, and the handover lists its `pre-existing` and `note` findings. Its report is `security.md` in the run's folder. Its later rounds read `git diff {since} {now}` through `security-re-review.md`, as `ai-review` does through `ai-re-review.md`. In the high cells, it and `ai-review` are also held to the [high-risk rubric](../how-to/change-a-pipeline.md#changing-how-a-step-works), and `ai-review` runs on `opus`: elsewhere it runs on `sonnet`, which found as much as `opus` in the `ai-review` evals at a third of the cost, though those evals can't yet tell them apart on harder bugs.
 
+Before the agent starts, workshop runs three scanners over copies of the changed files. That takes in uncommitted and new files.
+
+- `gitleaks` looks for secrets. You install it and put it on your `PATH`.
+- `zizmor` checks GitHub Actions workflows.
+- `ruff` runs its `S` rules on Python, without `S101`.
+
+`zizmor` and `ruff` run through `uvx` at fixed versions. The agent reads the list in `scanners.md` in the folder of the run. `security.md` ends with the same list.
+
+Each finding is a rule and a place, never the text found. The list also says where a scanner found nothing or had no file to check. A scanner that is missing, fails or runs too long counts as skipped. So does a file for `zizmor` or `ruff` that isn't UTF-8.
+
+An ignore comment or a config file in your repo can't hide a finding. A scan can't see a secret that was added and then removed. Workshop has [its own check on commits](safety.md#safety) for some kinds of secret.
+
 The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
 #### Analysis tickets
@@ -84,7 +96,7 @@ max_usd = 6
 step.implement = { model = "sonnet", effort = "high" }
 ```
 
-`ticket_stage` names the stage the ticket itself stands for. It has no steps yet, so it leads the Workflow panel with the ticket, and it counts in the strip. Any step can set `stage`, and the Workflow panel groups by it. It's a free name, so use your own, and leave it out for a flat list. The shipped pipelines use Build, Test and Deploy, from [the AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
+`ticket_stage` names the stage the ticket itself stands for. It has no steps yet, so it leads the Workflow panel with the ticket, and it counts in the strip. Only `brief.md`, `answers.md` and `context.md` sit under it. Some files belong to a named step, and appear under it. Most others appear under the step running at the last write. A file written for a prompt, such as `standards.md`, appears under the next step. All rounds of a file stay together. A file with no known place goes under `Other` at the end. Any step can set `stage`, and the Workflow panel groups by it. It's a free name, so use your own, and leave it out for a flat list. The shipped pipelines use Build, Test and Deploy, from [the AI-native SDLC playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
 
 Every run folder holds a `where.md`, which only workshop writes. It lists the pipeline's steps in order, says which step the run is at and whether it is not started, working, waiting, parked or finished, names the last step's result, and says where each result of the current step goes next, with the rounds a send-back has used. A fresh agent reads it to tell what runs next, and every step's prompt points to it. Workshop rewrites it on each save where its text has changed, so a hand edit doesn't last. A failed write is logged as a `check_failed` event and the run carries on. The board leaves it out of a run's reports. A run that has never saved since this was added has none.
 

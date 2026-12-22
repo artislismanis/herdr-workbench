@@ -7,6 +7,8 @@ This branch is built on top of the branch of another ticket's PR. That PR has mo
 
 <!-- workshop -->
 
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
 You may run `git` commands in this checkout, and the repo's own checks. Do not push: workshop pushes the branch once you're done. Do not merge or post anything.
 
 Write your report to `{out}`:

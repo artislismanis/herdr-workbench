@@ -131,20 +131,27 @@ class Drawing(unittest.TestCase):
 
     def test_a_tab_switch_with_a_grown_log_is_quick(self):
         self.switch()  # the first draw pays for imports and cold caches, which a board already open has done
-        took = []
-        for _ in range(3):  # the best of three, so a busy runner can't fail it
-            started = time.perf_counter()
-            self.switch()
-            took.append(time.perf_counter() - started)
-        self.assertLess(min(took), 0.05)
+
+        def cost(act):
+            took = []
+            for _ in range(3):
+                started = time.process_time()
+                act()
+                took.append(time.process_time() - started)
+            return min(took)
+
+        self.assertLess(cost(self.switch), cost(lambda: Log(self.store.root / "events.jsonl").read()))
 
     def test_a_tab_switch_with_a_grown_log_parses_only_the_new_lines(self):
         path = self.store.root / "events.jsonl"
         before = len(path.read_bytes().splitlines())
         with mock.patch("workshop.store.json.loads", wraps=json.loads) as parse:
             self.switch()
-        added = len(path.read_bytes().splitlines()) - before
-        self.assertEqual(len([call for call in parse.call_args_list if isinstance(call.args[0], bytes)]), added)
+        lines = path.read_bytes().splitlines()
+        added = len(lines) - before
+        known = set(lines)
+        parsed = [text.encode() if isinstance(text, str) else text for text in (call.args[0] for call in parse.call_args_list)]
+        self.assertEqual(len([text for text in parsed if text in known]), added)
         self.assertLess(added, 10)
 
     def test_a_draw_builds_the_list_and_the_standing_once_for_a_tab(self):
