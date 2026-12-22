@@ -719,7 +719,7 @@ class BoundMerge(unittest.TestCase):
                 self.merge(head)
             self.assertNotIsInstance(caught.exception, HeadMoved)
 
-RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn"}
+RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since"}
 
 
 class Status(unittest.TestCase):
@@ -740,6 +740,15 @@ class Status(unittest.TestCase):
         self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
         self.assertEqual(set(shown), {"runs", "held", "skipped"})
         self.assertEqual(set(shown["runs"][0]), RUN_KEYS)
+
+    def test_a_held_run_is_listed_as_held_with_the_run_it_waits_on_and_for_how_long(self):
+        engine = mock.Mock()
+        engine.store.all.return_value = [a_run("7", reason="Waits for 8.", waits_on="8", held_since=100.0, wake_at=8000.0)]
+        engine.clock.return_value = 7300.0
+        engine.throttle.hold_new.return_value = ""
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": tempfile.mkdtemp()}), mock.patch.multiple(cli, your_pile=mock.Mock(return_value=""), running=mock.Mock(return_value=[])), mock.patch.object(cli.lead, "pending", return_value=[]), mock.patch.object(cli.reconcile, "pending", return_value=[]), mock.patch.object(cli.followups, "waiting", return_value=[]), contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.show_status(engine, {})
+        self.assertEqual(out.getvalue(), "held      r/7 qa Waits for 8. Held for 2h.\n")
 
 
 def a_run(key, **fields):

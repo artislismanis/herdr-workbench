@@ -46,7 +46,7 @@ EVENTS = {
     "board_session": "abe879bf", "budget": "6da6ddcf", "checked": "faa82395", "check_failed": "543e04b4", "checkout_left": "3eed782e", "checkout_moved": "ea878cad", "ci_started": "88d7bc5f", "claimed": "c2d3cc29",
     "claimed_review": "d4febab8", "committed": "14c7acde", "conflict": "fbeadf69", "correction": "fdecf163", "created": "5f81dbe2", "decision_kept": "e65c3d86", "deployed": "f78545a0", "discarded": "49c2ed54",
     "dropped": "02421390", "files_outside_plan": "7b211dca", "finding": "efbbe876", "finished": "c4ac3370", "follow_up_filed": "47549bcf", "followed_up": "1dcb8eeb", "green": "a307ccde", "guided": "a8f9d485",
-    "held": "357be918", "hooks_accepted": "8a662d2a", "intervened": "6228e948", "kept_worktree": "4c05f7ca", "landed": "8d553763", "files_held": "be41d3d0", "independent_review": "ec358d91", "independent_verdict": "b2e124a6",
+    "held": "357be918", "hooks_accepted": "8a662d2a", "intervened": "6228e948", "kept_worktree": "4c05f7ca", "landed": "8d553763", "files_held": "3363b3eb", "independent_review": "ec358d91", "independent_verdict": "b2e124a6",
     "independent_reply": "b8da5829", "later": "297c2f90", "lead_acted": "cf475d1f", "lead_answered": "db1b7e03", "base_red": "8fc5a11b", "lead_left": "2b8a704f", "lead_retried": "b81dd629", "left_alone": "82768f6d",
     "live_check": "d7195b45", "merge_order": "f0bfef4f", "merge_updated": "aa346c1b", "merge_held": "f6f37175", "merge_refused": "d6451b11", "merged": "600a46bb", "move_failed": "86ab8d5e", "not_asked": "75dfc334",
     "hidden_touched": "36a504c7", "noticed": "ade23a44", "offline": "a4a7f906", "stalled": "799ca5dd", "unanswered": "bfbeb03a", "parked": "4d6d122f", "passed": "419af777", "posted": "089f7a68",

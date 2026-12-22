@@ -17,6 +17,8 @@ Don't skip a test, a check or a doc on one of these excuses:
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
+Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper.
+
 Stop only the processes you started, by their process id. Never kill by name or pattern, or a process group: one such kill ends every other run on this machine.
 
 The standards this change is judged by are in `{standards}`: read them before you build. Follow them over the surrounding code where the two differ.

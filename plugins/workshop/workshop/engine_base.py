@@ -3,6 +3,7 @@
 import json
 import math
 import re
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,9 @@ RETRY_AFTER = 60  # seconds past a usage limit's reset before a step it cut off 
 QUIET_MINUTES = 20  # with herdr saying working, no new pane output or commit for this long means the turn has frozen
 STALL_MINUTES = 45  # a working agent with no new commit for this long gets the stalled mark
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
+PRIORITY = "priority"  # the label that puts a ticket ahead of file holds
+LABELS = "priority.json"  # what each ticket last answered, and when it was asked
+HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
 BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
@@ -355,12 +359,39 @@ def awaits_files(run: Run) -> bool:
     return run.files_due and run.step > run.index_of("tasks")
 
 
-def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
-    """Why a delivery with these files waits: one of `runs`, not in `skip`, that shares a path and is past its own wait or got its list before `before`. Nothing where none does."""
+def files_of(store: Store, run: Run) -> list[str]:
+    return workstreams.talked(store, run.repo, run.key) or run.files_planned
+
+
+def sharing(store: Store, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str]]:
+    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`, with that path."""
     for run in runs:
-        if run.key not in skip and (not run.files_due or run.files_at < before) and (both := shared(ours, workstreams.talked(store, run.repo, run.key) or run.files_planned)):
-            return f"Waits for {run.key}, which plans to change `{both}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
-    return ""
+        if run.key not in skip and (not run.files_due or run.files_at < before) and (both := shared(ours, files_of(store, run))):
+            yield run, both
+
+
+def waits_reason(key: str, path: str, until: str) -> str:
+    return f"Waits for {key}, which plans to change `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+
+
+def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
+    """Why a delivery with these files waits on the first run `sharing` gives. Nothing where it gives none."""
+    return next((waits_reason(run.key, path, until) for run, path in sharing(store, runs, ours, skip, before)), "")
+
+
+def has_priority(store: Store, source_for: Callable[[], Any], repo: str, key: str, now: float) -> bool:
+    """Whether the ticket is labelled `priority`, asked at most once each `HELD_CHECK`. A failed read keeps the last answer."""
+    known = store.read(LABELS)
+    on, at = known.get(f"{repo}/{key}", (False, 0.0))
+    if now - at < HELD_CHECK:
+        return on
+    try:
+        read = getattr(source_for(), "labels", None)  # a PR under review is a source with none
+        on = bool(read) and PRIORITY in read(key)
+    except STOPS as failed:
+        store.note(repo, key, "check_failed", reason=f"priority label: {failed}")
+    store.write(LABELS, known | {f"{repo}/{key}": [on, now]})
+    return on
 
 
 def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]]) -> None:

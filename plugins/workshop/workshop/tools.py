@@ -12,6 +12,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -40,6 +41,8 @@ PREFLIGHT_SECONDS = 120  # a login check that takes longer is waiting for someon
 KILL_GRACE = 30  # seconds a stopped command has to clean up before it's killed
 # Wakes workshop once a command is past its limit. The finished file counts too, as an exited wrapper nobody has waited for still answers kill -0.
 WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ "$(date +%s)" -ge "$3" ] && { sh -c "$4" >/dev/null 2>&1; exit; }; sleep 1; done'
+# The same for a command that waits in a line first: $3 is its limit, counted from the time in $5 once that is written.
+LINE_WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ -s "$5" ] && [ "$(date +%s)" -ge "$(( $(cut -d. -f1 "$5") + $3 ))" ] && { sh -c "$4" >/dev/null 2>&1; exit; }; sleep 1; done'
 # Running a repo's checks leaves these behind, even where it doesn't ignore them.
 USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
@@ -113,6 +116,8 @@ KILLS = (
     "Bash(*kill *pgrep*)", "Bash(*kill *pidof*)", "Bash(*xargs*kill*)",
     "Bash(*kill 0*)", "Bash(*kill * 0*)", "Bash(*kill * -$*)", *(f"Bash(*kill * -{digit}*)" for digit in "123456789"), "Bash(*kill -- -*)",
 )
+# Run by path, so the repo's command gets no PYTHONPATH of workshop's.
+HOLD = "import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import hold; sys.exit(hold(sys.argv[1:]))"
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
 LOCAL_SETTINGS = ".claude/settings.local.json"
 SHARED_SETTINGS = ".claude/settings.json"
@@ -573,6 +578,8 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     deny = [worktree_edit(work)] if step.get("read_only") and tools and "Edit" not in tools else []
     deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
     deny += step.get("deny", [])  # a connector's write tools, which a read-only step gets with the rest of the connector
+    # A rule matches the command's text, so each Bash one needs a second form for the command behind `workshop suite`.
+    deny += [f"Bash(*workshop suite *{rule[5:-1].removesuffix(':*').removesuffix('*')}*)" for rule in step.get("deny", []) if rule.startswith("Bash(")]
     if deny:
         settings["permissions"] = {"deny": deny}
     if mark:
@@ -1825,8 +1832,8 @@ class Tools:
             "usd": found.get("total_cost_usd"),
         }
 
-    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0, env: dict[str, str] | None = None) -> int:
-        """Runs a repo's own command in the background, because it can outlast a tick. The exit code lands in finished, then the then command runs, which also runs once the command is past its limit in seconds."""
+    def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0, env: dict[str, str] | None = None, line: Path | None = None) -> int:
+        """Runs a repo's own command in the background, because it can outlast a tick. The exit code lands in finished, then the then command runs, which also runs once the command is past its limit in seconds. With line, it waits for the machine's line for full test suites, and that file gets the time it was taken."""
         # Unbuffered, so the board shows Python's output as it comes, not in blocks at the end.
         extra = {"PYTHONUNBUFFERED": "1"} | (env or {})
         env = os.environ | extra
@@ -1836,13 +1843,15 @@ class Tools:
         # Appending, so what a stopped command prints while it cleans up lands after workshop's own lines, not over them.
         with output.open("ab") as log:
             # The Lead token is dropped for the repo command alone: then is workshop, which keeps the login of its shell.
-            wrapper = 'env $4 sh -c "$1"; echo $? > "$2"; sh -c "$3" >/dev/null 2>&1'
+            run_it = 'env $4 "$5" -P -c "$6" "$7" "$8" sh -c "$1"' if line else 'env $4 sh -c "$1"'
+            wrapper = f'{run_it}; echo $? > "$2"; sh -c "$3" >/dev/null 2>&1'
+            held = [sys.executable, HOLD, str(Path(__file__).resolve().parents[1]), str(line)] if line else []
             drop = " ".join(f"-u {k}" for k in TOKEN_KEYS if k not in extra)
-            pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then, drop], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
+            pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then, drop, *held], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
         if limit and then:
             # A second past the limit, so the check has passed when it wakes. In its own session, as stopping the command would otherwise stop the wake part-way.
-            deadline = math.ceil(time.time() + limit) + 1
-            subprocess.Popen(["sh", "-c", WATCH, "sh", str(pid), str(finished), str(deadline), then], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            watch = [LINE_WATCH, "sh", str(pid), str(finished), str(math.ceil(limit) + 1), then, str(line)] if line else [WATCH, "sh", str(pid), str(finished), str(math.ceil(time.time() + limit) + 1), then]
+            subprocess.Popen(["sh", "-c", *watch], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return pid
 
     def running(self, pid: int) -> bool:

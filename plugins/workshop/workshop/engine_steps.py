@@ -13,7 +13,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, holding, listed, listed_prs, pack_note, refused_note, step_prompt, waits_for
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -21,7 +21,6 @@ from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
 
-HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 
 
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
@@ -458,7 +457,8 @@ class Steps:
             self._preflight(run, step, report, finished, checked, gone)
             return
         if not finished.exists():
-            died = gone or self.clock() - run.started_at > self._time_limit(run, step)
+            since = self._line_taken(run, report) if qa else run.started_at
+            died = gone or since is not None and self.clock() - since > self._time_limit(run, step)
             if died:
                 self.tools.stop_command(run.command_pid)
                 run.phase, run.command_pid = "", 0
@@ -512,6 +512,16 @@ class Steps:
             log.write(f"\nqa {CHANGED}:\n{files}\n\nSee the changes with `git diff {before} {after}` in the worktree. To fix this, either make a change part of the work on purpose, or put the file back: `git show {before}:<path> > <path>` restores one, and delete one that's new. Leaving them as they are isn't a fix, as the next qa would pass with them in. If only the qa command itself can stop it changing them, stop and ask.\n")
         return True
 
+    def _line_taken(self, run: Run, report: Path) -> float | None:
+        """When qa's time limit starts: when it got the line for full test suites. None while it waits."""
+        try:
+            taken = float(report.with_suffix(".line").read_text(encoding="utf-8"))
+        except FileNotFoundError:  # started by a workshop with no line
+            return run.started_at
+        except ValueError:  # still waiting
+            return None
+        return max(taken, run.started_at)
+
     def _time_limit(self, run: Run, step: dict[str, Any]) -> float:
         """In seconds. The repo's qa_minutes beats the qa step's own, and is read as it is now, so raising it reaches a run already going."""
         repos = self.qa_minutes_for(run) if step["id"] == "qa" else 0
@@ -521,8 +531,12 @@ class Steps:
         finished.unlink(missing_ok=True)
         limit = self._time_limit(run, step)
         stack_dump = max(1, min(300, int(limit / 4))) if step["id"] == "qa" else 0
+        line = {}
+        if step["id"] == "qa":
+            report.with_suffix(".line").write_text("", encoding="utf-8")  # empty while it waits, and no file means a qa with no line
+            line = {"line": report.with_suffix(".line")}
         # No agent event will wake the run.
-        run.command_pid = self.tools.start_command(run.commands[step["id"]], Path(run.worktree), report, finished, "workshop advance", limit=limit, stack_dump=stack_dump)
+        run.command_pid = self.tools.start_command(run.commands[step["id"]], Path(run.worktree), report, finished, "workshop advance", limit=limit, stack_dump=stack_dump, **line)
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running")
 
@@ -589,6 +603,11 @@ class Steps:
             return ""
         return pack_note(str(target))
 
+    def _replaces(self, run: Run, step: dict[str, Any], status: str) -> bool:
+        """Whether the run's own agent, though not gone, gives way to a new one."""
+        # A token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is.
+        return run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen_text(run.pane)) == TRUST)
+
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
         # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
@@ -649,7 +668,7 @@ class Steps:
             if gone:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
-            elif run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen_text(run.pane)) == TRUST):  # a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
+            elif self._replaces(run, step, status):
                 if run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
                     self._guard_pane(run, run.pane)  # a blocked pane at the trust prompt is replaced as it is
                 self._replace_agent(run, agent, step)
@@ -978,19 +997,60 @@ class Steps:
             run.files_at = run.files_at or (self.clock() if run.files_due else 0.0)  # a run with a talk list had it from its start
 
     def _held_for_files(self, run: Run) -> bool:
-        """A run with no talk learns its files at tasks, so it waits there for a run that is building one, or planned to first. It goes on by itself once that one lets go."""
-        if not awaits_files(run):
+        """A run with no talk learns its files at tasks, so it waits there for a run that is building one, or planned to first. A run with the `priority` label waits for none, and the others wait for it at their next step. A held run goes on by itself once the other lets go."""
+        holder, reason = self._file_hold(run)
+        if not holder or run.pr and self._pr_merged(run):
+            if run.waits_on or awaits_files(run):
+                run.reason = ""
+            if awaits_files(run):
+                run.files_due = False
+            run.end_hold()
             return False
+        if reason != run.reason:
+            self.store.event(run, "files_held", reason=reason)
+        run.waits_on, run.reason, run.wake_at = holder, reason, self.clock() + HELD_CHECK
+        run.held_since = run.held_since or self.clock()
+        return True
+
+    def _pr_merged(self, run: Run) -> bool:
+        """The tick records merges for finished runs only. A failed read keeps the hold, and the next look asks again."""
+        try:
+            return self.tools.pr_state(run.pr)["state"] == "MERGED"
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"file holds: {failed}")
+            return False
+
+    def _file_hold(self, run: Run) -> tuple[str, str]:
+        """The run this one waits for and why, or two blanks."""
+        due, starting = awaits_files(run), run.underway != run.step
+        planned = any(s["id"] == "tasks" for s in run.pipeline["steps"]) and run.step > run.index_of("tasks")
+        if not (planned and delivers(run) and not (run.landed or run.merged_by) and (due or starting)):
+            return "", ""
         until = self.overlap_waits_for(run)
         others = holding(self.store, run.repo, until)
         stack = {run.key, *(layer.key for layer in self.store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in self.store.stacked_on(r)})}
-        if reason := waits_for(self.store, others, run.files_planned, until, stack, run.files_at):
-            if reason != run.reason:
-                self.store.event(run, "files_held", reason=reason)
-            run.reason, run.wake_at = reason, self.clock() + HELD_CHECK
-            return True
-        run.files_due, run.reason = False, ""
-        return False
+        if all(r.key in stack for r in others):
+            return "", ""
+        try:
+            ours = files_of(self.store, run)
+            found = list(sharing(self.store, others, ours, stack))
+        except STOPS as failed:  # a record that can't be read must not end a tick at any later step
+            if due:
+                raise
+            self.store.event(run, "check_failed", reason=f"file holds: {failed}")
+            return "", ""
+        if not found or self._priority(run):
+            return "", ""
+        for other, path in found:
+            if starting and other.key not in run.waived and self._priority(other):
+                return other.key, waits_reason(other.key, path, until)
+        if due:
+            for other, path in sharing(self.store, others, ours, stack, run.files_at):
+                return other.key, waits_reason(other.key, path, until)
+        return "", ""
+
+    def _priority(self, run: Run) -> bool:
+        return has_priority(self.store, lambda: self.source_for(run), run.repo, run.key, self.clock())
 
     def _brief_missing(self, run: Run, step: dict[str, Any]) -> str:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do. Says what to put right, or nothing."""
