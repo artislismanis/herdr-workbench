@@ -9,6 +9,8 @@ Before you write new production code, go up this ladder and take the first rung 
 
 <!-- workshop -->
 
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
 {commits}
 
 Do not post, comment, reply to or resolve anything on GitHub. Workshop pushes what isn't pushed yet, then replies to and resolves each thread.

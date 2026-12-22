@@ -2,6 +2,8 @@ A test the review wrote for one of its findings doesn't pass with your change. F
 
 <!-- workshop -->
 
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
 Before you change anything, write `{run}/premise.md` with one line, `PREMISE: <what you believe is wrong>`.
 
 What failed, with each run's output, is in `{run}/finding-tests.md`. Workshop runs the reviewer's own copy, from `{run}/finding-tests/`, so changing what it checks gets you nowhere. If you think a test or its finding is wrong, list the finding in your report under `## Disputed`, as `- F1: why`, and the reviewer decides. {commits}

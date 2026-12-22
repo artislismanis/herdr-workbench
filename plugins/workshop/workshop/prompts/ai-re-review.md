@@ -6,7 +6,9 @@ Send it back only for what's blocking: a bug, a security problem, data loss, a r
 
 <!-- workshop -->
 
-Do not edit any file except your report.
+Do not edit any file except your report. Files in your scratchpad are fine.
+
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
 Look only at what changed since that review: `git diff {since} {now}`, which includes new files. The last review is the highest numbered `{run}/ai-review-*.md`. The diff can be empty, as a person's answer runs this step again on unchanged code. Say so in your report, and go by the answer.
 
