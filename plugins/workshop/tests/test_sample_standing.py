@@ -41,6 +41,27 @@ class Sample(unittest.TestCase):
         self.assertEqual(self.tools.marked["p4"], "fix")
         self.assertEqual(set(self.store.read(SETTLED)), {"r/reply-723"})
 
+    def test_a_run_that_stops_after_it_settled_is_heard_by_the_sample(self):
+        from workshop.launch import your_pile
+        found = make("9", "done", pane="p9")
+        self.store.save(found)
+        with mock.patch("workshop.store.now", return_value="2026-01-01T00:00:00Z"):
+            self.store.note("r", "9", "claimed", override=False, restart=False)
+        tick.look_after(self.engine, {"repos": {}})
+        self.assertEqual(self.tools.marked["p9"], "settled")
+        found.status, found.reason = "parked", "Broke"
+        self.store.save(found)
+        self.store.note("r", "9", "parked", reason="Broke")
+        for _ in range(3):
+            out = io.StringIO()
+            with mock.patch("workshop.tick.remind") as reminded, contextlib.redirect_stdout(out):
+                tick.look_after(self.engine, {"repos": {}})
+                cli.show_needs_you(self.engine, {}, True)
+            self.assertIn(("r", "9"), [w.ref for w in reminded.call_args.args[1]])
+            self.assertIn("9", [r["key"] for r in json.loads(out.getvalue())["runs"]])
+            self.assertEqual(self.tools.marked["p9"], "fix")
+            self.assertEqual(your_pile(self.engine, {"max_waiting": 3}), "3 waiting on you")
+
     def test_a_snoozed_run_reads_snoozed(self):
         self.store.write(SNOOZED, {"r/4": {"until": time.time() + 3600, "change": ""}})
         tick.look_after(self.engine, {"repos": {}})

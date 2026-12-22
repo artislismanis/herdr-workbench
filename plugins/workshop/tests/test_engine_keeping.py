@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sys
+import time
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,10 +14,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import answers, lead, merging, rules, tick, transcripts, workstreams  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
+from workshop.boardview import Standing  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop.settle import SETTLED  # noqa: E402
 from workshop.shell import Offline, ToolError, on_screen  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
@@ -2051,6 +2054,24 @@ class Stacked(Case):
         self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
         self.engine.restack(run)
         self.assertEqual(self.tools.moved, [("workshop/de-0", "abc123")])
+
+    def test_a_settled_layer_parked_by_a_closed_pr_below_is_back_on_your_pile(self):
+        run = self.stacked()
+        store = self.engine.store
+        with mock.patch("workshop.store.now", return_value="2026-01-01T00:00:00Z"):
+            store.note("repo", "DE-1", "claimed", override=False, restart=False)
+
+        def look():
+            standing = Standing.of(store, self.engine.reviewable, time.time())
+            standing.keep(store)
+            return [w.ref for w in standing.waiting()]
+
+        self.assertNotIn(("repo", "DE-1"), look())
+        self.assertIn("repo/DE-1", store.read(SETTLED))
+        self.below(landed="closed")
+        self.engine.restack(run)
+        for _ in range(3):
+            self.assertIn(("repo", "DE-1"), look())
 
     def restacked_with_approvals(self, standing):
         run = self.stacked(pr="https://example.test/pr/1")
