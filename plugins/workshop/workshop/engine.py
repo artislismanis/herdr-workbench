@@ -414,7 +414,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._finish_independent(run)
             return
         if run.pr and run.pipeline["steps"][-1]["id"] == "restack" and not run.reworked:  # a rework round is handed over as any other
-            run.status = "done"  # delivered before, so it goes back to waiting on its PR
+            run.status, run.turn_at = "done", self.clock()  # delivered before, so it goes back to waiting on its PR
             self.save(run)
             if not run.on_a_pr:
                 try:
@@ -554,7 +554,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
-        run.status, run.reason, run.deadline_from, run.stalled = "parked", reason, 0.0, False
+        run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         self.store.event(run, "parked", reason=reason, yours=yours)
         self._tell(run, f"Workshop stopped: {reason}")
         self._block(run)
