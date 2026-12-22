@@ -35,7 +35,8 @@ def _unfiltered(argv: list[str]) -> list[str]:
             flags = ("--grep",)
         elif equals and flag in flags:
             kept[at] = ""
-        elif at and argv[at - 1] in flags:
+        # A module name has no space, so `python -m pkill` is still read.
+        elif at and argv[at - 1] in flags and (argv[at - 1] != "-m" or " " in arg):
             kept[at] = ""
     return kept
 

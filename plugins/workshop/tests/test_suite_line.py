@@ -126,7 +126,7 @@ class Line(unittest.TestCase):
         for argv in (["python", "-m", "pytest", "-m", "not rm"], ["npm", "test", "--", "--grep", "kill"], ["npx", "playwright", "test", "--grep=rm"]):
             with self.subTest(argv=argv):
                 self.assertEqual(suite.refused(argv), "")
-        for argv in (["python", "-m", "pkill"], ["env", "-k", "git"], ["pytest", "-k", "x", "git"]):
+        for argv in (["python", "-m", "pkill"], ["env", "-k", "git"], ["pytest", "-k", "x", "git"], ["uvx", "--with", "pytest-xdist==3.9.0", "python", "-m", "pkill"], ["uvx", "--with", "pytest-xdist==3.9.0", "python", "-m", "workshop", "approve", "1"]):
             with self.subTest(argv=argv):
                 self.assertNotEqual(suite.refused(argv), "")
 
