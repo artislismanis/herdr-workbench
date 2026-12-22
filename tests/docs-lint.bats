@@ -109,10 +109,10 @@ tracked() {
   [[ "$output" != *"lint: ok"* ]]
 }
 
-# add_row BRANCH: a branch off main whose new row sits right under the last command.
+# add_row BRANCH: a branch off main whose new row ends the table of commands.
 add_row() {
   git switch -qc "$1" main
-  sed -i "/^| \`workshop doctor/a | \`workshop $1\` | Does $1 |" docs/reference/commands.md
+  sed -i "/^| Command | Does |/,/^\$/s/^\$/| \`workshop $1\` | Does $1 |\n/" docs/reference/commands.md
   git commit -qam "$1"
 }
 
@@ -134,7 +134,8 @@ add_row() {
 }
 
 @test "no command has two rows, as a merge that keeps both edits of one would leave" {
-  run awk -F ' \\| ' '/^\| `/ && seen[$1]++ { print $1 }' "$REPO_ROOT/docs/reference/commands.md"
+  # The optional words go first, so two rows whose flags differ still count as one command.
+  run bash -c "sed -nE '/^\| \`/{s/ \| .*//; :a; s/ ?\[[^][]*\]//; ta; s/\.\.\.//g; p}' '$REPO_ROOT/docs/reference/commands.md' | sort | uniq -d"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
