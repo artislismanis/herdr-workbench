@@ -56,9 +56,8 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
     over = age >= CI_MINUTES * 60
     entry["commit"] = entry["commit"] or merge_commit(engine, url)
     checks = engine.tools.commit_checks(slug, entry["commit"]) if entry["commit"] else []
-    red = sorted({*entry["red"], *(c["name"] for c in checks if c["state"] in BASE_RED)})
+    red = sorted({*entry["red"], *(c["name"] for c in checks if c["state"] in BASE_RED)} - set(entry.get("lifted", [])))
     if red:
-        running = entry["running"] = [] if over else [c["name"] for c in checks if unfinished([c])]  # docs/how-to/deploy.md: a newer commit must pass these too
         if lifts(checks, red):
             entry["red"], entry["done"] = [], over
             return
@@ -66,8 +65,8 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
             entry["red"] = red  # before the tip read, which can fail
             note_red(engine, url, entry, red)
         tip = engine.tools.commit_sha(slug, entry["branch"])
-        if tip != entry["commit"] and lifts(engine.tools.commit_checks(slug, tip), [*red, *running]):
-            entry["red"], entry["done"] = [], True
+        if tip != entry["commit"] and lifts(engine.tools.commit_checks(slug, tip), red):
+            lift(entry, red)
             return
         if not entry["red"]:
             entry["red"], entry["done"], entry["red_at"] = red, True, engine.clock()
@@ -79,8 +78,14 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
     if age >= CI_SETTLE:
         for other in records.values():
             older = (other["slug"], other["branch"]) == (slug, entry["branch"]) and other["at"] < entry["at"]
-            if older and lifts(checks, [*other["red"], *other.get("running", [])]):
-                other["red"] = []
+            if older and other["red"] and lifts(checks, other["red"]):
+                lift(other, other["red"])
+
+
+def lift(entry: dict[str, Any], names: list[str]) -> None:
+    """Lifts the stop for these checks alone, so one that fails on the commit later stops merges again."""
+    entry["lifted"] = [*entry.get("lifted", []), *names]
+    entry["red"], entry["done"] = [], False
 
 
 def note_red(engine: Engine, url: str, entry: dict[str, Any], red: list[str]) -> None:

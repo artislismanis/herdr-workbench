@@ -27,14 +27,19 @@ class LiftStates(Base):
         self.merge(TWO)
         self.assertEqual(self.merged, [ONE, TWO])
 
-    def test_no_newer_commit_lifts_the_stop_while_the_red_one_still_runs(self):
+    def test_a_newer_commit_lifts_the_stop_while_another_check_on_the_red_one_runs(self):
         self.red(lint="FAILURE", test="IN_PROGRESS")
         self.newer(lint="SUCCESS")
-        with self.assertRaisesRegex(ToolError, "red after"):
-            self.merge(TWO)
-        self.now += CI_MINUTES * 60
         self.merge(TWO)
         self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_a_check_that_fails_after_the_lift_stops_merges_again(self):
+        self.red(lint="FAILURE", test="IN_PROGRESS")
+        self.newer(lint="SUCCESS")
+        finish_merges(self.engine, CFG)
+        self.ci["merge1"] = checks(lint="FAILURE", test="FAILURE")
+        with self.assertRaisesRegex(ToolError, "as test failed"):
+            self.merge(TWO)
 
     def test_a_newer_tip_lifts_the_stop_while_a_rerun_of_the_red_one_runs(self):
         self.red(ci="FAILURE")
@@ -63,7 +68,7 @@ class LiftStates(Base):
         self.assertEqual([e["checks"] for e in self.engine.store.history() if e["type"] == "base_red"], [["lint"], ["lint", "test"]])
         self.engine.tools.notify.assert_called_once()
 
-    def test_no_newer_merge_lifts_the_stop_while_the_red_one_still_runs(self):
+    def test_a_newer_merge_lifts_the_stop_while_another_check_on_the_red_one_runs(self):
         self.red(lint="FAILURE", test="IN_PROGRESS")
         self.engine.tools.behind.return_value = 0
         self.now += 1
@@ -71,7 +76,10 @@ class LiftStates(Base):
         self.ci["merge2"] = checks(lint="SUCCESS")
         self.now += CI_SETTLE
         finish_merges(self.engine, CFG)
-        self.assertEqual(self.engine.store.read(BASES)[ONE]["red"], ["lint"])
+        self.assertEqual(self.standing().waiting(), [])
+        self.ci["merge1"] = checks(lint="FAILURE", test="FAILURE")
+        finish_merges(self.engine, CFG)
+        self.assertEqual(self.engine.store.read(BASES)[ONE]["red"], ["test"])
 
     def test_a_merge_lifted_by_its_rerun_is_still_read(self):
         self.red(test="FAILURE")

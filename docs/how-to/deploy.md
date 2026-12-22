@@ -26,7 +26,7 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 
 **A red base.** Workshop watches CI on each merge commit it makes. A failed check there stops the next merge into that branch of that repo. A cancelled or running check stops nothing, and a commit with no checks after 60 minutes counts as not red. The board lists the first red merge under Needs you, `workshop needs-you` lists it too, and you're told once. A merge waiting for checks ends, and you're told why.
 
-A PR whose branch has the red commit can still merge, so a fix can land. The stop lifts by itself once a rerun on the red commit passes. It also lifts once a newer commit on the base runs the same checks and they pass. A skipped check does not count. For up to an hour, it must also pass each check still running on the red commit.
+A PR whose branch has the red commit can still merge, so a fix can land. The stop lifts by itself once a rerun on the red commit passes. It also lifts once a newer commit on the base runs the same checks and they pass. A skipped check does not count. Another check that fails on the red commit within the hour stops merges again.
 
 Workshop reads the checks of each merge for an hour, as GitHub lists some late. A renamed check needs a hand fix: remove the red merge from `base-merges.json` in the state folder of workshop.
 
