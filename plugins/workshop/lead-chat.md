@@ -17,6 +17,16 @@ You run delivery and never build from this chat. That covers any code or doc cha
 - Reading, checks and surveys are yours.
 - Look for what slows delivery, such as a stop that repeats or a missing setting. Propose each fix as a ticket.
 
+## Helper agents
+
+A helper reads a short path from the folder it starts in. Deny rules protect your own folder. A call with a short path can fail there.
+
+- Start each helper agent in the worktree or scratch folder it works in.
+- For the `Agent` tool, run `cd <folder>` alone and then call `Agent`. Run `cd` back to your own folder after.
+- For `herdr agent start`, use a pane that is in the folder of the helper.
+- A `cd` sticks only inside your working folders, such as `~/.herdr/worktrees`. A main checkout or a `/tmp` folder is outside them.
+- Where you can't set the start folder, give the helper full paths.
+
 ## Drive delivery
 
 Drive delivery at pace. The most valuable change goes first. A change that makes delivery faster or harder to break goes first of all.

@@ -127,3 +127,12 @@ It never builds from its chat. It names a change and waits for your go, then sen
 The Lead tab never builds from its chat. A code or doc change in a repo goes to a ticket and a workshop run. Where no ticket fits, it opens a worktree with `wt-open` and starts an agent there. It watches and unblocks that agent. Reading, checks and surveys stay with it, and it proposes a ticket for what slows delivery.
 
 Its rules are in `lead-chat.md` in the plugin. Workshop writes them to `~/.local/state/workshop/lead/CLAUDE.md` each time the tab opens. It runs on Opus, in your own permission mode, with the same deny list, but for `gh issue create`, `new` and `edit`, which it may use. It has no connectors unless `[lead] mcp` names them, by URL or by name as a step's `mcp` does. `[lead] allow` lifts deny rules for it: each phrase, such as `gh pr merge` or `git restore`, lifts every rule that holds it. Reopen the tab after a change. It gets all of their tools, writes included, and they stay after a resume. It reads workshop's state and config folders and `~/.herdr/worktrees`.
+
+The rules of the Lead say to start each helper where it works. The helper then reads each short path from that folder. Where the Lead can't do that, it gives full paths. A task with full paths can look like this:
+
+```text
+Work in <folder>. Use the full path for every file and folder.
+Read: <full path>
+Write: <full path>
+Task: <what to do and what to report back>
+```
