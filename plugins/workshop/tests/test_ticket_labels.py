@@ -124,7 +124,7 @@ class Doctor(unittest.TestCase):
         found = [{"name": name} for name in ("size-s", "size-m", "size-l", "risk-low", "risk-medium")]
         with tempfile.TemporaryDirectory() as folder, mock.patch("workshop.doctor.run_json", return_value=found), mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
             (Path(folder) / ".git").mkdir()
-            results = _repo("r", {"path": folder, "source": "github"}, {}, False, [], names={"high_risk": "sev1"})
+            results = _repo("r", {"path": folder, "source": "github"}, {}, [], names={"high_risk": "sev1"})
         self.assertIn("no label sev1.", {result.name: result.note for result in results}["r size and risk labels"])
 
 

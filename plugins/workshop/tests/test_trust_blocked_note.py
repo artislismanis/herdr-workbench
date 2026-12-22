@@ -15,7 +15,7 @@ class TrustBlockedNote(Case):
         self.engine.save(run)
         self.engine.full = lambda: True
         self.tools.statuses[run.agent] = "blocked"
-        self.tools.screens[run.pane] = "Do you trust the files in this folder?"
+        self.tools.screens[run.pane] = "Do you trust the files in this folder? 1. Yes, I trust this folder"
         started = len(self.tools.started)
         run = self.engine.retry(run, "Go on")
         self.assertEqual((bool(run.queued_at), self.tools.started[started:]), (True, []))

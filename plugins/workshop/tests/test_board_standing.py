@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import unittest
+from unittest import mock
 
 from workshop.backlog import SNAPSHOT  # noqa: F401
 from workshop.board import DELIVERY, NOW, OPERATE, REVIEW
@@ -59,6 +60,57 @@ class ByTime(Standing):
         self.clock[0] = self.now + 30 * HOUR
         self.board.waiting()
         self.assertEqual(self.store.read(SETTLED), {})
+
+
+class StoppedAgain(Standing):
+    def settled_done(self, key="9"):
+        found = make(key, "done")
+        with mock.patch("workshop.store.now", return_value="2026-01-01T00:00:00Z"):
+            self.put(found, moved=[key])
+        self.board.waiting()
+        self.assertIn(f"r/{key}", self.store.read(SETTLED))
+        return found
+
+    def stop(self, found, status, prs=()):
+        found.status, found.reason = status, "Broke"
+        self.store.note("r", found.key, status, reason="Broke")
+        self.put(found, prs=prs)
+
+    def test_a_settled_run_that_stops_without_running_is_back_and_stays(self):
+        for key, status in (("9", "parked"), ("10", "waiting")):
+            with self.subTest(status):
+                found = self.settled_done(key)
+                self.stop(found, status)
+                for _ in range(3):
+                    self.assertIn(("r", key), [w.ref for w in self.board.waiting()])
+                    self.assertIn(("r", key), self.under(NOW))
+                    self.assertNotEqual(self.board.sidebar(found), "settled")
+                    self.assertNotIn(f"r/{key}", self.store.read(SETTLED))
+
+    def test_a_landed_run_that_is_parked_stays_settled(self):
+        self.put(make("9", "parked", landed="closed", reason="Broke"))
+        self.store.write(SETTLED, {"r/9": 1.0})
+        self.store.note("r", "9", "parked", reason="Broke")
+        for _ in range(3):
+            self.board.seen = None
+            self.board.reload()
+            self.assertEqual(self.board.waiting(), [])
+            self.assertIn("r/9", self.store.read(SETTLED))
+
+    def test_an_ask_that_stopped_in_the_second_it_settled_stays_settled(self):
+        helper = make("reply-723", "waiting", pr="u", replying=True, reason="Which?")
+        self.clock[0] = 1000.5
+        delivery = make("5", "waiting", pr="v", opened=True, pipeline=GATED, step=1, reason="Merge?")
+        with mock.patch("workshop.store.now", return_value="1970-01-01T00:16:40+00:00"):
+            for found in (helper, delivery):
+                self.store.note("r", found.key, "waiting", reason=found.reason)
+        for prs in ([pr("u", mine=True, **MERGED), pr("v", mine=True, **MERGED)], []):
+            self.put(helper, delivery, prs=prs)
+            for _ in range(3):
+                self.board.seen = None
+                self.board.reload()
+                self.assertEqual(self.board.waiting(), [])
+                self.assertEqual(set(self.store.read(SETTLED)), {"r/reply-723", "r/5"})
 
 
 class Snoozing(Standing):
