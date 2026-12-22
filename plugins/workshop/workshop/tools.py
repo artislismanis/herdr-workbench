@@ -84,8 +84,8 @@ GIT_DENIED = (
 GIT_PATH = "/*/git *"
 SHELLS = ("sh -c", "bash -c", "bash -lc", "zsh -c")
 GIT_SHELLS = tuple(f"{shell} *git *" for shell in SHELLS)
-# Each wording that runs `workshop`, anchored at its start so a grep or a commit message that names a command still runs. A compound command is matched part by part. A leading assignment needs no wording here: docs/reference/safety.md.
-WORKSHOP_WRAPS = ("", "uv run *", "uvx *", "pipx run *", "env *", "python* -m ", "*/", *(f"{shell} *" for shell in SHELLS))
+# Each wording that runs `workshop`, anchored at its start so a grep or a commit message that names a command still runs. A compound command is matched part by part.
+WORKSHOP_WRAPS = ("", "uv run *", "uvx *", "pipx run *", "env *", "*=* *", "python* -m ", "*/", *(f"{shell} *" for shell in SHELLS))
 # One * takes in what GIT_DENIED needs two rules for, which keeps the list short.
 GIT_WRAPPED = (
     "push* --force*", "push* -f*", "push* --mirror*", "push* --delete*", "push* -d*", "push* :**", "branch* -D*", "commit* --no-verify*", "commit -n*",
@@ -455,8 +455,7 @@ def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
     parts = [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
     patterns = [rule[len("Bash("):-1] for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW)]
-    assigned = [part for part in parts if re.match(r"""(?:[^"']*["']\s+)?[\s({]*[A-Za-z_]\w*\+?=""", part)]  # keeps `A=1 nohup ...` refused: docs/reference/safety.md
-    return any(_glob(pattern, part) for pattern in patterns for part in parts) or any(_glob(f"*=* *{pattern}", part) for pattern in patterns for part in assigned)
+    return any(_glob(pattern, part) for pattern in patterns for part in parts)
 
 
 def _glob(pattern: str, text: str) -> bool:

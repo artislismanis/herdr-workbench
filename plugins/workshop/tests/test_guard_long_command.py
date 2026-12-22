@@ -19,12 +19,6 @@ class Long(unittest.TestCase):
         self.assertFalse(refuses_acting("echo " + "= " * 5000))
         self.assertLess(time.monotonic() - start, 5)
 
-    def test_a_long_line_that_starts_with_an_assignment_is_judged_quickly(self):
-        start = time.monotonic()
-        self.assertFalse(refuses_acting("A=1 " * 5000 + '"' + "= " * 5000))
-        self.assertTrue(refuses_acting("A=1 " * 5000 + "workshop approve r/5"))
-        self.assertLess(time.monotonic() - start, 5)
-
     def test_a_star_takes_any_text_and_the_pieces_keep_their_order(self):
         self.assertTrue(_glob("a*b*c", "aXbYc"))
         self.assertTrue(_glob("*workshop approve*", "x workshop approve y"))

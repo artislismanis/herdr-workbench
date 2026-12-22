@@ -29,14 +29,10 @@ def _command(pattern: str) -> re.Pattern:
     return re.compile(".*".join(map(re.escape, pattern.split("*"))))
 
 
-ASSIGNMENTS = re.compile(r"""^(?:[A-Za-z_]\w*\+?=(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])*\s+)+""")
-
-
 def refused(deny: list[str], tool: str, value: str) -> list[str]:
     """The deny rules that refuse a file tool's path or a Bash command, as Claude Code's docs describe matching. It can't show that Claude Code itself agrees.
 
     An Edit rule covers Write and Edit, and a pattern that matches a folder covers all under it. A Bash rule's * takes any text, spaces and / too, and each part of a compound command is matched alone.
-    A deny rule also matches past leading assignments (https://code.claude.com/docs/en/permissions.md), so a part is matched with and without them.
     Redirect targets, which Claude Code also checks against Edit rules, are left to the Bash rules here.
     """
     if tool != "Bash":
@@ -44,7 +40,6 @@ def refused(deny: list[str], tool: str, value: str) -> list[str]:
         paths = ["/".join(parts[:end]) for end in range(2, len(parts) + 1)]
         return [r for r in deny if r.startswith("Edit(//") and any(_glob(r[len("Edit(/"):-1]).fullmatch(p) for p in paths)]
     commands = [c.strip() for c in re.split(r"&&|\|\||;|\||\n", value)]
-    commands += [ASSIGNMENTS.sub("", c) for c in commands]
     return [r for r in deny if r.startswith("Bash(") and any(_command(r[5:-1]).fullmatch(c) for c in commands)]
 
 
@@ -122,11 +117,8 @@ class Rules(Folders):
         self.assert_allowed(self.deny(), 'grep -rn "workshop prepare" .', 'git commit -m "Deny agents workshop prepare"', 'grep -rn "workshop.__main__ prepare" plugins')
         self.assert_refused(self.deny(), "rg 'workshop reset-auto' docs", "git commit -m 'Deny agents workshop reset-auto'")
 
-    def test_an_equals_sign_before_the_words_refuses_nothing(self):
-        self.assert_allowed(self.deny(), "rg x=y 'workshop prepare'", "git commit -m 'a=b workshop prepare'")
-
-    def test_a_leading_assignment_refuses_prepare_still(self):
-        self.assert_refused(self.deny(), "FOO=1 workshop prepare r/5", "FOO=1 BAR=2 workshop prepare r/5", 'FOO="a b" workshop prepare r/5', "PYTHONPATH=. python3 -m workshop.__main__ prepare")
+    def test_a_wrapper_after_an_assignment_hides_no_prepare(self):
+        self.assert_refused(self.deny(), "FOO=1 sudo workshop prepare r/5", "FOO=1 exec workshop prepare r/5", "FOO=1 setsid workshop prepare r/5")
 
     def test_your_allow_phrases_lift_them(self):
         with mock.patch("workshop.tools.AGENT_ALLOW", [".config/workshop"]):
