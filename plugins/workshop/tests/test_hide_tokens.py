@@ -33,6 +33,7 @@ SECRETS = {
     "Grafana": "gls" + "a_" + BODY[:32] + "_a1b2c3d4",
     "JWT": "ey" + "J" + BODY[:30] + ".ey" + "J" + BODY[:40] + "." + BODY[:43],
     "private key": "-----BEGIN OPENSSH " + f"PRIVATE KEY-----\n{PEM}\n-----END OPENSSH " + "PRIVATE KEY-----",
+    "narrow private key": "-----BEGIN " + "PRIVATE KEY-----\n" + "\n".join([BODY[:50]] * 3) + "\n-----END " + "PRIVATE KEY-----",
     "cut private key": "-----BEGIN " + f"PRIVATE KEY-----\n{PEM}",
 }
 BROKE = {"type": "hook_non_blocking_error", "hookEvent": "PostToolUse", "command": hide_tokens.HOOK, "stderr": "Failed with non-blocking status code: x"}
@@ -74,6 +75,7 @@ class Hides(unittest.TestCase):
         for before in ("\x1b[32m", "\\n", "x_"):
             self.assertEqual(hide_tokens.hide(before + SECRETS["GitHub"]), before + "<hidden secret>")
         self.assertEqual(hide_tokens.hide(f'A=1\nDB_PASSWORD={VALUE}\n"api_key": "{VALUE}",\n'), 'A=1\nDB_PASSWORD=<hidden secret>\n"api_key": "<hidden secret>",\n')
+        self.assertEqual(hide_tokens.hide(f"DB_PASSWORD={VALUE * 5000} x"), "DB_PASSWORD=<hidden secret> x")
 
     def test_a_result_with_no_token_is_left_alone(self):
         text = 'max_tokens = 4096\ntoken = os.environ["GITHUB_TOKEN"]\nghp_short\nit starts with -----BEGIN ' + "PRIVATE KEY-----, then base64\n"
@@ -95,7 +97,7 @@ class Bounds(unittest.TestCase):
     def test_a_key_header_near_a_hash_and_an_id_or_a_hash_of_a_token_stay(self):
         uuid, sha = "6f1c2a9e-" + "3b4d-4c5e-8f70-1a2b3c4d5e6f", "9f86d081884c7d65" * 4
         header, footer = ("-----" + word + " PRIVATE KEY-----" for word in ("BEGIN", "END"))
-        for text in (f"{header}\nsha256 {sha}\nrest", f"{header} {sha} {footer} rest", f"token_id: {uuid}", f"token: {uuid}", f'token_hash = "{sha}"', f'"secret-id": "{VALUE}"'):
+        for text in (f"{header}\nsha256 {sha}\nrest", f"{header} {sha} {footer} rest", f"{header} /srv/data/projects/workshop/plugins/workshop/tests/keys {footer}", f"token_id: {uuid}", f"token: {uuid}", f'token_hash = "{sha}"', f'"secret-id": "{VALUE}"'):
             with self.subTest(text=text):
                 self.assertEqual(hide_tokens.hide(text), text)
 

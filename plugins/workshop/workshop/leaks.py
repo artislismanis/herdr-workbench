@@ -18,9 +18,9 @@ SHAPES = (
     ("a private key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")),
 )
 # A name like token, secret or password, an optional type, then the whole of what's assigned to it: a call or an index after it means code, not a value.
-# The name and the value have a bound, as a long line that repeats a name takes minutes without one.
+# The last group is what makes it code. The match takes it in, as a pattern that refuses it retries from each name in a long line, which takes minutes.
 ASSIGNED = re.compile(
-    r"(?i)(?:token|secret|passw(?:or)?d|api[_-]?key)[\w-]{0,64}[\"'\]]*\s*(?::\s*\w+\s*)?(?::=|=>|[:=])\s*([\"']?)([\w+/=.!@#%^&*-]{16,1024}+)(?![^\s\"',;)}\]])"
+    r"(?i)(?:token|secret|passw(?:or)?d|api[_-]?key)[\w-]{0,64}[\"'\]]*\s*(?::\s*\w+\s*)?(?::=|=>|[:=])\s*([\"']?)([\w+/=.!@#%^&*-]{16,}+)([^\s\"',;)}\]]?)"
 )
 CODE_NAME = re.compile(r"[A-Za-z_]\w{0,15}(?:[._]\w{1,15})+")  # unquoted, such as self.tools.agent_token
 HIDE_HOOK = "workshop hide-tokens"  # here, as features/hide_tokens.py must load without tools.py
@@ -37,9 +37,9 @@ def _random(value: str) -> bool:
     return -sum(n / len(value) * math.log2(n / len(value)) for n in Counter(value).values()) >= ENTROPY
 
 
-def is_value(quote: str, value: str) -> bool:
+def is_value(quote: str, value: str, after: str = "") -> bool:
     """Whether what ASSIGNED found is a secret, and not code or a placeholder."""
-    return _random(value) and (bool(quote) or not CODE_NAME.fullmatch(value))
+    return not after and _random(value) and (bool(quote) or not CODE_NAME.fullmatch(value))
 
 
 def kind_of(line: str) -> str:
@@ -47,8 +47,8 @@ def kind_of(line: str) -> str:
     for kind, shape in SHAPES:
         if shape.search(line):
             return kind
-    for quote, value in ASSIGNED.findall(line):
-        if is_value(quote, value):
+    for found in ASSIGNED.findall(line):
+        if is_value(*found):
             return "a password or token"
     return ""
 

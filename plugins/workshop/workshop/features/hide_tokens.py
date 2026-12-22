@@ -24,7 +24,7 @@ SECRET = re.compile("|".join([
 # These two match the start alone as well, and the code then decides, as a pattern that retries from each start takes minutes on a long line.
 JWT = re.compile(r"eyJ[\w-]{15,}+(\.[\w-]{10,}+\.[\w-]++)?")
 KEY = re.compile(rf"{HEADER}((?:[^-]|-(?!----))*+)({HEADER.replace('BEGIN', 'END')})?")
-KEY_LINE = re.compile(r"(?![0-9a-f]{60}|[0-9A-F]{60})[A-Za-z0-9+/]{60}")  # and not a hash
+KEY_LINE = re.compile(r"(?=[a-z0-9+/]{0,47}[A-Z])(?=[A-Z0-9+/]{0,47}[a-z])(?=[A-Za-z+/]{0,47}\d)[A-Za-z0-9+/]{48}")  # and not a hash or a path
 LONGEST_KEY = 16_000
 NOT_SECRET = re.compile(r"(?i)[_-](?:id|hash)[\"'\]]*\s*[:=]")  # the name of an id or a hash
 UUID = re.compile(r"(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -32,8 +32,8 @@ NAMED = re.compile(r"(?i)token|secret|passw|api[_-]?key")
 
 
 def _value(found: re.Match[str]) -> str:
-    name, value = found[0][: -len(found[2])], found[2]
-    return name + HIDDEN if is_value(found[1], value) and not NOT_SECRET.search(name) and not UUID.fullmatch(value) else found[0]
+    name, value = found[0][: found.start(2) - found.start()], found[2]
+    return name + HIDDEN if is_value(*found.groups()) and not NOT_SECRET.search(name) and not UUID.fullmatch(value) else found[0]
 
 
 def _key(found: re.Match[str]) -> str:
