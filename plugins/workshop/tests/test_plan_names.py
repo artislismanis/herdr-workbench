@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import workstreams  # noqa: E402
-from workshop.engine_base import shared  # noqa: E402
+from workshop.engine_base import owned_files, shared  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case  # noqa: E402
 from test_plan_check import repo  # noqa: E402
@@ -85,6 +85,11 @@ class CheckedNames(Case):
     def test_a_talk_list_means_whole_files(self):
         workstreams.keep_one(self.engine.store, "repo", "DE-0", ["src/a.py#draw"])
         self.holds("src/b.py", "src/a.py#two")
+
+
+class Owned(unittest.TestCase):
+    def test_an_owns_line_means_whole_files(self):
+        self.assertEqual(owned_files([" 1 src/a.py#draw", " 2 src/a.py#two,one"], 2), {1: ["src/a.py"], 2: ["src/a.py", "one"]})
 
 
 class Holding(Case):

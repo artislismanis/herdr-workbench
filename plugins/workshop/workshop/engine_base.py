@@ -330,7 +330,7 @@ def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
         try:
             if not (number.isdecimal() and 1 <= int(number) <= count):
                 raise ValueError(f"gives no PR number from 1 to {count}")
-            owned.setdefault(int(number), []).extend(listed(words))
+            owned.setdefault(int(number), []).extend(map(bare, listed(words)))
         except ValueError as wrong:
             raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.") from wrong
     return owned

@@ -155,7 +155,14 @@ class Opening(Case):
 
     def test_a_file_too_long_to_parse_never_stops_the_pr(self):
         code = "if a:\n    pass\n" + "elif a:\n    pass\n" * 6000
-        run = self.opened([], {"a.py": code}, {"a.py": code + "x = 1\n"})
+        self.assertEqual(self.opened([], {"a.py": code}, {"a.py": code + "x = 1\n"}).status, "done")
+
+    def test_a_reader_out_of_memory_is_logged(self):
+        def full(work, base):
+            raise MemoryError
+
+        self.tools.changed_parts = full
+        run = self.opened(["a.py"])
         self.assertEqual(run.status, "done")
         self.assertIn("MemoryError", self.logged("check_failed")[0]["reason"])
 
