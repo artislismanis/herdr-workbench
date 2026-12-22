@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import unittest
+from unittest import mock
 
 from test_pack import Repo, pack, section
 
@@ -8,6 +9,7 @@ ARROWS = {
     "chain": "export const total = (items) => items\n  .map((i) => i + %s)\n  .filter(Boolean)\n",
     "wrapped object parameter": "export const total = ({\n  a,\n}) =>\n  a + %s\n",
     "text at the margin": "export const total = (n) => {\n  const s = `\nmargin\n`\n  return s + %s\n}\n",
+    "brace on its own line": "export const total = (n) =>\n{\n  return n + %s\n}\n",
 }
 VALUES = {
     "jsx": "const view = (\n  <ul>{items.map((i) => <li>{i + %s}</li>)}</ul>\n)\n",
@@ -43,6 +45,20 @@ class ScriptEdges(Repo):
 
     def test_the_slowest_lines_still_read_leave_one_fast(self):
         self.assertEqual("", pack.defined("const a: " + "=<>(x):" * 20_000))
+
+    def test_the_time_limit_stops_the_line_loop(self):
+        code = "const a = () => 1\nconst b = () => %s\nconst c = () => 3\n"
+        self.base = self.commit({"src/a.ts": code % 2})
+        clock = [0.0]
+
+        def late(line):
+            clock[0] += pack.SECONDS + 1
+            return ""
+
+        with mock.patch.object(pack.time, "monotonic", lambda: clock[0]), mock.patch.object(pack, "defined", side_effect=late) as read:
+            with self.assertRaises(pack.ToolError):
+                self.built({"src/a.ts": code % 4})
+        self.assertEqual(1, read.call_count)
 
 
 if __name__ == "__main__":

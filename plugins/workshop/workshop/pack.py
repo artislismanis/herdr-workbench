@@ -198,7 +198,7 @@ def body_end(lines: list[str], start: int) -> int:
         if not line:
             continue
         rest = line[len(indent) :] if line.startswith(indent) else ""
-        if rest.startswith(("}", ")", "]")):
+        if rest.startswith(("}", ")", "]")) or (rest.startswith(opens) and lines[end].rstrip().endswith("=>")):
             end, held = at, line.endswith(opens)
         elif rest[:1].isspace():
             end = at
