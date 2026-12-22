@@ -22,6 +22,7 @@ PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops f
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
 BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
+COMMITTED_SECRET = "committed what looks like a secret"
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
 AGENT_NAME = 32  # herdr's limit
 CHECK_MODEL = "sonnet"  # reads code across files, where a wrong drop ships a bug, and still costs far less than a rework
@@ -52,6 +53,7 @@ MOVED = "someone else has pushed"  # in a stop's reason: the PR has a head works
 UNMERGED = "into the fix failed"  # in a stop's reason: the PR's head couldn't be merged in, which a retry would only repeat
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
 DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again
+BASES = "base-merges.json"  # by PR URL: each merge workshop made, while its CI on the base is unfinished or red, and for a while after
 MERGE_ROUNDS = 3  # updates of one branch for one go, before a base that keeps moving is yours to deal with
 
 

@@ -19,7 +19,7 @@ jobs:
           # Ubuntu's sources only: a third-party list such as packages.microsoft.com can answer 403.
           .github/apt-install.sh bats shellcheck
 
-      # Puts uv on the PATH for the docs check in lint.sh and for uvx ruff.
+      # Puts uv on the PATH for the docs check in lint.sh, uvx ruff and uvx pytest.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Lint
@@ -32,7 +32,7 @@ jobs:
         run: bats --print-output-on-failure tests/
 
       - name: workshop
-        run: cd plugins/workshop && PYTHONPATH=. python3 -m unittest discover -s tests
+        run: uvx --with pytest-xdist==3.9.0 pytest@9.2.0 -n auto --dist worksteal --durations=30 plugins/workshop/tests
 
       # No secrets and no network: stand-in agents and recorded gh answers. See plugins/workshop/evals/README.md.
       - name: free evals

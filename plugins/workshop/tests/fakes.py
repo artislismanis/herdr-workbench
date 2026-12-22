@@ -482,8 +482,23 @@ class FakeTools:
     def required_checks(self, url, branch):
         return list(self.required)
 
+    def behind(self, url, base, head):
+        return self.stale
+
+    def strict(self, url, branch):
+        return False
+
+    def commit_checks(self, repo, sha):
+        return []
+
+    def commit_sha(self, repo, ref):
+        return "tip"
+
     def stale_below(self, url):
         return None
+
+    def stack_base(self, url):
+        return "main"
 
     stacked = False  # whether GitHub lists the PR in an open stack, or the error its read raises
 
@@ -670,6 +685,9 @@ class FakeTools:
         return sorted(path for at, path in (key for key in self.files_at if isinstance(key, tuple)) if at == ref and path.startswith(f"{folder}/"))
 
     diff: list = []
+
+    def scan(self, work, since):
+        return getattr(self, "scans", "")
 
     def changed_lines(self, work, base):
         if isinstance(self.diff, Exception):

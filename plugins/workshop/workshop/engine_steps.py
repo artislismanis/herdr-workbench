@@ -661,6 +661,9 @@ class Steps:
         tests = self._asked_tests(run) if "{tests}" in draft else ""
         asked = draft + tests
         since = "" if "{from}" not in asked else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
+        if _is_security(step):
+            run.scanned = self.tools.scan(work, since or self.tools.fork_point(work, run.base))
+            (self.store.files(run) / "scanners.md").write_text(f"## Scanners\n\n{run.scanned}\n", encoding="utf-8")
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": self._last_seen(run, step), "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
             command = run.commands.get("test")
@@ -725,6 +728,10 @@ class Steps:
             if app_evidence.nothing_shown(said) and not run.no_visible_part:
                 listed = "; ".join(f"{number}. {line}" for number, line in enumerate(self._criteria(run), 1))
                 raise Park(f"{step['id']} showed nothing: every criterion is listed as not visible in the app, and the plan doesn't say the change has no visible part. {listed} See {report}. Pass it if that's right, or retry saying what to look at.")
+        if _is_security(step) and run.scanned:  # whatever the agent made of them
+            said, block = report.read_text(encoding="utf-8", errors="replace"), f"## Scanners\n\n{run.scanned}\n"
+            if block not in said:
+                report.write_text(f"{said.rstrip()}\n\n{block}", encoding="utf-8")
         if self._over_budget(run, step, verdict):
             return
         if verdict in TALKS:  # the talk signs off in the draft's place, so nothing reaches the ticket yet

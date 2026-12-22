@@ -52,7 +52,7 @@ EVENTS = {
     "board_ask": Event(
         "2026-12-21",
         "What you did about a run's question on the board. It is logged under the run, and holds no text: not the question, an option or your words.",
-        {"what": Field("`shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered")},
+        {"what": Field("`shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered. `Send it back` and `Drop it` log once their second card sends, with the `chose` and `options` of the first")},
         {
             "waited": Field("on `answered`, the seconds from the run's stop to the answer, null where no stop was logged"),
             "took": Field("on `answered`, the seconds from the card opening to the answer"),
@@ -150,6 +150,7 @@ EVENTS = {
     "later": Event("2026-11-23", "A step asked to run again after a wait.", {"step": STEP, "until": Field("when it runs again, in seconds since 1970")}),
     "lead_acted": Event("2026-12-20", "The lead did a chore that `[lead] act` hands it.", {"act": Field("`fix`, `merge` or `resume`")}, {"pr": Field("the PR's URL, for a conflict fix or a merge"), "step": Field("the step it ran again, for a resume or a fix at the review cap")}),
     "lead_answered": Event("2026-11-22", "The lead agent answered a run's question from your standing decisions.", {"rule": Field("the line the answer came from")}),
+    "base_red": Event("2026-12-21", "CI failed on the commit of a merge workshop made, so no more PRs merge into that base.", {"pr": Field("the merged PR's URL"), "commit": Field("the merge commit"), "checks": Field("the names of the failed checks")}),
     "lead_left": Event("2026-11-22", "The lead agent looked at a stopped run and left it for you.", {"suggest": Field("what it suggests, which may be empty")}),
     "lead_retried": Event("2026-11-24", "The lead agent retried a stopped step.", {"step": STEP, "why": Field("its reason")}),
     "left_alone": Event("2026-11-01", "A sweep's proposal named a ticket that has a run or isn't open to it, or was a standing decision it couldn't write, so nothing was done.", {"ticket": Field("the ticket's key, empty for a standing decision"), "why": Field("its reason", "2026-11-29")}),
