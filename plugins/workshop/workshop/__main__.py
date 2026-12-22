@@ -21,7 +21,7 @@ from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, ago, heading, red_advice, red_merges
 from .chat import CHAT, Chat
-from .doctor import doctor
+from .doctor import doctor, Result
 from .engine_base import BASES, DATA_WAIT, DROPPED
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STALL_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
@@ -240,10 +240,11 @@ def show_refresh(cfg: dict[str, Any], store: Store) -> None:
 
 
 def show_doctor(cfg: dict[str, Any], launch: bool, probe: bool) -> int:
-    results = doctor(cfg, launch, state_root() / "runs", agent_token(cfg), probe, read_only_token(cfg), lead_token(cfg))
-    for r in results:
+    def say(r: Result) -> None:
         said = r.note if r.ok else r.detail
-        print(f"{'skip' if r.skipped else 'ok  ' if r.ok else 'FAIL'} {r.name}{': ' + said if said else ''}")
+        print(f"{'skip' if r.skipped else 'ok  ' if r.ok else 'FAIL'} {r.name}{': ' + said if said else ''}", flush=True)
+
+    results = doctor(cfg, launch, state_root() / "runs", agent_token(cfg), probe, read_only_token(cfg), lead_token(cfg), say)
     return 0 if all(r.ok for r in results) else 1
 
 

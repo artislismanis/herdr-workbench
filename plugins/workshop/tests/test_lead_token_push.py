@@ -29,12 +29,12 @@ class LeadPush(unittest.TestCase):
             return real(argv, cwd, token, stdin)
 
         with mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor._call", side_effect=call):
-            found = doctor.lead_token_checks("r", work, LEAD)
+            found = list(doctor.lead_token_checks("r", work, LEAD))
         self.assertTrue(any(not r.ok or "warning" in r.note for r in found), f"every Lead token check passed with no warning: {found}")
 
     def test_a_repo_with_no_github_origin_fails_the_lead_checks(self):
         with mock.patch("workshop.doctor.github_repo", return_value=None):
-            found = doctor.lead_token_checks("r", Path(tempfile.mkdtemp()), LEAD)
+            found = list(doctor.lead_token_checks("r", Path(tempfile.mkdtemp()), LEAD))
         self.assertEqual([(r.name, r.ok) for r in found], [("r Lead token reads", False)])
 
 

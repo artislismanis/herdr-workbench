@@ -7,11 +7,13 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import subprocess
 import tempfile
+import threading
 import time
-from collections.abc import Callable, Collection
+from collections import Counter
+from collections.abc import Callable, Collection, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,7 +30,7 @@ from .pipeline import RISKS, SIZES, EFFORT, PipelineError, blocks, keeps_skills,
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
-from .shell import GITHUB_HOST, ToolError, dns_failure, herdr_run, herdr_socket, hosts, jira_host, on_screen, run, run_json, unresolved
+from .shell import GITHUB_HOST, HALT, ToolError, dns_failure, halt, herdr_run, herdr_socket, hosts, jira_host, on_screen, own_group, run, run_json, unresolved
 from .sources import JiraSource, MultiSource, PrepareSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, clean_env, script, slug, temp_folder, token_env, token_vars
@@ -45,6 +47,7 @@ NOTICE_WAIT = 60  # seconds for a background command's notice, which comes after
 LAUNCH_PROMPT = "Run `sleep 10` with the Bash tool, with run_in_background set to true. Don't wait for it or check on it: end your turn. When you're told it has finished, reply with the single word ready."
 NOT_PROBED = "stopping a task, background agents and a notice taken up mid-turn aren't checked"
 PROBE_TURN = 180  # seconds a probe's no-op turn may take
+REPOS_AT_ONCE = 4  # more, and GitHub may slow or refuse the calls
 TOKEN_SECONDS = 60  # a call that takes longer is waiting for someone to sign in
 EXPIRY_DAYS = 14
 PROBE_BRANCH = "workshop-doctor-probe"  # only ever named in a dry run, which writes nothing
@@ -59,6 +62,25 @@ class Result:
     detail: str = ""  # why it failed
     note: str = ""  # what to know when it didn't
     skipped: bool = False  # not run, so it neither passed nor failed
+
+
+class _Landed(list[Result]):
+    """Results that are each said as they're added, by append or extend. `+=` would add them unsaid."""
+
+    def __init__(self, say: Callable[[Result], Result]) -> None:
+        super().__init__()
+        self.say = say
+
+    def append(self, result: Result) -> None:
+        super().append(self.say(result))
+
+    def extend(self, results: Iterable[Result]) -> None:
+        for result in results:
+            self.append(result)
+
+
+class _Halted(Exception):
+    """Ends a repo's checks after Ctrl-C."""
 
 
 def parse_version(output: str, tool: str = "") -> tuple[int, ...] | None:
@@ -329,14 +351,11 @@ def preflight(name: str, path: Path, command: str | list[str], limit: float = PR
     # Into a file, as a pipe would be held open by whatever the command leaves running.
     with tempfile.TemporaryFile() as log:
         process = subprocess.Popen(["sh", "-c", script(command)], cwd=path, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=clean_env())
-        try:
-            code: int | None = process.wait(timeout=limit)
-        except subprocess.TimeoutExpired:
-            code = None
-        finally:
-            if process.poll() is None:  # the whole group, also on Ctrl-C, which doesn't reach its session
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
+        with own_group(process):
+            try:
+                code: int | None = process.wait(timeout=limit)
+            except subprocess.TimeoutExpired:
+                code = None
         log.seek(0)
         lines = log.read().decode(errors="replace").strip().splitlines()
     if code == 0:
@@ -398,7 +417,7 @@ def repo_settings(name: str, path: Path) -> Result:
     return settings_check(f"{name} Claude settings", found, path)
 
 
-def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> list[Result]:
+def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> Iterator[Result]:
     """That each model and advisor a step names is yours to use, and that no advisor is weaker than its step's model."""
     named: dict[str, dict[str, None]] = {}
     weaker: dict[str, str] = {}
@@ -413,10 +432,11 @@ def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> list[
             model, advisor = (str(step.get(key, "")).removesuffix("[1m]") for key in ("model", "advisor"))
             if model in RANK and advisor in RANK and RANK.index(advisor) < RANK.index(model):
                 weaker[where] = f"warning: advisor {advisor} ranks below the step's model {model}, so Claude Code drops it without a word"
-    results = [Result(f"advisor {where}", True, note=note) for where, note in weaker.items()]
+    yield from (Result(f"advisor {where}", True, note=note) for where, note in weaker.items())
     if not launch:
-        return [*results, Result("models", True, note="not probed under --no-launch")]
-    return [*results, *(probe(model, list(steps), token) for model, steps in named.items())]
+        yield Result("models", True, note="not probed under --no-launch")
+        return
+    yield from (probe(model, list(steps), token) for model, steps in named.items())
 
 
 def probe(model: str, steps: list[str], token: str = "") -> Result:
@@ -456,6 +476,20 @@ def profiles(name: str, repo: dict[str, Any], path: Path) -> tuple[Result, list[
         lines.append(f"{cell}{' (replaced)' if replaced else ''}: {', '.join(f'{id} {agents[id]}' for id in ('tasks', 'implement', 'ai-review') if id in agents)}; rounds {settings.get('rounds', '-')}, ${settings.get('max_usd', 0):g}; prepare {settings.get('prepare', '-')}; steps {' '.join(step['id'] for step in pipeline['steps'])}")
     unused = "unused, as this repo sets pipeline\n" if "pipeline" in repo else ""
     return Result(f"{name} profiles", True, note=unused + "\n".join(lines)), [pipeline for _, pipeline, _ in cells.values()]
+
+
+def common_profiles(shown: dict[str, Result]) -> tuple[Result | None, dict[str, Result]]:
+    """The table most repos get, to print once, and each repo's result cut to the cells that differ from it."""
+    tables = {name: {line.split(":")[0].split()[0]: line for line in found.note.split("\n") if ":" in line} for name, found in shown.items() if found.ok}
+    if not tables:
+        return None, shown
+    used = [table for name, table in tables.items() if not shown[name].note.startswith("unused")] or list(tables.values())
+    common = {cell: Counter(table[cell] for table in used).most_common(1)[0][0] for cell in used[0]}
+    cut = dict(shown)
+    for name, table in tables.items():
+        kept = [line for line in shown[name].note.split("\n") if ":" not in line]
+        cut[name] = replace(shown[name], note="\n".join(kept + [line for cell, line in table.items() if line != common[cell]]))
+    return Result("profiles", True, note="\n".join(common.values())), cut
 
 
 def left_out(name: str, path: Path, named: list[str]) -> Result:
@@ -578,10 +612,14 @@ def token_writes(name: str, found: str, token: str, kind: str = "") -> Result:
     return Result(f"{name} {kind}token writes", not allowed, detail, note)
 
 
-def base_protected(name: str, found: str, base: str) -> Result:
+def _rules(found: str, base: str) -> subprocess.CompletedProcess[str]:
+    return _call(["gh", "api", f"repos/{found}/rules/branches/{quote(base, safe='')}?per_page=100"])
+
+
+def base_protected(name: str, found: str, base: str, rules: subprocess.CompletedProcess[str] | None = None) -> Result:
     """Asked with your login. Contents write lets the token push to the base and merge into it, unless GitHub's rules stop it."""
     title, branch = f"{name} base protection", quote(base, safe="")
-    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    rules = rules or _rules(found, base)
     try:
         kinds = {rule["type"] for rule in json.loads(rules.stdout)} if rules.returncode == 0 else set()
     except (ValueError, TypeError, KeyError):
@@ -610,7 +648,7 @@ def ready_merges(name: str, found: str, base: str) -> Result:
             return Result(title, True)
     except (ValueError, TypeError, KeyError):
         pass  # a token without the rights gets no such field
-    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    rules = _rules(found, base)
     classic = _call(["gh", "api", f"repos/{found}/branches/{branch}/protection"])
     needed = [0]
     try:
@@ -625,10 +663,10 @@ def ready_merges(name: str, found: str, base: str) -> Result:
     return Result(title, True, note=f"warning: marking a draft ready may merge it in {found}, as auto_approve is on and doctor can't show that auto-merge is off or {base} needs two approvals")
 
 
-def red_blocks(name: str, found: str, path: Path, base: str, merge: str) -> Result:
+def red_blocks(name: str, found: str, path: Path, base: str, merge: str, rules: subprocess.CompletedProcess[str] | None = None) -> Result:
     """Asked with your login, as the token may lack the right to read protection. A base with no required check lets a red PR merge."""
     title, branch = f"{name} required checks", quote(base, safe="")
-    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    rules = rules or _rules(found, base)
     unsure = _said(rules) if rules.returncode else ""
     try:
         listed = json.loads(rules.stdout) if not unsure else []
@@ -683,34 +721,44 @@ def classic_gaps(rule: dict[str, Any]) -> list[str]:
     return [what for what, holds in kept.items() if not holds]
 
 
-def token_checks(name: str, path: Path, base: str, token: str) -> list[Result]:
+def token_checks(name: str, path: Path, base: str, token: str, rules: subprocess.CompletedProcess[str] | None = None) -> Iterator[Result]:
     found = github_repo(path)
     if not found:
-        return [Result(f"{name} token reads", False, f"{path} has no origin to check the agent token against")]
-    return [token_reads(name, found, token), token_pushes(name, path, found, token), git_uses_token(name, path, token), token_writes(name, found, token), base_protected(name, found, base)]
+        yield Result(f"{name} token reads", False, f"{path} has no origin to check the agent token against")
+        return
+    yield token_reads(name, found, token)
+    yield token_pushes(name, path, found, token)
+    yield git_uses_token(name, path, token)
+    yield token_writes(name, found, token)
+    yield base_protected(name, found, base, rules)
 
 
-def read_token_checks(name: str, path: Path, token: str) -> list[Result]:
+def read_token_checks(name: str, path: Path, token: str) -> Iterator[Result]:
     found = github_repo(path)
     if not found:
-        return [Result(f"{name} read-only token reads", False, f"{path} has no origin to check the read-only token against")]
+        yield Result(f"{name} read-only token reads", False, f"{path} has no origin to check the read-only token against")
+        return
     uses = git_uses_token(name, path, token, "read-only ")
-    return [token_reads(name, found, token, "read-only "), uses, push_refused(name, path, found, token, uses), token_writes(name, found, token, "read-only ")]
+    yield token_reads(name, found, token, "read-only ")
+    yield uses
+    yield push_refused(name, path, found, token, uses)
+    yield token_writes(name, found, token, "read-only ")
 
 
 LEAD_UNCHECKED = "merge, mark ready, branch update, rerun, filed ticket, push under .github/workflows, new PR, reply, review, reads of issues, check runs and alerts"
 
 
-def lead_token_checks(name: str, path: Path, token: str) -> list[Result]:
+def lead_token_checks(name: str, path: Path, token: str) -> Iterator[Result]:
     """What the Lead token does in a repo, by reads and a dry-run push. The actions with no call that can't act are named, not tried."""
     found = github_repo(path)
     if not found:
-        return [Result(f"{name} Lead token reads", False, f"{path} has no origin to check the Lead token against")]
-    reads = token_reads(name, found, token, "Lead ")
-    uses = git_uses_token(name, path, token, "Lead ")
+        yield Result(f"{name} Lead token reads", False, f"{path} has no origin to check the Lead token against")
+        return
+    yield token_reads(name, found, token, "Lead ")
+    yield git_uses_token(name, path, token, "Lead ")
     push = _call(["git", "push", "--dry-run", "--no-verify", "origin", f"HEAD:refs/heads/{PROBE_BRANCH}"], path, token)
-    pushes = Result(f"{name} Lead token pushes", push.returncode == 0, "" if push.returncode == 0 else f"the Lead token can't push to {found}: {_said(push)}")
-    return [reads, uses, pushes, Result(f"{name} Lead token unchecked", True, note=f"not checked, as no call is safe: {LEAD_UNCHECKED}")]
+    yield Result(f"{name} Lead token pushes", push.returncode == 0, "" if push.returncode == 0 else f"the Lead token can't push to {found}: {_said(push)}")
+    yield Result(f"{name} Lead token unchecked", True, note=f"not checked, as no call is safe: {LEAD_UNCHECKED}")
 
 
 def lead_login(token: str) -> Result:
@@ -737,10 +785,11 @@ def analysis_connectors(name: str, repo: dict[str, Any]) -> list[Result]:
     return found
 
 
-def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = (), read: str = "", lead: str = "", names: dict[str, str] | None = None) -> list[Result]:
-    """A repo's checks. The pipelines it loads are added to used, so each model in them is checked once across repos."""
+def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], used: list[dict[str, Any]], token: str = "", missing: Collection[str] = (), read: str = "", lead: str = "", names: dict[str, str] | None = None, say: Callable[[Result], Result] = lambda result: result, table_of: tuple[Result, list[dict[str, Any]]] | None = None) -> list[Result]:
+    """A repo's checks, but its launch test. The pipelines it loads are added to used, so each model in them is checked once across repos."""
     path = Path(repo["path"]).expanduser()
-    results = [Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout")]
+    results = _Landed(say)
+    results.append(Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout"))
     if not results[0].ok:
         return results
     results.append(repo_trusted(name, path))
@@ -750,14 +799,14 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     results.append(Result(f"{name} base branch", found.returncode == 0, f"no origin/{base}"))
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
     named += [entry["pipeline"] for entry in repo.get("sources", []) if not bad_sources(name, repo) and "pipeline" in entry]
-    results += analysis_connectors(name, repo)
+    results.extend(analysis_connectors(name, repo))
     found, loaded = pipelines(name, path, named)
     used += loaded
-    shown, cells = profiles(name, repo, path)
+    shown, cells = table_of or profiles(name, repo, path)
     used += cells
-    results += [found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
-    results += source_checks(name, repo, jira, missing)
-    results += rating_labels_made(name, repo, names or {}, missing)
+    results.extend([found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)])
+    results.extend(source_checks(name, repo, jira, missing))
+    results.extend(rating_labels_made(name, repo, names or {}, missing))
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))
     if autoapprove.on(name, repo):
@@ -767,22 +816,22 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
             results.append(ready_merges(name, slugged, base))
         else:
             results.append(Result(f"{name} marking ready", True, note=f"warning: can't tell whether marking a draft ready can merge it, as {path} has no GitHub origin"))
+    rules = None
     if GITHUB_HOST in missing:
         results.append(_skip(f"{name} merged branches", GITHUB_HOST))
         results.append(_skip(f"{name} required checks", GITHUB_HOST))
     elif slugged := github_repo(path):
-        results.append(red_blocks(name, slugged, path, base, repo.get("merge", "")))
+        rules = _rules(slugged, base)
+        results.append(red_blocks(name, slugged, path, base, repo.get("merge", ""), rules))
         results.append(branch_cleanup(name, slugged))
     else:
         results.append(Result(f"{name} required checks", True, note=f"warning: can't tell whether {base} requires a check, as {path} has no GitHub origin"))
     if token:
-        results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
+        results.extend([_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token, rules))
     if read:
-        results += [_skip(f"{name} read-only token checks", GITHUB_HOST)] if GITHUB_HOST in missing else read_token_checks(name, path, read)
+        results.extend([_skip(f"{name} read-only token checks", GITHUB_HOST)] if GITHUB_HOST in missing else read_token_checks(name, path, read))
     if lead:
-        results += [_skip(f"{name} Lead token checks", GITHUB_HOST)] if GITHUB_HOST in missing else lead_token_checks(name, path, lead)
-    if launch:
-        results.append(launch_test(path, name, base, token, read))
+        results.extend([_skip(f"{name} Lead token checks", GITHUB_HOST)] if GITHUB_HOST in missing else lead_token_checks(name, path, lead))
     return results
 
 
@@ -941,9 +990,50 @@ def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str, read:
     return probe_run(Path(repo["path"]).expanduser(), name, repo.get("base", "main"), runs, token, read)
 
 
-def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False, read: str = "", lead: str = "") -> list[Result]:
-    results = [*_tools(), *_scanners(), settings_check("your Claude settings", claude_settings())]
-    results += [temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder]
+def _repos(cfg: dict[str, Any], say: Callable[[Result], Result], tables: dict[str, tuple[Result, list[dict[str, Any]]]], token: str, missing: Collection[str], read: str, lead: str) -> dict[str, tuple[list[Result], list[dict[str, Any]]]]:
+    """Each repo's checks and the pipelines it loaded, a few repos side by side."""
+
+    def check(name: str, repo: dict[str, Any]) -> tuple[list[Result], list[dict[str, Any]]]:
+        found = _Landed(say)
+        used: list[dict[str, Any]] = []
+        if "auto_approve" in repo:
+            wrong = autoapprove.bad(name, repo)
+            found.append(Result(f"{name} auto_approve", not wrong, wrong))
+        rest = _repo(name, repo, cfg.get("jira", {}), used, token, missing, read, lead, cfg.get("backlog"), say, tables.get(name))
+        return [*found, *rest], used
+
+    with ThreadPoolExecutor(REPOS_AT_ONCE) as pool:
+        try:
+            jobs = {name: pool.submit(check, name, repo) for name, repo in cfg["repos"].items()}
+            for job in as_completed(jobs.values()):
+                job.result()
+        except BaseException:
+            halt()  # a worker gets no Ctrl-C, so what it started is killed from here
+            pool.shutdown(cancel_futures=True)
+            HALT.clear()
+            raise
+    return {name: job.result() for name, job in jobs.items()}
+
+
+def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False, read: str = "", lead: str = "", say: Callable[[Result], None] = lambda result: None) -> list[Result]:
+    """Every check's result. Each is also given to say as it lands, one at a time."""
+    # A command's output or an agent's screen can show the token, and a report mustn't.
+    hide = [t for t in (token, read, lead) if t]
+    saying = threading.Lock()
+
+    def show(result: Result) -> Result:
+        result = replace(result, detail=_hidden(result.detail, hide), note=_hidden(result.note, hide))
+        with saying:
+            if HALT.is_set():
+                raise _Halted
+            say(result)
+        return result
+
+    results = _Landed(show)
+    results.extend(_tools())
+    results.extend(_scanners())
+    results.append(settings_check("your Claude settings", claude_settings()))
+    results.extend(temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder)
     if token:
         results.append(token_file(Path(cfg["github"]["agent_token_file"]).expanduser()))
     if read:
@@ -951,7 +1041,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         if not token:
             results.append(Result("builder token", True, note="warning: no agent_token_file is set, so builders use your full gh login"))
     if lead:
-        results += [token_file(Path(cfg["github"]["lead_token_file"]).expanduser(), "Lead token file"), lead_login(lead)]
+        results.extend([token_file(Path(cfg["github"]["lead_token_file"]).expanduser(), "Lead token file"), lead_login(lead)])
     if runs:
         results.append(run_folder(runs))
     broken = [r.name for r in results if not r.ok]
@@ -969,26 +1059,33 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
     if runs:
         results.append(pending_writes(runs))  # after broken, as a write given up on blocks no other check
         results.append(quarantined(cfg, runs))
-    used: list[dict[str, Any]] = []
     for skill in dict.fromkeys(prose_skill(repo) for repo in ("", *cfg["repos"])):
         results.append(prose_skill_check(skill))
+    paths = {name: Path(repo["path"]).expanduser() for name, repo in cfg["repos"].items() if "path" in repo}
+    full = {name: profiles(name, cfg["repos"][name], path) for name, path in paths.items() if (path / ".git").exists()}
+    common, cut = common_profiles({name: found for name, (found, _) in full.items()})
+    if common:
+        results.append(common)
+    checked = _repos(cfg, show, {name: (cut[name], cells) for name, (_, cells) in full.items()}, token, missing, read, lead)
+    used: list[dict[str, Any]] = []
+    ordered = list(results)  # in the repos' own order, whichever finished first
     for name, repo in cfg["repos"].items():
-        if "auto_approve" in repo:
-            wrong = autoapprove.bad(name, repo)
-            results.append(Result(f"{name} auto_approve", not wrong, wrong))
-        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing, read, lead, names=cfg.get("backlog"))
-    results += models(used, launch, token)
-    results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
+        found, loaded = checked[name]
+        ordered += found
+        used += loaded
+        # One at a time and on this thread, as each starts a real agent and has to clean up on Ctrl-C.
+        if launch and name in paths and (paths[name] / ".git").exists():
+            ordered.append(show(launch_test(paths[name], name, repo.get("base", "main"), token, read)))
+    later = _Landed(show)
+    later.extend(models(used, launch, token))
+    later.extend(Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items())
     found, bad = publishers(cfg)
-    results += [Result(f"publisher {name}", False, why) for name, why in bad.items()]
+    later.extend(Result(f"publisher {name}", False, why) for name, why in bad.items())
     for name, publisher in found.items():
         said = publisher_warnings(publisher)
         warned = said.startswith("warning:")
-        results.append(Result(f"publisher {name}", not said or warned, "" if warned else said, said if warned else ""))
+        later.append(Result(f"publisher {name}", not said or warned, "" if warned else said, said if warned else ""))
     if probe:
-        results.append(_probe(cfg, runs or Path("runs"), broken, token, read))
-    results += features.doctor_results(cfg)
-    # A command's output or an agent's screen can show the token, and a report mustn't.
-    hide = [t for t in (token, read, lead) if t]
-    return [replace(r, detail=_hidden(r.detail, hide), note=_hidden(r.note, hide)) for r in results] if hide else results
-
+        later.append(_probe(cfg, runs or Path("runs"), broken, token, read))
+    later.extend(features.doctor_results(cfg))
+    return ordered + later
