@@ -1,5 +1,6 @@
 """Run external tools. Every tool workshop drives goes through run()."""
 
+import contextlib
 import json
 import os
 import re
@@ -7,8 +8,9 @@ import signal
 import socket
 import subprocess
 import tempfile
+import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -38,7 +40,7 @@ def on_screen(text: str) -> str:
         return AUTO_MODE
     if "automodeworksbetterwhenitknowsyourenvironment" in squeezed or ("notnow" in squeezed and "don'tshowagain" in squeezed):
         return AUTO_MODE_OFFER
-    if "trust" in lowered:
+    if any(words in squeezed for words in ("yes,itrustthis", "yes,trusteverylistedworktree", "no,startwithoutit")):
         return TRUST
     return "plan mode" if "plan mode" in lowered else "a prompt"
 
@@ -96,6 +98,40 @@ def write_private(path: Path, text: str) -> None:
         out.write(text)
 
 
+LIVE: set[subprocess.Popen[Any]] = set()  # commands in a session of their own, which Ctrl-C doesn't reach
+LIVE_LOCK = threading.Lock()
+HALT = threading.Event()  # set where Ctrl-C came to the main thread while others were running checks
+
+
+def _kill_group(process: subprocess.Popen[Any]) -> None:
+    if process.poll() is None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
+@contextlib.contextmanager
+def own_group(process: subprocess.Popen[Any]) -> Iterator[None]:
+    """Kills a command started with start_new_session, and all it started, however the block ends. halt() kills it from another thread."""
+    with LIVE_LOCK:
+        LIVE.add(process)
+        if HALT.is_set():
+            _kill_group(process)
+    try:
+        yield
+    finally:
+        _kill_group(process)
+        process.wait()
+        with LIVE_LOCK:
+            LIVE.discard(process)
+
+
+def halt() -> None:
+    HALT.set()
+    with LIVE_LOCK:
+        for process in LIVE:
+            _kill_group(process)
+
+
 def _run_bounded(argv: tuple[str, ...], cwd: Path | str | None, stdin: str | None, env: dict[str, str] | None, timeout: float) -> subprocess.CompletedProcess[str]:
     """subprocess.run with a limit that also kills what the command started, as a timeout alone kills only the command."""
     # Output goes to files, as a pipe would be held open by whatever the command leaves running, which would keep us waiting past the limit.
@@ -103,12 +139,8 @@ def _run_bounded(argv: tuple[str, ...], cwd: Path | str | None, stdin: str | Non
         given.write(stdin or "")
         given.seek(0)
         process = subprocess.Popen(argv, cwd=cwd, stdin=given, stdout=out, stderr=err, env=env, start_new_session=True)
-        try:
+        with own_group(process):
             process.wait(timeout=timeout)
-        finally:
-            if process.poll() is None:  # the whole group, also on Ctrl-C, which doesn't reach its session
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait()
         out.seek(0)
         err.seek(0)
         return subprocess.CompletedProcess(argv, process.returncode, out.read(), err.read())

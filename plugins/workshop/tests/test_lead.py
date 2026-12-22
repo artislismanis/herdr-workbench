@@ -150,6 +150,10 @@ class Lead(Case):
         self.assertEqual(lead.seen_of(self.engine.store.files(run))["card"], self.reply["card"].strip())
         return run
 
+    def test_its_card_is_asked_to_meet_the_standard(self):
+        for part in ("one issue", "three where three real choices exist", "its gain and its cost", "what was checked"):
+            self.assertIn(part, lead.ASK)
+
     def test_your_answer_after_a_lead_card_is_kept_under_the_agent_ask(self):
         run = self.left_with_a_card()
         self.assertTrue(lead.left(self.engine, run))

@@ -18,6 +18,7 @@ from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, MERGE_HE
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError
 from .store import Run
+from .without_me import alone, merge_refusal, not_ready, skips_review
 
 
 class Updating(str):
@@ -56,9 +57,12 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     pending = held if held and (updated or head == held["from"]) else None  # else someone pushed, so this is a new go
     if sha and not names(sha, head) and not (pending and names(sha, pending["approved"])):
         raise head_moved(engine, repo, url, sha, head)
+    admin = skips_review(engine, cfg, repo, url, pending)
+    if engine.person and pending and pending.get("lead"):  # the go is now yours
+        wait_for(engine, url, pending | {"lead": False})
     ready = bool(pending and pending.get("ready"))
     level = bool(pending and pending.get("level"))  # its head may never move
-    if pending and (not (ready or level) and head == pending["from"] or ci_state(checks) != "failed" and not settled(engine, repo, url, pending, checks)):
+    if pending and (not (ready or level) and head == pending["from"] or ci_state(checks) != "failed" and not settled(engine, cfg, url, pending, checks)):
         doing = "waiting for the checks that leaving draft started" if ready else f"being brought up to date with {pending['branch']}"
         return Updating(f"{url} is {doing}. It merges once its checks pass.")
     pr, usual = engine.tools.pr_state(url), cfg["repos"][repo].get("base", "main")
@@ -69,8 +73,10 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             engine.tools.mark_ready(None, url)
         except ToolError as failed:  # the same class, so the tick still tries an Offline one again
             raise type(failed)(f"{url} is a draft and couldn't be marked ready, so it isn't merged: {failed}") from failed
-    admin = cfg["repos"][repo].get("merge") == "admin"
-    if not admin and pr["reviewDecision"] != "APPROVED":
+    if alone(engine, pending):
+        if why := not_ready(engine, url, admin):
+            raise ToolError(f"{url} isn't merged: {why}. `admin` in repos.{repo}.without_me skips a missing review alone, for the cells it lists.")
+    elif not admin and pr["reviewDecision"] != "APPROVED":
         if pending and not ready:
             raise ToolError(f"{url} isn't approved: bringing it up to date may have dismissed the approval. Approve it again on GitHub, then merge.")
         raise ToolError(f'{url} isn\'t approved. merge = "admin" in its repo\'s table merges it without.')
@@ -88,7 +94,8 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         way = f"M on it, or workshop merge {lower}, brings it up to date, then merges it and any below it once its checks pass. Then M here merges the rest."
         raise ToolError(f"{url} isn't merged: {lower}, below it in the stack, is {count} commit{'s' * (count > 1)} behind {stale['branch']}. {way}")
     gap = engine.tools.against_base(url, head)
-    required = required_by(engine, repo, url, gap["branch"])
+    base = proving(engine, cfg, repo, url, gap["branch"], pending)
+    required = required_by(engine, repo, url, base)
     if unfinished(waited_for(checks, required)):
         raise ToolError(f"{url} has checks pending. Merge once they pass.")
     needs = basewatch.catch_up(engine, repo, url, head, checks, gap)
@@ -102,20 +109,24 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         gap = engine.tools.against_base(url, head)  # the base can move during that wait
         needs = basewatch.catch_up(engine, repo, url, head, checks, gap)
         if started:
-            wait_for(engine, url, {"approved": head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": [c["name"] for c in started], "since": engine.clock(), "rounds": 0, "run": run or (held or {}).get("run", ""), "ready": True})
+            wait_for(engine, url, {"approved": head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": [c["name"] for c in started], "since": engine.clock(), "rounds": 0, "run": run or (held or {}).get("run", ""), "ready": True} | go_of(engine, pending))
             return Updating(f"Marked #{url.rsplit('/', 1)[-1]} ready, which started checks. It merges once they pass.")
     if needs:
         return update(engine, repo, url, head, checks, needs, pending, run or (held or {}).get("run", ""), cfg)
-    if required is None and not checks:
-        raise ToolError(f"{url} isn't merged: workshop can't read which checks {gap['branch']} requires, and none has reported. Merge once they pass.")
+    if required is None and (not checks or alone(engine, pending)):
+        raise ToolError(f"{url} isn't merged: workshop can't read which checks {base} requires{'. That merge is yours to make' if checks else ', and none has reported. Merge once they pass'}.")
     if missing := sorted((required or set()) - {c["name"] for c in checks}):  # after the draft wait and the update, as either can start one
-        raise ToolError(f"{url} has checks pending: {gap['branch']} requires {', '.join(missing)}, not started yet. Merge once they pass.")
+        raise ToolError(f"{url} has checks pending: {base} requires {', '.join(missing)}, not started yet. Merge once they pass.")
     if cfg["repos"][repo].get("commands", {}).get("touched"):  # qa ran only some tests, so CI alone proves the rest
         if not required:
-            why = f"workshop can't read which checks {gap['branch']} requires" if required is None else f"{gap['branch']} requires no check"
+            why = f"workshop can't read which checks {base} requires" if required is None else f"{base} requires no check"
             raise ToolError(f"{url} isn't merged: {why}, and qa left the full suite to CI. Fix that on GitHub, or merge there.")
-        if unproven := sorted({c["name"] for c in checks if c["name"] in required and c["state"] != "SUCCESS"}):
+        if unproven := unproven_by(checks, required):
             raise ToolError(f"{url} isn't merged: {', '.join(unproven)} hasn't passed, and qa left the full suite to CI. Merge once it does.")
+    for layer in engine.tools.open_below(url) if base != gap["branch"] else []:  # they land with it
+        found = engine.tools.checks(layer["html_url"])[1]
+        if unproven := unproven_by(found, required) or sorted({c["name"] for c in waited_for(found, required) if unfinished([c])}):
+            raise ToolError(f"{url} isn't merged: {', '.join(unproven)} hasn't passed on {layer['html_url']}, which merges with it. Merge once it does.")
     going = sorted({c["name"] for c in checks if unfinished([c])})
     target = basewatch.base_of(engine, url, gap["branch"], usual)  # before the merge, which can close its stack
     try:
@@ -184,6 +195,17 @@ def required_by(engine: Engine, repo: str, url: str, branch: str) -> set[str] | 
         return None
 
 
+def proving(engine: Engine, cfg: dict[str, Any], repo: str, url: str, branch: str, pending: dict[str, Any] | None) -> str:
+    """The branch whose required checks a merge needs: the PR's own base, or the foot of its stack where `touched` leaves the full suite to CI or no person gave the go."""
+    table = cfg["repos"][repo]
+    return basewatch.base_of(engine, url, branch, table.get("base", "main")) if table.get("commands", {}).get("touched") or alone(engine, pending) else branch
+
+
+def unproven_by(checks: list[dict[str, str]], required: set[str]) -> list[str]:
+    """The required checks that are missing, or have a run that didn't pass."""
+    return sorted(name for name in required if {c["state"] for c in checks if c["name"] == name} != {"SUCCESS"})
+
+
 def waited_for(checks: list[dict[str, str]], required: set[str] | None) -> list[dict[str, str]]:
     """The checks whose end a merge waits for: the required ones, or all of them where none is required or known. A failed check is the caller's to refuse."""
     return [c for c in checks if c["name"] in required] if required else checks
@@ -205,7 +227,7 @@ def carries(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, An
     return engine.tools.took_base(work, url, pending["from"], parents[1], head, pending["branch"])
 
 
-def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks: list[dict[str, str]]) -> bool:
+def settled(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], checks: list[dict[str, str]]) -> bool:
     """Whether the update's checks are all in. Right after a push the list is empty or partial, so each check the approved commit had is waited for.
 
     One that hasn't started once CI_SETTLE has passed isn't, as long as at least one other of them is back, unless the base requires it.
@@ -219,7 +241,8 @@ def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks
     before, present = set(pending["checks"]), {c["name"] for c in checks}
     if waited < CI_SETTLE or before and not before & present:
         return False
-    required = required_by(engine, repo, url, pending["branch"])
+    repo = repo_of(cfg, url)[0]
+    required = required_by(engine, repo, url, proving(engine, cfg, repo, url, pending["branch"], pending))
     if unfinished(waited_for(checks, required)):
         return False
     if required is None:  # every earlier check is, so it never merges on less
@@ -230,12 +253,15 @@ def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks
 
 
 def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str, str]], gap: dict[str, Any], pending: dict[str, Any] | None, run: str, cfg: dict[str, Any] | None = None) -> Updating:
-    """Merges the base into the PR's branch on GitHub, never rebasing, and leaves the merge for later. Given cfg with `fix` and `merge` in `[lead] act`, a conflict starts workshop's fix."""
+    """Merges the base into the PR's branch on GitHub, never rebasing, and leaves the merge for later. Given cfg with `fix` and `merge` in `[lead] act`, a conflict starts workshop's fix where the repo's `without_me` allows the merge."""
     branch = gap["branch"]
-    fixes = cfg is not None and {"fix", "merge"} <= acts_of(cfg)
+
+    def fixes() -> bool:
+        return cfg is not None and {"fix", "merge"} <= acts_of(cfg) and not merge_refusal(engine, cfg, repo, url)
+
     conflict = f"{url} conflicts with {branch}: run workshop fix-conflict {url}; where watch is on, the next tick starts it itself."
     if gap["mergeable"] == "CONFLICTING":
-        if fixes:
+        if fixes():
             return fix_first(engine, cfg, url, head, checks, gap, pending, run)
         raise ToolError(conflict)
     rounds = pending["rounds"] if pending else 0
@@ -247,7 +273,7 @@ def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str
         log_refusal(engine, repo, refusal)
         raise
     except tools.MergeConflict:
-        if fixes:
+        if fixes():
             return fix_first(engine, cfg, url, head, checks, gap, pending, run)
         raise ToolError(conflict) from None
     except ToolError as refused:
@@ -257,7 +283,7 @@ def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str
     engine.store.write(UPDATES, made | {url: [*made.get(url, []), [head, gap["base"]]]})
     approved = pending["approved"] if pending else head
     found = pending["checks"] if pending else [c["name"] for c in checks]
-    wait_for(engine, url, {"approved": approved, "from": head, "base": gap["base"], "branch": branch, "checks": found, "since": engine.clock(), "rounds": rounds + 1, "run": run} | ({} if gap["behind"] else {"level": True}))
+    wait_for(engine, url, {"approved": approved, "from": head, "base": gap["base"], "branch": branch, "checks": found, "since": engine.clock(), "rounds": rounds + 1, "run": run} | go_of(engine, pending) | ({} if gap["behind"] else {"level": True}))
     engine.store.note(repo, key_of(engine, url), "merge_updated", pr=url, approved=approved, base=gap["base"])
     did = f"Brought #{url.rsplit('/', 1)[-1]} up to date with {branch}" if gap["behind"] else f"#{url.rsplit('/', 1)[-1]} has nothing to bring from {branch}"
     return Updating(f"{did}. It merges once its checks pass.")
@@ -268,7 +294,7 @@ def fix_first(engine: Engine, cfg: dict[str, Any], url: str, head: str, checks: 
     name, number = repo_of(cfg, url)
     key = f"conflict-{number}"
     before = engine.store.read(MERGING).get(url)
-    wait_for(engine, url, {"approved": pending["approved"] if pending else head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": pending["checks"] if pending else [c["name"] for c in checks], "since": engine.clock(), "rounds": pending["rounds"] if pending else 0, "run": run, "fixing": key, "fixed": ""})
+    wait_for(engine, url, {"approved": pending["approved"] if pending else head, "from": head, "base": gap["base"], "branch": gap["branch"], "checks": pending["checks"] if pending else [c["name"] for c in checks], "since": engine.clock(), "rounds": pending["rounds"] if pending else 0, "run": run, "fixing": key, "fixed": ""} | go_of(engine, pending))
     if not (engine.store.exists(name, key) and (fixer := engine.store.load(name, key)).status != "done" and not fixer.landed):
         try:
             begin_fix_conflict(engine, cfg, url)  # its checkout ends the go written above where it holds a commit you didn't see
@@ -281,6 +307,11 @@ def fix_first(engine: Engine, cfg: dict[str, Any], url: str, head: str, checks: 
     if url not in engine.store.read(MERGING):
         return Updating(f"#{number} conflicts with {gap['branch']}, so {key} fixes it. Your go ended, as {key} started from a commit you didn't see.")
     return Updating(f"#{number} conflicts with {gap['branch']}, so {key} fixes it first. It merges once the fix passes its checks.")
+
+
+def go_of(engine: Engine, pending: dict[str, Any] | None) -> dict[str, bool]:
+    """Marks a saved merge no person gave a go for, so the tick holds it to what the repo allows again before it merges."""
+    return {"lead": True} if alone(engine, pending) else {}
 
 
 def wait_for(engine: Engine, url: str, entry: dict[str, Any]) -> None:
@@ -343,7 +374,8 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
                 # An approval goes on whatever is there, so a push already made stops before yours does.
                 if head != approved and not (pending and carries(engine, cfg, url, pending, head)):
                     raise head_moved(engine, repo_of(cfg, url)[0], url, approved, head)
-                engine.tools.approve(url, f"{engine.mark}Approved for {run.key} on your go in workshop.")
+                if not alone(engine, pending):  # an approval is in your name
+                    engine.tools.approve(url, f"{engine.mark}Approved for {run.key} on your go in workshop.")
                 said = merge(engine, cfg, url, approved, f"{run.repo}/{run.key}")
                 stopped = dict(merge_heads(folder).get("held", {})) | stopped  # merge may have let go of the lock, so what others wrote meanwhile is read again
                 if isinstance(said, Updating):
@@ -446,7 +478,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         usual = cfg["repos"][repo_of(cfg, url)[0]].get("base", "main")
         still = pending.get("ready") or pending.get("level") and waited >= CI_SETTLE
         weigh = updated or still  # an update on its way may bring the red commit
-        done = weigh and settled(engine, repo_of(cfg, url)[0], url, pending, checks)
+        done = weigh and settled(engine, cfg, url, pending, checks)
         if done and unfinished(checks) and basewatch.refusal(engine, url, pr, head, usual, checks):
             done = False  # over a red base, a check still going may be the one that lifts it
         red = basewatch.refusal(engine, url, pr, head, usual, checks if done else None) if weigh else ""
@@ -464,6 +496,8 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
             tell_run(engine, cfg, url, listed)
     elif pending.get("fixing") and "merge" not in acts_of(cfg):
         give_up(engine, cfg, url, pending, "Your go ended, as `[lead] act` leaves out merge.")
+    elif pending.get("fixing") and (held := merge_refusal(engine, cfg, repo_of(cfg, url)[0], url)):
+        give_up(engine, cfg, url, pending, f"Your go ended, as the conflict fix is code you haven't seen: {held}.")
     elif why := went_back(engine, pr, url, listed, pending.get("fixing", "")):
         give_up(engine, cfg, url, pending, why)
     elif pending.get("fixing") and not pending["fixed"]:

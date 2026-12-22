@@ -308,6 +308,12 @@ class ApiError(unittest.TestCase):
         with unittest.mock.patch("workshop.transcripts.transcripts", lambda work: self.folder):
             return transcripts.api_error(Path("/w"), since)
 
+    def test_only_a_model_that_cant_be_used_is_a_refused_model(self):
+        for error, said in (("model_not_found", "No such model."), ("server_error", "")):
+            (self.folder / "a.jsonl").write_text(failed(1, error, "No such model."), encoding="utf-8")
+            with self.subTest(error), unittest.mock.patch("workshop.transcripts.transcripts", lambda work: self.folder):
+                self.assertEqual(transcripts.model_refused(Path("/w"), START), said)
+
     def test_a_passing_cause(self):
         for text, more in (
             ("API Error: Connection lost mid-response. The response above may be incomplete.", {"apiError": "connection_failed"}),

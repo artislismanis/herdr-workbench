@@ -12,6 +12,7 @@ class Field:
     since: str = ""  # only where it came after its event
     mark: str = ""  # ID, NAME or NUMBER goes to the telemetry store, and none is free text that stays here: features/otel.md
     sent_as: str = ""  # its name there, where the field's own name means something else in Claude Code's tags
+    safe: bool = False  # a number or a name from config, which may leave the machine
 
 
 @dataclass(frozen=True)
@@ -32,7 +33,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is", mark=NAME),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo", mark=NAME),
-    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `suite` for a full test suite outside any run, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board", mark=ID, sent_as="ticket"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `suite` for a full test suite outside any run, `trial` for a read of a trial's result, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board", mark=ID, sent_as="ticket"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -57,14 +58,14 @@ EVENTS = {
     "board_ask": Event(
         "2026-12-21",
         "What you did about a run's question on the board. It is logged under the run, and holds no text: not the question, an option or your words.",
-        {"what": Field("`shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered. `Send it back` and `Drop it` log once their second card sends, with the `chose` and `options` of the first", mark=NAME)},
+        {"what": Field("`shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or left its card with esc or `tab`, `snoozed` when you put it aside with `z`, or `answered` for each card you answered. `Send it back` and `Drop it` log once their second card sends, with the `chose` and `options` of the first", mark=NAME)},
         {
             "waited": Field("on `answered`, the seconds from the run's stop to the answer, null where no stop was logged", mark=NUMBER),
             "took": Field("on `answered`, the seconds from the card opening to the answer", mark=NUMBER),
             "chose": Field("on `answered`, `recommended` for the option the card recommends, `first` for the first option of a card with no recommendation, `other` for another, `own` for your own words or `talk` for a talk", mark=NAME),
             "options": Field("on `answered`, how many options the card offered besides the talk, so a card with only a talk can be left out of a share", mark=NUMBER),
-            "reports": Field("on `answered`, the reports you opened from the run since its stop, counted on the first card of a series", mark=NUMBER),
-            "diffs": Field("on `answered`, the times you pressed `g` on the run or `o` on its PR link since its stop", mark=NUMBER),
+            "reports": Field("on `answered`, the reports you opened from the run or its card since its stop, counted on the first card of a series", mark=NUMBER),
+            "diffs": Field("on `answered`, the times you pressed `g` on the run or `o` on its PR link, or used the diff link on its card, since its stop", mark=NUMBER),
             "tickets": Field("on `answered`, the times you pressed `o` on its ticket link since its stop", mark=NUMBER),
         },
     ),
@@ -189,7 +190,7 @@ EVENTS = {
     "offline": Event("2026-12-01", "gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "stalled": Event("2026-12-21", "A working agent made no commit for `stall_minutes`, so the board marks the run. It logs once for each stall and never stops the run.", {"step": STEP, "minutes": Field("the `stall_minutes` setting", mark=NUMBER)}),
     "unanswered": Event("2026-12-17", "herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
-    "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13", mark=NUMBER)}),
+    "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13", mark=NUMBER), "step": Field("the step, where it has a trial", "2026-12-22", mark=ID)}),
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR."),
     "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
@@ -341,7 +342,7 @@ EVENTS = {
         "2026-10-31",
         "A step started or ended.",
         {"step": STEP, "state": Field("`running` or `done`", mark=NAME)},
-        {"verdict": Field("how it ended, which may be empty", mark=NAME), "usage": Field("the usage limits as they stood, by window", mark=NUMBER), "pr": Field("the PR's URL, from the step that opens it", mark=ID), "peak_context": Field("the largest `peak_context` of an agent step's rounds, on `done`", "2026-12-16", mark=NUMBER)},
+        {"verdict": Field("how it ended, which may be empty", mark=NAME), "usage": Field("the usage limits as they stood, by window", mark=NUMBER), "pr": Field("the PR's URL, from the step that opens it", mark=ID), "peak_context": Field("the largest `peak_context` of an agent step's rounds, on `done`", "2026-12-16", mark=NUMBER), "arm": Field("`main` or `trial`, on a step with a trial", "2026-12-22", safe=True, mark=NAME), "model": Field("the model that arm was set to, empty for Claude Code's own", "2026-12-22", safe=True, mark=NAME, sent_as="arm_model"), "share": Field("the percentage of runs the trial takes", "2026-12-22", safe=True, mark=NUMBER)},
     ),
     "suite_hung": Event("2026-12-22", "`workshop suite` stopped a command that made no progress, and freed the line for full test suites.", {"command": Field("the program's name, or `qa`, without its arguments"), "held": Field("the seconds it had the line", mark=NUMBER)}),
     "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
@@ -355,7 +356,7 @@ EVENTS = {
     "write_dropped": Event("2026-12-07", "A pending ticket write was dropped, as its run's file had gone.", {"write": Field("`comment` or `move`", mark=NAME)}),
     "write_gave_up": Event("2026-12-07", "A ticket write failed too often, so it's no longer retried each tick and you were told.", {"write": Field("`comment` or `move`", mark=NAME), "tries": Field("how often it was tried", mark=NUMBER), "reason": REASON}),
     "write_retried": Event("2026-12-07", "A pending ticket write landed on a retry.", {"write": Field("`comment` or `move`", mark=NAME), "tries": Field("failures before it landed", mark=NUMBER)}),
-    "waiting": Event("2026-10-31", "A run stopped for you as planned, at a gate or with a question.", {"reason": Field("what it asks")}),
+    "waiting": Event("2026-10-31", "A run stopped for you as planned, at a gate or with a question.", {"reason": Field("what it asks")}, {"step": Field("the step, where it has a trial", "2026-12-22", mark=ID)}),
     "worktree": Event("2026-10-31", "A run got its worktree.", {"path": Field("the folder")}),
     "worktree_gone": Event("2026-12-01", "A run's worktree was removed under it, so workshop made it again.", {"path": Field("the folder that had gone")}),
 }

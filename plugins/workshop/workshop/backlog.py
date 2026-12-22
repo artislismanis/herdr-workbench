@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .chat import CHAT
-from .engine import STOPS
+from .engine_base import PRIORITY, STOPS
 from .prs import fetch
 from .shell import ToolError, run
 from .sources import Item, failures, make_source, together
@@ -60,7 +60,7 @@ def poll(cfg: dict[str, Any], store: Store, clock: Callable[[], float] = time.ti
     for name, repo in cfg["repos"].items():
         try:
             source = make_source(name, repo, cfg.get("jira", {}))
-            found = [{"key": i.key, "title": i.title, "url": i.url, "column": column(i, labels)} for i in source.backlog()]
+            found = [{"key": i.key, "title": i.title, "url": i.url, "column": column(i, labels)} | ({"priority": True} if PRIORITY in i.labels else {}) for i in source.backlog()]
             failed = failures(source)  # of a repo's several sources, each that couldn't be read keeps its last good list
             found += [item for item in before.get(name, {}).get("items", []) if item["key"].partition(":")[0] in failed]
             repos[name] = {"polled_at": clock(), "error": together(failed), "items": found}

@@ -26,6 +26,7 @@ Read the file before you share it. A group with one ticket in it shows that tick
 - **Prepare.** For each size, tickets prepared by `prepare-draft` or `prepare-staged` apart from talked ones. Cost is what preparing spent. Minutes run from the first `sized` event to the last `signed_off`. Only tickets that were signed off are in it.
 - **First pass** follows the first two lines of `stats`, over the tickets in the window. `first_pass` is a ticket where no step ran twice. `first_pass_machine` is a ticket that no step sent back, so a send-back by you doesn't count against it.
 - **Findings** are what became of each finding of `ai-review` and `security`, by the day it was settled. `fixed_share` is the share fixed. `noise_share` is the share disputed or dropped. A finding with no model reads `not recorded`.
+- **Arms** are the runs of a step on trial, summed for each arm and model. A restart counts as a second run. Runs with no arm are left out.
 - **Scores** come from each scorer, by the day of the grade. Scorer numbers follow each one's first grade in the whole log, as repo numbers do. The week is the ISO week the delivery finished, such as `2026-W50`. A grade with no step model reads `not recorded`.
 - **Acceptance tests.** The step's rounds and what each cost, and the sends back by `proof`, by whether a hidden acceptance test failed. A `proof` event from before the count was recorded is `proof_not_recorded`.
 
@@ -75,6 +76,19 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `steps[].cost_usd` | a spread, over its rounds |
 | `steps[].turns` | a spread, over its rounds |
 | `steps[].peak_context` | a spread, over the times it ended, in input tokens |
+| `arms[].step` | a step workshop ships, or `other` |
+| `arms[].arm` | `main` or `trial`, of a step on trial |
+| `arms[].model` | a model in workshop's price list, a short name such as `sonnet`, or `other` |
+| `arms[].runs` | runs in the arm |
+| `arms[].rounds` | their rounds |
+| `arms[].verdicts` | rounds that ended with a verdict other than `APPROVE`, `COMMENT` or `REQUEST_CHANGES` |
+| `arms[].passed` | of those, `PASS`, `READY`, `DONE`, `FIXED`, `REPLIED`, `REWORK`, `TALK`, `TALK_LARGE` or `RERUN` |
+| `arms[].pass_rate` | `passed` over `verdicts`, null with none |
+| `arms[].stops` | questions, parks and round caps that waited for you |
+| `arms[].failed_starts` | times a run left the trial for `main`, after failed starts or a refused model |
+| `arms[].cost_usd` | what the runs cost in all |
+| `arms[].minutes` | the agent minutes of the runs |
+| `arms[].unpriced` | true where a round has no price |
 | `splits.count` | splits in the window |
 | `splits.parts` | a spread, over the splits |
 | `splits.spend_usd` | a spread, over the finished splits |

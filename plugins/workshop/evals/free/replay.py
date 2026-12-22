@@ -36,7 +36,7 @@ REPO, SLUG = "widgets", "acme/widgets"
 HEAD = "1" * 40  # what the stand-in checkout is at, so a cassette's headRefOid can match it
 SETTLE_TRIES = 30
 # The GitHub-facing methods are the real ones, so the engine's own gh calls reach the shim. herdr, wt, git and the agents stay FakeTools'.
-REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "stale_below", "_stack", "in_stack", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks", "read_file")
+REAL = ("_warmed", "pr_state", "health", "conversation", "approvers", "open_threads", "stale_below", "open_below", "_stack", "in_stack", "approve", "merge", "_merge_stacked", "_merge_async", "checks", "find_pr", "create_pr", "edit_pr", "edit_pr_body", "ask_copilot", "copilot", "answer_thread", "mark_ready", "mark_draft", "retarget", "rerequest", "timeline", "pr_context", "rerun_checks", "read_file")
 
 
 class ReplayTools(FakeTools):
@@ -245,6 +245,7 @@ class Case:
         elif "tick" in action:
             check_tickets(self.engine)
         elif "merge_listed" in action:
+            self.engine.person = True  # the case is a go you gave
             cli.merge_listed(self.engine, {"repos": {REPO: {"path": str(self.root / "checkout")}}}, self.load(action["merge_listed"]))
         elif "expect" in action:
             return self.check(action["expect"], log)

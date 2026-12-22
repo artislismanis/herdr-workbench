@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sys
+import time
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,11 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import answers, lead, merging, rules, tick, transcripts, workstreams  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
+from workshop.boardview import Standing  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STEP, STEP_TIMEOUT, WATCH, ci_state  # noqa: E402
 from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop.shell import Offline, ToolError  # noqa: E402
+from workshop.settle import SETTLED  # noqa: E402
+from workshop.shell import Offline, ToolError, on_screen  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
 
@@ -1744,6 +1747,8 @@ class RetryRules(Case):
         self.assertEqual(self.later(run, STEP_TIMEOUT).status, "running")
 
 class BlockedAtTrust(RetryRules):
+    EDIT = "Yes, I trust this folder. | " + "+    value = clean(value) | " * 15 + "Allow edit? | 1. Yes 2. No"
+    SHORT = ("Read the untrusted input. | Allow edit? | 1. Yes 2. No", "Edit test_trust_blocked_note.py | Allow edit? | 1. Yes 2. No")
     NOT_READY = 'herdr agent failed: {"error":{"code":"agent_not_ready","message":"agent claude in pane p1 blocked during startup"},"id":"cli:agent:start"}'
 
     def blocked(self, screen="Is this a project you trust? 1. Yes, I trust this folder"):
@@ -1766,6 +1771,26 @@ class BlockedAtTrust(RetryRules):
         run = self.blocked("Select a model | 1. Sonnet")
         self.parks(run, "agent_not_ready")
         self.assertNotIn("trust prompt", run.reason)
+
+    def test_trust_far_above_an_edit_prompt_is_not_the_trust_prompt(self):
+        run = self.blocked(self.EDIT)
+        self.parks(run, "agent_not_ready")
+        self.assertNotIn("trust prompt", run.reason)
+
+    def test_a_short_edit_prompt_holding_the_word_trust_is_not_the_trust_prompt(self):
+        for screen in self.SHORT:
+            with self.subTest(screen=screen):
+                self.setUp()
+                run = self.blocked(screen)
+                self.parks(run, "agent_not_ready")
+                self.assertNotIn("trust prompt", run.reason)
+
+    def test_a_long_trust_prompt_is_still_seen_and_replaced(self):
+        run = self.blocked("Accessing workspace: | " + "Claude Code can read, edit and run files here. | " * 8 + "1. Yes, I trust this folder | 2. No, exit")
+        self.assertIn("trust prompt", run.reason)
+        self.fixed()
+        run = self.engine.retry(run)
+        self.assertEqual((self.tools.closed, run.status, run.pane), (["p1"], "running", "p2"))
 
     def test_the_lead_agent_leaves_it_to_the_person(self):
         run = self.blocked()
@@ -1815,6 +1840,24 @@ class BlockedAtTrust(RetryRules):
         started = len(self.tools.started)
         run = self.engine.retry(run)
         self.assertEqual((self.tools.closed, run.pane, len(self.tools.started), run.status), ([], "p1", started, "running"))
+
+    def test_a_retry_keeps_an_agent_at_an_edit_prompt_with_trust_far_above(self):
+        run = self.blocked(self.EDIT)
+        self.fixed()
+        self.tools.statuses[run.agent] = "blocked"
+        run = self.engine.retry(run)
+        self.assertEqual((self.tools.closed, self.tools.started, run.pane, run.status), ([], [], "p1", "running"))
+        self.assertEqual(on_screen(self.tools.screen(run.pane)), "a prompt")
+
+    def test_a_retry_keeps_an_agent_at_a_short_edit_prompt_holding_the_word_trust(self):
+        for screen in self.SHORT:
+            with self.subTest(screen=screen):
+                self.setUp()
+                run = self.blocked(screen)
+                self.fixed()
+                self.tools.statuses[run.agent] = "blocked"
+                run = self.engine.retry(run)
+                self.assertEqual((self.tools.closed, self.tools.started, run.pane, run.status), ([], [], "p1", "running"))
 
 
 class FlakyChecks(Case):
@@ -2011,6 +2054,24 @@ class Stacked(Case):
         self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
         self.engine.restack(run)
         self.assertEqual(self.tools.moved, [("workshop/de-0", "abc123")])
+
+    def test_a_settled_layer_parked_by_a_closed_pr_below_is_back_on_your_pile(self):
+        run = self.stacked()
+        store = self.engine.store
+        with mock.patch("workshop.store.now", return_value="2026-01-01T00:00:00Z"):
+            store.note("repo", "DE-1", "claimed", override=False, restart=False)
+
+        def look():
+            standing = Standing.of(store, self.engine.reviewable, time.time())
+            standing.keep(store)
+            return [w.ref for w in standing.waiting()]
+
+        self.assertNotIn(("repo", "DE-1"), look())
+        self.assertIn("repo/DE-1", store.read(SETTLED))
+        self.below(landed="closed")
+        self.engine.restack(run)
+        for _ in range(3):
+            self.assertIn(("repo", "DE-1"), look())
 
     def restacked_with_approvals(self, standing):
         run = self.stacked(pr="https://example.test/pr/1")

@@ -16,6 +16,7 @@
 
 # max_active = 2              # agent runs at once. Runs stopped on you don't count. With no free slot, your answer waits unless its agent is alive
 # max_waiting = 0             # 0 is off. At this many items waiting on you, no new tickets or sweeps start
+# max_load = 0                # 0 is off. While the load on the machine over the last minute is above this, no new tickets or sweeps start. The number of cores is a fair start
 # done_hours = 24             # how long finished work stays on Delivery and Review
 # comment_prefix = "[ai]"     # starts everything workshop posts, so it never reads as your comment. Can't be empty
 # max_usd = 0                 # 0 is off. A run that has spent this stops for you, with a notice at 80%. docs/reference/cost-and-trust.md, Cost
@@ -291,6 +292,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # the builder looks for a cause. GitHub Actions only
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
+# without_me = { queue = ["S-low", "M-low"], merge = ["S-low", "M-low"], admin = ["S-low"] }   # by size and risk, what the lead queues and what
+#                             # workshop merges with no go from you, and which of those skip the review by someone else. Default: nothing.
+#                             # merge needs merge in [lead] act too
 # decisions = true            # default: false. Design talks propose a glossary and ADRs, committed in the PR and read by
 #                             # tasks and ai-review. Not workflow.md's standing decisions. docs/reference/glossary-and-adrs.md, Glossary and ADRs
 # watch = true                # default: off. Each tick fixes conflicts and failing CI on PRs workshop delivered,

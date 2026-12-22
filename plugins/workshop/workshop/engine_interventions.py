@@ -164,6 +164,7 @@ class Interventions:
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None) -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the ticket in place of the note."""
         self._check(run, "retry")
+        agreed = not note and not run.queued_at and run.phase == "finished" and not run.over_budget and run.current is not None and self._talk_agreed(run, run.current)  # only the write to the ticket failed
         if run.queued_at:  # the answer is in answers.md, and the step starts again below
             run.queued_at, run.queued_prompt, run.status = 0.0, "", "parked"
         if to:
@@ -202,6 +203,8 @@ class Interventions:
             return run
         if note and step is not None and step["kind"] == "agent":
             return self.answer(run, note, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
+        if agreed:
+            return self.resume(run)
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.phase = "parked", ""

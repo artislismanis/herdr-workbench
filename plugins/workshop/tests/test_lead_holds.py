@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_acting_commands import SKILL  # noqa: E402
 from test_lead_never_builds import section  # noqa: E402
+from workshop import features  # noqa: E402
 from workshop.__main__ import COMMANDS  # noqa: E402
 from workshop.tools import lead_brief  # noqa: E402
 
@@ -32,7 +33,7 @@ class Holds(unittest.TestCase):
         named = re.findall(r"`workshop ([a-z][a-z-]*)", BRIEF.read_text() + SKILL.read_text())
         named += re.findall(r"`([a-z]+(?:-[a-z]+)?)`", section(SKILL.read_text(), "Holds and how each ends", "##").replace("`held`", "").replace("`herdr-workshop`", ""))
         self.assertTrue(named)
-        self.assertEqual(set(named) - set(COMMANDS), set())
+        self.assertEqual(set(named) - set(COMMANDS) - set(features.gather("COMMANDS", {}, "")), set())
 
     def test_neither_file_links_to_a_doc_by_a_relative_path(self):
         for path in (BRIEF, SKILL):

@@ -283,7 +283,7 @@ class Probe(unittest.TestCase):
         self.assertIn("wasn't seen to be refused", found.detail)
 
     def test_a_trust_prompt_when_starting_fails_with_its_text(self):
-        found = self.probe(["idle"], screen="Do you trust the files in this folder? 1. Yes, proceed", start_error=ToolError("no start"))
+        found = self.probe(["idle"], screen="Do you trust the files in this folder? 1. Yes, I trust this folder", start_error=ToolError("no start"))
         self.assertFalse(found.ok)
         self.assertIn("a folder-trust prompt", found.detail)
         self.assertIn("Do you trust the files", found.detail)
@@ -305,7 +305,7 @@ class Probe(unittest.TestCase):
         self.assert_cleaned()
 
     def test_a_blocked_turn_and_a_lost_agent_fail(self):
-        blocked = self.probe(["idle", "working", "blocked"], screen="Do you trust this folder?")
+        blocked = self.probe(["idle", "working", "blocked"], screen="1. Yes, I trust this folder")
         self.assertIn("a folder-trust prompt", blocked.detail)
         self.assert_cleaned()
         self.assertIn("lost the agent", self.probe(["idle", "working", "gone"]).detail)
@@ -330,7 +330,7 @@ class ProbeWiring(unittest.TestCase):
 
     def run_doctor(self, **kwargs):
         with mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._try", side_effect=lambda name, *a: Result(name, True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run", return_value=Result("probe a", True)) as probed:
-            found = doctor(self.cfg, launch=False, **kwargs)
+            found = [r for r in doctor(self.cfg, launch=False, **kwargs) if "without you" not in r.name]
         return found, probed
 
     def test_the_probe_runs_once_for_the_first_repo_only_when_asked(self):
@@ -342,7 +342,7 @@ class ProbeWiring(unittest.TestCase):
 
     def test_it_waits_for_the_tool_checks(self):
         with mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[Result("tool x", False)]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run") as probed:
-            found = doctor(self.cfg, launch=False, probe=True)
+            found = [r for r in doctor(self.cfg, launch=False, probe=True) if "without you" not in r.name]
         probed.assert_not_called()
         self.assertFalse(found[-1].ok)
         self.assertIn("tool x", found[-1].detail)
@@ -585,7 +585,7 @@ class RepoTrusted(unittest.TestCase):
         home = Path(tempfile.mkdtemp())
         (home / ".claude.json").write_text("{}")
         with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(home)}), mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
-            found = {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, False, [])}
+            found = {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, [])}
         self.assertFalse(found["r checkout trusted"].ok)
         self.assertIn(f"cd {tmp} && claude, accept, then /exit", found["r checkout trusted"].detail)
 
@@ -690,7 +690,7 @@ class Prompts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()
             with mock.patch("workshop.doctor.pipelines", return_value=(Result("p", True), [])) as named, mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
-                _repo("r", {"path": tmp, "conflict_pipeline": "mine"}, {}, False, [])
+                _repo("r", {"path": tmp, "conflict_pipeline": "mine"}, {}, [])
         self.assertIn("mine", named.call_args.args[2])
         self.assertIn("fix-ci", named.call_args.args[2])
 
@@ -698,14 +698,14 @@ class Prompts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()
             with mock.patch("workshop.doctor.pipelines", return_value=(Result("p", True), [])) as named, mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
-                _repo("r", {"path": tmp}, {}, False, [])
+                _repo("r", {"path": tmp}, {}, [])
         self.assertIn("prepare-medium", named.call_args.args[2])
 
     def test_a_staged_prepare_loads_and_finds_its_prompts(self):
         tmp = Path(tempfile.mkdtemp())
         (tmp / ".git").mkdir()
         with mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
-            found = {r.name: r for r in _repo("r", {"path": str(tmp), "prepare_pipeline": "prepare-staged"}, {}, False, [])}
+            found = {r.name: r for r in _repo("r", {"path": str(tmp), "prepare_pipeline": "prepare-staged"}, {}, [])}
         self.assertEqual((found["r pipelines"].ok, found["r prompts"].ok), (True, True), (found["r pipelines"].detail, found["r prompts"].detail))
 
     def test_says_where_each_pipeline_comes_from_and_which_are_broken(self):
@@ -728,7 +728,7 @@ class Prompts(unittest.TestCase):
         mine.mkdir(parents=True)
         (mine / "ticket.toml").write_text(ticket)
         with mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(tmp / "repos")}), mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
-            return {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, False, [])}
+            return {r.name: r for r in _repo("r", {"path": str(tmp)}, {}, [])}
 
     def assert_fails_on(self, found, file):
         """The pipelines check names the file and the line, and the checks after it still run."""
@@ -750,7 +750,7 @@ class Prompts(unittest.TestCase):
         for text in (b"# mine\nsteps = \n", b"# mine\n\xff"):  # bad TOML, then bad UTF-8
             (mine / "mine.toml").write_bytes(text)
             with mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
-                found = {r.name: r for r in _repo("r", {"path": str(tmp), "pipeline": "mine"}, {}, False, [])}
+                found = {r.name: r for r in _repo("r", {"path": str(tmp), "pipeline": "mine"}, {}, [])}
             if b"\xff" in text:
                 self.assertIn(f"{mine / 'mine.toml'}: ", found["r pipelines"].detail)
             else:
@@ -901,7 +901,7 @@ class MergedBranches(unittest.TestCase):
             (Path(tmp) / ".git").mkdir()
             for missing, skipped in (([], False), (["api.github.com"], True)):
                 with self.subTest(missing=missing), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.red_blocks", return_value=Result("x", True)), mock.patch("workshop.doctor.branch_cleanup", return_value=Result("r merged branches", True)) as asked:
-                    found = {r.name: r for r in _repo("r", {"path": tmp}, {}, False, [], missing=missing)}
+                    found = {r.name: r for r in _repo("r", {"path": tmp}, {}, [], missing=missing)}
                     self.assertEqual((found["r merged branches"].skipped, asked.called), (skipped, not skipped))
 
     def found(self, answer):
@@ -1028,10 +1028,10 @@ class TokenChecks(unittest.TestCase):
             passed = Result("p", True)
             for repo, times in (({"path": tmp}, 0), ({"path": tmp, "auto_approve": []}, 0), ({"path": tmp, "auto_approve": ["ticket"]}, 1)):
                 with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.ready_merges", return_value=passed) as asked:
-                    _repo("r", repo, {}, False, [])
+                    _repo("r", repo, {}, [])
                 self.assertEqual(asked.call_count, times, repo)
             with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value=""), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None):
-                found = {r.name: r.note for r in _repo("r", {"path": tmp, "auto_approve": ["ticket"]}, {}, False, [])}
+                found = {r.name: r.note for r in _repo("r", {"path": tmp, "auto_approve": ["ticket"]}, {}, [])}
             self.assertIn("no GitHub origin", found["r marking ready"])
 
     def test_a_base_with_no_required_check_warns_or_fails_in_admin_mode(self):
@@ -1071,7 +1071,7 @@ class TokenChecks(unittest.TestCase):
             passed = Result("p", True)
             for slug, missing, times in (("o/r", (), 1), ("o/r", ("api.github.com",), 0), ("", (), 0)):
                 with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value=slug), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.red_blocks", return_value=passed) as asked:
-                    found = {r.name: r for r in _repo("r", {"path": tmp, "merge": "admin"}, {}, False, [], missing=missing)}
+                    found = {r.name: r for r in _repo("r", {"path": tmp, "merge": "admin"}, {}, [], missing=missing)}
                 self.assertEqual(asked.call_count, times)
                 if missing:
                     self.assertTrue(found["r required checks"].skipped)
@@ -1096,7 +1096,7 @@ class TokenChecks(unittest.TestCase):
             (Path(tmp) / ".git").mkdir()
             passed = Result("p", True)
             with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None):
-                return [r.name for r in _repo("r", {"path": tmp}, {}, False, [], token)]
+                return [r.name for r in _repo("r", {"path": tmp}, {}, [], token)]
 
     def test_a_repo_is_checked_only_with_a_token(self):
         wanted = {f"r {what}" for what in ("token reads", "token pushes", "git uses the token", "token writes", "base protection")}
@@ -1107,7 +1107,7 @@ class TokenChecks(unittest.TestCase):
         path = Path(tempfile.mkdtemp()) / "token"
         path.write_text(TOKEN)
         shown = [Result("r launch", False, f"agent is blocked: {TOKEN}", f"saw {TOKEN}")]
-        with mock.patch("workshop.doctor._repo", return_value=shown), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
+        with mock.patch("workshop.doctor._repo", side_effect=lambda *args: [args[9](r) for r in shown]), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
             found = doctor({"github": {"agent_token_file": str(path)}, "repos": {"r": {}}}, token=TOKEN)
         self.assertIn("agent token file", [r.name for r in found])
         self.assertNotIn(TOKEN, repr(found))
@@ -1349,7 +1349,7 @@ class Models(unittest.TestCase):
 
         with mock.patch("workshop.doctor.Tools") as tools:
             tools.return_value.claude.side_effect = claude
-            results = {r.name: r for r in models(list(loaded), launch)}
+            results = {r.name: r for r in list(models(list(loaded), launch))}
         return results, [c.args[1] for c in tools.return_value.claude.call_args_list]
 
     def test_each_name_is_probed_once_including_the_steps_workshop_slots_in(self):
@@ -1432,7 +1432,7 @@ class Order(unittest.TestCase):
                      "prose_skill_check": result("prose skill"), "_repo": lambda name, *_, **__: [Result(f"{name} repo", True)], "models": result_list("models"), "probe_run": result("probe")}
             with mock.patch.multiple("workshop.doctor", **stubs):
                 found = doctor({"repos": {"a": {"path": "/a", "auto_approve": []}, "b": {"path": "/b"}}}, launch=False, runs=Path(tmp), probe=True)
-        self.assertEqual([r.name for r in found], ["tools", "scanners", "claude settings", "temp", "run folder", "name resolution", "gh login", "herdr server", "other server", "workshop version", "ticket writes", "quarantined", "prose skill", "a auto_approve", "a repo", "b repo", "models", "probe"])
+        self.assertEqual([r.name for r in found if "without you" not in r.name], ["tools", "scanners", "claude settings", "temp", "run folder", "name resolution", "gh login", "herdr server", "other server", "workshop version", "ticket writes", "quarantined", "prose skill", "a auto_approve", "a repo", "b repo", "models", "probe"])
 
 
 def result_list(name):
@@ -1502,20 +1502,20 @@ class NameResolution(unittest.TestCase):
 
     def test_the_agent_token_checks_are_skipped_without_github(self):
         with mock.patch("workshop.doctor.token_checks") as checked:
-            results = _repo("r", self.cfg["repos"]["github"], {}, False, [], "agent-token-for-tests", ["api.github.com"])
+            results = _repo("r", self.cfg["repos"]["github"], {}, [], "agent-token-for-tests", ["api.github.com"])
         checked.assert_not_called()
         self.assert_skipped(next(r for r in results if r.name == "r token checks"), "api.github.com")
 
     def test_the_lead_token_checks_are_skipped_without_github(self):
         with mock.patch("workshop.doctor.lead_token_checks") as checked:
-            results = _repo("r", self.cfg["repos"]["github"], {}, False, [], missing=["api.github.com"], lead="lead-token-for-tests")
+            results = _repo("r", self.cfg["repos"]["github"], {}, [], missing=["api.github.com"], lead="lead-token-for-tests")
         checked.assert_not_called()
         self.assert_skipped(next(r for r in results if r.name == "r Lead token checks"), "api.github.com")
 
     def test_the_marking_ready_check_is_skipped_without_github(self):
         repo = self.cfg["repos"]["github"] | {"auto_approve": ["ticket"]}
         with mock.patch("workshop.doctor.ready_merges") as checked, mock.patch("workshop.doctor.github_repo", return_value="o/r"):
-            results = _repo("r", repo, {}, False, [], missing=["api.github.com"])
+            results = _repo("r", repo, {}, [], missing=["api.github.com"])
         checked.assert_not_called()
         self.assert_skipped(next(r for r in results if r.name == "r marking ready"), "api.github.com")
 

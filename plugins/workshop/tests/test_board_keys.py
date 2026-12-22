@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.backlog import SNAPSHOT  # noqa: E402
-from workshop.board import BACKLOG, DELIVERY, MESSAGE_SECONDS, NOTE_ROWS, OPERATE, RELEASE_WAIT, REVIEW, WHEEL, Ask, Board  # noqa: E402
+from workshop.board import BACKLOG, DELIVERY, MESSAGE_SECONDS, NOTE_ROWS, OPERATE, RELEASE_WAIT, REVIEW, USUAL, WHEEL, Ask, Board  # noqa: E402
 from workshop.boardview import backlog, waiting, columns, deliveries, drill, refs  # noqa: E402
 from workshop.engine import APPROVALS, Engine  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -148,7 +148,7 @@ class Keys(unittest.TestCase):
         self.assertIn("$23.10 of $20.00 budget", text.replace("It has spent $23.10 of its $20.00 budget", ""))
         self.board.engine.budget_for.return_value = 20
         [card] = self.board.cards(found)
-        self.assertEqual((card.question, card.context, card.options[0]), (found.reason, ("Why now: It waits for you at plan.",), ("Carry on, with another $20.00 (recommended)", "pass", "")))
+        self.assertEqual((card.question, card.context, card.options[0]), (found.reason, ("Why now: It waits for you at plan.", USUAL), ("Carry on, with another $20.00 (recommended): keeps the work, spends more", "pass", "")))
         self.assertEqual(self.board.stop_report(found), ("", ""))
 
     def notified(self, key, at):
@@ -384,7 +384,7 @@ class Keys(unittest.TestCase):
     def test_a_blank_answer_on_a_stop_runs_it_again(self):
         self.stopped()
         self.board.press(ord("a"))
-        self.assertIn("› Run it again", joined(self.board.note(80)))
+        self.assertIn("› 1. Run it again", joined(self.board.note(80)))
         self.assertEqual(self.sent(), ("retry", "r/1"))
 
     def test_a_run_that_lists_prs_offers_to_approve_and_merge_them(self):
@@ -434,7 +434,7 @@ class Keys(unittest.TestCase):
             self.board.press(curses.KEY_DOWN)
         self.assertEqual(self.sent(), ("talk", "r/1"))
         self.assertIsNone(self.board.asking)
-        self.assertEqual(self.board.follow, "")
+        self.assertEqual(self.board.follow, {})
 
     def test_a_talk_is_never_the_default(self):
         self.board.begin_note(Ask("r/1", "Which API?", (), (("Talk it through with Claude first", "talk", ""),), "Answer", "answer"))
@@ -472,7 +472,7 @@ class Keys(unittest.TestCase):
 
     def test_a_very_long_note_stops_growing_and_follows_the_cursor(self):
         shown = self.noted("word " * 200)
-        self.assertLessEqual(len(shown), NOTE_ROWS + 10)
+        self.assertLessEqual(len(shown), NOTE_ROWS + 16)
         self.assertIn("▌", "".join(shown))
         for _ in range(900):
             self.board.press(curses.KEY_LEFT)
@@ -480,7 +480,7 @@ class Keys(unittest.TestCase):
 
     def test_a_note_keeps_the_report_in_view(self):
         self.noted("short")
-        self.assertLess(len(self.board.note(100)), NOTE_ROWS + 5)
+        self.assertLess(len(self.board.note(100)), NOTE_ROWS + 7)
 
     def test_the_cursor_moves_and_typing_goes_there(self):
         self.noted("helo")
@@ -1164,6 +1164,29 @@ class Keys(unittest.TestCase):
         self.board.carry_on()
         self.assertEqual((self.board.asking, self.board.sizing), (None, []))
 
+    def test_a_failed_size_command_stays_failed_past_the_next_command(self):
+        self.board.tab = BACKLOG
+        self.board.press(ord("p"))
+        self.type_in("7")
+        with mock.patch("workshop.board.threading.Thread"):
+            self.board.press(10)
+        self.store.write(SIZING, {"7": {"ticket": "r/7", "size": "S", "why": "", "label": False, "ask": True}})
+        self.board.begin_note(Ask("r/1", "Run it again?", (), (("Yes", "retry", ""),), "", "retry"))
+
+        def said(*args):
+            if args[0] == "size":
+                raise ToolError("size did not run")
+            return ""
+
+        self.tools.workshop.side_effect = said
+        with mock.patch.object(self.board, "catch_up"), mock.patch("workshop.board.threading.Thread"):
+            self.board.work_through()
+            self.board.send("review", "r/1")
+            self.board.work_through()
+        self.board.press(27)
+        self.board.carry_on()
+        self.assertEqual((self.board.asking, self.board.sizing), (None, []))
+
     def test_with_nothing_saved_the_board_stops_waiting(self):
         self.asked_for_size()
         self.board.carry_on()
@@ -1391,7 +1414,7 @@ class Keys(unittest.TestCase):
         for part in ("Why now: Two APIs exist.", "Why now: Only v2 is kept.", "Use v1. Old, but it works."):
             self.assertIn(part, text)
         self.assertLess(text.index("Use v2"), text.index("Use v1"))
-        self.assertIn("› Use v2. New, so it needs a port.\n", text)
+        self.assertIn("› 2. Use v2. New, so it needs a port. (recommended)\n", text)
         self.assertIn("Recommendation: as v1 is going.", text)
         self.assertTrue(self.board.asking.recommended)
         self.assertEqual(self.sent(), ("retry", "r/1", "Use v2. New, so it needs a port."))
@@ -1426,7 +1449,7 @@ class Keys(unittest.TestCase):
         self.board.reload()
         self.board.press(ord("a"))
         card = joined(self.board.note(100))
-        self.assertIn("› Go with its recommendation", card)
+        self.assertIn("› 1. Go with its recommendation", card)
         self.assertIn("Pass it as it is", card)
         self.assertNotIn("Run it again", card)
         self.assertEqual(self.sent(), ("retry", "r/1", "Agreed, go with your recommendation"))
@@ -1457,7 +1480,7 @@ class Keys(unittest.TestCase):
         self.assertIn("› Say what to change", joined(self.board.note(100)))
         for _ in range(3):
             self.board.press(curses.KEY_UP)
-        self.assertIn("› Start building", joined(self.board.note(100)))
+        self.assertIn("› 1. Start building", joined(self.board.note(100)))
         self.type_in("rename it")
         self.assertIn("› Say what to change", joined(self.board.note(100)))
 
@@ -1535,7 +1558,7 @@ class Keys(unittest.TestCase):
         self.board.refreshing = True
         self.board.carry_on()
         self.assertIsNone(self.board.asking)
-        self.assertEqual(self.board.follow, "r/1")
+        self.assertEqual(list(self.board.follow), ["r/1"])
 
     def test_a_run_thats_done_says_so_and_moves_to_what_needs_you(self):
         self.question()
@@ -1575,7 +1598,7 @@ class Keys(unittest.TestCase):
     def test_a_blank_answer_at_a_gate_does_what_the_box_says(self):
         self.at_gate()
         self.board.press(ord("a"))
-        self.assertIn("› Start building", joined(self.board.note(80)))
+        self.assertIn("› 1. Start building", joined(self.board.note(80)))
         self.assertEqual(self.sent(), ("approve", "r/1"))
 
     def test_words_at_a_gate_send_it_back(self):

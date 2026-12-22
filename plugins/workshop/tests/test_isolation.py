@@ -63,6 +63,12 @@ class Isolation(unittest.TestCase):
         code = f"import sys, tempfile; sys.path.insert(0, {str(Path(__file__).parent)!r}); real = tempfile.mkdtemp; tempfile.mkdtemp = lambda *a, **k: {root!r} if k.get('prefix') == 'workshop-tests-' else real(*a, **k); import isolation"
         subprocess.run([sys.executable, "-c", code], check=True)
 
+    def test_each_module_of_the_board_imports_first(self):
+        for name in ("backlog", "board", "boardview", "engine_reviews", "remind", "share", "stats", "updates"):
+            with self.subTest(name):
+                done = subprocess.run([sys.executable, "-c", f"import workshop.{name}"], cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_the_sweep_removes_roots_a_day_old_and_leaves_fresher_ones(self):
         folder = Path(tempfile.mkdtemp())
         old, fresh, other = (folder / name for name in ("workshop-tests-old", "workshop-tests-fresh", "bats-run-old"))
@@ -200,6 +206,16 @@ class Isolation(unittest.TestCase):
             nodes = ast.walk(ast.parse(module.read_bytes()))
             used = {getattr(node, key, None) for node in nodes for key in ("attr", "id", "name")}
             self.assertFalse(used & {"addModuleCleanup", "enterModuleContext"}, f"{module.name}: pytest never runs it, so use tearDownModule")
+
+    def test_the_workshop_beside_the_tests_loads_ahead_of_one_on_the_python_path(self):
+        tests = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "workshop").mkdir()
+            (Path(other) / "workshop" / "__init__.py").write_text("")
+            code = "import conftest, sys; assert 'workshop' not in sys.modules; import isolation; assert 'workshop' not in sys.modules; import workshop; print(workshop.__file__)"
+            env = {**os.environ, "PYTHONPATH": os.pathsep.join((other, str(tests)))}
+            got = subprocess.run([sys.executable, "-c", code], env=env, cwd=other, capture_output=True, text=True)
+        self.assertEqual(got.stdout.strip(), str(tests.parent / "workshop" / "__init__.py"), got.stderr)
 
     def test_every_test_module_imports_isolation_first(self):
         for module in sorted(Path(__file__).parent.glob("test_*.py")):

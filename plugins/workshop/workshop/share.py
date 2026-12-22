@@ -12,6 +12,7 @@ from typing import Any
 
 from . import cost
 from .causes import CAUSES, CAUSE_SOURCES
+from .doctor import RANK
 from .engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP
 from .findings import OUTCOMES
 from .learn import STOPPED
@@ -38,6 +39,7 @@ FIELDS = {
     *(f"findings.{table}[].{field}" for table, name in (("by_kind", "kind"), ("by_model", "model")) for field in (name, "total", *OUTCOMES, "fixed_share", "noise_share")),
     *(f"scores[].{table}[].{field}" for table, name in (("by_repo", "repo"), ("by_model", "model"), ("by_week", "week")) for field in (name, "scored", "passed", "pass_share", "mean_score")),
     "scores[].scorer",
+    *(f"arms[].{field}" for field in ("step", "arm", "model", "runs", "rounds", "verdicts", "passed", "pass_rate", "stops", "failed_starts", "cost_usd", "minutes", "unpriced")),
     "acceptance_tests.rounds", "acceptance_tests.cost_usd", "acceptance_tests.proof_hidden_test_failed", "acceptance_tests.proof_other", "acceptance_tests.proof_not_recorded",
 }  # the dotted path of each field, `[]` for a list of records. A figure that is a spread has no fields under it in this list
 PSEUDO = ("chat", "workshop")  # repos that are no repo of yours, so they get no number
@@ -134,6 +136,14 @@ def _steps(inside: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if e["type"] == "step" and "peak_context" in e:
             peaks[word(e["step"], STEPS)].append(e["peak_context"])
     return [{"step": name, "rounds": len(rounds[name]), "cost_usd": spread([e["usd"] for e in rounds[name] if e["usd"] is not None]), "turns": spread([e["turns"] for e in rounds[name]]), "peak_context": spread(peaks[name])} for name in sorted(rounds.keys() | peaks.keys())]
+
+
+def _arms(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
+    """Sums, not spreads, so they add up across machines."""
+    from .features.trial import rows  # here, as `workshop update` loads no feature file
+
+    named = lambda step, model: (word(step, STEPS), word(model.removesuffix("[1m]"), MODELS | set(RANK)))  # noqa: E731
+    return [{("cost_usd" if name == "usd" else name): word(value, {"main", "trial"}) if name == "arm" else value for name, value in row.items()} for row in rows(events, since, named)]
 
 
 def _shadow(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
@@ -281,6 +291,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "interventions": _listed(Counter(e["what"] for e in inside if e["type"] == "intervened"), WHAT, "what"),
         "stops": _listed(_stops(inside), STOP_KINDS, "kind"),
         "steps": steps,
+        "arms": _arms(events, since),
         "splits": _splits(events, inside, by_ticket),
         "shadow": _shadow(events, since),
         "prepare": _prepare(events, since),
