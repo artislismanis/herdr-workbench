@@ -141,6 +141,27 @@ class OnRealGit(Case):
         with self.assertRaisesRegex(ToolError, "1 commit that isn't on main"):
             self.engine.tidy(replace(run, landed="merged"))
 
+    def while_removing(self, happens):
+        """Runs `happens` between the check and the removal."""
+        def remove(repo, work):
+            happens()
+            Tools.remove_worktree(self.tools, repo, work)
+        return mock.patch.object(self.tools, "remove_worktree", side_effect=remove)
+
+    def test_a_commit_made_after_the_check_keeps_the_branch_and_tells_you(self):
+        made = []
+        with self.while_removing(lambda: made.append(self.commit("late"))):
+            self.drop()
+        self.assertEqual(git(self.repo, "rev-parse", "workshop/7"), made[0])
+        self.assertEqual(self.tools.notes, ["Workshop: 7 kept its branch"])
+        self.assertIn("it moved after the check", self.tools.bodies[-1])
+
+    def test_a_branch_checked_out_elsewhere_after_the_check_stays(self):
+        with self.while_removing(lambda: git(self.repo, "checkout", "-q", "--ignore-other-worktrees", "workshop/7")):
+            self.drop()
+        self.assertTrue(git(self.repo, "branch", "--list", "workshop/7"))
+        self.assertIn("checked out in", self.tools.bodies[-1])
+
     def test_another_branch_checked_out_keeps_it_all(self):
         git(self.work, "switch", "-q", "-c", "other")
         self.assert_kept(self.drop(), "it's on other, not workshop/7")

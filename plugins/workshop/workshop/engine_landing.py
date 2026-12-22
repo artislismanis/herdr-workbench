@@ -379,8 +379,8 @@ class Landing:
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"scratchpad stays: {failed}")
 
-    def _check_holds_nothing(self, run: Run) -> None:
-        """Raises where a dropped run's checkout holds anything that is only on this machine. A check that fails raises too, so it never counts as clean."""
+    def _check_holds_nothing(self, run: Run) -> str:
+        """Returns the commit it checked. Raises where a dropped run's checkout holds anything that is only on this machine. A check that fails raises too, so it never counts as clean."""
         work = Path(run.worktree)
         if run.proof_laid:  # it can look clean, with the change held only in a loose tree
             raise ToolError("the proof's base files may still be in it, in place of the change")
@@ -388,6 +388,7 @@ class Landing:
             raise ToolError("it has uncommitted or untracked files")
         if (on := self.tools.current_branch(work)) != run.branch:  # the checks below read HEAD, and the branch is what goes
             raise ToolError(f"it's on {on or 'a detached HEAD'}, not {run.branch}")
+        checked = self.tools.head(work)
         if run.on_a_pr:
             pr = self.tools.pr_state(run.pr)
             if not self.tools.on_pr(work, run.pr, pr["headRefOid"]):
@@ -398,12 +399,12 @@ class Landing:
                     raise ToolError(f"workshop didn't record where this run began, so it can't count its commits on {run.branch}")
                 if count := self.tools.own_commits(work, run.start):
                     raise ToolError(f"{run.branch} has {_commits(count)} of this run's, on a PR that isn't merged")
-            return
+            return checked
         self.tools.tip(work, run.base)  # fetched, as origin's copy here can be old
         if not (count := self.tools.ahead(work, run.base)):
-            return
+            return checked
         if run.pr and (pr := self.tools.pr_state(run.pr))["state"] == "MERGED" and self.tools.on_pr(work, run.pr, pr["headRefOid"]):
-            return
+            return checked
         raise ToolError(f"{run.branch} has {_commits(count)} that {'is' if count == 1 else 'are'}n't on {run.base} or in a merged PR")
 
     def _clear_dropped(self, run: Run) -> None:
@@ -463,12 +464,12 @@ class Landing:
         try:
             if Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
                 if dropped:
-                    self._check_holds_nothing(run)
+                    checked = self._check_holds_nothing(run)
                 elif landed_head and not self.tools.on_pr(Path(run.worktree), run.pr, landed_head):
                     raise ToolError("it has commits that aren't on the PR")
                 self.tools.remove_worktree(Path(run.repo_path), Path(run.worktree))
                 if dropped:
-                    self._delete_branch(run)
+                    self._delete_branch(run, checked)
             self._forget_settings(run.worktree)
             pane = run.pane
             run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
@@ -481,13 +482,17 @@ class Landing:
             return str(failed)
         return ""
 
-    def _delete_branch(self, run: Run) -> None:
+    def _delete_branch(self, run: Run, checked: str) -> None:
         """wt keeps a branch it can't see is merged, such as one squashed into another base. The check before has proved it."""
         try:
             if self.tools.has_branch(Path(run.repo_path), run.branch):
-                self.tools.delete_branch(Path(run.repo_path), run.branch)
+                self.tools.delete_branch(Path(run.repo_path), run.branch, checked)
         except STOPS as failed:  # the checkout has gone already, so the rest of the tidy goes on
             self.store.event(run, "check_failed", reason=f"branch {run.branch} stays: {failed}")
+            try:
+                self.tools.notify(f"Workshop: {run.key} kept its branch", f"{run.branch} stays: {failed}")
+            except STOPS as unsent:
+                self.store.event(run, "check_failed", reason=f"notice: {unsent}")
 
     def _open_fix_pr(self, run: Run, report: Path) -> None:
         """Opens the draft for a fix made after the merge, as the agent's token can't. The file is the agent's, so nothing in it is taken on trust."""

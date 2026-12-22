@@ -2002,8 +2002,18 @@ class Tools:
     def unpushed(self, work: Path, branch: str, tip: str = "HEAD") -> int:
         return int(run("git", "rev-list", "--count", f"origin/{branch}..{tip}", cwd=work).strip())
 
-    def delete_branch(self, repo: Path, branch: str) -> None:
-        run("git", "branch", "-D", branch, cwd=repo)
+    def delete_branch(self, repo: Path, branch: str, at: str) -> None:
+        """Deletes the branch only while it's still at `at` and checked out nowhere."""
+        ref = f"refs/heads/{branch}"
+        if where := run("git", "for-each-ref", "--format=%(worktreepath)", ref, cwd=repo).strip():
+            raise ToolError(f"it's checked out in {where}")
+        try:
+            run("git", "update-ref", "-d", ref, at, cwd=repo)  # not `branch -D`, which also takes a commit made since the check
+        except ToolError:
+            if run("git", "rev-parse", ref, cwd=repo).strip() == at:
+                raise
+            raise ToolError("it moved after the check, so it can hold a new commit") from None
+        subprocess.run(["git", "config", "--remove-section", f"branch.{branch}"], cwd=repo, capture_output=True)  # fails where it has none
 
     def has_branch(self, repo: Path, branch: str) -> bool:
         return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=repo, capture_output=True).returncode == 0

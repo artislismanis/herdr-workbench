@@ -351,7 +351,7 @@ class FakeTools:
     def unpushed(self, work, branch, tip="HEAD"):
         return self.behind
 
-    def delete_branch(self, repo, branch):
+    def delete_branch(self, repo, branch, at):
         self.deleted = [*getattr(self, "deleted", []), branch]
 
     def snapshot(self, work):
