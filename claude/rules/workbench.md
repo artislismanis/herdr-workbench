@@ -7,19 +7,26 @@
 - A repo's CLAUDE.md, skills and agents set its conventions: code style and structure, tests, its own commands, domain rules. Follow them.
 - How work moves is mine, set here: worktrees, stacks, reviews, PRs, anything posted, replies to threads, ticket moves. These rules win over a repo's guidance on them, and over any skill, plugin or hook that offers its own flow for them. Decline such an offer unless my workflow choices name it.
 - Where these rules say nothing, such as prose style or commit messages, the repo's guidance applies.
-- My workflow choices for a repo are in one `workflow.md`, the first found of `~/.config/workshop/repos/<repo>/`, `<repo>/.workshop/` and `~/.config/workshop/`, with `<repo>` the repo's folder name. Read it before a decision on how work moves, and follow it over both these rules and the repo's.
+- My workflow choices for a repo are in `workflow.md` files. Read the shared `~/.config/workshop/workflow.md` first, then the repo's own, the first found of `~/.config/workshop/repos/<repo>/` and `<repo>/.workshop/`, with `<repo>` the repo's folder name. The repo's file wins where they differ. Read them before a decision on how work moves, and follow them over both these rules and the repo's.
 
 ## Worktrees
 
-- One task, one worktree: `wt switch -c <branch>` from the main checkout. It opens at `~/.herdr/worktrees/<repo>/<branch>` with dependencies installed and `.env` copied, so don't set it up by hand.
-- To work on or review an existing PR, open its own branch: `wt switch pr:<N>`. Never `-c` a branch for a PR: it starts from the default branch, and `gh` can't find the PR from it.
+- One task, one worktree: `~/.config/herdr/bin/wt-open <branch>` from the main checkout, never a bare `wt switch`. It runs `wt switch -c` and files the worktree under its repo in the herdr sidebar. It opens at `~/.herdr/worktrees/<repo>/<branch>` with dependencies installed and `.env` copied, so don't set it up by hand.
+- To work on or review an existing PR, open its own branch: `wt-open pr:<N>`. Never `wt-open <branch>` for a PR: it starts from the default branch, and `gh` can't find the PR from it.
 - Leave the main checkout on the default branch and never commit there.
-- When the branch is merged, run `wt rm` from its worktree.
+- When the branch is merged, run `wt-open --rm <branch>`. A bare `wt rm` leaves its sidebar entry open.
 
 ## Running commands
 
 - Never activate a venv. Use the project's tool: `uv run ...` with `uv.lock`, `poetry run ...` with `poetry.lock`, `npm run` / `npx` with `package.json`.
 - Add dependencies with `uv add` / `poetry add`. A bare `pip install` is refused outside a venv, on purpose.
+- Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
+## Waiting
+
+- When you wait on CI or another long job, look again within 50 minutes. A 1-hour prompt cache stays warm that way, and you catch a hung job.
+- On each look, read the live state. A job with no progress is stuck.
+- Never check every few seconds.
 
 ## Reviews
 
@@ -80,7 +87,7 @@ Strong guidelines, not hard limits. When you go over, say so and why.
 GitHub's native stacked PRs, through `gh stack`, unless my workflow choices name another stack tool; then follow that tool's own guidance instead of this section. Its `gh-stack` skill has the commands and the non-interactive flags; follow it. On top of it:
 
 - A stack is dependent PRs, each on the one below. Aim for 3, never deeper than 5. Needing more means the work needs re-planning, not another layer.
-- Plan the layers before writing code, and start the stack at the beginning: `wt switch -c <first-branch>`, then `gh stack init <first-branch>` to adopt it. Add each next layer with `gh stack add <branch>`.
+- Plan the layers before writing code, and start the stack at the beginning: `wt-open <first-branch>`, then `gh stack init <first-branch>` to adopt it. Add each next layer with `gh stack add <branch>`.
 - Everything that shapes the stack goes through `gh stack`: creating, moving between, rebasing, reordering, pushing and syncing stack branches, and opening or updating their PRs. Plain git or gh leaves GitHub's record of the stack wrong. If `gh stack` has no command for what you need, stop and ask.
 - Work inside one layer is ordinary: `git add`, `git commit`, `git diff`, `git status`, and `gh` for viewing PRs, checks and review comments. After committing to a layer with others above it, run `gh stack rebase --upstack`.
 - Drafts and merges follow the PR rule above: `gh stack submit --auto` opens drafts, `gh stack submit --auto --open` marks them ready when I ask, and `gh stack merge <target> --yes` merges when I ask. `gh pr merge` can't merge a stack.

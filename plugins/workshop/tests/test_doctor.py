@@ -3,6 +3,7 @@ import itertools
 import json
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,10 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import transcripts  # noqa: E402
 from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, quarantined, ready_merges, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import ToolError, Tools, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
+from workshop.tools import KILLS, ToolError, Tools, acting_rules, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
 
 
 def setUpModule():
@@ -418,8 +419,8 @@ class AgentSettings(unittest.TestCase):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
         for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
             self.assertIn(rule, deny)
-        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare, so only theirs do. Any wording of reset-auto is refused.
-        anywhere = {*own_folder_rules(Path("/w")), *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__"))}
+        # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare or an acting command, so only theirs do. Any wording of reset-auto is refused, and a kill by name or pattern, or of a group, is whatever shell wraps it.
+        anywhere = {*own_folder_rules(Path("/w")), *KILLS, *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")), *(r for r in acting_rules() if r.startswith(("Bash(*=* *", "Bash(*/")))}
         self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
@@ -467,7 +468,7 @@ class AgentSettings(unittest.TestCase):
             Tools().talk("p1", Path(files), "hello")
             argv = shlex.split(called.call_args.args[-1])
             self.assertEqual(argv[:2], ["claude", "hello"])
-            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings())
+            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings(prepare=False, acting=False))
 
     def one_call(self, tools):
         done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
@@ -584,6 +585,33 @@ class RepoTrusted(unittest.TestCase):
         self.assertIn(f"cd {tmp} && claude, accept, then /exit", found["r checkout trusted"].detail)
 
 
+class ProseSkill(unittest.TestCase):
+    def home(self, plugin_skill=False, user_skill=False):
+        home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, home)
+        if user_skill:
+            (home / "skills" / "mine").mkdir(parents=True)
+            (home / "skills" / "mine" / "SKILL.md").write_text("x")
+        (home / "plugins").mkdir()
+        cache = home / "plugins" / "cache" / "say-less"
+        if plugin_skill:
+            (cache / "skills" / "prose").mkdir(parents=True)
+            (cache / "skills" / "prose" / "SKILL.md").write_text("x")
+        (home / "plugins" / "installed_plugins.json").write_text(json.dumps({"plugins": {"say-less@market": [{"installPath": str(cache)}]}}))
+        return home
+
+    def test_a_plugin_skill_that_is_installed_passes(self):
+        self.assertEqual(prose_skill_check("say-less:prose", self.home(plugin_skill=True)).note, "")
+
+    def test_a_plugin_skill_that_is_missing_warns(self):
+        self.assertTrue(prose_skill_check("say-less:prose", self.home()).note.startswith("warning: say-less:prose"))
+        self.assertTrue(prose_skill_check("other:prose", self.home(plugin_skill=True)).note.startswith("warning:"))
+
+    def test_a_user_skill_passes_where_its_folder_exists_and_warns_where_not(self):
+        self.assertEqual(prose_skill_check("mine", self.home(user_skill=True)).note, "")
+        self.assertTrue(prose_skill_check("mine", self.home()).note.startswith("warning:"))
+
+
 class Prompts(unittest.TestCase):
     def test_says_which_step_files_win_and_from_where(self):
         tmp = Path(tempfile.mkdtemp())
@@ -603,6 +631,10 @@ class Prompts(unittest.TestCase):
             (tmp / "repos" / "r").mkdir(parents=True)
             (tmp / "repos" / "r" / "workflow.md").write_text("- Stacks: git-spice")
             self.assertEqual(workflow("r", tmp / "r").note, str(tmp / "repos" / "r" / "workflow.md"))
+            (tmp / "mine" / "workflow.md").parent.mkdir(parents=True, exist_ok=True)
+            (tmp / "mine" / "workflow.md").write_text("- Prose: /all-repos")
+            self.assertEqual(workflow("r", tmp / "r").note, f"{tmp / 'mine' / 'workflow.md'}, {tmp / 'repos' / 'r' / 'workflow.md'}")
+            self.assertEqual(workflow("other", tmp / "other").note, str(tmp / "mine" / "workflow.md"))
 
     def test_names_the_standards_file_in_use(self):
         tmp = Path(tempfile.mkdtemp())
@@ -970,6 +1002,50 @@ class TokenChecks(unittest.TestCase):
             with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value=""), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None):
                 found = {r.name: r.note for r in _repo("r", {"path": tmp, "auto_approve": ["ticket"]}, {}, False, [])}
             self.assertIn("no GitHub origin", found["r marking ready"])
+
+    def test_a_base_with_no_required_check_warns_or_fails_in_admin_mode(self):
+        flows = Path(tempfile.mkdtemp())
+        (flows / ".github" / "workflows").mkdir(parents=True)
+        (flows / ".github" / "workflows" / "ci.yml").write_text("on: push")
+        bare = Path(tempfile.mkdtemp())
+        check = lambda path=flows, merge="": red_blocks("r", "o/r", path, "main", merge)  # noqa: E731
+        none = done(out="[]")
+        open_ = done(out=json.dumps({"protected": False}))
+        found, calls = self.asked(check, none, open_)
+        self.assertEqual((found.ok, calls[0].kwargs["env"]["GH_TOKEN"]), (True, "yours"))
+        self.assertTrue(found.note.startswith("warning:"))
+        found, _ = self.asked(lambda: check(merge="admin"), none, open_)
+        self.assertFalse(found.ok)
+        self.assertIn('drop merge = "admin"', found.detail)
+        ruleset = done(out=json.dumps([{"type": "required_status_checks"}]))
+        found, calls = self.asked(lambda: check(merge="admin"), ruleset)
+        self.assertEqual((found.ok, found.note, len(calls)), (True, "", 1))
+        found, _ = self.asked(check, done(out=json.dumps([{"type": "workflows"}])))
+        self.assertEqual(found.note, "")
+        classic = done(out=json.dumps({"protected": True, "protection": {"required_status_checks": {"contexts": ["ci"]}}}))
+        found, _ = self.asked(lambda: check(merge="admin"), none, classic)
+        self.assertEqual((found.ok, found.note), (True, ""))
+        found, _ = self.asked(lambda: check(bare, "admin"), none, open_)
+        self.assertTrue(found.ok)
+        self.assertIn("no workflow files", found.note)
+        refused = done(1, err="gh: Forbidden (HTTP 403)")
+        for answers in ((refused, refused), (none, refused), (done(out="not json"), open_), (none, done(out="{}")), (done(out="{}"), open_)):
+            found, _ = self.asked(lambda: check(merge="admin"), *answers)
+            self.assertTrue(found.ok, answers)
+            self.assertIn("warning: can't tell", found.note)
+
+    def test_every_repo_on_github_is_asked_whether_a_red_check_blocks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            passed = Result("p", True)
+            for slug, missing, times in (("o/r", (), 1), ("o/r", ("api.github.com",), 0), ("", (), 0)):
+                with mock.patch("workshop.doctor.pipelines", return_value=(passed, [])), mock.patch("workshop.doctor.source_check", return_value=passed), mock.patch("workshop.doctor.github_repo", return_value=slug), mock.patch("workshop.doctor.subprocess.run", return_value=done()), mock.patch("workshop.doctor.Tools.file_at", return_value=None), mock.patch("workshop.doctor.red_blocks", return_value=passed) as asked:
+                    found = {r.name: r for r in _repo("r", {"path": tmp, "merge": "admin"}, {}, False, [], missing=missing)}
+                self.assertEqual(asked.call_count, times)
+                if missing:
+                    self.assertTrue(found["r required checks"].skipped)
+                if times:
+                    self.assertEqual(asked.call_args.args[4], "admin")
 
     def test_a_wrong_auto_approve_fails(self):
         for value, ok in ((["ticket", "docs"], True), ("ticket", False), (["made-up"], False)):

@@ -19,12 +19,12 @@ from typing import Any
 from urllib.parse import quote
 
 from .engine_base import PENDING, STOPS
-from . import autoapprove, hidden, updates
+from . import autoapprove, hidden, scanners, updates
 from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
-from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_source
+from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
@@ -101,6 +101,11 @@ def _tools() -> list[Result]:
         *[Result(f"tool {t}", shutil.which(t) is not None, "not on PATH") for t in TOOLS],
         *[_versioned(t, pinned[t]) for t in MINIMUMS],
     ]
+
+
+def _scanners() -> list[Result]:
+    """Which of security's scanners can run. None is needed, as security notes a skipped one and goes on."""
+    return [Result(f"scanner {s.name}", True, note="" if shutil.which(s.tool) else f"{s.tool} is not on PATH, so security skips it") for s in scanners.SCANNERS]
 
 
 def _skip(name: str, host: str) -> Result:
@@ -238,9 +243,10 @@ def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "", local
 
 def unguarded(work: Path, pane: str, since: float, base: str, env: dict[str, str] | None = None, launch: Launch | None = None, other: str = "") -> str:
     """What a launched agent is missing of the deny list or the agent token, or has of connectors it wasn't given."""
-    wanted = set(agent_settings(work, base=base)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
+    in_file = set(agent_settings(work, base=base, acting=False)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
+    in_process = set(agent_settings(work, base=base, grant=launch.grant if launch else ())["permissions"]["deny"]) | in_file
     kept = json.loads(Tools().local_settings(work) or "{}")
-    for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
+    for where, settings, wanted in (("its process", Tools().launched_settings(pane), in_process), (LOCAL_SETTINGS, kept, in_file)):
         if missing := wanted - set(settings.get("permissions", {}).get("deny", [])):
             return f"the deny list is missing from {where}: {', '.join(sorted(missing))}"
         if launch and settings.get("autoMemoryEnabled") is not False:
@@ -276,10 +282,25 @@ def prompts(name: str, path: Path, pipelines: list[dict[str, Any]] | None = None
     return Result(f"{name} prompts", not missing, detail, ", ".join(f"{n} from {where}" for n, where in found.items()) or "workshop's own")
 
 
+def prose_skill_check(name: str, config: Path | None = None) -> Result:
+    """Warns where the prose skill a prompt names isn't one of your user skills or in an installed plugin. Agents may run on other settings, so a pass shows only that you have it."""
+    home = config or Path(os.environ.get("CLAUDE_CONFIG_DIR", Path.home() / ".claude"))
+    plugin, colon, skill = name.rpartition(":")
+    if not colon:
+        found = (home / "skills" / skill / "SKILL.md").is_file()
+    else:
+        try:
+            installed = json.loads((home / "plugins" / "installed_plugins.json").read_text(encoding="utf-8")).get("plugins", {})
+        except (OSError, ValueError, AttributeError):
+            installed = {}
+        found = any((Path(entry["installPath"]) / "skills" / skill / "SKILL.md").is_file() for key, entries in installed.items() if key.partition("@")[0] == plugin for entry in entries if isinstance(entry, dict) and "installPath" in entry)
+    return Result("prose skill", True, note="" if found else f"warning: {name} isn't installed for agents, so they write plain and say so. Install it, or set prose_skill in the config")
+
+
 def workflow(name: str, path: Path) -> Result:
-    """Which workflow.md the repo's agents get, so a file in the wrong folder shows by its absence."""
-    file = workflow_source(path, name)
-    return Result(f"{name} workflow", True, note=str(file) if file else "workshop's own")
+    """Which workflow.md files the repo's agents get, the shared one first, so a file in the wrong folder shows by its absence."""
+    files = workflow_files(path, name)
+    return Result(f"{name} workflow", True, note=", ".join(map(str, files)) if files else "workshop's own")
 
 
 def standards_in_use(name: str, path: Path, base: str) -> Result:
@@ -604,6 +625,39 @@ def ready_merges(name: str, found: str, base: str) -> Result:
     return Result(title, True, note=f"warning: marking a draft ready may merge it in {found}, as auto_approve is on and doctor can't show that auto-merge is off or {base} needs two approvals")
 
 
+def red_blocks(name: str, found: str, path: Path, base: str, merge: str) -> Result:
+    """Asked with your login, as the token may lack the right to read protection. A base with no required check lets a red PR merge."""
+    title, branch = f"{name} required checks", quote(base, safe="")
+    rules = _call(["gh", "api", f"repos/{found}/rules/branches/{branch}?per_page=100"])
+    unsure = _said(rules) if rules.returncode else ""
+    try:
+        listed = json.loads(rules.stdout) if not unsure else []
+        if not isinstance(listed, list):
+            raise ValueError
+        if any(rule["type"] in ("required_status_checks", "workflows") for rule in listed):
+            return Result(title, True)
+    except (ValueError, TypeError, KeyError):
+        unsure = "GitHub's answer about its rulesets wasn't understood"
+    classic = _call(["gh", "api", f"repos/{found}/branches/{branch}"])
+    try:
+        if classic.returncode == 0:
+            body = json.loads(classic.stdout)
+            checks = body["protection"]["required_status_checks"] if body["protected"] else {}
+            if checks and (checks.get("contexts") or checks.get("checks")):
+                return Result(title, True)
+        else:
+            unsure = unsure or _said(classic)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        unsure = unsure or "GitHub's answer about its branch protection wasn't understood"
+    if unsure:
+        return Result(title, True, note=f"warning: can't tell whether {base} in {found} requires a check, asked with your login: {unsure}")
+    if not any((path / ".github" / "workflows").glob("*.y*ml")):
+        return Result(title, True, note=f"{found} has no workflow files, so no check can run on {base}")
+    if merge == "admin":
+        return Result(title, False, f"{base} in {found} requires no check, so merge = \"admin\" would merge a red PR. Require a check on {base}, or drop merge = \"admin\"")
+    return Result(title, True, note=f"warning: {base} in {found} requires no check, so a red PR could merge. Require a check on {base}")
+
+
 def classic_gaps(rule: dict[str, Any]) -> list[str]:
     """What classic branch protection leaves open. The token acts as you, so a rule that spares admins spares it."""
     kept = {
@@ -697,6 +751,12 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
             results.append(ready_merges(name, slugged, base))
         else:
             results.append(Result(f"{name} marking ready", True, note=f"warning: can't tell whether marking a draft ready can merge it, as {path} has no GitHub origin"))
+    if GITHUB_HOST in missing:
+        results.append(_skip(f"{name} required checks", GITHUB_HOST))
+    elif slugged := github_repo(path):
+        results.append(red_blocks(name, slugged, path, base, repo.get("merge", "")))
+    else:
+        results.append(Result(f"{name} required checks", True, note=f"warning: can't tell whether {base} requires a check, as {path} has no GitHub origin"))
     if token:
         results += [_skip(f"{name} token checks", GITHUB_HOST)] if GITHUB_HOST in missing else token_checks(name, path, base, token)
     if read:
@@ -848,7 +908,7 @@ def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str, read:
 
 
 def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False, read: str = "", lead: str = "") -> list[Result]:
-    results = [*_tools(), settings_check("your Claude settings", claude_settings())]
+    results = [*_tools(), *_scanners(), settings_check("your Claude settings", claude_settings())]
     results += [temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder]
     if token:
         results.append(token_file(Path(cfg["github"]["agent_token_file"]).expanduser()))
@@ -876,6 +936,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         results.append(pending_writes(runs))  # after broken, as a write given up on blocks no other check
         results.append(quarantined(cfg, runs))
     used: list[dict[str, Any]] = []
+    for skill in dict.fromkeys(prose_skill(repo) for repo in ("", *cfg["repos"])):
+        results.append(prose_skill_check(skill))
     for name, repo in cfg["repos"].items():
         if "auto_approve" in repo:
             wrong = autoapprove.bad(name, repo)

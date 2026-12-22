@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import hidden, profiles  # noqa: E402
-from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, contract_text, expand, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_source  # noqa: E402
+from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, contract_text, expand, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_files, workflow_source  # noqa: E402
 
 
 def agent(**extra):
@@ -496,7 +496,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "same-finding.md", "rethink.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 
@@ -576,6 +576,25 @@ class StepLists(unittest.TestCase):
         self.assertLess(text.index("How the work moves"), text.index("/just-mine"))
         self.assertLess(text.index("/just-mine"), text.index("Do not edit any file except your report."))
         self.assertIn("/the-teams", contract(self.repo, "other"))
+
+    def test_the_shared_workflow_comes_first_under_a_heading_and_the_repos_after_it_wins(self):
+        shared, own = self.tmp / "workflow.md", self.repos / "r" / "workflow.md"
+        self.assertEqual(contract(self.repo, "r"), contract_text("contract.md").strip())
+        shared.write_text("- Prose: /all-repos\n- Stacks: git-spice\n")
+        self.assertEqual(workflow_files(self.repo, "r"), [shared])
+        self.assertIn(f"from `{shared}`.", contract(self.repo, "r"))
+        self.assertNotIn("# From", contract(self.repo, "r"))
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_text("- Stacks: gh-stack\n")
+        text = contract(self.repo, "r")
+        self.assertEqual(workflow_files(self.repo, "r"), [shared, own])
+        self.assertLess(text.index(f"# From `{shared}`"), text.index("- Prose: /all-repos"))
+        self.assertLess(text.index("- Stacks: git-spice"), text.index(f"# From `{own}`"))
+        self.assertLess(text.index(f"# From `{own}`"), text.index("- Stacks: gh-stack"))
+        self.assertIn("Where they clash, the second wins.", text)
+        shared.unlink()
+        self.assertEqual(workflow_files(self.repo, "r"), [own])
+        self.assertNotIn("# From", contract(self.repo, "r"))
 
     def test_yours_for_the_repo_also_holds_its_prompts(self):
         (self.repos / "r" / "prompts").mkdir()

@@ -2,6 +2,8 @@ The person reviewed the draft PR {pr} and agreed changes with a senior engineer.
 
 <!-- workshop -->
 
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
 The plan is in `{run}/rework-plan.md`. The task list it changes is in `{run}/tasks.md`. {commits}
 
 When you're done, write `{out}` again as the full PR description, updated for what you changed.

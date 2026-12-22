@@ -6,17 +6,18 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import learn
-from .pipeline import EFFORT
+from . import app_evidence, learn, workstreams
+from .pipeline import EFFORT, contract_text
 from .proof import criteria
 from .review import section
 from .shell import ToolError
-from .store import Run
+from .store import Run, Store
 
 
 STEP_TIMEOUT = 45 * 60
 RETRY_AFTER = 60  # seconds past a usage limit's reset before a step it cut off goes on, so the new window is open
 QUIET_MINUTES = 20  # with herdr saying working, no new pane output or commit for this long means the turn has frozen
+STALL_MINUTES = 45  # a working agent with no new commit for this long gets the stalled mark
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
@@ -52,6 +53,7 @@ MOVED = "someone else has pushed"  # in a stop's reason: the PR has a head works
 UNMERGED = "into the fix failed"  # in a stop's reason: the PR's head couldn't be merged in, which a retry would only repeat
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
 DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again
+BASES = "base-merges.json"  # by PR URL: each merge workshop made, while its CI on the base is unfinished or red, and for a while after
 MERGE_ROUNDS = 3  # updates of one branch for one go, before a base that keeps moving is yours to deal with
 
 
@@ -105,6 +107,9 @@ SKILL_LINE = re.compile(r"/[\w:.-]+( .*)?")  # a prompt that opens with this sta
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
 AFTER_BRANCH = "-after-merge"
 FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open for its fix: branch, title and body
+RETHINK = "rethink.md"  # the prompt that sends a builder back from a review stop to build another way
+RETHINK_OPEN = "rethink-open.md"  # the findings still open then, which the send-back would set aside
+CAPPED = re.compile(r"\S+ still says \S+ after \d+ rounds\.")  # how _follow words the stop at a round cap
 RED_CI = "fix-ci.md"  # the prompt for failing checks, whichever step it goes to
 PR_TEXT = "pr.md"  # the title on its first line, then the description
 PR_BODY = "pr-body.md"  # a new description a reply run drafts, sent on your go with its replies
@@ -119,15 +124,36 @@ def closing(step: dict[str, Any]) -> str:
     return "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
 
 
+def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
+    """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
+    text = method
+    if "rubric" in step:
+        text += f"\n\n{contract_text('rubric.md').strip()}"
+    if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
+        text += f"\n\n{contract_text('visible.md').strip()}"
+    extra = closing(step)  # what the others write becomes the PR
+    if extra and not (step.get("proposes") and run.revised) and not run.on_a_pr:
+        text += contract_text(extra, run.repo)
+    text += notes
+    if tests is not None:  # None keeps the mark, so the engine can see what the text asks for
+        text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
+    text += told
+    if run.heed_note and "feedback.md" not in text:
+        text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
+    for mark, value in fills.items():
+        text = text.replace(mark, value)
+    return text + after
+
+
 def estimating(choices: list[str]) -> str:
     """The design decides how many PRs there are, how big each is and which files it owns, so its talk agrees all three."""
     parts = (
         "\n\nOne ticket builds one PR. Where the design needs more than one, agree the split with them, and write each PR in build order "
         "as a line that is exactly `PR:` and its title" + ", then ` | ` and its size" + (" from the choices below" if choices else ", S, M or L") + ", just before the `QUEUE:` line. "
-        "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` or `OWNS:` lines. "
+        "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` line. "
         "Where a PR needs none of the code of the PRs before it, end its line with ` | alone`: its ticket has no blocker, so it starts at once, beside the rest."
-        "\n\nAlso agree which files each PR owns, and write one line per PR with the `PR:` lines, before the `QUEUE:` line: exactly `OWNS:`, the PR's number, "
-        "then its files, or folders ending in `/`, separated by spaces, such as `OWNS: 2 src/board.py tests/board/`. No globs. "
+        "\n\nAlso agree which files each PR owns, and write one line per PR before the `QUEUE:` line, a design of one PR too: exactly `OWNS:`, the PR's number, "
+        "then its files, or folders ending in `/`, separated by spaces, such as `OWNS: 2 src/board.py tests/board/`, or `OWNS: 1 src/board.py` for one PR. No globs. "
         "Two PRs that need the same file can't run at the same time, so a PR after the first that's marked ` | alone` shares no file with another."
     )
     if not choices:
@@ -178,6 +204,12 @@ def _sorts_findings(step: dict[str, Any]) -> bool:
     if step.get("prompt") == "ai-review.md":
         return "NEEDS_YOU" in step.get("verdict", [])
     return _is_security(step)
+
+
+def _at_cap(run: Any) -> bool:
+    """Whether a review that sorts its findings stopped for want of rounds."""
+    step = run.current or {}
+    return run.status == "parked" and _sorts_findings(step) and bool(CAPPED.match(run.reason)) and run.reason.startswith(step["id"])
 
 
 def _is_security(step: dict[str, Any]) -> bool:
@@ -255,21 +287,28 @@ def blocked_by(parts: list[tuple[str, str, bool]], n: int) -> int:
     return next(m for m in range(n - 1, 0, -1) if m == 1 or not parts[m - 1][2])
 
 
+def listed(words: list[str]) -> list[str]:
+    """The files and folders on an `OWNS:` or `FILES:` line, split by spaces or commas. A remark in brackets, such as `(high confidence)`, is no path. Raises ValueError where the line can't be used."""
+    text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " ", " ".join(words).replace(",", " "))
+    paths = [path for word in text.split() if (path := word.strip("`").removeprefix("./"))]
+    if not paths:
+        raise ValueError("names no path")
+    if any(mark in path for path in paths for mark in "*?["):
+        raise ValueError("has a glob, so name each file, or a folder ending in `/`")
+    return paths
+
+
 def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
-    """What follows `OWNS:` on each such line of a split into `count` PRs: a PR's number, then the files and folders it owns."""
+    """What follows `OWNS:` on each such line of a design of `count` PRs: a PR's number, then the files and folders it owns."""
     owned: dict[int, list[str]] = {}
     for line in lines:
         number, *words = line.replace(",", " ").split() or [""]
-        paths = [path for word in words if (path := word.strip("`").removeprefix("./"))]
-        wrong = (
-            f"gives no PR number from 1 to {count}" if not (number.isdecimal() and 1 <= int(number) <= count)
-            else "names no path" if not paths
-            else "has a glob, so name each file, or a folder ending in `/`" if any(mark in path for path in paths for mark in "*?[")
-            else ""
-        )
-        if wrong:
-            raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.")
-        owned.setdefault(int(number), []).extend(paths)
+        try:
+            if not (number.isdecimal() and 1 <= int(number) <= count):
+                raise ValueError(f"gives no PR number from 1 to {count}")
+            owned.setdefault(int(number), []).extend(listed(words))
+        except ValueError as wrong:
+            raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.") from wrong
     return owned
 
 
@@ -283,6 +322,34 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
     return sum(not any(_within(path, owner) for owner in owned) for path in set(changed))
 
 
+def shared(ours: list[str], theirs: list[str]) -> str:
+    """A path both lists hold: the file, or the folder inside the other one. Nothing where they share none."""
+    return next((max(a, b, key=len) for a in ours for b in theirs if _within(a, b) or _within(b, a)), "")
+
+
+def delivers(run: Run) -> bool:
+    """A run that builds a ticket into a PR, the one kind whose files others wait for."""
+    return not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent)
+
+
+def holding(store: Store, repo: str, until: str) -> list[Run]:
+    """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet."""
+    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr))]
+
+
+def awaits_files(run: Run) -> bool:
+    """Whether a run still has its check of shared files to pass. One back at tasks plans again first."""
+    return run.files_due and run.step > run.index_of("tasks")
+
+
+def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
+    """Why a delivery with these files waits: one of `runs`, not in `skip`, that shares a path and is past its own wait or got its list before `before`. Nothing where none does."""
+    for run in runs:
+        if run.key not in skip and (not run.files_due or run.files_at < before) and (both := shared(ours, workstreams.talked(store, run.repo, run.key) or run.files_planned)):
+            return f"Waits for {run.key}, which plans to change `{both}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+    return ""
+
+
 def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]]) -> None:
     """Parks where two PRs that can run at the same time own one path."""
     waits_on: dict[int, set[int]] = {}
@@ -292,11 +359,8 @@ def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]
         for m in range(1, n):
             if m in waits_on[n]:
                 continue
-            for ours in owned.get(m, []):
-                for theirs in owned.get(n, []):
-                    if _within(theirs, ours) or _within(ours, theirs):
-                        both = max(ours, theirs, key=len)  # the file, or the folder inside the other one
-                        raise Park(f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.")
+            if both := shared(owned.get(m, []), owned.get(n, [])):
+                raise Park(f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.")
 
 
 def size_named(choice: str) -> str:
@@ -355,4 +419,4 @@ PLACES = "places.md"  # where you confirmed an analysis report goes, one place a
 PLACES_ANSWER = "places:"  # starts a typed answer at the gate of an analysis report that names other places, split by ; or by line
 
 
-LIVE_CHECK_STEP = {"id": "live-check", "stage": "Deploy", "kind": "agent", "prompt": "live-check.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "FAILED"]}  # workshop decides the verdict, from the runs inside
+LIVE_CHECK_STEP = {"id": "live-check", "stage": "Deploy", "kind": "agent", "prompt": "live-check.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "FAILED"], "workshop_commands": ["start"]}  # workshop decides the verdict, from the runs inside

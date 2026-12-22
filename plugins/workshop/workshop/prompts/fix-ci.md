@@ -10,6 +10,8 @@ Before you write new production code, go up this ladder and take the first rung 
 
 <!-- workshop -->
 
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
 Before you change anything, write `{run}/premise.md` with one line, `PREMISE: <what you believe is wrong>`.
 
 {commits}

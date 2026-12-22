@@ -1,0 +1,395 @@
+import isolation  # noqa: F401
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from board_fakes import WIDE, pr  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
+from test_board_regression import MERGED  # noqa: E402
+from test_board_regression import Standing as BoardCase  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
+
+from workshop import __main__ as cli  # noqa: E402
+from workshop.board import OPERATE  # noqa: E402
+from workshop.boardview import Standing  # noqa: E402
+from workshop.engine_base import BASES, CI_MINUTES, CI_SETTLE, MERGING  # noqa: E402
+from workshop.merging import Updating, cancel, finish_merges  # noqa: E402
+from workshop.remind import remind  # noqa: E402
+from workshop.settle import put_aside
+from workshop.shell import ToolError  # noqa: E402
+from workshop.store import Store  # noqa: E402
+from workshop.throttle import DAYS  # noqa: E402
+
+ONE, TWO = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
+CFG = {"repos": {"r": {"merge": "admin"}}}
+
+
+def check(state):
+    return [{"name": "ci", "state": state, "link": ""}]
+
+
+class Base(unittest.TestCase):
+    """Two green PRs, each one file, and a base that moves as they merge."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.now, self.merged, self.ci, self.files = 1_000_000.0, [], {}, {ONE: ["a.py"], TWO: ["b.py"]}
+        self.engine = mock.Mock()
+        self.engine.store = Store(Path(tmp.name))
+        self.engine.clock = lambda: self.now
+        tools = self.engine.tools
+        tools.checks.side_effect = lambda url: (f"head{url[-1]}", check("SUCCESS"))
+        tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "main", "mergeCommit": {"oid": f"merge{url[-1]}"} if url in self.merged else None}
+        tools.against_base.side_effect = self.gap
+        tools.merge.side_effect = lambda url, admin, sha: self.merged.append(url)
+        tools.commit_checks.side_effect = lambda slug, sha: self.ci.get(sha, [])
+        tools.commit_sha.side_effect = lambda slug, ref: f"merge{self.merged[-1][-1]}"
+        tools.behind.return_value = 1
+        tools.open_threads.return_value = 0
+        tools.stale_below.return_value = None
+        tools.strict.return_value = False
+        tools.in_stack.return_value = False
+        tools.required_checks.return_value = []
+
+    def gap(self, url, head):
+        theirs = [f for other in self.merged for f in self.files[other]]
+        return {"behind": len(self.merged), "base": "base", "branch": "main", "mergeable": "UNKNOWN", "files": self.files[url], "theirs": theirs}
+
+    def merge(self, url):
+        with cli_patch("repo_of", return_value=("r", url[-1])):
+            return cli.merge(self.engine, CFG, url)
+
+    def standing(self):
+        return Standing.of(self.engine.store, lambda run: False, self.now)
+
+
+class Skip(Base):
+    def test_a_green_pr_on_separate_files_merges_behind_its_base_with_no_update(self):
+        self.merge(ONE)
+        self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+        self.engine.tools.update_branch.assert_not_called()
+
+    def test_a_shared_file_brings_it_up_to_date_first(self):
+        self.files[TWO] = ["a.py"]
+        self.merge(ONE)
+        self.assertIsInstance(self.merge(TWO), Updating)
+        self.assertEqual(self.merged, [ONE])
+
+    def test_anything_unsure_brings_it_up_to_date_first(self):
+        level = {"behind": 1, "base": "base", "branch": "main", "mergeable": "MERGEABLE", "files": ["b.py"], "theirs": ["a.py"]}
+        for name, gap, strict, checks in (("its files", level | {"files": None}, False, check("SUCCESS")), ("the base's", level | {"theirs": None}, False, check("SUCCESS")), ("strict", level, True, check("SUCCESS")), ("no checks", level, False, []), ("unreadable", level, ToolError("no"), check("SUCCESS"))):
+            with self.subTest(name):
+                self.engine.store.write(MERGING, {})
+                self.engine.tools.against_base.side_effect = lambda url, head: gap
+                self.engine.tools.checks.side_effect = lambda url: ("head2", checks)
+                self.engine.tools.strict.side_effect = strict if isinstance(strict, Exception) else lambda url, branch: strict
+                self.assertIsInstance(self.merge(TWO), Updating)
+        self.assertEqual(self.merged, [])
+
+    def test_a_required_check_not_on_the_head_brings_it_up_to_date_first(self):
+        self.merge(ONE)
+        for name, required in (("not there", [["ci", "scan"]]), ("unreadable", ToolError("no"))):
+            with self.subTest(name):
+                self.engine.store.write(MERGING, {})
+                self.engine.tools.required_checks.side_effect = required
+                self.assertIsInstance(self.merge(TWO), Updating)
+        self.assertEqual(self.merged, [ONE])
+
+    def test_required_checks_on_the_head_merge_with_no_update(self):
+        self.engine.tools.required_checks.return_value = ["ci"]
+        self.merge(ONE)
+        self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+        self.engine.tools.update_branch.assert_not_called()
+
+    def test_a_link_with_a_slash_is_recorded_as_one_without(self):
+        self.merge(ONE + "/")
+        self.assertEqual(self.engine.store.read(BASES)[ONE]["slug"], "o/r")
+
+    def test_a_waiting_merge_is_cancelled_by_a_link_with_a_slash(self):
+        self.files[TWO] = ["a.py"]
+        self.merge(ONE)
+        self.merge(TWO)
+        with cli_patch("repo_of", return_value=("r", "2")):
+            cancel(self.engine, CFG, TWO + "/")
+        self.assertEqual(self.engine.store.read(MERGING), {})
+
+    def test_a_merge_the_compare_is_late_to_show_still_counts(self):
+        self.files[TWO] = ["a.py"]
+        self.merge(ONE)
+        self.engine.tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"behind": 0, "theirs": None}
+        self.assertIsInstance(self.merge(TWO), Updating)
+
+    def test_a_base_that_asks_for_an_up_to_date_branch_is_read(self):
+        free = {"protected": False}
+        classic = {"protected": True, "protection": {"required_status_checks": {"contexts": ["ci"]}}}
+        ruled = [{"type": "required_status_checks", "parameters": {"strict_required_status_checks_policy": True}}]
+        for answers, strict in (([ruled], True), (([], {"mergeStateStatus": "BEHIND"}), True), (([], {"mergeStateStatus": "BLOCKED"}, classic), True), (([], {"mergeStateStatus": "CLEAN"}, free), False)):
+            with self.subTest(answers), mock.patch("workshop.tools.run_json", side_effect=list(answers)):
+                self.assertEqual(bool(Tools.strict(mock.Mock(), ONE, "main")), strict)
+
+
+    def test_a_pr_that_conflicts_is_not_merged_behind_its_base(self):
+        self.merge(ONE)
+        self.engine.tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"mergeable": "CONFLICTING"}
+        with self.assertRaisesRegex(ToolError, "fix-conflict"):
+            self.merge(TWO)
+
+    def test_a_stacked_pr_catches_up_first(self):
+        self.merge(ONE)
+        self.engine.tools.in_stack.return_value = True
+        self.assertIsInstance(self.merge(TWO), Updating)
+
+    def test_a_stacked_merge_is_recorded_on_the_base_under_its_bottom_layer(self):
+        self.engine.tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"branch": "layer1"}
+        self.engine.tools.in_stack.return_value = True
+        self.engine.tools.stack_base.return_value = "main"
+        self.merge(TWO)
+        self.assertEqual(self.engine.store.read(BASES)[TWO]["branch"], "main")
+
+
+class Reads(unittest.TestCase):
+    def test_behind_compares_the_commit_with_the_head(self):
+        tools = mock.Mock()
+        tools._compare = lambda url, base, head: Tools._compare(tools, url, base, head)
+        with mock.patch("workshop.tools.run_json", return_value={"behind_by": 3}) as read:
+            self.assertEqual(Tools.behind(tools, ONE, "red", "head"), 3)
+        read.assert_called_once_with("gh", "api", "repos/o/r/compare/red...head")
+
+    def test_commit_sha_reads_the_head_of_the_branch(self):
+        with mock.patch("workshop.tools.run_json", return_value={"sha": "abc"}) as read:
+            self.assertEqual(Tools.commit_sha(mock.Mock(), "o/r", "main"), "abc")
+        read.assert_called_once_with("gh", "api", "repos/o/r/commits/main")
+
+    def test_stack_base_is_the_base_of_the_bottom_layer(self):
+        tools = mock.Mock()
+        tools._stack.return_value = {"number": 7}
+        layers = {"pull_requests": [{"base": {"ref": "main"}}, {"base": {"ref": "layer1"}}]}
+        with mock.patch("workshop.tools.run_json", return_value=layers) as read:
+            self.assertEqual(Tools.stack_base(tools, TWO), "main")
+        read.assert_called_once_with("gh", "api", "repos/o/r/stacks/7")
+
+
+class Stop(Base):
+    def red(self):
+        self.merge(ONE)
+        self.ci["merge1"] = check("FAILURE")
+
+    def test_a_red_base_stops_the_next_merge_with_no_tick_and_a_rerun_lifts_it(self):
+        self.red()
+        with self.assertRaisesRegex(ToolError, "red after .*/pull/1, as ci failed"):
+            self.merge(TWO)
+        self.ci["merge1"] = check("QUEUED")  # a rerun at work lifts nothing
+        with self.assertRaises(ToolError):
+            self.merge(TWO)
+        self.engine.tools.mark_ready.assert_not_called()
+        self.ci["merge1"] = check("SUCCESS")
+        self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_a_link_with_a_slash_is_stopped_too(self):
+        self.red()
+        with self.assertRaisesRegex(ToolError, "red after .*/pull/1, as ci failed"):
+            self.merge(TWO + "/")
+
+    def test_a_running_or_cancelled_base_holds_nothing(self):
+        for state in ("IN_PROGRESS", "CANCELLED"):
+            with self.subTest(state):
+                self.engine.store.write(BASES, {})
+                self.merged.clear()
+                self.merge(ONE)
+                self.ci["merge1"] = check(state)
+                self.merge(TWO)
+                self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_a_head_that_holds_the_red_commit_merges(self):
+        self.red()
+        self.engine.tools.behind.return_value = 0
+        self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_another_base_is_not_stopped(self):
+        self.red()
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "dev", "mergeCommit": None}
+        self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_a_newer_commit_that_passed_lifts_it(self):
+        self.red()
+        self.engine.tools.commit_sha.side_effect = lambda slug, ref: "fix"
+        self.ci["fix"] = check("SUCCESS")
+        self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_a_waiting_merge_ends_on_a_red_base_and_tells_its_run_why(self):
+        self.merge(ONE)
+        folder = self.engine.store.root
+        (folder / "merges.md").write_text(TWO, encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({TWO: "head2"}), encoding="utf-8")
+        self.engine.store.write(MERGING, {TWO: {"approved": "head2", "from": "head2", "base": "base", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 0, "run": "r/DE-1", "ready": True}})
+        self.ci["merge1"] = check("FAILURE")
+        run = mock.Mock(key="DE-1", repo="r", independent=False, landed="")
+        with cli_patch("repo_of", return_value=("r", "2")), mock.patch.object(self.engine.store, "files", return_value=folder), mock.patch.object(self.engine.store, "find", return_value=run):
+            finish_merges(self.engine, CFG)
+        self.assertEqual(self.merged, [ONE])
+        self.assertIn("red after", self.engine.store.read("dropped-merges.json")[TWO]["why"])
+        self.assertIn("red after", self.engine.answer.call_args.args[1])
+
+    def test_a_failed_read_loses_no_notice_and_a_commit_that_skipped_the_check_lifts_nothing(self):
+        self.merge(ONE)
+        self.ci["merge1"] = check("FAILURE")
+        self.engine.tools.commit_sha.side_effect = [ToolError("no"), "lint", "lint"]
+        self.ci["lint"] = [{"name": "lint", "state": "SUCCESS", "link": ""}]
+        for _ in range(2):
+            finish_merges(self.engine, CFG)
+        self.engine.tools.notify.assert_called_once()
+        with self.assertRaisesRegex(ToolError, "red after"):
+            self.merge(TWO)
+
+    def test_a_stack_lands_on_the_base_under_its_bottom_layer(self):
+        self.red()
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "layer1"}
+        self.engine.tools.in_stack.return_value = True
+        self.engine.tools.stack_base.return_value = "main"
+        with self.assertRaisesRegex(ToolError, "CI on main is red"):
+            self.merge(TWO)
+
+    def test_a_listed_run_is_told_why_and_needs_you_lists_the_red_base(self):
+        self.red()
+        folder = self.engine.store.root
+        (folder / "merges.md").write_text(TWO, encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({TWO: "head2"}), encoding="utf-8")
+        with cli_patch("repo_of", return_value=("r", "2")), mock.patch.object(self.engine.store, "files", return_value=folder):
+            cli.merge_listed(self.engine, CFG, mock.Mock(key="DE-1", repo="r", independent=False))
+        self.assertIn("Not merged", self.engine.answer.call_args.args[1])
+        self.assertIn("red after", self.engine.answer.call_args.args[1])
+        for as_json, said in ((False, "red       " + ONE), (True, '"red_bases"')):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.show_needs_you(self.engine, CFG, as_json)
+            self.assertIn(said, out.getvalue())
+
+    def test_a_draft_behind_on_separate_files_leaves_draft_and_merges_with_no_update(self):
+        self.merge(ONE)
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": True, "baseRefName": "main"}
+        self.merge(TWO)
+        self.engine.tools.mark_ready.assert_called_once()
+        self.engine.tools.update_branch.assert_not_called()
+        self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_a_base_still_settling_is_tried_again(self):
+        answers = [ToolError("Base branch was modified"), None]
+        self.engine.tools.merge.side_effect = answers
+        self.assertIn("Merged", self.merge(ONE))
+        self.assertEqual(self.engine.tools.merge.call_count, 2)
+
+    def test_the_board_and_the_reminder_list_the_first_red_merge_and_say_it_once(self):
+        self.merge(ONE)
+        self.merge(TWO)
+        self.ci["merge1"] = check("FAILURE")
+        self.now += CI_SETTLE
+        for _ in range(2):
+            finish_merges(self.engine, CFG)
+        self.engine.tools.notify.assert_called_once()
+        found = self.standing().waiting()
+        self.assertEqual([(w.ref, w.name, w.label) for w in found], [(("#pr", ONE), "r#1", "fix")])
+        said = []
+        remind(self.engine.store, found, 1_790_000_000.0, lambda title, body: said.append(body), work={day: (0, 24) for day in DAYS})
+        self.assertEqual(said, ["r#1 fix"])
+
+    def test_two_waiting_merges_both_merge_in_one_tick(self):
+        entry = {"base": "base", "branch": "main", "checks": ["ci"], "since": self.now - CI_SETTLE, "rounds": 0, "run": "", "ready": True}
+        self.engine.store.write(MERGING, {url: entry | {"approved": f"head{url[-1]}", "from": f"head{url[-1]}"} for url in (ONE, TWO)})
+        with cli_patch("repo_of", return_value=("r", "1")):
+            finish_merges(self.engine, CFG)
+        self.assertEqual(self.merged, [ONE, TWO])
+        self.engine.tools.update_branch.assert_not_called()
+
+    def test_merge_listed_merges_both_and_tells_the_run_at_once(self):
+        folder = self.engine.store.root
+        (folder / "merges.md").write_text(f"{ONE}\n{TWO}\n", encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({ONE: "head1", TWO: "head2"}), encoding="utf-8")
+        with cli_patch("repo_of", return_value=("r", "1")), mock.patch.object(self.engine.store, "files", return_value=folder):
+            cli.merge_listed(self.engine, CFG, mock.Mock(key="DE-1", repo="r", independent=False))
+        self.assertEqual(self.merged, [ONE, TWO])
+        self.engine.answer.assert_called_once()
+
+    def red_then_newer(self):
+        self.red()
+        self.engine.tools.commit_sha.side_effect = lambda slug, ref: "docs"
+        self.engine.tools.behind.return_value = 0
+        self.now += 1
+        self.merge(TWO)
+        self.ci["merge2"] = check("SUCCESS")
+
+    def test_a_newer_merge_that_passed_clears_an_older_red_after_the_wait(self):
+        self.red_then_newer()
+        self.now += CI_SETTLE - 1
+        finish_merges(self.engine, CFG)
+        self.assertEqual(self.engine.store.read(BASES)[ONE]["red"], ["ci"])
+        self.now += 1
+        finish_merges(self.engine, CFG)
+        self.assertFalse(self.engine.store.read(BASES).get(ONE, {}).get("red"))
+
+    def test_a_merge_is_read_for_an_hour(self):
+        self.merge(ONE)
+        self.ci["merge1"] = check("SUCCESS")
+        self.now += CI_MINUTES * 60 - 1
+        finish_merges(self.engine, CFG)
+        self.assertIn(ONE, self.engine.store.read(BASES))
+        self.now += 1
+        finish_merges(self.engine, CFG)
+        self.assertNotIn(ONE, self.engine.store.read(BASES))
+
+    def test_a_base_that_turns_red_while_a_draft_waits_stops_it(self):
+        self.merge(ONE)
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": True, "baseRefName": "main", "mergeCommit": {"oid": "merge1"}}
+        self.engine.wait.side_effect = lambda seconds: self.ci.update(merge1=check("FAILURE"))
+        with self.assertRaisesRegex(ToolError, "red after"):
+            self.merge(TWO)
+        self.assertEqual(self.merged, [ONE])
+
+    def test_an_updated_pr_ends_on_a_red_base(self):
+        self.red()
+        self.engine.store.write(MERGING, {TWO: {"approved": "old", "from": "old", "base": "base", "branch": "main", "checks": ["ci"], "since": self.now, "rounds": 1, "run": ""}})
+        self.engine.tools.parents.return_value = ["old", "base"]
+        with cli_patch("repo_of", return_value=("r", "2")):
+            finish_merges(self.engine, CFG)
+        self.assertIn("red after", self.engine.store.read("dropped-merges.json")[TWO]["why"])
+        self.assertEqual(self.merged, [ONE])
+
+
+class Board(BoardCase):
+    def test_a_red_merge_with_no_run_has_a_row_and_a_detail_listed_pr_or_not(self):
+        self.store.write(BASES, {ONE: {"repo": "r", "slug": "o/r", "branch": "main", "commit": "c", "files": [], "at": self.now, "red": ["ci"], "red_at": self.now, "done": True}})
+        for listed in ([], [pr(ONE, mine=True, **MERGED)]):
+            with self.subTest(listed=bool(listed)):
+                self.put(prs=listed)
+                self.board.reload()
+                self.assertIn("main is red: ci failed", self.screen(OPERATE))
+                self.assertEqual([w.ref for w in self.board.waiting()], [("#pr", ONE)])
+                self.board.press(ord("j"), WIDE)
+                self.assertIn("No more PRs merge into main", " ".join(line.text for line in self.board.detail(("#pr", ONE), WIDE)))
+                self.assertEqual(self.board.standing().row_of(("#pr", ONE)).group, "Needs you")
+                self.board.filter = "r"
+                self.assertIn("r#1", self.screen(OPERATE))
+                self.board.filter = ""
+
+    def test_a_snoozed_red_row_stays_snoozed(self):
+        self.store.write(BASES, {ONE: {"repo": "r", "slug": "o/r", "branch": "main", "commit": "c", "files": [], "at": self.now, "red": ["ci"], "red_at": self.now, "done": True}})
+        put_aside(self.store, ONE, 0, "c")
+        self.board.reload()
+        self.assertEqual(self.board.standing().row_of(("#pr", ONE)).group, "Snoozed")
+
+
+if __name__ == "__main__":
+    unittest.main()

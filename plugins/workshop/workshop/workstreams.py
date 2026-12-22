@@ -6,6 +6,7 @@ from . import leaks
 from .store import Run, Store
 
 FOLDER = "workstreams"
+ONE_PR = "planned.json"  # the files each design of one PR plans to change, by ticket, kept out of the records so the ticket joins no workstream
 KINDS = ("interface", "order", "scope")  # what a log entry can say changed
 # Added to a build's prompt only when its ticket is in a record, so no other run's prompt changes.
 OTHERS_RELY = "\n\nThis ticket is one part of a workstream. In `{run}/implement.md`, add a `## Others rely on` section: the names, shapes and behaviours of what you built that a sibling ticket could rely on, or that differ from the design. Write `None` where there are none."
@@ -38,15 +39,30 @@ def _write(store: Store, name: str, tickets: list[tuple[str, str]], owns: dict[s
 
 
 def split(store: Store, repo: str, tickets: list[tuple[str, str]], design: str, owns: dict[str, list[str]] | None = None) -> str:
-    """Records a split, from each part's key and the key it's blocked by, the original ticket first, and the files each key plans to change. A design that looks to hold a secret is left out, and the kind of secret returned."""
+    """Records a split, from each part's key and the key it's blocked by, the original ticket first, and the files each key plans to change. A design that looks to hold a secret is left out, and the kind of secret returned. The design a new one replaces goes to `older`."""
     kind = next((found for line in design.splitlines() if (found := leaks.kind_of(line))), "")
-    _write(store, f"{repo}--{tickets[0][0]}", [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], {_ref(repo, key): files for key, files in (owns or {}).items()}, design="" if kind else design.strip(), withheld=bool(kind))
+    name = f"{repo}--{tickets[0][0]}"
+    record = store.read(f"{FOLDER}/{name}/record.json")
+    old = record.get("design", "").strip()
+    older = [*record.get("older", []), *([old] if old and old != design.strip() else [])]  # a second sign-off replaces the design, and a part's brief may still hold the first
+    _write(store, name, [(_ref(repo, key), _ref(repo, after) if after else "") for key, after in tickets], {_ref(repo, key): files for key, files in (owns or {}).items()}, design="" if kind else design.strip(), withheld=bool(kind), older=list(dict.fromkeys(older)))
     return kind
 
 
 def planned(store: Store, repo: str, key: str) -> list[str] | None:
     """The files a ticket's part planned to change, as its split's sign-off kept them, or None where it has no list."""
     return next((t["owns"] for t in find(store, _ref(repo, key))[1].get("tickets", []) if t.get("ticket") == _ref(repo, key) and t.get("owns")), None)
+
+
+def keep_one(store: Store, repo: str, key: str, files: list[str]) -> None:
+    """Keeps the files a design of one PR plans to change, or forgets them with none."""
+    kept = {ref: found for ref, found in store.read(ONE_PR).items() if ref != _ref(repo, key)}
+    store.write(ONE_PR, kept | ({_ref(repo, key): files} if files else {}))
+
+
+def talked(store: Store, repo: str, key: str) -> list[str]:
+    """The files a ticket's design talk planned, from its split's record or a design of one PR, or none."""
+    return planned(store, repo, key) or store.read(ONE_PR).get(_ref(repo, key), [])
 
 
 def drop_owns(store: Store, repo: str, key: str) -> None:

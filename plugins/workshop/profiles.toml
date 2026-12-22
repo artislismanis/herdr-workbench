@@ -1,6 +1,6 @@
 # The delivery profile table: one cell for each size (S, M, L) and risk (low, medium, high).
 # A cell starts from a pipeline (default ticket) and changes it. A repo replaces a whole cell with
-# [repos.<name>.profiles.<cell>], same keys. The README's Pipelines says how a cell is chosen.
+# [repos.<name>.profiles.<cell>], same keys. `docs/reference/pipelines.md`, Pipelines, says how a cell is chosen.
 #
 #   prepare   how much preparing a ticket of this cell gets: none, prepare-medium or prepare, read by workshop prepare
 #   pipeline  the pipeline the cell starts from, default ticket

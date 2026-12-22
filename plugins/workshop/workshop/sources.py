@@ -40,6 +40,7 @@ class Ticket:
     bug: bool = False  # the tracker marks it one
     design_file: str = ""  # the attached design.md alone, as nothing in the body marks where it ends
     description: str | None = None  # the description field alone, as the body holds comments and attached files too
+    requirements_file: str = ""  # the attached requirements.md alone, as the design_file is
 
 
 @dataclass
@@ -539,7 +540,7 @@ class JiraSource:
         attached = self._attached(f.get("attachment") or [])
         body = "\n\n".join([f.get("description") or "", *self._sections(attached), *comments])
         bug = (f.get("issuetype") or {}).get("name", "").lower() == "bug"
-        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""), description=f.get("description") or "")
+        return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""), requirements_file=attached.get("requirements.md", ""), description=f.get("description") or "")
 
     def _sections(self, attached: dict[str, str]) -> list[str]:
         """A section too long for the description is attached in full, and the agent needs all of it. The newest copy of each wins."""

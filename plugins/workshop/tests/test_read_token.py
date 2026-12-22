@@ -37,7 +37,7 @@ def started(tools, work, read_only, before=None):
 
     with mock.patch("workshop.tools.run", side_effect=run), mock.patch("workshop.tools.permission_mode", return_value="auto"):
         tools.start_agent("a", "p1", Path("/runs/x"), work=work, flag=flag, read_only=read_only, before=before)
-    return flag, json.loads(flag.read_text()).get("env"), json.loads((work / ".claude" / "settings.local.json").read_text()).get("env")
+    return flag, {k: v for k, v in json.loads(flag.read_text()).get("env", {}).items()} or None, json.loads((work / ".claude" / "settings.local.json").read_text()).get("env")
 
 
 class Config(unittest.TestCase):
@@ -199,7 +199,9 @@ class InTheEngine(Case):
         self.assertEqual((self.engine.store.load(run.repo, run.key).talk_pane, "p2" in self.tools.closed), ("", True))
 
     def test_a_restart_keeps_the_talk_so_the_next_builder_can_close_it(self):
-        self.builder_stopped_with_a_talk()
+        run = self.builder_stopped_with_a_talk()
+        run.step_pane = "p3"  # the fake splits every pane as p2, which is the talk's
+        self.engine.save(run)
         again = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
         self.assertEqual((again.talk_pane, "p2" in self.tools.closed), ("p2", False))
         self.engine._wrote_kind(again, "build")
