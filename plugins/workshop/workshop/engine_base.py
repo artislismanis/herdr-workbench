@@ -312,7 +312,7 @@ def blocked_by(parts: list[tuple[str, str, bool]], n: int) -> int:
 def listed(words: list[str]) -> list[str]:
     """The files and folders on an `OWNS:` or `FILES:` line, split by spaces or commas. A remark in brackets, such as `(high confidence)`, is no path. Raises ValueError where the line can't be used."""
     # `a.py#two,one` is one odd name, not the part `two` and a file `one`
-    text = re.sub(r"#[^\s#,]*,(?=[^\s#,]+(?![^\s,]))", " ", " ".join(words))
+    text = re.sub(r"#[^\s#,/]*,(?=[^\s#,]+(?![^\s,]))", " ", " ".join(words))
     text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " ", text.replace(",", " "))
     paths = [_whole(path) for word in text.split() if (path := word.strip("`").removeprefix("./"))]
     if not paths:
