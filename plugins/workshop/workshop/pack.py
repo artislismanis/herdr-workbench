@@ -214,7 +214,6 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
     scripts: dict[str, None] = {}  # changed files that aren't Python
     calls: dict[str, set[str]] = {}  # what each changed Python function calls, and from which files
     shell_words: set[str] = set()
-    shell_names: set[str] = set()
     changed: set[tuple[str, int]] = set()
     python = [(s, was, now) for s, was, now in files if (now or was).endswith(".py")]
     before, after = old.python(was for _, was, _ in python if was), new.python(now for _, _, now in python if now)
@@ -224,14 +223,11 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
         path = now or was
         if status == "D":
             notes.append(f"`{was}` is deleted.")
-        if not was:
-            ranges = ([], [(1, 10**9)])
-        elif not now:
-            ranges = ([(1, 10**9)], [])
-        elif (was not in before and was not in earlier) or (now not in after and now not in texts):
-            ranges = ([], [])  # a submodule, binary or big file has no lines to diff
-        else:
+        read_old, read_new = was in before or was in earlier, now in after or now in texts
+        if read_old and read_new:
             ranges = changed_lines(new.git("diff", "-U0", "--no-ext-diff", "--no-textconv", f"{old.tree}:{was}", f"{new.tree}:{now}"))
+        else:  # with one side to read, all of it counts as changed
+            ranges = ([(1, 10**9)] if read_old else [], [(1, 10**9)] if read_new else [])
         if path.endswith(".py"):
             sides = [(side, name) for side, name in ((before, was), (after, now)) if name]
             if any(side.get(name) is None for side, name in sides):
@@ -245,7 +241,8 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
                     # A removal at a function's edge shows only on the old side.
                     lost = {f.qualname for f in touched(before[was][1], ranges[0])}
                     hit = {id(f) for f in touched(found, ranges[1])}
-                    every = [f for f in found if id(f) in hit or f.qualname in lost]
+                    then = {(f.qualname, "\n".join(before[was][0][f.start - 1 : f.end])) for f in before[was][1]}
+                    every = [f for f in found if id(f) in hit or (f.qualname in lost and (f.qualname, "\n".join(lines[f.start - 1 : f.end])) not in then)]
                 for f in every:
                     changed.add((now, f.start))
                     sections["Changed functions"].append(Block("changed functions", now, shown(f, lines)))
@@ -277,14 +274,13 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
                     sections["Changed functions"].append(Block("changed functions", now, f"### {now}:{at + 1} {name}\n\n{body}\n"))
                     shell_words |= set(re.findall(r"[A-Za-z_][\w-]*", body)) - {name}
                 names[name] = None
-                shell_names.add(name)
-    callers(new, names, shell_names, scripts, changed_paths, changed, sections)
+    callers(new, names, scripts, changed_paths, changed, sections)
     wanted_modules = {path: imported(file[2]) for path, file in after.items() if file}
     callees(new, calls, wanted_modules, shell_words, changed_paths, changed, sections)
     return notes, sections
 
 
-def callers(new: Tree, names: dict[str, None], shell_names: set[str], scripts: dict[str, None], near: set[str], changed: set[tuple[str, int]], sections: dict[str, list[Block]]) -> None:
+def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: set[str], changed: set[tuple[str, int]], sections: dict[str, list[Block]]) -> None:
     """Fills the callers and the tests, both found by who names a changed function."""
     basenames = {PurePosixPath(path).name: path for path in scripts}
     if not names and not basenames:
@@ -323,15 +319,14 @@ def callers(new: Tree, names: dict[str, None], shell_names: set[str], scripts: d
             seen.add(key)
             text = shown(f, lines, line) if f else f"### {path}:{line} (module level)\n\n{lines[line - 1]}\n"
             found.append(((order, path, line), "Callers", Block(f"callers of `{name}`", path, text)))
-    shell = re.compile(rf"\b({'|'.join(map(re.escape, sorted(shell_names)))})\b") if shell_names else None
     for path, number, line in hits:
         suffix = PurePosixPath(path).suffix.lower()
-        if suffix in PROSE:
+        if suffix in PROSE and PurePosixPath(path).name != "CMakeLists.txt":
             continue
         test = bool(TEST_PATH.search(path))
         word = next((w for w in basenames if basenames[w] != path and re.search(rf"(?<![\w.-]){re.escape(w)}(?![\w-])", line)), "")
         if suffix not in (".py", *DATA):
-            match = shell.search(line) if shell else None
+            match = wanted.search(line) if wanted else None
             word = word or (match[1] if match else "")
         if not word or SHELL_NAME.match(line):
             continue
