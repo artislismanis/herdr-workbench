@@ -60,7 +60,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         doing = "waiting for the checks that leaving draft started" if ready else f"being brought up to date with {pending['branch']}"
         return Updating(f"{url} is {doing}. It merges once its checks pass.")
     pr, usual = engine.tools.pr_state(url), cfg["repos"][repo].get("base", "main")
-    if why := basewatch.refusal(engine, url, pr, head, usual):
+    if why := basewatch.refusal(engine, url, pr, head, usual, checks):
         raise ToolError(why)
     if pr["isDraft"]:  # here, as GitHub refuses a draft only at the merge itself, after any update and its checks
         try:
@@ -92,7 +92,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             started = ready_checks(engine, repo, url, head, checks)
         if said := moved_on(engine, repo, url, head):
             return said
-        if why := basewatch.refusal(engine, url, pr, head, usual):
+        if why := basewatch.refusal(engine, url, pr, head, usual, None if started else checks):
             raise ToolError(why)
         gap = engine.tools.against_base(url, head)  # the base can move during that wait
         needs = basewatch.catch_up(engine, repo, url, head, checks, gap)
@@ -177,7 +177,10 @@ def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks
     One that hasn't started once CI_SETTLE has passed isn't, as long as at least one other of them is back, unless the base requires it.
     Some only run when a PR is marked ready or labelled, so never come back. One that has started holds the merge until it finishes.
     The base's required checks count whether or not they've started.
+    An update also waits on a merge made before it whose commit isn't read, as another update would bring nothing.
     """
+    if pending["rounds"] and basewatch.unread_before(engine, url, pending["branch"], pending["since"]):
+        return False
     waited = engine.clock() - pending["since"]
     before, present = set(pending["checks"]), {c["name"] for c in checks}
     if waited < CI_SETTLE or unfinished(checks) or before and not before & present:
@@ -401,7 +404,9 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         head, checks = engine.tools.checks(url)
         updated = head != pending["from"] and carries(engine, cfg, url, pending, head)
         usual = cfg["repos"][repo_of(cfg, url)[0]].get("base", "main")
-        red = basewatch.refusal(engine, url, pr, head, usual) if updated or pending.get("ready") else ""  # an update on its way may bring the red commit
+        weigh = updated or pending.get("ready")  # an update on its way may bring the red commit
+        done = weigh and settled(engine, repo_of(cfg, url)[0], url, pending, checks)
+        red = basewatch.refusal(engine, url, pr, head, usual, checks if done else None) if weigh else ""
     except STOPS as failed:
         if waited >= CI_MINUTES * 60:
             raise
@@ -435,7 +440,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         red = ", ".join(c["name"] for c in checks if c["state"] in FAILED_CHECKS)
         when = "after workshop's conflict fix" if pending.get("fixed") else "after it was marked ready" if pending.get("ready") else f"once it was up to date with {pending['branch']}"
         give_up(engine, cfg, url, pending, f"Checks failed {when}: {red}.")
-    elif not settled(engine, repo_of(cfg, url)[0], url, pending, checks):
+    elif not done:
         if waited >= CI_MINUTES * 60:
             since = "marked ready" if pending.get("ready") else "brought up to date"
             give_up(engine, cfg, url, pending, f"Its checks hadn't finished {CI_MINUTES} minutes after it was {since}.")

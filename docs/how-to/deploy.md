@@ -24,10 +24,11 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 - the base asks for an up-to-date branch, even with `merge = "admin"`
 - a check the base requires is not on the head, or workshop can't read which are required
 - the PR is in a GitHub stack or conflicts
+- a merge into the base in the last 10 minutes has no list of files, as after a stack merge. Where its merge commit is unread too, the PR gets one update for it. It then waits until workshop reads that commit or the 10 minutes pass
 
-**A red base.** Workshop watches CI on each merge commit it makes. A failed check there stops the next merge into that branch of that repo. A cancelled or running check stops nothing, and a commit with no checks after 60 minutes counts as not red. The board lists the first red merge under Needs you, `workshop needs-you` lists it too, and you're told once. A merge waiting for checks ends, and you're told why.
+**A red base.** Workshop watches CI on each merge commit it makes. A failed check there stops the next merge into that branch of that repo. A cancelled or running check stops nothing, and a commit with no checks after 60 minutes counts as not red. The board lists the last red merge on each base under Needs you, `workshop needs-you` lists it too, and you're told once. A merge waiting for checks ends, and you're told why.
 
-A PR whose branch has the red commit can still merge, so a fix can land. The stop lifts by itself once a rerun on the red commit passes. It also lifts once a newer commit on the base runs the same checks and they pass. A skipped check does not count. Another check that fails on the red commit stops merges again, while workshop still reads it. That is for an hour, or longer while a check runs.
+A PR can still merge where its branch has the red commit and passed the failed check on its own head. That way a fix can land. A skipped check does not count. While those checks run, a waiting merge waits. A check that runs on the base alone never runs on a PR, so rerun it there or merge on GitHub. Mark a draft ready yourself where the check starts only then. The stop lifts by itself once a rerun on the red commit passes. It also lifts once a newer commit on the base runs the same checks and they pass. A skipped check does not count. Another check that fails on the red commit stops merges again, while workshop still reads it. That is for an hour, or longer while a check runs.
 
 Workshop reads the checks of each merge for an hour, as GitHub lists some late. A renamed check needs a hand fix: remove the red merge from `base-merges.json` in the state folder of workshop.
 
