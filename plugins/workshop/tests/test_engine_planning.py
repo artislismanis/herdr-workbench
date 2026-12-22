@@ -1405,6 +1405,28 @@ class Prepare(unittest.TestCase):
         self.engine.resume(run)
         self.assertEqual((len(handed), filed), (1, ["C"]))
 
+    def stopped_at_its_handover(self):
+        self.handing()
+        self.ticket.hand_on = mock.Mock(side_effect=ToolError("GitHub down"))
+        run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=1), text="### What\n\nA.\n\nHANDOFF: 9 | Do B.\nVERDICT: READY\n")
+        self.assertEqual((run.status, self.ticket.text), ("parked", "Body"))
+        self.ticket.hand_on = mock.Mock()
+        return run, len(self.tools.prompts)
+
+    def test_a_retry_after_your_yes_finishes_the_sign_off_with_no_new_talk(self):
+        run, prompts = self.stopped_at_its_handover()
+        run = self.engine.retry(run)
+        self.assertEqual((run.status, run.landed, self.ticket.tags), ("done", "planned", ["planned"]), run.reason)
+        self.assertIn("- 9: Do B.", self.ticket.text)
+        self.ticket.hand_on.assert_called_once_with("7", "9", "Do B.")
+        self.assertEqual(len(self.tools.prompts), prompts)
+
+    def test_a_retry_with_a_note_after_your_yes_goes_back_to_the_talk(self):
+        run, prompts = self.stopped_at_its_handover()
+        run = self.engine.retry(run, "Leave B here.")
+        self.assertEqual((run.status, self.ticket.text), ("running", "Body"))
+        self.assertGreater(len(self.tools.prompts), prompts)
+
     def test_the_brief_holds_what_the_tickets_before_it_agreed(self):
         self.ticket.upstream = lambda key: [("5", "### Out of scope\n\nThe edge cases go to 7.")]
         run = self.start()

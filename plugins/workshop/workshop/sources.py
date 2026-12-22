@@ -186,9 +186,9 @@ def prepared(body: str, section: str, text: str, heading: str = "## ", markup: C
     return "\n\n".join([*written, f"{heading}{ORIGINAL}\n\n{original.strip()}"]).strip() + ("\n" if not original.strip() else "")
 
 
-def noted(body: str, origin: str, text: str, heading: str = "## ", markup: Callable[[str], str] = str) -> str:
-    """A ticket with a note under its own heading for each landing, after all else. A second note from the same landing replaces the first, and the rest stays as it is."""
-    title = f"{heading}Since the design: {origin}"
+def noted(body: str, origin: str, text: str, heading: str = "## ", markup: Callable[[str], str] = str, says: str = "Since the design:") -> str:
+    """A ticket with a note under its own heading for each origin, after all else. A second note from the same origin replaces the first, and the rest stays as it is."""
+    title = f"{heading}{says} {origin}"
     block = f"{title}\n\n{markup(text).strip()}"
     body = body.replace("\r\n", "\n")
     earlier = re.compile(rf"^{re.escape(title)}[ \t]*\n.*?(?=^{re.escape(heading)}|\Z)", re.MULTILINE | re.DOTALL)
@@ -256,6 +256,11 @@ class GitHubSource:
     def note(self, key: str, origin: str, text: str) -> None:
         """What a part that merged changed for this ticket, under its own heading. The ticket's design stays as it was."""
         self.rewrite(key, noted(self.body(key), origin, text))
+
+    def hand_on(self, origin: str, target: str, what: str) -> None:
+        """What another issue gave this one, under its own heading, so a later prepare of this issue keeps it. A rerun replaces it."""
+        key = target.removeprefix("#")
+        self.rewrite(key, noted(self.body(key), f"#{origin}", what, says="Taken over from"))
 
     def create(self, title: str, body: str, *, labels: Sequence[str] = ()) -> str:
         for name in labels:
@@ -797,6 +802,12 @@ class MarkdownSource:
         (where / f"{key}.md").write_text(f"# {title}\n\n{body}\n", encoding="utf-8")
         return key
 
+    def hand_on(self, origin: str, target: str, what: str) -> None:
+        """As GitHub's, in a file that waits, is claimed or is held."""
+        if not self.has(target):
+            raise ToolError(f"there's no intent named {target} to hand work to")
+        self.rewrite(target, noted(self.body(target), origin, what, says="Taken over from"))
+
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], **_: Any) -> str:
         """A proposal in held/, which nothing builds until you move it up."""
         return self.create(title, f"Taken over from {origin}.\n\n{what}", hold=True)
@@ -1289,6 +1300,11 @@ class PrepareSource:
         if not (hand_on := getattr(self.ticket, "hand_on", None)):
             raise ToolError("this source can't hand work to another ticket")
         hand_on(self._key(key), target, what)
+
+    def names_file(self, key: str, target: str) -> bool:
+        """Whether a handover names a file in the ticket's own folder, as a file's key has no number to tell it by."""
+        source, _ = owner(self.ticket, self._key(key))
+        return isinstance(source, MarkdownSource) and source.has(target.removeprefix(f"{self._key(key).partition(':')[0]}:"))
 
     def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):

@@ -169,6 +169,7 @@ class Interventions:
         if to:
             return self._send_back(run, note, to, stopped=True, accept_hooks=accept_hooks)
         self._lose_go(run, "was retried")
+        agreed = not note and run.phase == "finished" and not run.over_budget and run.current is not None and self._talk_agreed(run, run.current)  # only the write to the ticket failed
         question = self._is_question(run)  # asked before _rearm, which makes a budget stop look like one
         noted = bool(note) and not replied and question  # the note is your answer, which stays off the ticket: answer() says only where you gave it
         self._rearm(run)
@@ -202,6 +203,8 @@ class Interventions:
             return run
         if note and step is not None and step["kind"] == "agent":
             return self.answer(run, note, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
+        if agreed:
+            return self.resume(run)
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.phase = "parked", ""
