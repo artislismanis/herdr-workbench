@@ -469,6 +469,8 @@ class LastRed(Base):
 
     def test_the_refusal_names_the_last_merge_that_stops_this_pr(self):
         self.two_reds()
+        with self.assertRaisesRegex(ToolError, "red after .*/pull/2,"):
+            self.merge("https://github.com/o/r/pull/3")
         self.engine.tools.behind.side_effect = lambda url, commit, head: int(commit == "merge1")
         with self.assertRaisesRegex(ToolError, "red after .*/pull/1,"):
             self.merge("https://github.com/o/r/pull/3")
