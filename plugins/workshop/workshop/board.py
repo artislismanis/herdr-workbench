@@ -902,7 +902,8 @@ class Board:
         """Answers are collected, and sent as one, so several decisions are one go. Esc leaves your place."""
         if not self.refreshing and self.follow.get(named(run), False) is None:  # its question is on screen, so none is held
             del self.follow[named(run)]
-            self.stale.pop(named(run), None)
+        if (wrote := self.stale.pop(named(run), None)) is not None:
+            self.say_moved(named(run), wrote)
         if (kept := self.paused.pop(named(run), None)) and kept[3] == self.stop_of(run):
             first, self.queue, self.given = kept[:3]
             self.series = True

@@ -243,6 +243,21 @@ class MovedStop(unittest.TestCase):
         self.drain()
         self.assertTrue(self.board.message.startswith("approve r/2 broke r/1 has moved on"), self.board.message)
 
+    def test_tab_to_a_stale_run_keeps_the_typed_words_in_the_message(self):
+        self.gate()
+        self.queued()
+        self.type_in("mind the gap")
+        self.enter()
+        self.gate("2")
+        self.saved("1", step=1)
+        with mock.patch.object(self.board, "catch_up"):
+            self.board.work_through()
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(9)
+        self.assertEqual((self.board.asking.key, self.board.asking.stop[1]), ("r/1", "1"))
+        self.assert_printed("mind the gap")
+
     def test_a_size_card_waits_for_an_unread_message(self):
         self.board.say_moved("r/1", ())
         self.board.sizing = ["r/7"]
