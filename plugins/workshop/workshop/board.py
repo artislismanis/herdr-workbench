@@ -919,7 +919,9 @@ class Board:
             if command in (SEND_BACK, DROP_IT) and (run := next((r for r in self.runs if named(r) == asking.key), None)):  # each opens a card of its own
                 opened = self.back_ask(run) if command == SEND_BACK else self.drop_ask(run)
                 self.opener = (opened, self.pick(asking, typing, command)) if asking.counted else None
+                since = self.record.card
                 self.begin_note(opened)
+                self.record.card = since  # `took` runs from the first card, as docs/reference/events.md says
                 return
             if command == TALK:  # the run stays stopped, and its card is here when you come back
                 self.log_answer(asking, typing, command)
@@ -1154,25 +1156,25 @@ class Board:
         typing = self.choice == len(asking.options)
         keep = asking.command == "keep"
         head = [rule(cell(asking.key or "Answer", width - 6).rstrip(), width), *wrapped(asking.question, width - 1, "bold")]
-        ranked = [(5, head[0]), *((5 if i else 0, line) for i, line in enumerate(head[1:]))]  # the higher a row's rank, the sooner it goes
+        ranked = [(1, head[0]), *((1 if i else 0, line) for i, line in enumerate(head[1:]))]  # the higher a row's rank, the sooner it goes
         for line in asking.context:
             if not line.startswith(ANSWERS):
-                ranked += [((4 if i else 0) if keep else 6, plain(f" {part.text}")) for i, part in enumerate(wrapped(line, room)[: None if keep else BRIEF_ROWS])]
+                ranked += [((2 if i else 0) if keep else 6, plain(f" {part.text}")) for i, part in enumerate(wrapped(line, room)[: None if keep else BRIEF_ROWS])]
         ranked.append((6, plain()))
         for i, (label, _, _) in enumerate(asking.options):
             parts = [part.text for part in wrapped(label, room)]
             if i != self.choice and len(parts) > OPTION_ROWS:
                 parts = [*parts[: OPTION_ROWS - 1], f"{parts[OPTION_ROWS - 1][: room - 1]}…"]
-            ranks = (0, 2) if i == self.choice else (3, 5)
+            ranks = (0, 4) if i == self.choice else (3, 5)
             ranked += [(ranks[bool(j)], plain(f" {'›' if i == self.choice and not j else ' '} {part}", "bold" if i == self.choice else "")) for j, part in enumerate(parts)]
-        ranked += [(5, plain(f" {part.text}")) for line in asking.context if line.startswith(ANSWERS) for part in wrapped(line, room)]
+        ranked += [(1, plain(f" {part.text}")) for line in asking.context if line.startswith(ANSWERS) for part in wrapped(line, room)]
         ranked += [(0, plain(f" {'›' if typing else ' '} {asking.typed}:", "bold" if typing else ""))] if asking.typed else []  # a plain yes or no has no words of your own
         marked = self.typed[: self.cursor] + (CURSOR if typing else "") + self.typed[self.cursor :]
         rows = [part for line in marked.split("\n") for part in textwrap.wrap(clean(line), room, drop_whitespace=False, replace_whitespace=False, break_on_hyphens=False) or [""]]
         here = next((i for i, row in enumerate(rows) if CURSOR in row), 0)
         first = max(0, min(here - NOTE_ROWS + 1, len(rows) - NOTE_ROWS))
-        ranked += [(0 if CURSOR in row else 5, plain(f"   {row}")) for row in rows[first : first + NOTE_ROWS]]
-        ranked += [(5, line) for line in wrapped("up and down choose, enter confirms, esc keeps a draft" if asking.options else "enter sends, esc keeps a draft", width - 1, "dim")]
+        ranked += [(0 if CURSOR in row else 1, plain(f"   {row}")) for row in rows[first : first + NOTE_ROWS]]
+        ranked += [(1, line) for line in wrapped("up and down choose, enter confirms, esc keeps a draft" if asking.options else "enter sends, esc keeps a draft", width - 1, "dim")]
         spare = len(ranked) - height if height is not None else 0
         cut = set(sorted(range(len(ranked)), key=lambda i: (-ranked[i][0], -i))[: max(spare, 0)])
         return [line for i, (_, line) in enumerate(ranked) if i not in cut]

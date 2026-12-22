@@ -131,6 +131,16 @@ class LeadCard(Keys):
         self.assertTrue(sent[2].startswith("Use the existing table. No migration"))
         self.assertIn("Store widgets in the existing table?", found.reason)
 
+    def test_a_huge_picked_option_gives_way_before_the_ask(self):
+        ask = "Which of the two tables should hold every widget that we export from now?"
+        self.with_lead(SHARP.replace("Which table holds widgets?", ask), agent=GOOD.replace("Add a new table. Cleaner, but it needs a migration first.", "x" * 2000))
+        self.board.press(ord("a"))
+        self.board.press(__import__("curses").KEY_DOWN)
+        text = " ".join(part.text.strip() for line in self.board.note(56, 17) for part in line.spans)
+        self.assertIn("we export from now?", text)
+        self.assertIn("Your answer goes to: Store widgets in the existing table?", text)
+        self.assertIn("› xxxx", text)
+
     def test_option_rows_hold_the_agent_words_and_no_lead_text(self):
         self.with_lead(SHARP.replace("Use the existing table.", "Keep both tables [sends: Keep both tables]"))
         self.board.press(ord("a"))
