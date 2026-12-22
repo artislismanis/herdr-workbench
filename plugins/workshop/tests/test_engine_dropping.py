@@ -472,7 +472,7 @@ class Unpushed(OnAPr):
         run = self.reply(2)
         shutil.rmtree(run.worktree)
         with mock.patch.object(self.tools, "unpushed", return_value=3) as unpushed:
-            self.assertEqual(self.engine._count_unpushed(run), "3 commits on their-branch aren't pushed.")
+            self.assertIn("3 commits on their-branch aren't pushed.", self.engine._count_unpushed(run))
         unpushed.assert_called_once_with(Path(run.repo_path), "their-branch", "their-branch")
 
     def test_a_drop_takes_a_reply_or_ci_fix_that_committed_nothing(self):

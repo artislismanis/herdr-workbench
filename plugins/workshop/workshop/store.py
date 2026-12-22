@@ -66,7 +66,7 @@ class Run:
     moved: str = ""  # where the ticket last moved to
     opened: bool = False  # the PR has left draft
     reviewing: bool = False  # someone's PR under review, not a delivery, so workshop only reads it
-    replying: bool = False  # comments on your own PR: fixes and replies wait for your go
+    replying: bool = False  # comments on your own PR: replies wait for your go, and so do fixes unless it's a draft
     replied: bool = False  # those went out
     posted: str = ""  # the commit whose review went out
     landed_as: str = ""  # where the queue talk left its ticket, if it moved it
@@ -99,6 +99,8 @@ class Run:
     open_checked: int = -1  # the step the ticket was last asked about, so a step held back asks its source once
     sweeping: str = ""  # which scheduled look at the repo this is
     fixing: bool = False  # your PR's failing CI, which it fixes and watches until it passes
+    began_level: bool = False  # a reply's checkout was clean and at GitHub's head when it began, so its fixes may go out early
+    push_waits: str = ""  # why a reply's fixes weren't pushed when it ended
     left_unpushed: int = 0  # commits a reply or conflict run ended with that weren't on origin, or -1 where git couldn't count them
     kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI

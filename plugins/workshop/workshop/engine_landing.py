@@ -455,7 +455,7 @@ class Landing:
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"unpushed commits: {failed}")
             run.left_unpushed = -1  # not known, which must not read as none
-        return unpushed_line(run.left_unpushed, run.branch)
+        return f"{unpushed_line(run.left_unpushed, run.branch)} {run.push_waits if run.left_unpushed else ''}".strip()
 
     def unpushed_left(self, run: Run) -> str:
         """The same line, counted again, as you may have pushed since. The count from the end stands where git can't say."""

@@ -980,7 +980,7 @@ class Replies(unittest.TestCase):
         self.tools, self.source = FakeTools(self.root), mock.Mock()
         self.source.get.return_value = Ticket("reply-7", "Mine", "sam: please fix", self.URL)
         self.source.guard.return_value = ""
-        self.tools.behind = 1
+        self.tools.behind, self.tools.pr = 1, {"isDraft": False}  # so the fixes wait for your go
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
 
     BRIEF = "## Decision\nAsk: post them?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\n"
