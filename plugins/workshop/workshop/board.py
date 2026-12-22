@@ -937,7 +937,7 @@ class Board:
                 self.begin_note(self.merge_ask(url, head, again=True))
         if self.refreshing:
             return
-        if self.asking and self.asking.key in self.refused and self.asking.stop == self.stop_now(self.asking.key):  # its new card is already up
+        if self.asking and self.asking.counted and self.asking.key in self.refused and self.asking.stop == self.stop_now(self.asking.key):  # its new card is already up
             self.refused = [key for key in self.refused if key != self.asking.key]
         while self.refused and not self.asking:
             self.draw_current(self.refused.pop(0))
