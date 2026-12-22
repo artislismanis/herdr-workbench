@@ -81,10 +81,8 @@ class MovedStop(unittest.TestCase):
         self.enter()
         self.opened("2")
         self.saved(step=1)
-        self.board.pending, self.board.refreshing = [], False
-        self.board.seen = None
-        self.board.reload()
-        self.board.carry_on()
+        with mock.patch.object(self.board, "stop_now", return_value=self.board.checks[("approve", "r/1")][0]):
+            self.drain()
         self.assertEqual(self.board.asking.key, "r/2")
         self.board.press(27)
         self.board.carry_on()
@@ -286,7 +284,7 @@ class MovedStop(unittest.TestCase):
             self.board.asking = None
             if card:
                 self.gate()
-            self.board.follow = {"r/2": ((), None, None)}
+            self.board.follow = {"r/2": None}
             screen = mock.Mock(**{"getch.return_value": ord("q"), "getmaxyx.return_value": (40, 120)})
             with mock.patch("workshop.board.curses"), mock.patch("workshop.board.sys"), mock.patch.object(self.board, "carry_on"), mock.patch.object(self.board, "draw"), mock.patch.object(self.board, "colours"), mock.patch.object(self.board, "press", return_value=False):
                 self.board.loop(screen)
@@ -319,24 +317,13 @@ class MovedStop(unittest.TestCase):
         self.board.reload()
         self.board.press(9)
         self.assertEqual((self.board.asking.key, self.board.asking.stop[1]), ("r/1", "1"))
-        self.assert_printed("mind the gap")
+        self.assertIn("You typed: mind the gap", self.card())
 
     def test_a_size_card_waits_for_an_unread_message(self):
         self.board.say_moved("r/1", ())
         self.board.sizing = ["r/7"]
         self.board.carry_on()
         self.assertEqual(self.board.sizing, ["r/7"])
-
-    def test_opening_a_held_run_yourself_drops_its_follow_up(self):
-        self.stopped("2")
-        self.gate()
-        self.enter()
-        self.opened("2")
-        self.saved(step=1)
-        self.board.pending, self.board.refreshing = [], False
-        self.board.press(27)
-        self.opened("1")
-        self.assertNotIn("r/1", self.board.follow)
 
     def test_esc_on_a_set_after_the_run_moved_starts_it_afresh(self):
         self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
@@ -360,31 +347,27 @@ class MovedStop(unittest.TestCase):
         self.assertEqual(self.board.asking.stop[1], "1")
         self.assert_printed("mind the gap")
 
-    def test_an_answer_to_the_new_card_clears_the_moved_on_message_held_for_the_run(self):
+    def test_a_card_closed_before_its_answer_is_refused_opens_once_more(self):
         self.gate()
         self.queued()
         self.enter()
         self.gate(step=1)
-        with mock.patch.object(self.board, "catch_up"):
-            self.board.work_through()
+        self.board.press(27)
+        self.drain()
+        self.assertEqual(self.board.asking.stop[1], "1")
+        self.board.press(27)
+        self.board.carry_on()
+        self.assertIsNone(self.board.asking)
+
+    def test_a_refusal_under_the_new_card_opens_nothing_after_it(self):
+        self.gate()
         self.queued()
         self.enter()
-        self.assertIsNone(self.board.follow["r/1"][2])
-
-    def test_a_card_typed_at_the_old_stop_then_closed_does_not_reopen(self):
-        for refused_first in (False, True):
-            self.gate()
-            self.queued()
-            self.type_in("mind the gap")
-            with mock.patch("workshop.board.left", return_value=True):
-                self.enter()
-            self.gate(step=1)
-            if refused_first:
-                self.drain()
-            self.board.press(27)
-            self.drain()
-            self.assertIsNone(self.board.asking)
-            self.board.drafts.clear()
+        self.gate(step=1)
+        self.drain()
+        self.board.press(27)
+        self.board.carry_on()
+        self.assertIsNone(self.board.asking)
 
     def test_the_same_answer_queued_twice_offers_nothing_and_opens_the_new_card(self):
         with mock.patch("workshop.board.left", return_value=True):
@@ -415,11 +398,11 @@ class MovedStop(unittest.TestCase):
     def test_the_new_stop_is_drawn_before_a_held_offer(self):
         self.gate()
         offer = self.board.drop_ask(self.board.runs[0])._replace(command="keep", stop=())
-        self.board.follow["r/1"] = (), offer, None
+        self.board.follow["r/1"] = offer
         self.saved(step=1)
         self.enter()
         self.assertEqual(self.board.asking.command, "reject")
-        self.assertEqual(self.board.follow["r/1"][1], offer)
+        self.assertEqual(self.board.follow["r/1"], offer)
 
     def test_a_queued_answer_that_goes_is_logged(self):
         self.gate()

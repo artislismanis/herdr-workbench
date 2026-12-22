@@ -209,8 +209,9 @@ class Board:
         self.cursor = 0
         self.looking = False  # something was opened from the card, so it makes room
         self.choice = 0  # which option the card has selected. Past the last is your own words
-        self.follow: dict[str, tuple[tuple[str, ...], Ask | None, tuple[str, ...] | None]] = {}  # the runs just answered: the stop, any offer of a standing decision, and your words if it wasn't sent
-        self.checks: dict[tuple[str, ...], tuple[tuple[str, ...], Callable[[], None] | None, tuple[str, ...]]] = {}  # a command's stop, log and your words
+        self.follow: dict[str, Ask | None] = {}  # the runs whose answer was sent, each with any offer of a standing decision
+        self.refused: list[str] = []  # runs whose queued answer was refused, for the screen's thread to draw
+        self.checks: dict[tuple[str, ...], tuple[tuple[str, ...], Callable[[], None] | None, tuple[str, ...], tuple[str, Ask | None] | None]] = {}  # a command's stop, log, your words, and what follows it
         self.sizing: list[str] = []  # what you've asked to prepare, until each one's size is asked
         self.rating: dict[str, Any] = {}  # what was found for the ticket whose size is being asked
         self.moved: tuple[str, str] | None = None  # a PR whose merge was refused, and its head now, to ask about again
@@ -895,9 +896,18 @@ class Board:
         """Swaps a card whose run has left its stop for the card of the stop it's at now."""
         self.drafts.pop(asking.key + asking.command, None)
         self.asking, self.series, self.opener = None, False, None
-        held = self.follow.pop(asking.key, None)
-        self.follow[asking.key] = asking.stop, held[1] if held else None, (*asking.wrote, self.typed.strip())
-        self.follow_up(asking.key)
+        self.say_moved(asking.key, (*asking.wrote, self.typed.strip()))
+        self.draw_current(asking.key)
+
+    def draw_current(self, key: str) -> None:
+        """The card of the stop a run is at now, never over an open one."""
+        self.seen = None
+        self.reload()
+        run = next((r for r in self.runs if named(r) == key and self.run_actions(r).get(ANSWER)), None)
+        if run is None:  # no card will ever show your words
+            self.printed.pop(key, None)
+        elif not self.asking:
+            self.begin_series(run)
 
     def say_moved(self, key: str, wrote: tuple[str, ...]) -> None:
         """Stays until a key, as a failure does, so your words can be copied."""
@@ -908,8 +918,6 @@ class Board:
 
     def begin_series(self, run: Run) -> None:
         """Answers are collected, and sent as one, so several decisions are one go. Esc leaves your place."""
-        if (held := self.follow.get(named(run))) and held[2] is not None:
-            self.say_moved(named(run), held[2])
         if (kept := self.paused.pop(named(run), None)) and kept[3] == self.stop_of(run):
             first, self.queue, self.given = kept[:3]
             self.series = True
@@ -927,36 +935,30 @@ class Board:
             if not self.asking:  # never over a question you're answering
                 self.reasked.add(url)
                 self.begin_note(self.merge_ask(url, head, again=True))
+        while self.refused:
+            self.draw_current(self.refused.pop(0))
         if self.refreshing:
             return
         self.follow_up()
         if self.sizing and not self.asking and not (self.failed and self.message):  # never over a question, and an unread message would drop it
             self.ask_size(self.sizing.pop(0))
 
-    def follow_up(self, first: str = "") -> None:
-        """Opens what's held for the runs just answered, one at a time and never over an open card."""
+    def follow_up(self) -> None:
+        """Carries on with the runs whose answers were sent, one at a time and never over an open card."""
         while self.follow and not self.asking:
-            key = first if first in self.follow else next(iter(self.follow))
-            stop, offer, wrote = self.follow.pop(key)
-            if wrote is not None:
-                self.seen = None
-                self.reload()
-                self.say_moved(key, wrote)
-                if offer:  # the new stop's card goes first
-                    self.follow[key], offer = (stop, offer, None), None
+            key = next(iter(self.follow))
+            offer = self.follow.pop(key)
             run = next((r for r in self.runs if named(r) == key), None)
-            if run and offer:  # most answers are for this run alone, so only a yes makes one a rule
+            if run is None:
+                continue
+            if offer:  # most answers are for this run alone, so only a yes makes one a rule
                 self.begin_note(offer)
-            elif run and self.run_actions(run).get(ANSWER):
+            elif self.run_actions(run).get(ANSWER):
                 self.begin_series(run)
-            elif run and wrote is None and not self.failed:
+            elif not self.failed:
                 self.say(f"{run.key}: {run.label}")
                 if waiting := next((r for r in self.runs if self.run_actions(r).get(ANSWER)), None):
                     self.picked = (waiting.repo, waiting.key)
-            if wrote is not None:
-                if not (self.asking and self.asking.key == key):  # no card to show them on
-                    self.printed.pop(key, None)
-                return
 
     def step_ask(self, run: Run, note: str) -> Ask | None:
         """Which step a change typed at a gate goes back to, asked where the gate sends it somewhere and there's another step to choose."""
@@ -1016,12 +1018,6 @@ class Board:
 
     def begin_note(self, asking: Ask) -> None:
         self.record.card, self.looking = self.clock(), False
-        if asking.stop and (held := self.follow.pop(asking.key, None)):  # this card overtakes what's held for its run
-            stop, offer, _ = held
-            if stop != asking.stop and any(args[1] == asking.key and check[0] == stop for args, check in list(self.checks.items())):
-                offer = None  # its answer is still waiting, and will be refused
-            if offer or (stop == asking.stop and self.refreshing):
-                self.follow[asking.key] = asking.stop, offer, None
         self.asking, self.typed = asking, self.drafts.get(asking.key + asking.command, "")
         self.cursor = len(self.typed)
         self.choice = len(asking.options) if self.typed or all(command == TALK for _, command, _ in asking.options) else 0  # a talk is offered, never the default
@@ -1104,7 +1100,7 @@ class Board:
                 if command == "merge-listed" and run and not set(self.listed_heads(run)) <= set(asking.context):
                     self.say("The PRs listed changed since this card opened. Open it again.")
                     return
-                offer = held[1] if (held := self.follow.get(asking.key)) else None
+                offer = None
                 if words and command != "keep" and run and question(run) and left(self.engine, run):
                     asked = asked_of(run.reason)
                     said = tuple(f"{ask} {shortened(note)}" for ask, note in notes) or (f"{KEPT}{asked}", shortened(words))
@@ -1112,8 +1108,7 @@ class Board:
                 words = f"{asking.within}/{words}" if asking.within else words
                 if command == SIZE:
                     self.sizing.append(words)
-                self.follow[asking.key] = asking.stop, offer, None
-                self.send(*filter(None, (command, asking.key, *flags, words)), stop=asking.stop, log=log, wrote=wrote)
+                self.send(*filter(None, (command, asking.key, *flags, words)), stop=asking.stop, log=log, wrote=wrote, then=(asking.key, offer))
         elif key in (curses.KEY_UP, curses.KEY_DOWN):
             self.choice = max(0, min(self.choice + (1 if key == curses.KEY_DOWN else -1), len(asking.options) - (not asking.typed)))
         elif key in BACKSPACES:
@@ -1231,18 +1226,16 @@ class Board:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def send(self, *args: str, stop: tuple[str, ...] = (), log: Callable[[], None] | None = None, wrote: tuple[str, ...] = ()) -> None:
-        """Commands can take a while on GitHub or Jira, so the board keeps drawing, and a key pressed meanwhile waits its turn. The same command twice runs once. One with a `stop` is checked again as its turn comes, and logged only if it goes."""
+    def send(self, *args: str, stop: tuple[str, ...] = (), log: Callable[[], None] | None = None, wrote: tuple[str, ...] = (), then: tuple[str, Ask | None] | None = None) -> None:
+        """Commands can take a while on GitHub or Jira, so the board keeps drawing, and a key pressed meanwhile waits its turn. The same command twice runs once. One with a `stop` is checked again as its turn comes, and logged only if it goes. `then` is the run to carry on with and its offer, held only once the command has gone."""
         with self.sending:
             if args in self.pending:
-                if args in self.checks and self.checks[args][0] != stop:  # this answer isn't queued, so only the first one's stop is held
-                    self.follow[args[1]] = self.checks[args][0], None, None
                 return
             if log and not self.refreshing:
                 log()
                 log = None
-            if stop:
-                self.checks[args] = stop, log, wrote
+            if stop or then:
+                self.checks[args] = stop, log, wrote, then
             self.pending.append(args)
             if self.refreshing:
                 return
@@ -1256,22 +1249,19 @@ class Board:
                     self.refreshing = False
                     return
                 args = self.pending[0]
-                stop, log, wrote = self.checks.pop(args, ((), None, ()))
+                stop, log, wrote, then = self.checks.get(args, ((), None, (), None))
             if stop and self.stop_now(args[1]) != stop:  # nothing is drawn here, as that would race your keys
-                key = args[1]
-                current = (held := self.follow.get(key)) is not None and held[0] == stop  # no later card or answer for the run
-                if current:
-                    self.follow[key] = stop, None, wrote
-                self.say_moved(key, wrote)
-                if not (current or (self.asking and self.asking.key == key)):
-                    self.printed.pop(key, None)
-                with self.sending:
-                    self.pending.pop(0)
+                self.say_moved(args[1], wrote)
+                self.refused.append(args[1])
+                self.finished(args)
                 continue
             if log:
                 log()
             try:
                 said = self.engine.tools.workshop(*args)
+                if then:
+                    key, offer = then
+                    self.follow[key] = offer or self.follow.get(key)
                 if args[0] == "update" and str(said).startswith(INSTALLED):
                     self.reopen = True  # the open board still runs the old code
                 if args[0] != "refresh":
@@ -1279,15 +1269,18 @@ class Board:
             except STOPS as failed:
                 self.say(str(failed), first=True)
                 self.failed = True
-                self.follow.pop(args[1] if len(args) > 1 else "", None)  # what didn't send has nothing to carry on with
                 if args[0] == SIZE:  # a later command clears `failed`, and an older entry mustn't answer for this one
                     self.sizing = [one for one in self.sizing if one != args[-1]]
                 if args[0] == "merge" and (found := HeadMoved.SAID.search(str(failed))):
                     if args[1] not in self.reasked:
                         self.moved = args[1], found[1]
                     self.catch_up()  # the row still shows the old head
-            with self.sending:
-                self.pending.pop(0)
+            self.finished(args)
+
+    def finished(self, args: tuple[str, ...]) -> None:
+        with self.sending:
+            self.checks.pop(args, None)
+            self.pending.pop(0)
 
     def behind(self) -> bool:
         return bool(self.engine.store.read(UPDATE).get("missing"))
@@ -1624,7 +1617,7 @@ class Board:
         while True:
             self.reload()
             self.carry_on()
-            screen.timeout(100 if (self.follow or self.sizing) and not self.asking else 1000)  # the next question shouldn't wait for the redraw
+            screen.timeout(100 if (self.follow or self.sizing or self.checks or self.refused) and not self.asking else 1000)  # the next question shouldn't wait for the redraw
             self.draw(screen, styles)
             key, width = screen.getch(), self.size(screen)[1]
             if key == ESCAPE:
