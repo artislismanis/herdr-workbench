@@ -2,6 +2,7 @@
 
 import configparser
 import contextlib
+import filecmp
 import fnmatch
 import json
 import math
@@ -1617,6 +1618,22 @@ class Tools:
     def changes(self, work: Path) -> list[str]:
         lines = run("git", "status", "--porcelain", "--untracked-files=all", cwd=work).splitlines()
         return sorted(line for line in lines if not any(f"{g}/" in line for g in GENERATED))
+
+    def unseen_work(self, work: Path, main: Path) -> str:
+        """Why a worktree holding what `git status` leaves out must stay, or nothing. Raises where git can't say."""
+        found = run("git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ":(glob)**/.env*", ":(glob)**/*.db", ":(glob)**/*.sqlite*", cwd=work)
+        for path in filter(None, found.split("\0")):
+            if set(GENERATED) & set(Path(path).parts[:-1]):
+                continue
+            if not (main / path).is_file() or not filecmp.cmp(work / path, main / path, shallow=False):
+                return f"git ignores {path}, and {main} has no equal copy of it"
+        for line in run("git", "ls-files", "-v", cwd=work).splitlines():
+            if line[0].islower() or line[0] == "S":
+                return f"git status skips edits to {line[2:]}, which is marked assume-unchanged or skip-worktree"
+        each = 'edits=$(git status --porcelain --untracked-files=all) && commits=$(git rev-list --max-count=1 HEAD --branches --not --remotes) || exit 1; [ -z "$edits$commits" ] || echo "$displaypath"'
+        if held := run("git", "submodule", "foreach", "--quiet", "--recursive", each, cwd=work).splitlines():
+            return f"the submodule {held[0]} has edits, or commits that are on no remote"
+        return ""
 
     def tracked_changes(self, work: Path) -> list[str]:
         return run("git", "status", "--porcelain", "--untracked-files=no", cwd=work).splitlines()

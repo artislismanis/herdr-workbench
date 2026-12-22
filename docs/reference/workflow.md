@@ -136,7 +136,17 @@ To treat a failed step as passed without running it again, use `workshop pass <k
 
 A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../how-to/deploy.md#deploy). An update that lands before the fix has pushed is merged into it first. Where someone else pushed, it stops without overwriting them, and you can have it go on from the PR's head, merging it into a fix that hadn't pushed, or pass the step. If merging that update into the fix fails, the run stops at `fix` with the git command to run, and only a retry goes on from there.
 
-After a delivery is dropped, the ticket stays open with a comment and a `dropped` state, so you can close it or start over with `workshop start <repo> <key> --restart`. Dropping removes its worktree, local branch and workspace if they hold no work. Uncommitted or untracked files keep all three. So does a branch other than the run's own in the checkout, or a check workshop can't make, such as when `gh` fails. So does a proof that left the base's files in the checkout. A delivery also keeps them for a commit that isn't on the base or in a merged PR. A run on a PR keeps them for commits the PR lacks. It keeps them too for its own commits on an unmerged PR, unless it's a review. Files that git ignores don't count, so they go with the checkout. A branch that gains a commit during the drop stays. Workshop sends you a notice. A checkout another run uses stays. `workshop status` lists each checkout workshop kept, and why. Dropping a prepare or a sweep follows the same rules and leaves the ticket as it was.
+After a delivery is dropped, the ticket stays open with a comment and a `dropped` state, so you can close it or start over with `workshop start <repo> <key> --restart`. Dropping removes its worktree, local branch and workspace if they hold no work. Uncommitted or untracked files keep all three. So does a branch other than the run's own in the checkout, or a check workshop can't make, such as when `gh` fails. So does a proof that left the base's files in the checkout. A delivery also keeps them for a commit that isn't on the base or in a merged PR. A run on a PR keeps them for commits the PR lacks. It keeps them too for its own commits on an unmerged PR, unless it's a review. A branch that gains a commit during the drop stays. Workshop sends you a notice. A checkout another run uses stays. `workshop status` lists each checkout or branch workshop kept, and why. Dropping a prepare or a sweep follows the same rules and leaves the ticket as it was.
+
+`git status` can't see some work, so a drop checks for it too. So does the tidy when a PR merges. The checkout stays for any of these:
+
+- A `.env*`, `*.db` or `*.sqlite*` file that git ignores, with no equal copy in the main checkout. Cache folders such as `node_modules` don't count. Other ignored files go with the checkout.
+- A file marked `assume-unchanged` or `skip-worktree`. A sparse checkout stays for this reason.
+- A submodule with edits, or with commits on no remote.
+- A run on a PR whose branch doesn't start with `workshop/`. Workshop has no record that it made that worktree.
+- One of these checks failing to run.
+
+Workshop sends you a notice with the reason. A step that runs after the merge frees the checkout without these checks.
 
 In delivery, everything you do leaves a comment on the ticket, so the ticket is the full history. Prepare and sweeps touch a ticket only on your go.
 

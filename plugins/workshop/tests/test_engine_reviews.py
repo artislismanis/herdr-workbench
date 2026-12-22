@@ -239,6 +239,7 @@ class Reviews(unittest.TestCase):
 
     def landed(self, head="one"):
         run = self.to_review(self.start())
+        run.branch = "workshop/pr-7"  # a merge keeps the worktree of any other branch on a PR
         self.tools.pr = {"state": "MERGED", "isDraft": False, "reviewDecision": "", "headRefOid": head}
         return self.engine.land(run)
 

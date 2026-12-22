@@ -100,6 +100,7 @@ class Run:
     sweeping: str = ""  # which scheduled look at the repo this is
     fixing: bool = False  # your PR's failing CI, which it fixes and watches until it passes
     left_unpushed: int = 0  # commits a reply or conflict run ended with that weren't on origin, or -1 where git couldn't count them
+    kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
     base_tip: str = ""  # the base's commit when that fix started, which has to be merged in before anything is pushed
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges

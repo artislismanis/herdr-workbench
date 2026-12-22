@@ -33,6 +33,7 @@ class RealGit(FakeTools):
 
     changes, current_branch, tip, ahead, on_pr, head = Tools.changes, Tools.current_branch, Tools.tip, Tools.ahead, Tools.on_pr, Tools.head
     own_commits, has_branch, delete_branch, remove_worktree = Tools.own_commits, Tools.has_branch, Tools.delete_branch, Tools.remove_worktree
+    unseen_work = Tools.unseen_work
 
 
 class Case(unittest.TestCase):
@@ -155,6 +156,17 @@ class OnRealGit(Case):
         self.assertEqual(git(self.repo, "rev-parse", "workshop/7"), made[0])
         self.assertEqual(self.tools.notes, ["Workshop: 7 kept its branch"])
         self.assertIn("it moved after the check", self.tools.bodies[-1])
+        for listed in (True, False):
+            if not listed:
+                git(self.repo, "branch", "-D", "workshop/7")
+            with self.subTest(listed=listed):
+                text, data = self.status(), json.loads(self.status(as_json=True))["kept"]
+                self.assertEqual(("kept     r/7 workshop/7: it moved after the check" in text, "r/7" in data), (listed, listed))
+
+    def status(self, as_json=False):
+        with mock.patch.object(self.engine.throttle, "hold_new", lambda active: "", create=True), mock.patch.object(cli, "your_pile", return_value=""), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)}), contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.show_status(self.engine, {}, as_json)
+        return out.getvalue()
 
     def test_a_branch_checked_out_elsewhere_after_the_check_stays(self):
         with self.while_removing(lambda: git(self.repo, "checkout", "-q", "--ignore-other-worktrees", "workshop/7")):
@@ -165,6 +177,91 @@ class OnRealGit(Case):
     def test_another_branch_checked_out_keeps_it_all(self):
         git(self.work, "switch", "-q", "-c", "other")
         self.assert_kept(self.drop(), "it's on other, not workshop/7")
+
+    def both_ends(self, arrange, why, branch="workshop/7"):
+        """Runs `arrange` in a fresh repo, then ends the run by a drop and again by a merge. An empty `why` means the worktree goes."""
+        for merged in (False, True):
+            with self.subTest(merged=merged, why=why):
+                self.setUp()
+                arrange()
+                self.tools.pr = {"state": "MERGED" if merged else "OPEN", "headRefOid": git(self.work, "rev-parse", "HEAD")}
+                fields = {"branch": branch} | ({} if branch == "workshop/7" else {"pr": PR, "fixing": True, "start": self.tools.pr["headRefOid"]})
+                if merged:
+                    run = self.stopped(repo_path=str(self.repo), status="done", landed="merged", merged_by="ann", **{"pr": PR} | fields)
+                    if why:
+                        with self.assertRaisesRegex(ToolError, why):
+                            self.engine.tidy(run)
+                    else:
+                        self.engine.tidy(run)
+                else:
+                    run = self.drop(**fields)
+                self.assertEqual(self.work.exists(), bool(why))
+                self.assertEqual(self.tools.notes, ["Workshop: 7 kept its worktree"] if why else [])
+                if why:
+                    self.assertRegex(self.engine.kept_why(run), why)
+                    self.assertRegex(self.tools.bodies[-1], why)
+
+    def ignore(self, path, here, there):
+        (self.repo / ".git" / "info" / "exclude").write_text(".env*\nnode_modules/\n")
+        for root, text in ((self.work, here), (self.repo, there)):
+            if text is not None:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+
+    def test_an_ignored_file_that_is_only_here_keeps_the_worktree(self):
+        for path, there, why in ((".env", None, r"git ignores \.env"), ("app/.env.local", "b", r"git ignores app/\.env\.local"), (".env", "a", ""), ("node_modules/x/.env", None, "")):
+            self.both_ends(lambda: self.ignore(path, "a", there), why)
+
+    def tracked(self):
+        self.commit("a")
+        git(self.work, "push", "-q", "origin", "HEAD:main")
+
+    def test_a_file_hidden_from_git_status_keeps_the_worktree(self):
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            def hide():
+                self.tracked()
+                git(self.work, "update-index", flag, "a")
+                (self.work / "a").write_text("mine")
+            self.both_ends(hide, "git status skips edits to a,")
+
+    def submodule(self):
+        """A pushed submodule at `lib`, in a worktree that is otherwise on the base."""
+        config = {"protocol.file.allow": "always", "user.name": "t", "user.email": "t@example.test"}
+        env = {"GIT_CONFIG_COUNT": str(len(config))}
+        for n, (name, value) in enumerate(config.items()):
+            env |= {f"GIT_CONFIG_KEY_{n}": name, f"GIT_CONFIG_VALUE_{n}": value}
+        patched = mock.patch.dict(os.environ, env)
+        patched.start()
+        self.addCleanup(patched.stop)
+        git(self.root, "init", "-q", "-b", "main", "lib")
+        (self.root / "lib" / "f").write_text("one")
+        git(self.root / "lib", "add", "f")
+        git(self.root / "lib", "commit", "-q", "-m", "f")
+        git(self.work, "submodule", "add", "-q", str(self.root / "lib"), "lib")
+        git(self.work, "commit", "-q", "-m", "lib")
+        git(self.work, "push", "-q", "origin", "HEAD:main")
+
+    def test_a_submodule_with_work_of_its_own_keeps_the_worktree(self):
+        def edit():
+            self.submodule()
+            git(self.work, "config", "submodule.lib.ignore", "all")
+            (self.work / "lib" / "f").write_text("mine")
+
+        def commit_on_a_branch():
+            self.submodule()
+            lib = self.work / "lib"
+            git(lib, "switch", "-q", "-c", "side")
+            git(lib, "commit", "-q", "--allow-empty", "-m", "mine")
+            git(lib, "switch", "-q", "main")
+
+        for arrange in (edit, commit_on_a_branch):
+            self.both_ends(arrange, "the submodule lib has edits")
+
+    def test_a_worktree_workshop_has_no_record_of_making_stays(self):
+        def theirs():
+            git(self.work, "switch", "-q", "-c", "their-branch")
+
+        self.both_ends(theirs, "no record that it made this worktree", "their-branch")
 
 
 class Dropping(Case):
@@ -177,6 +274,19 @@ class Dropping(Case):
         with mock.patch.object(self.tools, "changes", side_effect=ToolError("git broke")):
             run = self.engine.drop(self.stopped())
         self.assertEqual((run.status, run.landed, self.tools.removed, self.tools.closed_workspaces, self.engine.kept_why(run)), ("done", "dropped", [], [], "git broke"))
+
+    def test_a_check_for_unseen_work_that_cant_be_read_keeps_it(self):
+        with mock.patch.object(self.tools, "unseen_work", side_effect=ToolError("git broke")):
+            run = self.engine.drop(self.stopped())
+        self.assertEqual((self.tools.removed, self.engine.kept_why(run)), ([], "workshop couldn't check for work git status can't see: git broke"))
+        self.assertEqual(self.tools.notes, ["Workshop: 7 kept its worktree"])
+
+    def test_a_merged_run_says_why_it_stays_once(self):
+        run = self.stopped(status="done", landed="merged", merged_by="ann")
+        with mock.patch.object(self.tools, "unseen_work", return_value="mine"):
+            self.engine._tidy(run)
+            self.engine._tidy(run)
+        self.assertEqual(self.tools.notes, ["Workshop: 7 kept its worktree"])
 
     def test_a_shared_checkout_stays_with_the_other_runs_pane(self):
         for fields, holds in (({"replying": True, "pr": PR}, ""), ({}, str(self.tools.work))):
@@ -275,7 +385,7 @@ class Unpushed(OnAPr):
                     self.engine.drop(run)
                 else:
                     self.engine._end_fixes(self.URL, ends)
-                self.assertIn("2 commits on their-branch", self.tools.bodies[-1])
+                self.assertIn("2 commits on their-branch", " ".join(self.tools.bodies))
                 self.assertEqual(self.engine.store.load("r", "conflict-7").left_unpushed, 2)
 
     def test_the_send_clears_it_even_once_origin_loses_the_branch(self):
@@ -322,6 +432,7 @@ class Unpushed(OnAPr):
             with self.subTest(**fields):
                 self.setUp()
                 run = self.engine.start("r", "pr-7", self.root, "main", self.REPLY, self.source, pr=self.URL, **fields)
+                run.branch = "workshop/pr-7"  # a drop keeps the worktree of any other branch on a PR
                 self.tools.on_branch, run.status = run.branch, "parked"
                 self.tools.pr = {"headRefOid": self.tools.head(Path(run.worktree))}
                 run = self.engine.drop(run)

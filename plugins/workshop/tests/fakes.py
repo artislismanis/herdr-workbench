@@ -744,6 +744,9 @@ class FakeTools:
     def has_branch(self, repo, branch):
         return self.branch_kept
 
+    def unseen_work(self, work, main):
+        return ""
+
     def discard(self, work, paths):
         self.discarded = [*getattr(self, "discarded", []), *paths]
         self.changed = [line for line in self.changed if line[3:] not in paths]
