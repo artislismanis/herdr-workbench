@@ -70,6 +70,13 @@ class Spent(unittest.TestCase):
         s = self.spent()
         self.assertEqual((s["turns"], s["tokens_in"], s["tokens_out"]), (2, 1301, 100))
 
+    def test_the_session_is_the_one_with_the_most_turns_its_subagents_included(self):
+        self.assertEqual(self.spent()["session_id"], "a")
+        (self.folder / "b.jsonl").write_text(entry("n1", 2, {"input_tokens": 1}))
+        (self.folder / "b" / "subagents").mkdir(parents=True)
+        (self.folder / "b" / "subagents" / "x.jsonl").write_text(entry("n2", 2, {"input_tokens": 1}) + "\n" + entry("n3", 3, {"input_tokens": 1}))
+        self.assertEqual(self.spent()["session_id"], "b")
+
     def test_peak_context_is_the_largest_turn_with_a_message_at_its_final_size(self):
         self.assertEqual(self.spent()["peak_context"], 1300)  # m2; old is outside the window
         (self.folder / "b.jsonl").write_text(entry("n1", 2, {"input_tokens": 9000}) + "\n" + entry("n1", 2, {"input_tokens": 2000}))
