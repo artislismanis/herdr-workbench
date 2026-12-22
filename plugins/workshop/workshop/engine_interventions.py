@@ -114,7 +114,6 @@ class Interventions:
         run.loops = {step: used for step, used in run.loops.items() if step.endswith(("#", "!"))}
         run.cut_step, run.resumes_at = "", 0.0
         run.qa_failed_tree = ""
-        run.name_asked, run.name_tree = False, ""
 
     def _keep_guidance(self, run: Run, note: str) -> None:
         """No agent is waiting for it, so it goes where the next one reads."""

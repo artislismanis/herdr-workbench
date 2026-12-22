@@ -9,7 +9,7 @@ from typing import Any
 from . import hidden
 from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
 from .pipeline import REPO_STANDARDS
-from .proof import criteria, name_not_found, regression, resolved, table_problems, weakened, weakenings
+from .proof import criteria, regression, resolved, table_problems, weakened, weakenings
 from .review import section, with_needs_you
 from .shell import Offline
 from .store import Run
@@ -317,18 +317,7 @@ class Proof:
         red = "ran past its time limit at the base" if results["base"] == "timeout" else "red at the base"
         runs = [self._run_report(run, name, results[name]) for name in ("base", "head")]
         failed, waved = self._hidden_failures(run)
-        only_head = not failed and results["base"] != "0" and results["head"] not in ("0", "timeout")
-        rename = self._rename_to(run, step) if only_head else ""
-        self._proof_done(run, step, [*problems, *failed], f"{red}, green with the change.", runs=runs, results=results, hidden_failed=len(failed), waved=waved, rename=rename)
-
-    def _rename_to(self, run: Run, step: dict[str, Any]) -> str:
-        """The step to ask for the test's right name, where the head run couldn't find or import it. Judged by the head, as a new module can rightly fail to import at the base."""
-        log = self.store.files(run) / "proof-head.log"
-        if run.name_asked or not log.exists() or not name_not_found(log.read_text(encoding="utf-8", errors="replace")):
-            return ""
-        # Only `implement` writes the report that names the test, so no other step is asked.
-        goto = step.get("then", {}).get("FAILED", {}).get("goto", "")
-        return goto if goto == "implement" and run.index_of(goto) < run.step else ""
+        self._proof_done(run, step, [*problems, *failed], f"{red}, green with the change.", runs=runs, results=results, hidden_failed=len(failed), waved=waved)
 
     def _run_report(self, run: Run, side: str, result: str, title: str = "") -> str:
         log = self.store.files(run) / f"proof-{side}.log"
@@ -381,7 +370,7 @@ class Proof:
         report = self._report(run, step)
         return report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
 
-    def _proof_done(self, run: Run, step: dict[str, Any], problems: list[str], passed: str = "the acceptance criteria table stands.", *, skipped: bool = False, runs: list[str] | None = None, results: dict[str, str] | None = None, hidden_failed: int = 0, waved: list[str] | None = None, rename: str = "") -> None:
+    def _proof_done(self, run: Run, step: dict[str, Any], problems: list[str], passed: str = "the acceptance criteria table stands.", *, skipped: bool = False, runs: list[str] | None = None, results: dict[str, str] | None = None, hidden_failed: int = 0, waved: list[str] | None = None) -> None:
         self._take_out_hidden(run)
         report = self._report(run, step)
         verdict = "FAILED" if problems else "PASS"
@@ -400,14 +389,7 @@ class Proof:
         self.store.event(run, "proof", bug=run.bug, unverified=sum(row["status"] == "unverified" for row in rows), skipped=skipped, base=ran.get("base", ""), head=ran.get("head", ""), hidden_failed=hidden_failed, passed_failed=len(waved or []))
         self.store.event(run, "step", step=step["id"], state="done", verdict="UNVERIFIED" if skipped and not problems else verdict)
         if not problems:
-            run.step, run.name_asked = run.step + 1, False
-        elif rename:  # not `_follow`, as this round leaves the FAILED ones unused
-            self.store.event(run, "sent_back", step=rename, by=step["id"], verdict=verdict)
-            target = run.index_of(rename)
-            ran_qa = any(s["id"] == "qa" for s in run.pipeline["steps"][target:run.step])
-            run.name_asked, run.name_tree = True, self.tools.proof_snapshot(Path(run.worktree)) if ran_qa else ""
-            run.step, run.phase = target, ""
-            run.next_prompt, run.sent_back = "fix-test-name.md", step["id"]
+            run.step += 1
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:

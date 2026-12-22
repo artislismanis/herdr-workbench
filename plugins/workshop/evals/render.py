@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import pack  # noqa: E402
-from workshop.engine_base import NOTHING_QUEUED, PACKED, commit_rules, estimating, pack_note, step_prompt, name_form  # noqa: E402
+from workshop.engine_base import NOTHING_QUEUED, PACKED, commit_rules, estimating, pack_note, step_prompt  # noqa: E402
 from workshop.pipeline import expand, load, prompt_text, standards, write_standards  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -50,7 +50,7 @@ def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, 
             step = next((step for step in loaded["steps"] if step["id"] == name), None) or expand({"steps": [name]}, name)["steps"][0]
             ticket = Run(repo="", key="", repo_path="", base="main", pipeline=loaded, branch=branch, fixing=fixing)
             fills = {"{commits}": commit_rules(ticket, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), "{rubric}": str(run / "rubric.md"),
-                     "{out}": str(run / f"{name}.md"), "{queued}": NOTHING_QUEUED if step.get("queues") else "", "{test-id}": name_form(None), **(values or {}), **marks}
+                     "{out}": str(run / f"{name}.md"), "{queued}": NOTHING_QUEUED if step.get("queues") else "", **(values or {}), **marks}
             # As for an empty queue, and a source with no sizes to agree.
             sizes = estimating([]) if step.get("queues") and "section" in step else ""
             if packed and step[prompt] in PACKED:

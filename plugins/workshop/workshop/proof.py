@@ -27,16 +27,6 @@ SLASH_COMMENTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".java", 
 QUOTES = "'\"`"
 JS_LIKE = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
 DOC_LINE = re.compile(r"\*(\s|/|$)")  # not `*p = 1`, which is code
-# What `unittest` and `pytest` print for a test they can't find or import. Anything else counts as a test that ran.
-UNITTEST_SUMMARY = re.compile(r"FAILED \(errors=(\d+)(?:, skipped=\d+)?\)")
-UNITTEST_UNLOADED = re.compile(r"^ERROR: .+ \(unittest\.loader\._FailedTest\b", re.MULTILINE)
-PYTEST_SUMMARY = re.compile(r"(?:=+ )?(?:no tests ran|\d+ (?:errors?|warnings?)(?:, \d+ (?:errors?|warnings?))*) in [\d.]+s.*")
-PYTEST_UNFOUND = re.compile(r"^(?:ERROR: (?:file or directory not found|not found|found no collectors)\b|ImportError while importing test module )", re.MULTILINE)
-
-PYTEST_AFTER = re.compile(r"$|ERROR: (?:file or directory not found|not found|found no collectors)\b|\(no match in any of ")
-# How `script` in tools.py ends a `test` list that failed.
-FAILED_STEPS = re.compile(r"^Failed:(?:\n  .+ \(exit \d+\))+\s*\Z", re.MULTILINE)
-FAILED_STEP = re.compile(r"^  (.+) \(exit \d+\)$", re.MULTILINE)
 
 
 def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[str]]] | None:
@@ -65,27 +55,6 @@ def criteria(text: str) -> list[dict[str, str]] | None:
 def regression(text: str) -> tuple[str, list[str]] | None:
     """The test and the files to lay over the base, from `## Regression test`. None unless both are there."""
     return _named_test(section(text, "regression test"))
-
-
-def name_not_found(log: str) -> bool:
-    """Whether a failed run's output says only that the named test couldn't be found or imported. For a `test` list, each command that failed has to say so."""
-    if not (listed := FAILED_STEPS.search(log)):
-        return _unfound(log)
-    failed = set(FAILED_STEP.findall(listed[0]))
-    parts = re.split(r"^\$ (.*)\n", log[:listed.start() + 1], flags=re.MULTILINE)
-    said = [output for command, output in zip(parts[1::2], parts[2::2]) if command in failed]
-    return bool(said) and all(map(_unfound, said))
-
-
-def _unfound(log: str) -> bool:
-    """One runner's output. Its summary has to be the last line, bar the errors `pytest` prints after it."""
-    lines = log.rstrip().splitlines()
-    while lines and PYTEST_AFTER.match(lines[-1]):
-        lines.pop()
-    last = lines[-1] if lines else ""
-    if summary := UNITTEST_SUMMARY.fullmatch(last):
-        return int(summary[1]) == len(UNITTEST_UNLOADED.findall(log))
-    return bool(PYTEST_SUMMARY.fullmatch(last) and PYTEST_UNFOUND.search(log))
 
 
 def finding_tests(text: str) -> dict[str, tuple[str, list[str]]]:

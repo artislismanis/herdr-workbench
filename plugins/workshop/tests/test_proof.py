@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.proof import bug_flag, criteria, finding_tests, name_not_found, regression, table_problems, weakenings  # noqa: E402
+from workshop.proof import bug_flag, criteria, finding_tests, regression, table_problems, weakenings  # noqa: E402
 
 HEAD = "| Criterion | Status | Evidence |\n|---|---|---|\n"
 
@@ -23,48 +23,6 @@ class FindingTests(unittest.TestCase):
         named = "Test: tests/test_a.py::test_x\nFiles: `./tests/test_a.py`\n\n"
         text = f"## Findings\n\n### F1 blocking: Lost\n\nIn a.py:1.\n\n{named}### F2 note: Name\n\n{named}VERDICT: CHANGES_NEEDED\n"
         self.assertEqual(finding_tests(text), {"F1": ("tests/test_a.py::test_x", ["tests/test_a.py"])})
-
-
-def unittest_said(*blocks, summary="errors=1"):
-    return "E\n" + "".join(f"{'=' * 70}\n{block}\n\n" for block in blocks) + f"{'-' * 70}\nRan 1 test in 0.000s\n\nFAILED ({summary})\n"
-
-
-NO_MODULE = "ERROR: tests/test_a (unittest.loader._FailedTest.tests/test_a)\nImportError: Failed to import test module: tests/test_a\nModuleNotFoundError: No module named 'tests/test_a'"
-NO_METHOD = "ERROR: nope (unittest.loader._FailedTest.nope)\nAttributeError: type object 'T' has no attribute 'nope'"
-FAILS = "FAIL: test_a (test_a.T.test_a)\nAssertionError: 1 != 2"
-RAISES = "ERROR: test_a (test_a.T.test_a)\nModuleNotFoundError: No module named 'gone'"
-NO_IMPORT = "ImportError while importing test module '/w/tests/test_b.py'.\nE   ModuleNotFoundError: No module named 'gone'\nERROR tests/test_b.py\n"
-
-
-class NameNotFound(unittest.TestCase):
-    def test_what_each_runner_prints_for_a_test_it_cant_find_or_import(self):
-        for output in (
-            unittest_said(NO_MODULE),
-            unittest_said(NO_METHOD),
-            unittest_said(NO_MODULE, NO_METHOD, summary="errors=2"),
-            "ERROR: not found: /w/tests/test_a.py::T::nope\n(no match in any of [<UnitTestCase T>])\n\n\nno tests ran in 0.01s\n",
-            "ERROR: file or directory not found: tests.test_a.T.x\n\n\n========= 1 warning in 0.01s =========\n",
-            f"{NO_IMPORT}!!!!! Interrupted: 1 error during collection !!!!!\n1 error in 0.21s\n",
-            f"ERROR: found no collectors for /w/tests/test_b.py::test_x\n\n{NO_IMPORT}1 error in 0.03s\n",
-        ):
-            with self.subTest(output=output):
-                self.assertTrue(name_not_found(output))
-
-    def test_a_test_that_ran_or_output_it_cant_read_isnt_a_wrong_name(self):
-        for output in (
-            "",
-            unittest_said(FAILS, summary="failures=1"),
-            unittest_said(RAISES),
-            unittest_said(NO_METHOD, FAILS, summary="failures=1, errors=1"),
-            unittest_said(NO_METHOD, RAISES, summary="errors=2"),
-            unittest_said(NO_METHOD) + "then the command said more\n",
-            "FAILED tests/test_a.py::test_x - AssertionError\n1 failed in 0.03s\n",
-            "E   fixture 'x' not found\nERROR tests/test_a.py::test_x\n1 error in 0.02s\n",
-            f"{NO_IMPORT}1 passed, 1 error in 0.21s\n",
-            "AssertionError: lost a line",
-        ):
-            with self.subTest(output=output):
-                self.assertFalse(name_not_found(output))
 
 
 class Criteria(unittest.TestCase):
