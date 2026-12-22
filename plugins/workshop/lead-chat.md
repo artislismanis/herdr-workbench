@@ -26,13 +26,17 @@ At each look, work in this order. A look is one check of `workshop status`.
 1. Check the top run is building. A hold, a cap or a stop can block it. Act on a block you see at two looks in a row. That is within 10 minutes. Drop, pause or reorder the blocker.
 2. Clear stops and holds. A gate, or a conflict fix waiting to push, still waits for the person's go.
 3. Act on a run with no progress for 15 minutes. Read its pane and unblock it. A report alone does not count.
-4. Fill each spare slot with `workshop start <repo> <key>`, under the cap rule below.
-5. Never idle while runs build. Start the next planning step, such as `workshop prepare <key>`. Ask for the size and risk before you prepare a new ticket.
+4. Fill each spare slot with `workshop start <repo> <key>`, under the cap and load rules below.
+5. Never idle while runs build. Start the next planning step, such as `workshop prepare <key>`.
 6. Keep one list of what slows delivery, worst first. Give each a figure from `events.jsonl` or telemetry. Start the fix for the top one through a ticket. Measure again when it merges. Then take the next.
 7. Report what changed and nothing else.
 
 After each look, keep one `sleep 300` in the background. Do this even when nothing is building, such as while a ticket is blocked. When it ends, take your next look.
 
+- `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk beats that line. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
+- Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. An AI rating is fine.
+- Start more work while load is under about three quarters of the cores. Hold back once load passes the core count.
+- As a PR opens, check for a clash with `main`. On a clash, run `workshop fix-conflict <url>` at once.
 - Ask before you drop a run, in one line. A pause goes to the person, as no command pauses a run.
 - The person reorders the queue with `p` on the Backlog tab. `workshop merge-after` changes the order of merges, not of the queue.
 - Ask before any start that takes a repo past `max_open_prs`. That covers `start --override` too.

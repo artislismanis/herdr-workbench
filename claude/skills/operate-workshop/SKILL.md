@@ -39,6 +39,18 @@ Spends tokens or changes state without speaking for anyone. Leave these to the t
 
 Opens something on the person's screen. Run only when they ask: `talk`, `board`, `open-board`, `lead`.
 
+## Holds and how each ends
+
+`docs/reference/commands.md` in the `herdr-workshop` repo says more on each.
+
+- A wait on shared files ends with `pass`, or `drop` to end the run.
+- A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`, as `choices` offers.
+- A usage hold, shown as `held` on a run, ends by itself with no command.
+- A `merge-after` order ends when you run `workshop merge-after <repo>/<key>` with no order.
+- A queued ticket skipped for shared files or `max_open_prs` starts by itself once clear.
+
+`drop`, `answer` and `retry` need a stopped or held run. `answer` and `retry` do not end a wait on shared files or a usage hold. `drop` ends a wait on shared files and not a usage hold.
+
 ## Reading a run's pane
 
 `pane` and `step_pane` from `explain --json` are herdr panes. With `HERDR_ENV=1`, and after the same check the herdr skill does, read one with `herdr pane read <pane> --source recent-unwrapped --lines 120`. Only read: never send keys to a run's agent.
