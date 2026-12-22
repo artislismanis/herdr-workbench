@@ -173,6 +173,10 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp`, `workshop_commands`, `t
 
 Steps that aren't `fresh` share one agent, so they must agree on the model, the effort, the advisor, `tools`, `skills`, `subagent_model` and `read_only`. An unset effort counts as `medium`.
 
+One rule saves time in reports:
+
+- No step runs a prose-review agent on a report that only workshop and you read. It runs no prose lint by hand and no rewrite pass on it either. The agent is for repo docs, commit messages and the PR description, `pr.md` included.
+
 Every agent starts trimmed, as each tool, connector and skill it doesn't use is input it pays for on every turn:
 
 - `tools` is the list the agent gets, passed as `--tools`. Workshop's read-only steps get Bash, Read, Write, the web and task tools, and no Edit, and a deny rule stops Write reaching the checkout while it still writes reports in the run's folder. `ai-review` and `security` keep Edit, as reviewers test a finding by changing the code for a moment and workshop puts it back. A step with no `tools` gets Claude Code's default set, and a repo can change any step's list with `[step.<name>] tools = [...]`.

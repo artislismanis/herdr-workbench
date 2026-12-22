@@ -184,6 +184,31 @@ class DeliveryRounds(unittest.TestCase):
         self.engine.resume(self.run)
         self.assertIn("Check every requirement", self.tools.prompts[-1][1])
 
+class ReviewRules(unittest.TestCase):
+    def rounds(self, step, again, **extra):
+        """The prompts a reviewer of this pipeline is sent in its first round and its next."""
+        root = Path(tempfile.mkdtemp())
+        (root / ".workshop").mkdir()
+        (root / ".workshop" / "workflow.md").write_text("Always run a prose-review agent.\n")
+        tools, source = FakeTools(root), FakeSource()
+        engine = Engine(tools, Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: 1000.0)
+        review = {"id": step, "kind": "agent", "prompt": f"{step}.md", "again": again, "fresh": True, "read_only": True, "verdict": ["PASS", "CHANGES_NEEDED"], "then": {"CHANGES_NEEDED": {"goto": "build", "max": 2, "prompt": "fix.md"}}} | extra
+        run = engine.start("r", "1", root, "main", {"name": "x", "steps": [{"id": "build", "kind": "agent", "prompt": "implement.md"}, review]}, source)
+        sent = []
+        for verdict in ("CHANGES_NEEDED", "PASS"):
+            (engine.store.files(run) / "build.md").write_text("Done\n")
+            tools.statuses[run.agent] = "idle"
+            run = engine.advance(run)
+            sent.append(tools.prompts[-1][1])
+            (engine.store.files(run) / f"{step}.md").write_text(f"VERDICT: {verdict}\n")
+            tools.statuses[run.step_agent] = "idle"
+            run = engine.advance(run)
+        return sent
+
+    def test_reports_get_no_prose_agent_and_that_comes_after_your_choices(self):
+        for sent in self.rounds("ai-review", "ai-re-review.md"):
+            self.assertLess(sent.index("Always run a prose-review agent."), sent.index("run no prose-review agent on them, no prose lint or Vale by hand and no rewrite pass"))
+
 class CustomSteps(unittest.TestCase):
     STEPS = {"name": "x", "steps": [
         {"id": "build", "kind": "agent", "prompt": "implement.md"},
@@ -201,6 +226,13 @@ class CustomSteps(unittest.TestCase):
         (self.engine.store.files(self.run) / "build.md").write_text("Done\n")
         self.tools.statuses[self.run.agent] = "idle"
         self.run = self.engine.advance(self.run)
+
+    def test_a_step_of_your_own_is_told_to_run_no_prose_agent_on_its_report(self):
+        run = self.engine.start("r", "1", self.root, "main", self.STEPS, self.source)
+        (self.engine.store.files(run) / "build.md").write_text("Done\n")
+        self.tools.statuses[run.agent] = "idle"
+        self.engine.advance(run)
+        self.assertIn("run no prose-review agent", self.tools.prompts[-1][1])
 
     def test_a_step_of_your_own_gets_its_rules_from_its_settings(self):
         self.run = self.engine.start("r", "1", self.root, "main", self.STEPS, self.source)

@@ -10,7 +10,7 @@ Run from the repo root. CI (`.github/workflows/ci.yml`) runs all of these, and n
 ./lint.sh
 uv run --script lib/docs_tool.py lint --root docs
 bats --print-output-on-failure tests/
-(cd plugins/workshop && PYTHONPATH=. python3 -m unittest discover -s tests)
+uvx --with pytest-xdist==3.9.0 pytest@9.2.0 -n auto plugins/workshop/tests
 (cd plugins/workshop && PYTHONPATH=. python3 evals/free/replay.py)
 uvx ruff@0.17.6 check --select F821 plugins/workshop
 ```

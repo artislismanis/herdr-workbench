@@ -364,7 +364,7 @@ class Steps:
 
     def _talk(self, run: Run, step: dict[str, Any], agent: str, status: str) -> None:
         """A conversation has no time limit, and an agent going quiet just means it's your turn. Only a report with its verdict ends it."""
-        run.your_turn = False
+        began, run.your_turn = run.turn_at if run.your_turn else 0.0, False
         if status == "gone" and step.get("queues") and "section" not in step and not self._agreed(run, step):
             # Walking away from only "queue it?" means not now, and nothing was lost. A design talk has its design to lose.
             self.store.event(run, "step", step=step["id"], state="done", verdict="", usage=self.throttle.snapshot(), **self._peak_context(run, step))
@@ -378,7 +378,7 @@ class Steps:
         if self._agreed(run, step):
             self._agent_finished(run, step)
             return
-        run.your_turn = True
+        run.your_turn, run.turn_at = True, began or self.clock()
         if run.told != step["id"]:
             run.told = step["id"]
             self._notify(run, "needs you", f"Your turn on {step['id']}: g on the board goes there.")

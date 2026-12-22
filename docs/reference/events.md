@@ -86,7 +86,7 @@ What you did about a run's question on the board. It is logged under the run, an
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered |
+| `what` | always |  | `shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered. `Send it back` and `Drop it` log once their second card sends, with the `chose` and `options` of the first |
 | `waited` | sometimes |  | on `answered`, the seconds from the run's stop to the answer, null where no stop was logged |
 | `took` | sometimes |  | on `answered`, the seconds from the card opening to the answer |
 | `chose` | sometimes |  | on `answered`, `recommended` for the option the card recommends, `first` for the first option of a card with no recommendation, `other` for another, `own` for your own words or `talk` for a talk |
@@ -411,8 +411,8 @@ The lead did a chore that `[lead] act` hands it. Since 2026-12-20.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `act` | always |  | `fix`, `merge` or `resume` |
-| `pr` | sometimes |  | the PR's URL, for a fix or a merge |
-| `step` | sometimes |  | the step it ran again, for a resume |
+| `pr` | sometimes |  | the PR's URL, for a conflict fix or a merge |
+| `step` | sometimes |  | the step it ran again, for a resume or a fix at the review cap |
 
 ## `lead_answered`
 

@@ -117,9 +117,9 @@ class Logged(unittest.TestCase):
         self.assertEqual((found["what"], found["waited"], found["took"]), ("answered", 125.0, 25.0))
 
     def test_what_you_chose_is_first_other_own_or_talk(self):
-        self.assertEqual(self.answer()["chose"], "first")
+        self.assertEqual(self.answer()["chose"], "recommended")
         self.stop("1")
-        self.assertEqual(self.answer(curses.KEY_DOWN)["chose"], "talk")
+        self.assertEqual(self.answer(curses.KEY_DOWN, curses.KEY_DOWN)["chose"], "talk")
         self.stop("1")
         self.assertEqual(self.answer(typed=TYPED)["chose"], "own")
         self.board.begin_note(Ask("r/1", "Which?", (), (("A", "retry", ""), ("B", "retry", "b"), ("Talk", "talk", "")), "Say", "retry", counted=True))

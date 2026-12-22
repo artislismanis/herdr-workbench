@@ -114,6 +114,9 @@ class Spent(unittest.TestCase):
         # 1 in, 100 out, 200 5m writes, 100 1h writes, 1000 reads, at Sonnet 5.5 rates.
         self.assertAlmostEqual(self.spent()["usd"], round((1 * 2 + 100 * 10 + 200 * 2.5 + 100 * 4 + 1000 * 0.1) / 1e6, 4))
 
+    def test_opus_5_6_has_a_price(self):
+        self.assertEqual(cost.usd("claude-opus-5-6", {"input_tokens": 1_000_000}), 4)
+
     def test_a_long_haiku_prompt_costs_more(self):
         short, long = {"input_tokens": 1000}, {"input_tokens": 200_000}
         self.assertAlmostEqual(cost.usd("claude-haiku-5-5", short), 0.0001)

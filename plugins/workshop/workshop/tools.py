@@ -19,6 +19,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime
+from itertools import product
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
@@ -97,6 +98,12 @@ DENY = (
     *(f"Bash(gh api {before}{flag}*)" for flag in GH_WRITES for before in ("", "* ")),
     "Bash(gh api graphql *)",
 )
+# `gh api -iXPUT` is -i and then -X PUT. Outside DENY, as an earlier agent's file is recognised by holding all of that.
+GH_GROUPED = tuple(
+    f"Bash(gh {command})"
+    for flag in (f"{group}{letter}" for group in ("-i", "-ii*") for letter in "XfF")
+    for command in (f"api {flag}*", f"api * {flag}*", f"{flag}* api *", f"-* {flag}* api *")
+)
 # Outside DENY, as an earlier agent's file is recognised by holding all of that. The Lead tab alone is spared them.
 ISSUE_WRITES = tuple(f"Bash(gh issue {verb} *)" for verb in ("create", "new", "edit"))
 # Outside DENY too. A kill by name or pattern, or of process id 0 or a negative id, ends other runs on the machine. A kill of one positive id stays open. The Lead tab is spared them.
@@ -141,6 +148,9 @@ def last_pane(layout: dict[str, Any], pane: str) -> str:
     rect = next(p["rect"] for p in layout["panes"] if p["pane_id"] == pane)
     row = [p for p in layout["panes"] if p["rect"]["y"] < rect["y"] + rect["height"] and rect["y"] < p["rect"]["y"] + p["rect"]["height"]]
     return max(row, key=lambda p: p["rect"]["x"] + p["rect"]["width"])["pane_id"]
+
+CODEQL_RUN = "dynamic/github-code-scanning/codeql"  # GitHub's own setup, which tests the head alone
+
 
 def _paths(compared: dict[str, Any]) -> list[str] | None:
     """The files a compare lists, a rename as both its names. None where it lists none, or as many as GitHub ever gives, so may be cut short."""
@@ -364,10 +374,10 @@ def _bash_writes(target: str, folder: bool) -> list[str]:
     ]
 
 
-def own_folder_rules(work: Path | None = None) -> list[str]:
+def own_folder_rules(work: Path | None = None, whole_state: bool = False) -> list[str]:
     """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
 
-    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it.
+    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it. `whole_state` denies the state folder, for a session with no run folder.
     """
     outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
     homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
@@ -394,6 +404,7 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
             states.append(other)
             moves += [state / "live-checks", state / "live-checks" / "*"]  # a check folder moved out is under no deny, so it can't be moved or removed
         states.append(state)
+        folders += [state] if whole_state else []
     folders = [f for f in dict.fromkeys(folders) if not any(f != other and f.is_relative_to(other) for other in folders)]
     return list(dict.fromkeys([
         *(f"Edit(/{folder}/**)" for folder in folders),
@@ -408,10 +419,20 @@ def own_folder_rules(work: Path | None = None) -> list[str]:
 
 HERDR_DRIVES = ("pane run *", "pane send*", "agent prompt *")  # each types into another agent's pane, which runs as the person
 
+KEPT_DRIVES = ("agent send-keys", "agent start", "terminal session control")  # a run agent keeps the plain form
+FLAGGED_DRIVES = ("pane run", "pane send", "agent prompt", *KEPT_DRIVES)  # refused with a flag before any of their words
+BUILD_DRIVES = ("agent start", "agent prompt")  # how a workstream lead sends a change on
 
-def acting_rules(grant: Iterable[str] = ()) -> list[str]:
-    """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane."""
-    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in HERDR_DRIVES for wrap in WORKSHOP_WRAPS]
+
+def acting_rules(grant: Iterable[str] = (), spared: tuple[str, ...] = ()) -> list[str]:
+    """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane, as written plain or with a flag. `spared` lifts the plain form only."""
+    trailing = [f"{words}* --session{end}*" for words in dict.fromkeys((*KEPT_DRIVES, *spared)) for end in (" ", "=")]  # herdr reads --session after them too
+    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in (*(d for d in HERDR_DRIVES if d.removesuffix(" *") not in spared), *_flagged(FLAGGED_DRIVES), *trailing) for wrap in WORKSHOP_WRAPS]
+
+
+def _flagged(drives: Iterable[str]) -> list[str]:
+    """Each command with a flag before at least one of its words."""
+    return ["".join(gap + word for gap, word in zip(gaps, words)).lstrip() + "*" for words in map(str.split, drives) for gaps in product((" ", " -* "), repeat=len(words)) if " -* " in gaps]
 
 
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
@@ -438,8 +459,55 @@ def _glob(pattern: str, text: str) -> bool:
     return True
 
 
-def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), kills: bool = True) -> dict[str, Any]:
-    """What every agent starts with: the deny list, and no MCP server its step didn't name. A wide kill is refused unless `kills` is false. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`."""
+# Besides the writes in DENY and ISSUE_WRITES.
+GH_READ_ONLY = {
+    "pr": ("create", "new", "edit", "ready", "update-branch", "reopen", "revert", "lock", "unlock"),
+    "issue": ("reopen", "transfer", "lock", "unlock", "pin", "unpin", "develop"),
+    "stack": ("merge", "submit", "push", "sync", "link", "unstack", "delete", "alias"),
+    "release": ("create", "new", "edit", "upload", "delete-asset"),
+    "run": ("cancel", "rerun", "delete"),
+    "workflow": ("run", "enable", "disable"),
+    "secret": ("set", "delete", "remove"),
+    "variable": ("set", "delete", "remove"),
+    "label": ("create", "edit", "delete", "clone"),
+    "repo": ("create", "new", "edit", "rename", "archive", "unarchive", "sync", "fork"),
+    "project": ("close", "copy", "create", "delete", "edit", "field-create", "field-delete", "item-add", "item-archive", "item-create", "item-delete", "item-edit", "link", "mark-template", "unlink"),
+    "discussion": ("create", "comment", "edit"),
+    "auth": ("login", "logout", "refresh", "setup-git", "switch", "token"),
+    "repo deploy-key": ("add", "delete"),
+    "repo autolink": ("create", "new", "delete"),
+    "issue artifact": ("create", "new", "edit", "delete"),
+    "event subscription": ("create", "delete"),
+}
+
+
+# Refused whole, as a workstream lead needs no read from them. `gh`'s own aliases are spelled out, as the rules match text.
+GH_NOUNS = ("agent", "agents", "agent-task", "agent-tasks", "alias", "cache", "codespace", "cs", "config", "copilot", "ext", "extension", "extensions", "gist", "gpg-key", "skill", "skills", "ssh-key")
+
+
+def _gh_rules() -> list[str]:
+    """The `gh` nouns refused whole, and these and every refused write with a repo flag, which `gh` takes before the noun or the verb."""
+    denied = [rule[len("Bash(gh "):-len(" *)")] for rule in (*DENY, *ISSUE_WRITES) if rule.startswith("Bash(gh ") and not rule.startswith("Bash(gh api ")]
+    writes = [*(f"{noun} {verb}" for noun, verbs in GH_READ_ONLY.items() for verb in verbs), *denied, *GH_NOUNS]
+    # Bare or then a space, as a * straight after `merge` would take in `--json mergeable`.
+    return [f"Bash(gh {command}{end})" for command in (*GH_NOUNS, *(p.removesuffix("*") for p in _flagged(writes))) for end in ("", " *")]
+
+
+def read_only_rules() -> list[str]:
+    """What a workstream lead is refused. It may still start a run, and start and prompt a build agent."""
+    return [
+        *acting_rules(("start",), BUILD_DRIVES),
+        *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", *(f"workshop {name}" for name in ("ci", "size", "sample", "refresh", "doctor", "lead", "pr-context", "open-board", "session-token", "stats* --share")), "herdr agent send-keys", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
+        *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
+        *_gh_rules(),
+        *(f"Bash(gh{middle}*)" for middle in ("* --show-token", *(m for flag in ("-t", "-at", "-aa", "-ah") for m in (f" auth* {flag}", f" {flag}", f" -* {flag}* auth", f" -* auth* {flag}")), "* auth* git-credential")),  # each prints the token, and gh takes a flag before `auth` too
+        "Bash(gh -* api *)",  # the `gh api` rules in DENY need `api` straight after `gh`
+        *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
+    ]
+
+
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False, kills: bool = True) -> dict[str, Any]:
+    """What every agent starts with: the deny list, and no MCP server its step didn't name. A wide kill is refused unless `kills` is false. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`. `changes_nothing` adds the rules of a workstream lead."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
     resets = [
@@ -453,7 +521,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [rule for rule in [*DENY, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *own_folder_rules(work)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = [rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -867,17 +935,17 @@ class Tools:
         self._lead_tab(space, home, lead_brief(tickets), servers, [*(allow or []), *(TICKET_PHRASES if tickets else ())], LEAD_TAB, name, resume=True, issues=False, prepare=False, keep=TICKET_KEEPS if tickets else ())
 
     def open_workstream_lead(self, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str) -> str:
-        """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start."""
+        """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start. It never builds, and `allow` lifts no rule."""
         self.open_board()
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
-        return self._lead_tab(space, home, brief, servers, allow, label, label, resume=False)
+        return self._lead_tab(space, home, brief, servers, None, label, label, resume=False, changes_nothing=True)
 
-    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True, keep: tuple[str, ...] = ()) -> str:
+    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True, changes_nothing: bool = False, keep: tuple[str, ...] = ()) -> str:
         home.mkdir(parents=True, exist_ok=True)
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, kills=False), token_env(self.lead_token))
+        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = [*(rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])), *keep]
@@ -1042,6 +1110,43 @@ class Tools:
 
     def behind(self, url: str, base: str, head: str) -> int:
         return self._compare(url, base, head)["behind_by"]
+
+    def files_between(self, url: str, old: str, new: str) -> list[str] | None:
+        """The files changed from one commit of the base to a later one. None where the list may be cut short, or old isn't on the way to new."""
+        found = self._compare(url, old, new)
+        return None if found["behind_by"] else _paths(found)
+
+    def tested_base(self, url: str, head: str, checks: list[dict[str, str]], required: list[str]) -> str:
+        """The commit of the base that the PR's checks ran on, or nothing where that can't be told: docs/how-to/deploy.md, "Checks against the base".
+
+        It's the first parent of GitHub's merge commit for the PR. GitHub can remake that commit after the checks ran, so it must be older than each run behind them.
+        """
+        made = run_json("gh", "pr", "view", url, "--json", "potentialMergeCommit")["potentialMergeCommit"]
+        if not made:
+            return ""
+        api, number = f"repos/{owner_repo(url)}", int(url.rstrip("/").split("/")[-1])
+        commit = run_json("gh", "api", f"{api}/commits/{made['oid']}")
+        parents = [parent["sha"] for parent in commit["parents"]]
+        if len(parents) != 2 or parents[1] != head:
+            return ""
+        found = run_json("gh", "api", f"{api}/actions/runs?head_sha={head}&per_page=100")
+        if found["total_count"] > len(found["workflow_runs"]):
+            return ""
+        runs = {str(run["id"]): run for run in found["workflow_runs"]}
+        passed, others = set(), False
+        for check in checks:
+            match = re.search(r"/actions/runs/(\d+)(?:/|$)", check["link"])
+            ran = runs.get(match[1], {}) if match else {}
+            prs = [pr["number"] for pr in ran.get("pull_requests") or []]
+            if ran.get("event") == "pull_request" and (not prs or number in prs):
+                if ran["created_at"] <= commit["commit"]["committer"]["date"]:  # a rerun renews its other times
+                    return ""
+                if check["state"] == "SUCCESS":
+                    passed.add(check["name"])
+            elif ran.get("path") != CODEQL_RUN and (match or check["name"] != "CodeQL"):
+                others = True
+        proven = set(required) <= passed if required else passed and not others
+        return parents[0] if proven else ""
 
     def strict(self, url: str, branch: str) -> bool:
         """Whether the base asks for an up-to-date branch. Classic protection hides that from read access, so GitHub's state for the PR stands in."""
@@ -1282,7 +1387,11 @@ class Tools:
     def notify(self, title: str, body: str) -> None:
         # Best effort: a notification must never stop a run.
         # A click on a notification sent this way does nothing in herdr, so it says how to reach the board.
-        herdr_run(["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"], capture_output=True)
+        argv = ["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"]
+        for _ in range(3):
+            if '"rate_limited"' not in herdr_run(argv, capture_output=True, text=True).stdout:
+                return
+            time.sleep(1)  # herdr shows one a second and drops the rest
 
     def screen(self, pane: str) -> str:
         """What a pane is showing, on one line: usually the prompt that stopped its agent. Only the last 300 characters, to say in a reason."""

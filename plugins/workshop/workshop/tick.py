@@ -16,7 +16,7 @@ from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread
 from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, overlap_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
-from .remind import remind
+from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
@@ -485,7 +485,8 @@ def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     standing.keep(engine.store)
     for run in engine.store.all():
         engine.show(run, standing.sidebar(run))
-    remind(engine.store, standing.waiting(), now, engine.tools.notify, work_of(cfg))
+    noticed = notice(engine.store, standing, now, engine.tools.notify, work_of(cfg))
+    remind(engine.store, standing.waiting(), now, engine.tools.notify, work_of(cfg), noticed)
 
 def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
     """The lead agent's looks, which change no run, so they run outside the lock."""
@@ -522,7 +523,7 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
         run = engine.store.load(repo, key)
         if kind == "question" and lead.question(run) == found["question"]:
             lead.settle(engine, run, found)
-        elif kind == "stop" and lead.stopped(run) == found["seen"]["question"]:
+        elif kind == "stop" and lead.still(engine, run, found["seen"]):
             lead.settle_stopped(engine, run, found)
 
 def name_check(engine: Engine, cfg: dict[str, Any]) -> bool:
