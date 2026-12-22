@@ -65,7 +65,7 @@ class Builder(unittest.TestCase):
     def test_the_builder_can_leave_the_pick_with_a_reason(self):
         text = prompt_text("implement.md")
         self.assertIn("`## Approach`", text)
-        self.assertIn("leave it, with your reason under `## Departures`", text)
+        self.assertIn("choose another way, with your reason under `## Departures`", text)
 
 
 if __name__ == "__main__":

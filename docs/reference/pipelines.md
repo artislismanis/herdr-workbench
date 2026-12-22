@@ -106,11 +106,17 @@ A `command` step runs what the repo sets for that step id under `[repos.<name>.c
 
 #### The approach in a plan
 
-The plan of a delivery has a `## Approach` section. It names two or three real ways to do the work. One is the smallest change that works, and one uses what the repo or its tools already have. A signed-off `## Design` counts as one.
+A delivery plan has a `## Approach` section. It weighs two or three real ways to do the work:
 
-For each way it says what breaks it: a crash halfway, two runs at once, a slow or failed call, and odd input. It counts the cases the way must list by hand. It asks which open tickets touch the same part, whether the way fits where the code is going, what it costs to keep and whether what it leans on will last. It ends on one pick, why, and what would prove it wrong.
+- One is the smallest change that works.
+- One uses what the repo or its tools already have.
+- A signed-off `## Design` is one of the ways.
 
-The builder can leave the pick, with a reason under `## Departures`. A ticket in cell `S-low` skips the section, unless the plan touches a lock, a deletion, permissions or money. A [`profile-floor`](#a-floor-for-one-ticket) line that raises the ticket brings it back. An [analysis](#analysis-tickets) run has none, as it changes no code.
+For each way, the planner says what breaks it. That means a crash halfway, two runs at once, a slow call and odd input. It also says how many cases to list by hand. It looks at open tickets, upkeep cost and where the code is going.
+
+The planner picks one way and says what would prove it wrong. The builder can choose another, with a reason under `## Departures`.
+
+A ticket in cell `S-low` has no such section. It gets one where the plan touches a lock, a deletion, permissions or money. So does a ticket that a [`profile-floor`](#a-floor-for-one-ticket) line raises. An [analysis](#analysis-tickets) run never has one.
 
 #### Tests for blocking findings
 

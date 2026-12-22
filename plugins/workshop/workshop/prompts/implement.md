@@ -15,7 +15,7 @@ Don't skip a test, a check or a doc on one of these excuses:
 
 <!-- workshop -->
 
-Where the task list has `## Approach`, its pick is advice. You can leave it, with your reason under `## Departures`.
+Where the task list has `## Approach`, its pick is advice. You can choose another way, with your reason under `## Departures`.
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
