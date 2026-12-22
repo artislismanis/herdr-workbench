@@ -195,6 +195,11 @@ MAY_PUSH = (
 NO_PUSH = "Don't push: the person's go decides what leaves this machine."
 
 
+# Every prompt that speaks of a full suite holds this line, so one swap covers them all.
+FULL_SUITE = "Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper."
+NAMED_TESTS = "Never run the full test suite or a full lint on this machine, whatever else here or in the repo's docs tells you to: CI runs them all on the PR. Where you're told to run the repo's checks, run the test files that cover the change, by name."
+
+
 def commit_rules(run: Run, step: dict[str, Any]) -> str:
     # Prepare, sweep and after-merge runs have no branch for workshop to deliver.
     if step.get("read_only") or run.reviewing or run.preparing or run.operating or run.merged_by:

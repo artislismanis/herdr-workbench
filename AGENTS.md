@@ -8,7 +8,7 @@ Run from the repo root. CI (`.github/workflows/ci.yml`) runs all of these, and n
 
 CI runs them side by side. `.github/ci-part.sh` splits the test files between its jobs. A new test file joins a part by itself.
 
-Run a full suite as `plugins/workshop/bin/workshop suite -- <command>`, so one runs at a time on the machine. A full `./lint.sh` does that itself.
+Run a full suite as `plugins/workshop/bin/workshop suite -- <command>`, so one runs at a time on the machine. A full `./lint.sh` does that itself. Where workshop's prompt says to leave the full suite to CI, run named test files instead.
 
 ```bash
 ./lint.sh

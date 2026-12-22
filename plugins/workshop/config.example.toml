@@ -54,6 +54,7 @@ label = "ai"
 # [repos.my-app.commands]
 # qa = "npm test"             # strongly recommended. Without it the qa step is skipped and the AI reviewer runs checks itself
 #                             # or a list, such as ["npm run lint", "npm test"]: every one runs, and the step fails at the end
+# touched = { "tests/**/test_*.py" = "uv run pytest {files}" }  # only where CI runs the full suite: qa then runs its own commands and the tests that cover the change
 # test = "uv run pytest \"$TEST\""  # one test, its id in $TEST. A bug's regression test is run with it, at the base and with the fix
 # preflight = "gh auth status"   # runs before qa. A failure, or 2 minutes, stops the run as an expired login
 # logs = "kubectl logs ..."   # only for the logs sweep (section 3). Without it that sweep proposes nothing
