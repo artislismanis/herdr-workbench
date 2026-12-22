@@ -6,7 +6,9 @@ Flag only what is blocking: a bug, a requirement of the ticket not met, a test t
 
 <!-- workshop -->
 
-Do not edit any file except your report.
+Do not edit any file except your report. Files in your scratchpad are fine.
+
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
 The ticket is in `{run}/brief.md`. The change is `git diff {from}`, which takes in what's committed and what isn't, and the new files `git status` lists. {suite}
 

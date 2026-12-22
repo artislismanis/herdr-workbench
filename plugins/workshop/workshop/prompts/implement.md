@@ -15,6 +15,8 @@ Don't skip a test, a check or a doc on one of these excuses:
 
 <!-- workshop -->
 
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
 Stop only the processes you started, by their process id. Never kill by name or pattern, or a process group: one such kill ends every other run on this machine.
 
 The standards this change is judged by are in `{standards}`: read them before you build. Follow them over the surrounding code where the two differ.

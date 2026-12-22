@@ -4,6 +4,8 @@ Before you write new production code, go up this ladder and take the first rung 
 
 <!-- workshop -->
 
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
 The checks' output is in `{report}`. {commits}
 
 When you're done, write `{out}` again, updated for what you changed, with its `##` sections kept.
