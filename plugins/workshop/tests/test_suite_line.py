@@ -155,6 +155,12 @@ class Line(unittest.TestCase):
             with self.subTest(argv=argv):
                 self.assertEqual(suite.refused(argv), "")
 
+    def test_it_reads_the_other_forms_of_a_launcher_option(self):
+        for argv in (["env", "-iS", "true"], ["env", "-Strue"], ["env", "--split-string", "true"], ["env", "--s=true"], ["env", "-iu", "FOO", "git", "push"], ["sudo", "-iu", "x", "git", "push"], ["timeout", "+5", "git", "push"], ["timeout", "inf", "git", "push"]):
+            with self.subTest(argv=argv):
+                self.assertNotEqual(suite.refused(argv), "")
+        self.assertEqual(suite.refused(["env", "-i", "FOO=1", "pytest", "-k", "kill"]), "")
+
     def test_no_command_an_agent_is_denied_goes_through_it(self):
         # A rule that starts with * still matches behind the wrapper.
         rules = [rule[5:-1] for rule in agent_settings(Path("/w"), base="main", changes_nothing=True)["permissions"]["deny"] if rule.startswith("Bash(") and not rule.startswith("Bash(*")]

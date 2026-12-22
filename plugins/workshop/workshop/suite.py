@@ -37,7 +37,7 @@ def refused(argv: list[str]) -> str:
             held = "=" in arg or (launcher == "stdbuf" and re.match(r"-[ioe].", arg))  # the option holds its value
             after = not held and arg != "--" and not (python and re.fullmatch(r"-\w*m", arg))  # the program follows these two
             continue
-        if "=" in arg or arg == "run" or re.match(r"\.?\d", arg):  # a variable, `uv run` or the time of `timeout`
+        if "=" in arg or arg == "run" or re.match(r"\+?\.?\d|\+?(?i:inf(inity)?)[smhd]?$", arg):  # a variable, `uv run` or the time of `timeout`
             after = False
             continue
         word = arg.rsplit("/", 1)[-1].split(".")[0] if at == 0 or arg.rsplit("/", 2)[-2:-1] in ([], ["bin"]) else ""  # not plugins/workshop
