@@ -246,7 +246,7 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
                         at = first - 1 if count else first
                         origin[at : at + count] = [0] * added
                     text = {(f.qualname, f.start): before[was][0][f.start - 1 : f.end] for f in olds}
-                    every = [f for f in found if id(f) in hit or (f.qualname in lost and text.get((f.qualname, origin[f.start - 1])) != lines[f.start - 1 : f.end])]
+                    every = [f for f in found if id(f) in hit or (f.qualname in lost and text.get((f.qualname, next(iter(origin[f.start - 1 : f.start]), 0))) != lines[f.start - 1 : f.end])]
                 for f in every:
                     changed.add((now, f.start))
                     sections["Changed functions"].append(Block("changed functions", now, shown(f, lines)))
