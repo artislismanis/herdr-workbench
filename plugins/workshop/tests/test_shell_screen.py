@@ -41,6 +41,7 @@ class OnScreen(unittest.TestCase):
         screens = {
             "❯ No, exit | Yes, I trust this | folder | enter to confirm · esc | to cancel": TRUST,
             "Do you trust the files in this folder?": TRUST,
+            "Yes, trust every | listed worktree": TRUST,
             "Yes, add it | No, start | without it": TRUST,
             "Read the untrusted input. | Allow edit?": "a prompt",
             "Edit test_trust_blocked_note.py | Allow edit?": "a prompt",
