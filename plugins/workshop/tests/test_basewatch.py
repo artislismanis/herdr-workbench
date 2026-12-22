@@ -41,6 +41,13 @@ def ran(**states):
     return [{"name": name, "state": state, "link": ""} for name, state in states.items()]
 
 
+MADE = "2026-12-22T09:00:26Z"  # when GitHub made the merge commit of the PR
+
+
+def run(number, event, created="2026-12-22T09:00:28Z", prs=(2,)):
+    return {"id": number, "event": event, "path": ".github/workflows/w.yml", "created_at": created, "run_started_at": "2026-12-22T19:00:00Z", "pull_requests": [{"number": n} for n in prs]}
+
+
 class Base(unittest.TestCase):
     """Two green PRs, each one file, and a base that moves as they merge."""
 
@@ -230,6 +237,26 @@ class Tested(Base):
         self.engine.tools.behind.side_effect = lambda url, commit, head: int((commit, head) != ("merge1", "tested"))
         self.merges()
 
+    def test_a_label_job_never_vouches_for_a_suite_that_ran_on_a_push(self):
+        checks = [{"name": name, "state": "SUCCESS", "link": f"https://github.com/o/r/actions/runs/{n}/job/5"} for n, name in ((1, "label"), (2, "suite"))]
+
+        def answer(gh, *args):
+            if args[0] == "pr":
+                return {"potentialMergeCommit": {"oid": "made"}}
+            if args[1].endswith("commits/made"):
+                return {"parents": [{"sha": "base"}, {"sha": "head2"}], "commit": {"committer": {"date": MADE}}}
+            return {"total_count": 2, "workflow_runs": [run(1, "pull_request"), run(2, "push")]}
+
+        self.engine.tools.checks.side_effect = lambda url: ("head2", checks)
+        self.engine.tools.files_between.return_value = []
+        self.engine.tools.tested_base.side_effect = lambda *args: Tools.tested_base(mock.Mock(), *args)
+        for required in ([], ["suite"]):
+            with self.subTest(required), mock.patch("workshop.tools.run_json", side_effect=answer):
+                self.engine.store.write(MERGING, {})
+                self.engine.tools.update_branch.reset_mock()
+                self.engine.tools.required_checks.return_value = required
+                self.updates()
+
     def test_a_draft_leaves_draft_and_merges_at_once_with_no_update(self):
         self.draft = True
         self.engine.tools.files_between.return_value = []
@@ -258,38 +285,62 @@ class Tested(Base):
 class TestedBase(unittest.TestCase):
     """Which commit of the base the PR's checks ran on, from the merge commit GitHub made and the runs on the head."""
 
-    MADE = "2026-12-22T09:00:26Z"
-
-    def read(self, runs=((1, "2026-12-22T09:00:28Z"),), checks=((1, "SUCCESS"),), parents=("tested", "head"), merge=True, total=None):
-        checks = [{"name": f"c{n}", "state": state, "link": f"https://github.com/o/r/actions/runs/{n}/job/5" if n else "https://ci.example/1"} for n, state in checks]
-        listed = {"total_count": len(runs) if total is None else total, "workflow_runs": [{"id": n, "created_at": at, "run_started_at": "2026-12-22T19:00:00Z"} for n, at in runs]}
+    def read(self, runs=None, checks=((1, "SUCCESS"),), parents=("tested", "head"), merge=True, total=None, required=("c1",)):
+        runs = [run(1, "pull_request")] if runs is None else runs
+        checks = [{"name": f"c{n}", "state": state, "link": f"https://github.com/o/r/actions/runs/{n}/job/5" if n else "https://ci.example/1"} if isinstance(n, int) else {"name": n, "state": state, "link": "https://github.com/o/r/runs/7"} for n, state in checks]
+        listed = {"total_count": len(runs) if total is None else total, "workflow_runs": runs}
         answers = {
             ("pr", "view", TWO, "--json", "potentialMergeCommit"): {"potentialMergeCommit": {"oid": "made"} if merge else None},
-            ("api", "repos/o/r/commits/made"): {"parents": [{"sha": sha} for sha in parents], "commit": {"committer": {"date": self.MADE}}},
-            ("api", "repos/o/r/actions/runs?head_sha=head&event=pull_request&per_page=100"): listed,
+            ("api", "repos/o/r/commits/made"): {"parents": [{"sha": sha} for sha in parents], "commit": {"committer": {"date": MADE}}},
+            ("api", "repos/o/r/actions/runs?head_sha=head&per_page=100"): listed,
         }
         with mock.patch("workshop.tools.run_json", side_effect=lambda gh, *args: answers[args]):
-            return Tools.tested_base(mock.Mock(), TWO, "head", checks)
+            return Tools.tested_base(mock.Mock(), TWO, "head", checks, list(required))
 
     def test_it_is_the_first_parent_of_the_merge_commit_the_checks_ran_on(self):
         self.assertEqual(self.read(), "tested")
+        self.assertEqual(self.read(required=()), "tested")
 
-    def test_a_check_on_the_head_alone_neither_proves_nor_blocks_it(self):
-        self.assertEqual(self.read(checks=((1, "SUCCESS"), (2, "SUCCESS"), (0, "SUCCESS"))), "tested")
-        self.assertEqual(self.read(checks=((2, "SUCCESS"), (0, "SUCCESS"))), "")
+    def test_each_required_check_needs_a_passed_run_for_the_pull_request(self):
+        both = [run(1, "pull_request"), run(2, "push")]
+        checks = ((1, "SUCCESS"), (2, "SUCCESS"), (0, "SUCCESS"))
+        self.assertEqual(self.read(both, checks), "tested")
+        for name in ("c2", "c0", "c9"):
+            with self.subTest(name):
+                self.assertEqual(self.read(both, checks, required=("c1", name)), "")
+        self.assertEqual(self.read(checks=((1, "SKIPPED"),)), "")
+
+    def test_with_none_required_a_check_that_never_saw_the_base_leaves_it_unknown(self):
+        for event in ("push", "workflow_dispatch"):
+            with self.subTest(event):
+                self.assertEqual(self.read([run(1, "pull_request"), run(2, event)], ((1, "SUCCESS"), (2, "SUCCESS")), required=()), "")
+        self.assertEqual(self.read(checks=((1, "SUCCESS"), (0, "SUCCESS")), required=()), "")
+        self.assertEqual(self.read(checks=((1, "SUCCESS"), ("scan", "SUCCESS")), required=()), "")
+        self.assertEqual(self.read(checks=((1, "SKIPPED"),), required=()), "")
+
+    def test_with_none_required_codeql_is_passed_over_but_proves_nothing(self):
+        codeql = run(2, "dynamic") | {"path": "dynamic/github-code-scanning/codeql"}
+        self.assertEqual(self.read([run(1, "pull_request"), codeql], ((1, "SUCCESS"), (2, "SUCCESS"), ("CodeQL", "SUCCESS")), required=()), "tested")
+        self.assertEqual(self.read([codeql], ((2, "SUCCESS"), ("CodeQL", "SUCCESS")), required=()), "")
+
+    def test_a_run_of_another_pr_on_the_same_head_proves_nothing(self):
+        for required in (("c1",), ()):
+            with self.subTest(required):
+                self.assertEqual(self.read([run(1, "pull_request", prs=[3])], required=required), "")
+                self.assertEqual(self.read([run(1, "pull_request", prs=[3, 2])], required=required), "tested")
+                self.assertEqual(self.read([run(1, "pull_request", prs=[])], required=required), "tested")
 
     def test_a_run_first_started_before_the_merge_commit_leaves_it_unknown(self):
         early = "2026-12-22T09:00:20Z"  # each run here was started again later, as a rerun is
-        self.assertEqual(self.read(runs=((1, early),)), "")
-        self.assertEqual(self.read(runs=((1, "2026-12-22T09:00:28Z"), (2, early)), checks=((1, "SUCCESS"), (2, "SUCCESS"))), "")
-        self.assertEqual(self.read(runs=((1, self.MADE),)), "")
+        self.assertEqual(self.read([run(1, "pull_request", early)]), "")
+        self.assertEqual(self.read([run(1, "pull_request"), run(2, "pull_request", early)], ((1, "SUCCESS"), (2, "SUCCESS"))), "")
+        self.assertEqual(self.read([run(1, "pull_request", MADE)]), "")
 
     def test_a_merge_commit_of_another_head_or_none_leaves_it_unknown(self):
         self.assertEqual(self.read(parents=("tested", "older")), "")
         self.assertEqual(self.read(merge=False), "")
 
-    def test_a_skipped_check_alone_or_a_list_cut_short_leaves_it_unknown(self):
-        self.assertEqual(self.read(checks=((1, "SKIPPED"),)), "")
+    def test_a_list_cut_short_leaves_it_unknown(self):
         self.assertEqual(self.read(total=101), "")
 
 

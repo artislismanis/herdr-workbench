@@ -485,7 +485,7 @@ class FakeTools:
     def behind(self, url, base, head):
         return self.stale
 
-    def tested_base(self, url, head, checks):
+    def tested_base(self, url, head, checks, required):
         return ""
 
     def strict(self, url, branch):

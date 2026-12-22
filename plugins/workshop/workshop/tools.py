@@ -149,6 +149,9 @@ def last_pane(layout: dict[str, Any], pane: str) -> str:
     row = [p for p in layout["panes"] if p["rect"]["y"] < rect["y"] + rect["height"] and rect["y"] < p["rect"]["y"] + p["rect"]["height"]]
     return max(row, key=lambda p: p["rect"]["x"] + p["rect"]["width"])["pane_id"]
 
+CODEQL_RUN = "dynamic/github-code-scanning/codeql"  # GitHub's own setup, which tests the head alone
+
+
 def _paths(compared: dict[str, Any]) -> list[str] | None:
     """The files a compare lists, a rename as both its names. None where it lists none, or as many as GitHub ever gives, so may be cut short."""
     files = compared.get("files")
@@ -1113,7 +1116,7 @@ class Tools:
         found = self._compare(url, old, new)
         return None if found["behind_by"] else _paths(found)
 
-    def tested_base(self, url: str, head: str, checks: list[dict[str, str]]) -> str:
+    def tested_base(self, url: str, head: str, checks: list[dict[str, str]], required: list[str]) -> str:
         """The commit of the base that the PR's checks ran on, or nothing where that can't be told: docs/how-to/deploy.md, "Checks against the base".
 
         It's the first parent of GitHub's merge commit for the PR. GitHub can remake that commit after the checks ran, so it must be older than each run behind them.
@@ -1121,17 +1124,28 @@ class Tools:
         made = run_json("gh", "pr", "view", url, "--json", "potentialMergeCommit")["potentialMergeCommit"]
         if not made:
             return ""
-        api = f"repos/{owner_repo(url)}"
+        api, number = f"repos/{owner_repo(url)}", int(url.rstrip("/").split("/")[-1])
         commit = run_json("gh", "api", f"{api}/commits/{made['oid']}")
         parents = [parent["sha"] for parent in commit["parents"]]
         if len(parents) != 2 or parents[1] != head:
             return ""
-        found = run_json("gh", "api", f"{api}/actions/runs?head_sha={head}&event=pull_request&per_page=100")
+        found = run_json("gh", "api", f"{api}/actions/runs?head_sha={head}&per_page=100")
         if found["total_count"] > len(found["workflow_runs"]):
             return ""
-        first = {str(run["id"]): run["created_at"] for run in found["workflow_runs"]}  # a rerun renews its other times
-        ran = [(first[match[1]], c["state"]) for c in checks if (match := re.search(r"/actions/runs/(\d+)(?:/|$)", c["link"])) and match[1] in first]
-        proven = any(state == "SUCCESS" for _, state in ran) and all(at > commit["commit"]["committer"]["date"] for at, _ in ran)
+        runs = {str(run["id"]): run for run in found["workflow_runs"]}
+        passed, others = set(), False
+        for check in checks:
+            match = re.search(r"/actions/runs/(\d+)(?:/|$)", check["link"])
+            ran = runs.get(match[1], {}) if match else {}
+            prs = [pr["number"] for pr in ran.get("pull_requests") or []]
+            if ran.get("event") == "pull_request" and (not prs or number in prs):
+                if ran["created_at"] <= commit["commit"]["committer"]["date"]:  # a rerun renews its other times
+                    return ""
+                if check["state"] == "SUCCESS":
+                    passed.add(check["name"])
+            elif ran.get("path") != CODEQL_RUN and (match or check["name"] != "CodeQL"):
+                others = True
+        proven = set(required) <= passed if required else passed and not others
         return parents[0] if proven else ""
 
     def strict(self, url: str, branch: str) -> bool:

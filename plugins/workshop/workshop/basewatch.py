@@ -130,7 +130,9 @@ def refusal(engine: Engine, url: str, pr: dict[str, Any], head: str, usual: str,
 
 def catch_up(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str, str]], gap: dict[str, Any]) -> dict[str, Any] | None:
     """The gap to bring the PR up to date across, or None where it merges as it is. Anything unsure brings it up to date."""
-    mine, tested = gap.get("files"), cache(lambda: engine.tools.tested_base(url, head, checks))
+    mine = gap.get("files")
+    required = cache(lambda: engine.tools.required_checks(url, gap["branch"]))
+    tested = cache(lambda: engine.tools.tested_base(url, head, checks, required()))
     try:
         if gap["behind"]:
             theirs = gap.get("theirs")
@@ -142,7 +144,7 @@ def catch_up(engine: Engine, repo: str, url: str, head: str, checks: list[dict[s
                     return gap
             if engine.tools.strict(url, gap["branch"]) or engine.tools.in_stack(url):
                 return gap
-            if set(engine.tools.required_checks(url, gap["branch"])) - {c["name"] for c in checks}:
+            if set(required()) - {c["name"] for c in checks}:
                 return gap
         slug = "/".join(url.split("/")[-4:-2])
         for entry in engine.store.read(BASES).values():

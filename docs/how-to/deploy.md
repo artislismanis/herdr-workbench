@@ -26,7 +26,11 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 - the PR is in a GitHub stack or conflicts
 - a merge into the base in the last 10 minutes has no list of files, as after a stack merge. Where its merge commit is unread too, the PR gets one update for it. It then waits until workshop reads that commit or the 10 minutes pass
 
-**Where the check starts.** GitHub runs the checks of a PR on a merge of its head and the base. Workshop counts files changed on the base after the commit in that merge. It reads that commit from the merge that GitHub made for the PR. The commit counts only where a check from a `pull_request` run passed. GitHub must also have created each such run after the merge. A rerun keeps the time of the first run. Otherwise workshop counts from the commit where the branch left the base.
+**Where the check starts.** GitHub runs the checks of a PR on a merge of its head and the base. Workshop counts files changed on the base after the commit in that merge. It reads that commit from the merge that GitHub made for the PR. Where any of these fails, workshop counts from the commit where the branch left the base:
+
+- each check the base requires passed in a `pull_request` run of this PR
+- where the base requires none, at least one check passed that way. None came from a push, a manual run or outside CI. The checks of CodeQL are passed over
+- GitHub created each such run after the merge. A rerun keeps the time of the first run
 
 **A red base.** Workshop watches CI on each merge commit it makes. A failed check there stops the next merge into that branch of that repo. A cancelled or running check stops nothing, and a commit with no checks after 60 minutes counts as not red. The board lists the last red merge on each base under Needs you, `workshop needs-you` lists it too, and you're told once. A merge waiting for checks ends too, unless it can still merge as below, and you're told why.
 
