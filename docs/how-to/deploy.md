@@ -24,7 +24,7 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 - the base asks for an up-to-date branch, even with `merge = "admin"`
 - a check the base requires is not on the head, or workshop can't read which are required
 - the PR is in a GitHub stack or conflicts
-- a merge into the base in the last 10 minutes has no list of files, as after a stack merge. Where its merge commit is unread too, the PR gets one update for it. It then waits until workshop reads that commit or the 10 minutes pass
+- a merge into the base in the last 10 minutes has no list of files, as after a stack merge. Where its merge commit is unread too, the PR gets one update for it, even one that brings nothing. It then waits until workshop reads that commit or the 10 minutes pass
 
 **Where the check starts.** GitHub runs the checks of a PR on a merge of its head and the base. Workshop counts files changed on the base after the commit in that merge. It reads that commit from the merge that GitHub made for the PR. Where any of these fails, workshop counts from the commit where the branch left the base:
 
