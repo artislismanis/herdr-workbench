@@ -112,7 +112,7 @@ A delivery plan has a `## Approach` section. It weighs two or three real ways to
 - One uses what the repo or its tools already have.
 - A signed-off `## Design` is one of the ways.
 
-For each way, the planner says what breaks it. That means a crash halfway, two runs at once, a slow call and odd input. It also says how many cases to list by hand. It looks at open tickets, upkeep cost and where the code is going.
+For each way, the planner says what breaks it. That means a crash halfway, two runs at once, a slow call and odd input. It also says how many cases to list by hand. It checks which facts can go stale before the code acts on them. It asks what a repeated call costs when it fails. It looks at open tickets, upkeep cost and where the code is going.
 
 The planner picks one way and says what would prove it wrong. The builder can choose another, with a reason under `## Departures`.
 
