@@ -58,7 +58,7 @@ REAL_ENV = dict(os.environ)
 HOME = os.path.join(ROOT, "home")
 os.makedirs(HOME, exist_ok=True)
 os.environ.update(HOME=HOME, XDG_CONFIG_HOME=os.path.join(HOME, ".config"), XDG_STATE_HOME=os.path.join(HOME, ".local", "state"))
-for name in ("WORKSHOP_CONFIG", "CLAUDE_CONFIG_DIR"):
+for name in ("WORKSHOP_CONFIG", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL"):
     os.environ.pop(name, None)
 
 # Keeps the tests off your own ~/.config/workshop pipelines and prompts, for every repo or one, which would otherwise replace the shipped ones under test.

@@ -175,8 +175,14 @@ class Advisor(unittest.TestCase):
             self.assertEqual(settings["env"][OFF], "1")
         self.yours({})
         with mock.patch.dict(os.environ, {OFF: "true"}):
+            os.environ.pop("CLAUDECODE", None)
             for settings in self.start(advisor="opus")[:2]:
                 self.assertEqual(settings["env"][OFF], "true")
+
+    def test_a_switch_workshop_set_in_an_agents_shell_is_not_taken_as_yours(self):
+        with mock.patch.dict(os.environ, {OFF: "1", "CLAUDECODE": "1"}):
+            for settings in self.start(advisor="opus")[:2]:
+                self.assertEqual(settings["env"][OFF], "")
 
 
 class Started(unittest.TestCase):

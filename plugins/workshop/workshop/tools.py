@@ -568,8 +568,11 @@ ADVISOR_OFF = "CLAUDE_CODE_DISABLE_ADVISOR_TOOL"
 
 
 def advisor_env(advisor: str) -> dict[str, str]:
-    """A blank advisorModel still attaches one (docs/reference/pipelines.md). A named one keeps your own off switch."""
-    return {ADVISOR_OFF: (claude_settings().get("env", {}).get(ADVISOR_OFF) or os.environ.get(ADVISOR_OFF, "")) if advisor else "1"}
+    """A blank advisorModel still attaches one (docs/reference/pipelines.md). A named one keeps your own off switch, and inside a Claude session the shell's may be workshop's."""
+    if not advisor:
+        return {ADVISOR_OFF: "1"}
+    shell = "" if "CLAUDECODE" in os.environ else os.environ.get(ADVISOR_OFF, "")
+    return {ADVISOR_OFF: claude_settings().get("env", {}).get(ADVISOR_OFF) or shell}
 
 
 def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "", tags: dict[str, str] | None = None, env: dict[str, str] | None = None) -> Launch:
