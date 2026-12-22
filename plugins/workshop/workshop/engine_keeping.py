@@ -9,6 +9,7 @@ from typing import Any
 
 from . import workstreams
 from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MERGING, MOVED, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
+from .pipeline import load
 from .review import section
 from .rules import FLAKY
 from .shell import Offline, ToolError
@@ -158,10 +159,61 @@ class Keeping:
     def _shares_pane(self, run: Run) -> bool:
         return any(r.pane == run.pane for r in self.store.all() if r.key != run.key)
 
+    def _clashes(self, run: Run, work: Path, deadline: float) -> bool:
+        """Whether a clash with the base holds the checks back from being judged. GitHub starts no pull request workflow while a PR clashes."""
+        tip = self.tools.tip(work, run.base)
+        if self.tools.contains(work, tip):
+            return False  # GitHub hasn't caught up with a merge that's in
+        files = self.tools.clashing(work, tip)
+        named = f" in {', '.join(files)}" if files else ""
+        if run.below or any(r.below for r in self.store.all() if r.repo == run.repo and r.pr == run.pr):
+            if self.clock() > deadline:
+                raise Park(f"A conflict needs your call: the PR still clashes with {run.base}, the branch below it{named}, and restack hasn't moved it.")
+            return True
+        if run.clashes >= RESTACKS:
+            raise Park(f"A conflict needs your call: the PR clashes with {run.base} again{named}, after {run.clashes} fixes.")
+        self._add_clash_fix(run, work, tip, files)
+        return True
+
+    def _add_clash_fix(self, run: Run, work: Path, tip: str, files: list[str]) -> None:
+        """Puts the steps of `fix-conflict` before `ci`, or goes back to them where the run has them. A clean merge needs no agent, so it starts after that step."""
+        fix = [s for s in load("fix-conflict", Path(run.repo_path), run.repo)["steps"] if s["kind"] != "ci"]
+        steps = run.pipeline["steps"]
+        if fix[0]["id"] in [s["id"] for s in steps]:
+            start = run.index_of(fix[0]["id"])
+        else:
+            start = run.step
+            # A new agent, as the run's own may be the planner, which can't edit.
+            steps[start:start] = [s | {"clash": True} | ({"fresh": True} if s["kind"] == "agent" else {}) for s in fix]
+            run.until += len(fix) if run.until else 0
+        if files:  # the step's own park doesn't name them
+            steps[start]["then"] = steps[start].get("then", {}) | {"NEEDS_YOU": {"park": f"A conflict needs your call: {', '.join(files)}."}}
+        for name in (self._report(run, steps[start]).name, "qa.md", "ci.md", "feedback.md"):
+            self._keep_earlier(self.store.files(run) / name)
+        run.base_tip, run.clash_head, run.clashes = tip, self.tools.head(work), run.clashes + 1
+        run.step, run.phase, run.next_prompt, run.sent_back, run.rerun_red, run.qa_failed_tree = start, "", "", "", "", ""
+        run.loops.pop("qa", None)  # rounds the build used up aren't this merge's
+        if not files:
+            try:
+                self.tools.merge_in(work, tip)
+                run.step = start + 1
+            except Conflict as failed:  # the agent sorts out whatever git refused
+                self.store.event(run, "check_failed", reason=f"merging {run.base}: {failed}")
+        self.save(run)
+
+    def _drop_clash_fix(self, run: Run) -> None:
+        """Takes the added steps out once the merge is pushed, so no later round runs them again."""
+        steps = run.pipeline["steps"]
+        before, added = (sum(bool(s.get("clash")) for s in part) for part in (steps[: run.step], steps))
+        run.pipeline["steps"] = [s for s in steps if not s.get("clash")]
+        run.step -= before
+        run.until -= added if run.until else 0
+        run.base_tip = ""
+
     def _fix_checks(self, run: Run, work: Path) -> list[str]:
         """The check config the fix itself changes. A conflict's is what differs from both sides, as the merge brings in the base's own."""
         found = self.tools.check_edits(work, f"origin/{run.branch}")
-        if run.resolving:
+        if run.base_tip:
             new = set(self.tools.check_edits(work, run.base_tip))
             found = [path for path in found if path in new]
         return found
@@ -172,9 +224,12 @@ class Keeping:
         if run.phase == "":
             if self.tools.merging(work):  # committing now would stage the conflict markers
                 raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")
-            if run.resolving and not self.tools.contains(work, run.base_tip):  # said FIXED or passed by hand, the PR would still conflict
-                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge origin/{run.base} in {work} and commit it, then retry, or drop this run and run workshop fix-conflict again.")
-            what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.resolving else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
+            if run.base_tip and not self.tools.contains(work, run.base_tip):  # said FIXED or passed by hand, the PR would still conflict
+                again = ", or drop this run and run workshop fix-conflict again" if run.resolving else ""
+                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge origin/{run.base} in {work} and commit it, then retry{again}.")
+            if run.clash_head and not self.tools.contains(work, run.clash_head):
+                raise Park(f"A conflict needs your call: the fix rewrote the history of {run.branch}, so nothing was pushed. Merge origin/{run.base} in {work} without a rebase, then retry.")
+            what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.base_tip else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
             self._commit(run, work, message)
             unpushed = self.tools.unpushed(work, run.branch)
             config = self._fix_checks(run, work) if unpushed and run.fixing else []  # a delivery's handover names its own
@@ -194,12 +249,16 @@ class Keeping:
             return
         if self.clock() - run.started_at < CI_SETTLE:
             return
-        head, checks = self.tools.checks(run.pr)
+        health = self.tools.health(run.pr)
+        head, checks = health["head"], health["checks"]
         self._note_checks(run, checks)
         if head != (ours := self.tools.head(work)):
             if not self._workshops_update(run.pr, head, lambda sha: sha == ours):
                 raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.")
             self._move_to(run, work, head)
+            return
+        deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
+        if health["mergeable"] == "CONFLICTING" and self._clashes(run, work, deadline):
             return
         state = ci_state(checks)
         partly = bool(run.commands.get("touched"))  # qa left the full suite to CI
@@ -208,7 +267,6 @@ class Keeping:
         unlisted = self._unlisted(run, checks) if partly and state == "passed" else []
         if unlisted:
             state = "pending"
-        deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
         if run.rerun_red and self._rerun_red(run, head, checks, deadline):
             return
         if state == "failed" and self._rerun_flaky(run, step, checks, deadline):
@@ -483,7 +541,9 @@ class Keeping:
                 self._push_fix(run, work, theirs)
         if pushed or not run.fixing:
             self._start_draft_ci(run, work)
-        run.phase, run.started_at, run.watch_until = "pushed", self.clock(), 0.0
+        run.phase, run.started_at, run.watch_until, run.clash_head = "pushed", self.clock(), 0.0, ""
+        if run.base_tip and not run.resolving:
+            self._drop_clash_fix(run)
 
     def _start_draft_ci(self, run: Run, work: Path) -> None:
         """Some repos' CI skips drafts. Their ci command starts it, so a draft meets the bar a ready PR does."""

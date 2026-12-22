@@ -444,7 +444,9 @@ class Interventions:
         self._new_guidance(run)
         run.status, run.reason = "running", ""
         try:
-            if rule := step.get("then", {}).get("FAILED" if step["kind"] == "ci" else "REJECTED"):
+            # A no to a merge goes where its failed checks would, not to the builder.
+            routes = next((s for s in run.pipeline["steps"] if s.get("clash") and s["kind"] == "command"), step) if step["kind"] == "ci" else step
+            if rule := routes.get("then", {}).get("FAILED" if step["kind"] == "ci" else "REJECTED"):
                 self._follow(run, step, rule, "REJECTED", "See the ticket.")
             else:
                 raise Park(f"Rejected at {step['id']}: {note}")

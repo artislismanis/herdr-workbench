@@ -65,7 +65,7 @@
         "gh_order": [
           "pr list --head workshop/de-1",
           "pr create --draft",
-          "pr view https://github.com/acme/widgets/pull/1 --json headRefOid,statusCheckRollup",
+          "pr view https://github.com/acme/widgets/pull/1 --json state,isDraft,mergeable,headRefOid,statusCheckRollup",
           "pr edit https://github.com/acme/widgets/pull/1 --add-reviewer @copilot"
         ]
       }

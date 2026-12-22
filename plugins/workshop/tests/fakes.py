@@ -439,6 +439,11 @@ class FakeTools:
     def contains(self, work, commit):
         return self.ancestor and commit not in self.absent
 
+    clashes = ("a.py",)
+
+    def clashing(self, work, commit):
+        return list(self.clashes)
+
     def merge_in(self, work, commit):
         if self.merge_fails:
             raise Conflict("CONFLICT (content): Merge conflict in a.py")
