@@ -186,6 +186,7 @@ class SecurityStep(StandIns):
         self.finish("implement", "Fixed\n")
         self.assertEqual(self.run.pipeline["steps"][self.run.step]["id"], "security")
         self.assertNotIn("github-pat", (files / "scanners.md").read_text())
+        self.assertIn(f"{files}/scanners.md", (files / "prompt-security-2.md").read_text())
         self.finish("security", "## Findings\n\n## Addressed\n\n- F1 fixed: the key is gone\n\nVERDICT: PASS\n")
         self.assertNotIn("github-pat", (files / "security.md").read_text())
         self.assertIn("## Scanners", (files / "security.md").read_text())

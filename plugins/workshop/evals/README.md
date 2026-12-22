@@ -22,6 +22,7 @@ It prints a row a case, writes it to `report.md` under `--out`, and exits 1 if a
 | `pr-closed` | a PR closed on GitHub ends its delivery and stops the fix running on it, and the ticket isn't moved to merged |
 | `finding-test` | a review's blocking finding with a test goes red at the code the review read, green once the rework lands it in the checkout, then passes re-review and opens the draft PR |
 | `merge-listed` | `workshop merge-listed` approves and merges what a run listed, leaves a merged PR alone, and doesn't merge one with failed checks. It does approve that one first, as the code does today |
+| `skip-excuses` | the prompt that builds, and the one that fixes a failed `qa`, list the excuses for skipping tests, checks and docs |
 
 A case never needs credentials or network. One that would is a paid case. The driver holds each to that: the environment is emptied, `PATH` holds the shim, and any other command or connection fails the case, as does a `gh` call with no recording.
 

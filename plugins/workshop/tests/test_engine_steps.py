@@ -13,12 +13,13 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import lead, rules, tick, transcripts  # noqa: E402
+from workshop import lead, rules, tick, transcripts, workstreams  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
+from workshop.engine_base import waits_for  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, MarkdownSource  # noqa: E402
-from workshop.store import FOCUS, Store  # noqa: E402
+from workshop.store import FOCUS, Run, Store  # noqa: E402
 from workshop.throttle import Throttle  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from workshop.tools import CommitRefused, Tools  # noqa: E402
@@ -975,6 +976,124 @@ class CutOff(Case):
         run = self.after_reset(self.cut())
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.status, run.over_budget, len(self.spends(run))), ("waiting", True, 2))
+
+class PlannedFiles(Case):
+    def tasks(self, run, line):
+        (self.kept() / "tasks.md").write_text(f"{line}\nVERDICT: READY\n", encoding="utf-8")
+        self.engine._note_plan(run, run.pipeline["steps"][run.index_of("tasks")])
+        return [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
+
+    def test_the_tasks_step_keeps_its_files_line_and_a_later_round_replaces_it(self):
+        run = self.start()
+        self.assertIn("a line of its own that starts `FILES:`", self.tools.prompts[-1][1])
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py, `tests/`\nVERDICT: READY\n")
+        self.assertEqual((run.status, run.files_planned), ("running", ["src/a.py", "tests/"]))
+        self.assertEqual((self.tasks(run, "FILES: b.py"), run.files_planned), ([], ["b.py"]))
+        self.assertEqual((self.tasks(run, "FILES: app/(auth)/ b.py (new, needs review)."), run.files_planned), ([], ["app/(auth)/", "b.py"]))
+        self.assertEqual((self.tasks(run, "No line."), run.files_planned), ([], []))
+
+    def test_a_bad_files_line_gives_no_list_and_says_why(self):
+        run = self.start()
+        for line, why in (("FILES: src/*.py", "has a glob"), ("FILES:", "names no path")):
+            with self.subTest(line=line):
+                run.files_planned = ["old.py"]
+                self.assertIn(why, self.tasks(run, line)[-1])
+                self.assertEqual(run.files_planned, [])
+
+
+
+class SharedFilesAfterTasks(Case):
+    """A run with no talk lists its files at tasks, and waits there for an earlier run that plans to change one."""
+
+    def earlier(self, files, at=500.0, **fields):
+        other = Run("repo", "DE-0", "/x", "main", {"name": "ticket", "steps": []}, files_planned=files, files_at=at, begun=at, **fields)
+        self.engine.store.save(other)
+        return other
+
+    def tasks_ends(self, line="FILES: src/a.py"):
+        return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", f"{line}\nVERDICT: READY\n")
+
+    def test_two_tickets_with_no_talk_build_one_file_one_at_a_time(self):
+        other = self.earlier(["src/"])
+        run = self.tasks_ends()
+        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "implement", ""))
+        self.assertEqual(run.reason, "Waits for DE-0, which plans to change `src/a.py` too, until its PR merges.")
+        other.status, other.pr = "done", "https://x/pull/9"
+        self.engine.store.save(other)
+        self.now += 61
+        self.assertEqual(self.engine.advance(run).phase, "")
+        other.landed, other.merged_by = "merged", "me"
+        self.engine.store.save(other)
+        self.now += 61
+        run = self.engine.advance(run)
+        self.assertEqual((run.current["id"], run.phase, run.reason), ("implement", "prompted", ""))
+        self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"] == "files_held"], ["files_held"])
+
+    def test_with_pr_it_goes_on_once_the_pr_opens(self):
+        self.engine.overlap_waits_for = lambda run: "pr"
+        other = self.earlier(["src/a.py"])
+        run = self.tasks_ends()
+        self.assertTrue(run.reason.endswith("until its PR opens."))
+        other.pr = "https://x/pull/9"
+        self.engine.store.save(other)
+        self.now += 61
+        self.assertEqual(self.engine.advance(run).phase, "prompted")
+
+    def test_it_goes_straight_on_where_it_came_first_or_shares_nothing(self):
+        for files, at in ((["src/a.py"], 2000.0), (["src/b.py"], 500.0), ([], 500.0)):  # a later list means that run waits too
+            with self.subTest(files=files, at=at):
+                self.earlier(files, at, files_due=at > 500)
+                run = self.tasks_ends()
+                self.assertEqual((run.current["id"], run.phase, run.reason), ("implement", "prompted", ""))
+                self.engine.store.path("repo", "DE-1").unlink()
+
+    def test_a_run_with_a_talk_list_was_checked_at_its_start_and_goes_on(self):
+        workstreams.keep_one(self.engine.store, "repo", "DE-1", ["src/a.py"])
+        self.earlier(["src/a.py"])
+        self.assertEqual(self.tasks_ends().phase, "prompted")
+
+    def test_an_earlier_run_with_a_talk_list_still_holds_once_its_own_tasks_ends(self):
+        other = self.earlier([], at=0.0)
+        workstreams.keep_one(self.engine.store, "repo", "DE-0", ["src/a.py"])
+        run = self.tasks_ends()
+        self.now += 500
+        self.engine.store.files(other).mkdir(parents=True, exist_ok=True)
+        (self.engine.store.files(other) / "tasks.md").write_text("FILES: src/a.py\nVERDICT: READY\n", encoding="utf-8")
+        self.engine._note_plan(other, {"id": "tasks"})
+        self.assertEqual(other.files_planned, ["src/a.py"])
+        self.engine.store.save(other)
+        self.now += 61
+        self.assertEqual((self.engine.advance(run).phase, other.files_at), ("", 0.0))
+
+    def test_a_run_that_delivers_nothing_never_waits(self):
+        self.earlier(["src/a.py"])
+        run = self.start()
+        run.independent = True
+        self.assertEqual(self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n").reason, "")
+
+    def test_a_new_plan_keeps_its_place_ahead_of_a_run_that_waits_on_it(self):
+        pipeline = expand({"steps": ["tasks", "approve", "implement"]}, "gated")
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.now += 100
+        other = self.earlier(["src/a.py"], at=self.now, files_due=True)
+        self.now += 100
+        run = self.engine.reject(run, "Smaller.")
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
+        self.assertIn("DE-1", waits_for(self.engine.store, [run], other.files_planned, "merge", set(), other.files_at))
+
+    def test_it_never_waits_for_a_layer_stacked_on_it(self):
+        self.earlier(["src/a.py"], below="DE-1")
+        self.assertEqual(self.tasks_ends().phase, "prompted")
+
+    def test_a_pass_ends_the_wait_and_leaves_the_next_step_to_run(self):
+        self.earlier(["src/a.py"])
+        run = self.tasks_ends()
+        self.now += 61
+        run = self.engine.accept(run)
+        self.assertEqual((run.current["id"], run.phase, run.reason, run.wake_at), ("implement", "prompted", "", 0.0))
+
 
 class AgentNames(Case):
     def names(self, repo, key):
