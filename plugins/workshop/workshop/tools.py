@@ -545,12 +545,11 @@ class Launch(NamedTuple):
     args: list[str]
     settings: dict[str, Any]
     grant: tuple[str, ...] = ()  # acting commands its step lets the agent run
+    advisor_off: bool = False  # for --settings alone, as a live agent reads the shared local file again (docs/reference/pipelines.md)
 
     def handed_over(self) -> "Launch":
-        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code, no memory switch and no advisor switch, and its telemetry counts as self-review."""
+        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch, and its telemetry counts as self-review."""
         kept = {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")}
-        if "env" in kept:
-            kept["env"] = {k: v for k, v in kept["env"].items() if k != ADVISOR_OFF}
         if tags := kept.get("env", {}).get(OTEL_TAGS):
             kept["env"] = kept["env"] | {OTEL_TAGS: re.sub(r"(^|,)step=[^,]*$", r"\1step=self-review", tags)}
         return Launch(self.args, kept)
@@ -580,14 +579,12 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     deny += step.get("deny", [])  # a connector's write tools, which a read-only step gets with the rest of the connector
     if deny:
         settings["permissions"] = {"deny": deny}
-    if not step.get("advisor"):
-        settings["env"][ADVISOR_OFF] = "1"  # a blank advisorModel still attaches one (docs/reference/pipelines.md)
     if mark:
         settings["env"][system.MARK] = mark
     settings["env"] |= env or {}
     if tags:
         settings["env"][OTEL_TAGS] = otel_tags(tags)
-    return Launch(args, settings, tuple(step.get("workshop_commands", ())))
+    return Launch(args, settings, tuple(step.get("workshop_commands", ())), not step.get("advisor"))
 
 
 def worktree_edit(work: Path) -> str:
@@ -1494,6 +1491,8 @@ class Tools:
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
         # The cache TTL goes here too, as this beats the local file a later step rewrites.
         settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else ()) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
+        if launch and launch.advisor_off:
+            settings["env"][ADVISOR_OFF] = "1"
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)

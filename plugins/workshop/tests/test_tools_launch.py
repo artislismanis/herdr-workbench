@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import transcripts  # noqa: E402
-from workshop.pipeline import blocks  # noqa: E402
+from workshop.pipeline import blocks, load  # noqa: E402
 from workshop.tools import Tools, agent_settings, keep_on_resume, launch_profile, token_env  # noqa: E402
 
 WORK = Path("/w/t")
@@ -29,24 +29,24 @@ def repo():
 
 class Profile(unittest.TestCase):
     def test_a_review_gets_its_tools_and_nothing_else(self):
-        args, settings, _ = launch_profile(blocks()["ai-review"], WORK, skills=False)
+        args, settings, *_ = launch_profile(blocks()["ai-review"], WORK, skills=False)
         tools = next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(",")
         self.assertIn("Edit", tools)
         self.assertEqual(args[0], "--strict-mcp-config")
         self.assertIn("--disable-slash-commands", args)
         self.assertEqual(settings["autoMemoryEnabled"], False)
-        self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"})
+        self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
         self.assertNotIn("permissions", settings)  # a reviewer tries a finding by changing the code for a moment
 
     def test_a_read_only_step_without_edit_cannot_write_in_the_checkout(self):
-        args, settings, _ = launch_profile(blocks()["tasks"], WORK, skills=True)
+        args, settings, *_ = launch_profile(blocks()["tasks"], WORK, skills=True)
         self.assertNotIn("Edit", next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(","))
         self.assertIn("Write", next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(","))
         self.assertEqual(settings["permissions"], {"deny": [DENY]})
         self.assertNotIn("--disable-slash-commands", args)
 
     def test_a_builder_keeps_the_default_tools(self):
-        args, settings, _ = launch_profile(blocks()["implement"], WORK, skills=False)
+        args, settings, *_ = launch_profile(blocks()["implement"], WORK, skills=False)
         self.assertFalse(any(a.startswith("--tools") for a in args))
         self.assertIn("--strict-mcp-config", args)
         self.assertEqual((settings["autoMemoryEnabled"], "permissions" in settings), (False, False))
@@ -141,25 +141,34 @@ class Advisor(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def start(self, work=None, before=None, handover=False, **named):
+    def start(self, work=None, before=None, handover=False, step=None, **named):
         work = work or repo()
-        launch = launch_profile(blocks()["tasks"] | named, work, skills=False)
+        launch = launch_profile((step or blocks()["tasks"]) | named, work, skills=False)
         with mock.patch("workshop.tools.run", side_effect=lambda *a, **k: str(work / ".git") if a[0] == "git" else ""):
             Tools("tok").start_agent("a", "p1", Path("/runs/x"), work=work, launch=launch, before=before, handover=handover, flag=(flag := flag_file()), **named)
         return json.loads(flag.read_text()), json.loads((work / ".claude" / "settings.local.json").read_text()), work
 
-    def test_a_step_without_one_starts_and_resumes_with_it_off(self):
+    def test_a_step_without_one_starts_with_it_off(self):
         for named in ({}, {"advisor": ""}):
-            for settings in self.start(**named)[:2]:
-                self.assertEqual(settings["env"][OFF], "1")
-                self.assertEqual(settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "sonnet")
-                self.assertEqual(settings["env"]["GH_TOKEN"], "tok")
-
-    def test_handover_puts_back_your_own_value(self):
-        for before, yours in ((None, None), (json.dumps({"env": {OFF: "0"}}), "0")):
-            flag, local, _ = self.start(before=before, handover=True)
+            flag = self.start(**named)[0]
             self.assertEqual(flag["env"][OFF], "1")
-            self.assertEqual(local["env"].get(OFF), yours)
+            self.assertEqual(flag["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "sonnet")
+            self.assertEqual(flag["env"]["GH_TOKEN"], "tok")
+
+    def test_the_local_settings_never_get_the_switch(self):
+        for name in ("ticket", "ticket-solo", "reply"):
+            with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": tempfile.mkdtemp()}):
+                steps = [s for s in load(name)["steps"] if s["kind"] == "agent"]
+            work = repo()
+            for step in steps:
+                for handover in (False, True):
+                    _, local, _ = self.start(work, step=step, handover=handover)
+                    self.assertNotIn(OFF, local["env"], (name, step["id"], handover))
+
+    def test_your_own_value_in_the_checkout_stays(self):
+        for handover in (False, True):
+            _, local, _ = self.start(before=json.dumps({"env": {OFF: "0"}}), handover=handover)
+            self.assertEqual(local["env"][OFF], "0")
 
     def test_a_step_that_names_one_gets_no_switch_even_after_a_step_without(self):
         _, _, work = self.start()
@@ -167,11 +176,6 @@ class Advisor(unittest.TestCase):
         for settings in (flag, local):
             self.assertEqual(settings["advisorModel"], "opus")
             self.assertNotIn(OFF, settings["env"])
-
-    def test_a_step_that_names_one_keeps_the_value_the_checkout_had(self):
-        flag, local, _ = self.start(advisor="opus", before=json.dumps({"env": {OFF: "1"}}))
-        self.assertNotIn(OFF, flag["env"])
-        self.assertEqual(local["env"][OFF], "1")
 
 
 class Started(unittest.TestCase):
@@ -189,9 +193,9 @@ class Started(unittest.TestCase):
         self.assertTrue(any(a.startswith("--tools=") for a in argv))
         self.assertIn("--disable-slash-commands", argv)
         self.assertIn("--strict-mcp-config", argv)
-        for settings in (flag, local):
+        for settings, switch in ((flag, {OFF: "1"}), (local, {})):
             self.assertEqual(settings["autoMemoryEnabled"], False)
-            self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", OFF: "1", **token_env("tok")})
+            self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", **switch, **token_env("tok")})
             self.assertIn(f"Edit(/{work}/**)", settings["permissions"]["deny"])
 
     def test_the_step_mark_is_for_the_started_agent_and_never_kept(self):

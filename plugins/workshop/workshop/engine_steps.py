@@ -1243,7 +1243,7 @@ class Steps:
         return next((s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")), None) or blocks()["tasks"]
 
     def _keep_lead(self, run: Run, handover: bool = True) -> None:
-        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. At handover its deny, memory switch and advisor switch go, as they would bind a person's session in the worktree."""
+        """A later fresh step's settings are still in the file, and a resume of the run's own agent after a restart would take them. At handover only the lead's env stays: its deny and memory switch would bind a person's session in the worktree."""
         step = self._lead_step(run)
         self._keep(run, step, bool((step if handover else run.pipeline["steps"][run.step]).get("read_only")), handover)
 
