@@ -1222,6 +1222,27 @@ class PriorityHolds(Case):
         run = self.look(run)
         self.assertEqual((run.status, run.phase), ("running", "prompted"))
 
+    def ordinary(self):
+        """A run passed by hand on an ordinary hold after `tasks`."""
+        self.other(at=500.0)
+        pipeline = expand({"steps": ["tasks", "approve", "implement", "qa"]}, "gated")
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.assertEqual((run.current["id"], run.waits_on, run.held_since), ("approve", "DE-0", self.now))
+        return self.engine.accept(run)
+
+    def test_a_pass_of_an_ordinary_hold_does_not_outlast_a_new_plan(self):
+        run = self.engine.reject(self.ordinary(), "Smaller.")
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.assertEqual((run.current["id"], run.waits_on), ("approve", "DE-0"))
+
+    def test_a_pass_of_an_ordinary_hold_does_not_waive_a_later_label(self):
+        run = self.ordinary()
+        self.labelled.add("DE-0")
+        self.now += 61
+        run = self.engine.approve(run)
+        self.assertEqual((run.current["id"], run.waits_on), ("implement", "DE-0"))
+
     def test_pass_ends_the_wait_and_the_same_priority_runs_do_not_hold_it_again(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, commands={"qa": "make test"})
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")

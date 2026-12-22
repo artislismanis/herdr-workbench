@@ -981,7 +981,7 @@ class Steps:
             if starting and other.key not in run.waived and self._priority(other):
                 return other.key, waits_reason(other.key, path, until)
         if due:
-            for other, path in sharing(self.store, others, ours, stack | set(run.waived), run.files_at):
+            for other, path in sharing(self.store, others, ours, stack, run.files_at):
                 return other.key, waits_reason(other.key, path, until)
         return "", ""
 

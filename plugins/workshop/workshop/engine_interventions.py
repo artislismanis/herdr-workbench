@@ -215,7 +215,7 @@ class Interventions:
         self._intervened(run, "pass", said=note or "pass")
         if _on_files(run):  # the pass ends the wait on shared files, not the step after it
             others = holding(self.store, run.repo, self.overlap_waits_for(run))
-            run.waived += [other.key for other, _ in sharing(self.store, others, files_of(self.store, run), {run.key, *run.waived})]
+            run.waived += [other.key for other, _ in sharing(self.store, others, files_of(self.store, run), {run.key, *run.waived}) if self._priority(other)]
             run.files_due, run.reason, run.wake_at = False, "", 0.0
             run.end_hold()
             return self.advance(run)
