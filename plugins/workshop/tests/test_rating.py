@@ -221,7 +221,7 @@ class Rating(unittest.TestCase):
             return rates(*args, **how)
 
         self.engine.tools.claude.side_effect = read
-        self.ticket.labels.side_effect = lambda key: list(self.held) if key == "prep-7" else ["size-s", "risk-low"]
+        self.ticket.labels.side_effect = lambda key: list(self.held) if key.removeprefix("prep-") == "7" else ["size-s", "risk-low"]
         self.ticket.ready.return_value = ["7", "8"]
         self.ticket.held.return_value = []
         self.engine.in_order.side_effect = lambda repo, keys: keys
