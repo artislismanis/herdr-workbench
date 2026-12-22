@@ -78,7 +78,7 @@ class Changed(unittest.TestCase):
             ("a.py", "#!/usr/bin/env python{0}\n"),
             ("a.sh", "#!/bin/{0}sh\n"),
             ("a.py", 'print("""\n# {0}\n""")\n'),
-            ("a.sh", "cat <<-'END'\n# {0}\nEND\n"),
+            ("a.sh", "cat <<-'END-1'\n# {0}\nEND-1\n"),
             ("a.sh", "source a.sh && run {0}\n"),
             ("a.js", "// {0}\n"),
         ):

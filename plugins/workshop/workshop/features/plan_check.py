@@ -16,7 +16,7 @@ from ..store import Run, stamp
 HEADING = re.compile(r" {0,3}#{1,6}\s+(.*?)(\s+#+)?\s*$")
 FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-HEREDOC = re.compile(r"""(?<!<)<<-?\s*\\?(['"]?)([A-Za-z_]\w*)\1""")
+HEREDOC = re.compile(r"""(?<!<)<<-?\s*\\?(['"]?)([A-Za-z_][\w.-]*)\1""")
 SOURCE = re.compile(r"""\s*(source|\.)\s+("[^"]*"|'[^']*'|[^\s;&|<>"'`()]+)(\s+#.*)?\s*$""")
 
 Span = tuple[int, int, str]  # first line, last line and name
@@ -114,7 +114,7 @@ def shell_skipped(lines: list[str]) -> set[int]:
 def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]:
     """The parts of a `NAMED` file the changed lines of one side fall in: `path#name`, or the bare path for a line in no name.
 
-    An import, a comment or a blank line in no name is left out. A `#!` first line is no comment.
+    A blank line is left out, and so is an import or a comment in no name. A `#!` first line is no comment.
     """
     text = tree.read([path]).get(path)
     # git ends no line at a lone `\r`, so line numbers would drift

@@ -11,13 +11,18 @@ A changed part is one of these:
 - A function in a `.sh`, `.bash`, `.zsh` or `.bats` file.
 - A doc section in Markdown.
 
-A change to a class field counts as the class. These are left out where they sit outside any name:
+A change to a class field counts as the class. Workshop always skips blank lines. Outside any name, it also skips these:
 
-- Blank lines.
 - Imports in Python, and a `source` or `.` command alone on its line in shell.
 - Lines that hold only a `#` comment, in Python and shell. A `#!` first line is not one.
 
-Any other line outside a name gives the bare path. So does a new, deleted, renamed or binary file, and a submodule. So does every file of another kind, and a script with no ending. [The `FILES:` line](../../../../docs/reference/pipelines.md) says how the hold reads a name in one.
+Any other line outside a name gives the bare path. These give the bare path too:
+
+- A new, deleted, renamed or binary file.
+- A submodule.
+- A file of any other kind, such as a script with no ending.
+
+[The `FILES:` line](../../../../docs/reference/pipelines.md) says how the hold reads a part name.
 
 ## Clashes the hold let through
 
