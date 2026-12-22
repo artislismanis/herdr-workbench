@@ -13,6 +13,9 @@ esac
 
 # A file weighs its size in KB. One far slower or faster than its size has its own weight here.
 weights="
+plugins/workshop/tests/test_evals.py 600
+plugins/workshop/tests/test_suite_line_wake.py 80
+plugins/workshop/tests/test_tool_minimums.py 150
 tests/herdr.bats 24
 tests/hunk-github.bats 4
 tests/tool-versions.bats 13
