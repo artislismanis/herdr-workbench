@@ -163,6 +163,7 @@ EVENTS = {
     ),
     "merge_order": Event("2026-12-03", "You set or cleared the order a run's PR waits for before workshop merges it.", {"order": Field("what must be true first, or empty once cleared")}),
     "merge_updated": Event("2026-12-14", "A PR was behind its base, so its branch was brought up to date and its merge waits for the checks.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "base": Field("the base's commit merged in")}),
+    "merged_early": Event("2026-12-22", "A PR merged while checks its base doesn't require were still going.", {"pr": Field("the PR's URL"), "checks": Field("the names of those checks")}),
     "merge_held": Event("2026-12-14", "A go on a merge ended without a merge: it was given up, so you were told, or its run went back to work, or you cancelled it.", {"pr": Field("the PR's URL"), "why": Field("why it wasn't merged")}),
     "merge_refused": Event("2026-12-13", "A PR's head had moved past the commit you were shown, so it wasn't merged.", {"pr": Field("the PR's URL"), "approved": Field("the commit you approved"), "head": Field("its head when refused")}),
     "merged": Event(
