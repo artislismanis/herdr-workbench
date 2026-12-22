@@ -12,9 +12,7 @@ Do not edit any file except your report. Files in your scratchpad are fine.
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
-The ticket is in `{run}/brief.md`. The change is `git diff {from}`, which takes in what's committed and what isn't, and the new files `git status` lists. Review both. Never run the full suite. Run only the tests a finding names. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run only the tests the diff touches, and say in your report that no full run was seen.
-
-{mutation}
+The ticket is in `{run}/brief.md`. The change is `git diff {from}`, which takes in what's committed and what isn't, and the new files `git status` lists. Review both. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
 
 When `{run}/evidence.md` exists, judge every acceptance criterion yourself from the evidence there, rerunning what you can. An unmet criterion is `blocking`. Where it shows a bug's two test runs, read both and rerun the test with the change in place. A base run that is red for the wrong reason, such as an import error rather than the bug, is `blocking`.
 

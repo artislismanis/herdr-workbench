@@ -161,10 +161,6 @@ class Validate(unittest.TestCase):
             self.rejects({"name": "x", "steps": [agent(effort=effort)]}, "effort must be one of")
         self.rejects({"name": "x", "steps": [agent(), {"id": "pr", "kind": "draft_pr", "effort": "low"}]}, "takes no options")
 
-    def test_a_bad_later_round_effort_names_the_step(self):
-        with self.assertRaisesRegex(PipelineError, r"mine\.ai-review: again_effort must be one of"):
-            validate(expand({"steps": ["implement", "ai-review"], "step": {"ai-review": {"again_effort": "max"}}}, "mine"))
-
     def test_every_agent_steps_prompt_has_the_report_rule(self):
         steps = [step for step in blocks().values() if step["kind"] == "agent"]
         names = {step[key] for step in steps for key in ("prompt", "again") if key in step}

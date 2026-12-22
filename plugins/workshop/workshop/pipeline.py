@@ -31,7 +31,7 @@ ACTING = {
     "workstream": (" on*", " off*", " open*"),
     "cause": " * *",
 }
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "again_effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -256,8 +256,6 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: publish must be one of {PUBLISH}")
             if step.get("effort", EFFORT) not in EFFORTS:
                 raise PipelineError(f"{where}: effort must be one of {EFFORTS}")
-            if step.get("again_effort", EFFORT) not in EFFORTS:
-                raise PipelineError(f"{where}: again_effort must be one of {EFFORTS}")
             if "tools" in step and (not isinstance(step["tools"], list) or not step["tools"] or not all(isinstance(t, str) and t for t in step["tools"])):
                 raise PipelineError(f"{where}: tools is a non-empty list of tool names")
             if "workshop_commands" in step and (not isinstance(step["workshop_commands"], list) or not step["workshop_commands"] or not all(isinstance(c, str) and c in ACTING for c in step["workshop_commands"])):
@@ -347,8 +345,6 @@ def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[s
             base = {}
         # Workshop's rules are for workshop's verdicts, so new verdicts start without them.
         then = ({} if "verdict" in mine else base.get("then", {})) | mine.get("then", {})
-        if "effort" in mine:  # what you set holds for every round
-            base = {k: v for k, v in base.items() if k != "again_effort"}
         step = {"id": id} | {k: v for k, v in (base | mine).items() if k != "then"} | ({"then": then} if then else {}) | ({"own": True} if own else {})
         steps.append(step)
     return {k: v for k, v in raw.items() if k != "step"} | {"name": raw.get("name", name), "steps": steps}

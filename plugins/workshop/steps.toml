@@ -86,7 +86,6 @@ read_only = true
 tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
 model = "sonnet"
 effort = "high"
-again_effort = "medium"
 verdict = ["PASS", "CHANGES_NEEDED", "NEEDS_YOU"]
 then.CHANGES_NEEDED = { goto = "implement", max = 2, prompt = "fix.md" }
 then.NEEDS_YOU = { park = "The AI review needs your call." }

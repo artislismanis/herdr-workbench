@@ -119,10 +119,6 @@ TEMPLATES = (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.
 NOTHING_QUEUED = "Nothing, so this would be next."  # what {queued} says of an empty queue
 
 
-MUTATION = "This run is high risk, so you may run mutation tests."
-NO_MUTATION = "Run no mutation tests. For each finding, name the test that covers it, or say that none does, and run that test alone."
-
-
 def closing(step: dict[str, Any]) -> str:
     """The contract file that ends a step's prompt, or nothing: in a talk you're there, so it asks you."""
     return "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
@@ -139,7 +135,6 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
     if extra and not (step.get("proposes") and run.revised) and not run.on_a_pr:
         text += contract_text(extra, run.repo)
     text += notes
-    text = text.replace("{mutation}", MUTATION if "rubric" in step else NO_MUTATION)
     if tests is not None:  # None keeps the mark, so the engine can see what the text asks for
         text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
     text += told
@@ -234,9 +229,9 @@ def _same_json(found: str | None, wrote: str) -> bool:
         return False
 
 
-def _effort_and_ttl(step: dict[str, Any], reviewing: bool, later: bool = False) -> tuple[str, str]:
+def _effort_and_ttl(step: dict[str, Any], reviewing: bool) -> tuple[str, str]:
     """A step's effort and prompt cache. The hour is for agents that wait on a person: talks, a PR's reviewer beside hunk, and the shared one that answers self-review."""
-    return (later and step.get("again_effort")) or step.get("effort", EFFORT), "5m" if step.get("fresh") and not step.get("interactive") and not reviewing else "1h"
+    return step.get("effort", EFFORT), "5m" if step.get("fresh") and not step.get("interactive") and not reviewing else "1h"
 
 
 def _agreed_as(found: dict[str, Any]) -> str:

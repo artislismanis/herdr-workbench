@@ -153,13 +153,13 @@ A report whose verdict doesn't match its findings goes back to the reviewer once
 
 No third fix goes in on a theory that has failed twice. Each fix after a failed `qa`, CI or review states its premise, a line on what it believes is wrong. A fix counts as failed until the check that sent it passes. When the last two failed ones rest on the same premise, which a `sonnet` call judges, the next round may only run a diagnostic: the failing check with more output, a minimal repro or a probe. A second call checks that its output supports a new premise. If it does, the same agent fixes on that premise in the same round, and if not, the run stops for you with both premises and the output. A loop gets one diagnostic, and no limit on rounds changes. It starts again when you retry with a note, answer a question, reject at a gate or ask for rework. A bare retry or resume doesn't, and nor does the lead agent.
 
-Agent steps can set `model`, `effort`, `advisor`, `again_effort`, `mcp`, `workshop_commands`, `tools`, `skills`, `subagent_model`, `rubric` (`high-risk`, the stricter bar a reviewer is also held to) and `minutes` (default 45). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `again_effort` sets the effort of a later round, on a `fresh` step. A later round gets the `again` prompt of the step. Without `again_effort`, every round gets `effort`. An `effort` you set on a step of workshop's holds for every round. Set `again_effort` too where you want later rounds to differ. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. `workshop_commands` names the acting commands this step's agent may run, such as `["start", "retry"]`. Every other agent is refused them. The step needs `fresh = true`, and the grant ends with the step. Workshop's steps start with:
+Agent steps can set `model`, `effort`, `advisor`, `mcp`, `workshop_commands`, `tools`, `skills`, `subagent_model`, `rubric` (`high-risk`, the stricter bar a reviewer is also held to) and `minutes` (default 45). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. `workshop_commands` names the acting commands this step's agent may run, such as `["start", "retry"]`. Every other agent is refused them. The step needs `fresh = true`, and the grant ends with the step. Workshop's steps start with:
 
 | Step | Model | Effort | Advisor | Agent |
 |---|---|---|---|---|
 | `tasks` | `opus` | `high` | | shared |
 | `implement` | `sonnet` | `medium` | `opus` | fresh each round |
-| `ai-review` | `sonnet` | `high`, then `medium` in later rounds | | fresh |
+| `ai-review` | `sonnet` | `high` | | fresh |
 | `security` | `opus` | `high` | | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
 | `requirements`, `design`, `queue`, `explore`, `join` | `opus` | `medium` | | fresh |
@@ -171,12 +171,9 @@ Agent steps can set `model`, `effort`, `advisor`, `again_effort`, `mcp`, `worksh
 
 Steps that aren't `fresh` share one agent, so they must agree on the model, the effort, the advisor, `tools`, `skills`, `subagent_model` and `read_only`. An unset effort counts as `medium`.
 
-Four rules save time in reviews and reports:
+One rule saves time in reports:
 
-- `ai-review` runs mutation tests only with `rubric = "high-risk"`, which the high cells of workshop set. Your own pipeline or high cell without it gets none.
-- Later rounds of `ai-review` run at `medium`, unless you set `effort` yourself.
 - No step runs a prose-review agent on a report that only workshop and you read. It runs no prose lint by hand and no rewrite pass on it either. The agent is for repo docs, commit messages and the PR description, `pr.md` included.
-- `ai-review` and `security` never run the full suite. They run only the tests a finding names. With no `qa.md`, `ai-review` also runs the tests the diff touches and says no full run was seen.
 
 Every agent starts trimmed, as each tool, connector and skill it doesn't use is input it pays for on every turn:
 
