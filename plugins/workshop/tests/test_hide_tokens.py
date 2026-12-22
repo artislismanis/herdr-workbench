@@ -29,6 +29,15 @@ SECRETS = {
     "AWS": "AKIA" + "IOSFODNN7EXAMPLE",
     "Slack": "xox" + "b-1234567890-" + BODY[:24],
     "Jira": "ATA" + "TT3xFfGF0" + BODY[:60],
+    "Slack browser": "xox" + "c-1234567890-" + BODY[:24],
+    "Bitbucket": "ATC" + "TT3xFfGN0" + BODY[:60],
+    "Google": "AI" + "za" + BODY[:35],
+    "OpenAI": "sk-" + "proj-" + BODY[:40],
+    "old OpenAI": "sk-" + BODY[:20] + "T3Blbk" + "FJ" + BODY[:20],
+    "Stripe": "sk_" + "live_" + BODY[:24],
+    "Stripe webhook": "whs" + "ec_" + BODY[:32],
+    "npm": "np" + "m_" + BODY[:36],
+    "PyPI": "py" + "pi-" + BODY * 2,
     "GitLab": "glp" + "at-" + BODY[:20],
     "Grafana": "gls" + "a_" + BODY[:32] + "_a1b2c3d4",
     "JWT": "ey" + "J" + BODY[:30] + ".ey" + "J" + BODY[:40] + "." + BODY[:43],
@@ -73,7 +82,8 @@ class Hides(unittest.TestCase):
 
     def test_a_secret_behind_other_text_goes_and_so_does_a_value_set_on_a_secret_name(self):
         for before in ("\x1b[32m", "\\n", "x_"):
-            self.assertEqual(hide_tokens.hide(before + SECRETS["GitHub"]), before + "<hidden secret>")
+            for kind in ("GitHub", "Google", "Stripe"):
+                self.assertEqual(hide_tokens.hide(before + SECRETS[kind]), before + "<hidden secret>")
         self.assertEqual(hide_tokens.hide(f'A=1\nDB_PASSWORD={VALUE}\n"api_key": "{VALUE}",\n'), 'A=1\nDB_PASSWORD=<hidden secret>\n"api_key": "<hidden secret>",\n')
         self.assertEqual(hide_tokens.hide(f"DB_PASSWORD={VALUE * 5000} x"), "DB_PASSWORD=<hidden secret> x")
 
@@ -83,10 +93,28 @@ class Hides(unittest.TestCase):
             self.assertIsNone(replaced(response))
 
 
+class Known(unittest.TestCase):
+    def test_only_the_secret_part_goes(self):
+        hook = "https://hooks.slack" + ".com/"
+        for text, secret in (
+            (f"{hook}%s ok", "services/T0000000A/B0000000A/" + BODY[:24]),
+            ('-H "Authorization: Bearer %s" x', VALUE),
+            ("postgres://me:%s@db.test:5432/app", "hunter2"),
+            ("https://:%s@host/x", VALUE),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(hide_tokens.hide(text % secret), text % "<hidden secret>")
+
+    def test_what_only_resembles_one_stays(self):
+        for text in ("Bearer authentication_is_needed", "Bearer ${TOKEN}", "postgres://me:${PASS}@db", "http://h:80/a@b", "git@github.com:a/b", "https://a.test/x:y", "task-admin-" + "panel" * 6, "risk_test_" + "a" * 24, "x" + SECRETS["Google"], "npm_config_cache"):
+            with self.subTest(text=text):
+                self.assertEqual(hide_tokens.hide(text), text)
+
+
 class Bounds(unittest.TestCase):
     def test_no_long_line_built_to_hurt_a_pattern_holds_the_hook_up(self):
         header = "-----BEGIN " + "PRIVATE KEY-----"
-        pieces = ("token", "token=", "token:", "token: a ", "token'", "token ", "secret-", "password=a$", "ey" + "J", "ey" + "J" + "a" * 15 + ".", "-----BEGIN ", header, header + "a" * 60, header + "a" * 59 + ".", "gh" + "p_", "sk-" + "ant-", "xox" + "b-", "glp" + "at-", "ATA" + "TT3", "A", "a1", "-", " ", '"')
+        pieces = ("token", "token=", "token:", "token: a ", "token'", "token ", "secret-", "password=a$", "ey" + "J", "ey" + "J" + "a" * 15 + ".", "-----BEGIN ", header, header + "a" * 60, header + "a" * 59 + ".", "gh" + "p_", "sk-" + "ant-", "xox" + "b-", "glp" + "at-", "ATA" + "TT3", "AI" + "za", "sk-" + "proj-", "npm_", "py" + "pi-", "bearer ", "bearer a1", "://", "://a:", "://a:a1", "hooks.slack.com/services/", "A", "a1", "-", " ", '"')
         for piece in pieces:
             for end in ("", "$", "."):
                 with self.subTest(piece=piece, end=end):
