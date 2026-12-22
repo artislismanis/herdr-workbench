@@ -557,7 +557,8 @@ class WrongName(Proving):
         run = self.rebuilt(self.asked())
         self.assertEqual((run.current["id"], run.phase), ("proof", "proof-base"))
         run = self.ran(self.ran(run, "base", 1), "head", 0)
-        self.assertEqual((run.current["id"], self.qa_runs()), ("ai-review", 1))
+        self.assertEqual((run.current["id"], self.qa_runs(), run.name_asked), ("ai-review", 1, False))
+        self.assertEqual([e["verdict"] for e in self.events(run, "step") if e["step"] == "qa" and e["state"] == "done"], ["PASS", "SKIPPED"])
 
     def test_a_changed_file_means_qa_again_before_proof(self):
         run = self.asked()

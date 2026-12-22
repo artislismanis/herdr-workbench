@@ -398,7 +398,7 @@ class Proof:
         self.store.event(run, "proof", bug=run.bug, unverified=sum(row["status"] == "unverified" for row in rows), skipped=skipped, base=ran.get("base", ""), head=ran.get("head", ""), hidden_failed=hidden_failed, passed_failed=len(waved or []))
         self.store.event(run, "step", step=step["id"], state="done", verdict="UNVERIFIED" if skipped and not problems else verdict)
         if not problems:
-            run.step += 1
+            run.step, run.name_asked = run.step + 1, False
         elif rename:  # not `_follow`, as this round leaves the FAILED ones unused
             self.store.event(run, "sent_back", step=rename, by=step["id"], verdict=verdict)
             run.name_asked, run.name_tree = True, self.tools.snapshot(Path(run.worktree))

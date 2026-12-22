@@ -1,6 +1,8 @@
-The proof of the change couldn't find or import the regression test by the name you gave. What it printed is in `{report}`.
+Workshop couldn't find or import the regression test by your name. The output is in `{report}`.
 
-Give the right name on the `Test:` line under `## Regression test`{test-id}. Change nothing else in the report, and no file in the repo. Where the name is right and the code is at fault, fix the code.
+Write the right name on the `Test:` line, in the form the repo takes{test-id}. That line is under `## Regression test`.
+
+Is the name right and the code at fault? Then fix the code and update the report. If not, change that line alone and no file in the repo.
 
 <!-- workshop -->
 
