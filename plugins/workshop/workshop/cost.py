@@ -2,19 +2,23 @@
 
 from collections import Counter
 from collections.abc import Collection, Iterable
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
 from . import transcripts
 
 # USD per million tokens: input, 5-minute cache write, 1-hour cache write, cache read, output.
-# From platform.claude.com/docs/en/about-claude/pricing, 2026-10-31. A model not listed shows as unpriced.
+# From platform.claude.com/docs/en/about-claude/pricing, 2026-12-22. A model not listed shows as unpriced.
 RATES = {
+    "claude-fable-5-2": (8, 10, 16, 0.2, 40),
     "claude-fable-5-1": (10, 12.5, 20, 0.25, 50),
     "claude-fable-5": (10, 12.5, 20, 1, 50),
+    "claude-opus-5-6": (4, 5, 8, 0.2, 20),
     "claude-opus-5-5": (4, 5, 8, 0.2, 20),
     "claude-opus-5": (5, 6.25, 10, 0.5, 25),
     "claude-opus-4-8": (5, 6.25, 10, 0.5, 25),
+    "claude-sonnet-5-6": (2, 2.5, 4, 0.1, 10),
     "claude-sonnet-5-5": (2, 2.5, 4, 0.1, 10),
     "claude-sonnet-5": (2, 2.5, 4, 0.2, 10),
     "claude-sonnet-4-6": (3, 3.75, 6, 0.3, 15),
@@ -23,6 +27,7 @@ RATES = {
 }
 HAIKU_LONG = 100_000  # Haiku 5.5 costs five times as much for a prompt over this
 SYNTHETIC = "<synthetic>"  # the model on a message Claude Code writes itself, such as its usage-limit notice
+IDLE_SECONDS = 15 * 60  # a longer gap between two turns is idle time
 
 
 def writes(usage: dict[str, Any]) -> tuple[int, int]:
@@ -65,14 +70,32 @@ def peak(folder: Path, since: float, until: float) -> int:
     return max((input_tokens(m) for m in messages(folder, since, until, "*.jsonl").values() if m.get("model") != SYNTHETIC), default=0)
 
 
+def session_seconds(folder: Path, ids: Collection[str]) -> float:
+    """The gaps between these messages in each session, its subagents' transcripts included, summed. A gap over IDLE_SECONDS is left out."""
+    sessions: dict[str, dict[str, float]] = {}
+    for path in folder.glob("**/*.jsonl"):
+        firsts = sessions.setdefault(path.relative_to(folder).parts[0].removesuffix(".jsonl"), {})
+        for at, message in transcripts.turns(path):
+            if message.get("id") in ids and message.get("model") != SYNTHETIC:
+                firsts[message["id"]] = min(at, firsts.get(message["id"], at))
+    return sum(later - at for firsts in sessions.values() for at, later in pairwise(sorted(firsts.values())) if later - at <= IDLE_SECONDS)
+
+
 def spent(work: Path, since: float, until: float, skip: Collection[str] | None = None) -> dict[str, Any]:
     folder = transcripts.transcripts(work)
     every = messages(folder, since, until, skip=skip)
     sent = [m for m in every.values() if m.get("model") != SYNTHETIC]  # no model ran, so it's no turn and has no price
     prices = [usd(m.get("model", ""), m.get("usage", {})) for m in sent]
+    priced = round(sum(p or 0 for p in prices), 4)
     written = [writes(m.get("usage", {})) for m in sent]
     first = setup(folder, since, until)
     most_held = peak(folder, since, until)
+    if skip is None:
+        minutes = round((until - since) / 60, 1)
+    else:  # two rounded running totals, so the passes add up to the same sum whenever they run
+        before, after = (round(session_seconds(folder, ids) / 60, 1) for ids in (set(skip), set(skip) | {m["id"] for m in sent}))
+        minutes = round(after - before, 1)
+    capped = priced + sum(max(usd(model, m.get("usage", {})) or 0 for model in RATES) for m, price in zip(sent, prices, strict=True) if price is None)
     return {
         **({} if skip is None else {"ids": sorted(every)}),  # what this pass read, so the caller marks exactly those
         "turns": len(sent),
@@ -83,8 +106,9 @@ def spent(work: Path, since: float, until: float, skip: Collection[str] | None =
         "cache_write_1h": sum(long for _, long in written),
         **({} if first is None else {"setup_tokens": first}),
         **({"peak_context": most_held} if most_held else {}),
-        "minutes": round((until - since) / 60, 1),
-        "usd": None if None in prices else round(sum(p or 0 for p in prices), 4),
+        "minutes": minutes,
+        "usd": None if None in prices else priced,
+        **({"usd_capped": round(capped, 4)} if skip is not None and None in prices else {}),
     }
 
 
