@@ -13,7 +13,7 @@ from workshop.engine import Engine
 from workshop.store import Store
 from workshop.tools import Tools
 
-SECRET = "ghp_" + "a1B2c3D4e5F6" * 3  # built here, so no commit holds a line that looks like one
+PLANTED = "ghp_" + "a1B2c3D4e5F6" * 3  # built here, so no commit holds a line that looks like one
 
 # Each stand-in prints the real tool's JSON shape, with the secret in every field workshop drops.
 GITLEAKS = """#!/bin/sh
@@ -58,12 +58,12 @@ class StandIns(unittest.TestCase):
 
 class Scan(StandIns):
     def changed(self):
-        return [self.write("src/a.py", f"# one\nkey = '{SECRET}'\n"), self.write(".github/workflows/w.yml", "on: push\n")]
+        return [self.write("src/a.py", f"# one\nkey = '{PLANTED}'\n"), self.write(".github/workflows/w.yml", "on: push\n")]
 
     def test_each_finding_is_a_rule_and_a_place_and_never_the_value(self):
         said = scanners.scan(self.work, self.changed())
         self.assertEqual(said.splitlines(), ["- `gitleaks` `github-pat`: `src/a.py:2`", "- `zizmor` `template-injection`: `.github/workflows/w.yml:7`", "- `ruff` `S602`: `src/a.py:2`"])
-        self.assertNotIn(SECRET, said)
+        self.assertNotIn(PLANTED, said)
 
     def test_a_scanner_that_is_not_there_is_skipped(self):
         names = self.changed()
@@ -77,13 +77,13 @@ class Scan(StandIns):
         self.assertIn("github-pat", said)
 
     def test_one_that_crashes_hangs_or_prints_nonsense_is_skipped_and_never_clean(self):
-        for broken in (f"echo {SECRET} >&2; exit 1", "sleep 30", f"echo {SECRET}", """echo '[{"File": "/etc/passwd", "StartLine": 1, "RuleID": "x"}]'"""):
+        for broken in (f"echo {PLANTED} >&2; exit 1", "sleep 30", f"echo {PLANTED}", """echo '[{"File": "/etc/passwd", "StartLine": 1, "RuleID": "x"}]'"""):
             with self.subTest(broken=broken), mock.patch.object(scanners, "SECONDS", 0.5):
                 self.stand_in("gitleaks", f"#!/bin/sh\n{broken}\n")
                 said = scanners.scan(self.work, self.changed())
                 self.assertIn("`gitleaks` skipped, so nothing is known", said)
                 self.assertNotIn("`gitleaks` found nothing", said)
-                self.assertNotIn(SECRET, said)
+                self.assertNotIn(PLANTED, said)
 
     def test_scanners_get_copies_without_ignore_comments_and_no_token_and_start_outside_them(self):
         self.stand_in("gitleaks", '#!/bin/sh\n[ -z "$GH_TOKEN" ] && [ -f tree/.gitleaksignore.scanned ] && [ ! -e tree/.gitleaksignore ] && [ ! -e mise.toml ] && [ -f tree/mise.toml ] && ! grep -rq "zizmor:" tree && echo "[]"\n')
@@ -112,7 +112,7 @@ class Scan(StandIns):
             self.assertIn(f"- {line}", said)
 
     def test_a_link_out_of_the_worktree_is_not_read(self):
-        (self.root / "mine").write_text(SECRET)
+        (self.root / "mine").write_text(PLANTED)
         (self.work / "link").symlink_to(self.root / "mine")
         self.assertIn("`gitleaks` had no changed file", scanners.scan(self.work, ["link", "gone.py"]))
 
@@ -152,7 +152,7 @@ class SecurityStep(StandIns):
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: FakeSource(), FakeThrottle(), clock=lambda: 1000.0)
         security = {s["id"]: s for s in profiles.build("S-medium", profiles.shipped()["S-medium"])["steps"]}["security"]
         pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, security]}
-        self.write("a.py", f"# one\nkey = '{SECRET}'\n")
+        self.write("a.py", f"# one\nkey = '{PLANTED}'\n")
         self.run = self.engine.start("r", "1", self.root, "main", pipeline, FakeSource())
 
     def finish(self, step, text):
@@ -169,7 +169,7 @@ class SecurityStep(StandIns):
         self.assertIn("- `gitleaks` `github-pat`: `a.py:2`", (files / "security.md").read_text())
         for path in (self.root / "state").rglob("*"):
             if path.is_file():
-                self.assertNotIn(SECRET, path.read_text(errors="replace"), path)
+                self.assertNotIn(PLANTED, path.read_text(errors="replace"), path)
 
     def test_a_hit_the_agent_passes_lets_the_run_go_on(self):
         self.finish("implement", "Done\n")
