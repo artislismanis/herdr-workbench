@@ -7,6 +7,7 @@ Your go covers the code you saw. A PR turned back into a draft, or with a run at
 """
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +106,8 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             return Updating(f"Marked #{url.rsplit('/', 1)[-1]} ready, which started checks. It merges once they pass.")
     if needs:
         return update(engine, repo, url, head, checks, needs, pending, run or (held or {}).get("run", ""), cfg)
+    if required is None and not checks:
+        raise ToolError(f"{url} isn't merged: workshop can't read which checks {gap['branch']} requires, and none has reported. Merge once they pass.")
     if missing := sorted((required or set()) - {c["name"] for c in checks}):  # after the draft wait and the update, as either can start one
         raise ToolError(f"{url} has checks pending: {gap['branch']} requires {', '.join(missing)}, not started yet. Merge once they pass.")
     going = sorted({c["name"] for c in checks if unfinished([c])})
@@ -165,10 +168,12 @@ def ready_checks(engine: Engine, repo: str, url: str, head: str, before: list[di
 
 
 def required_by(engine: Engine, repo: str, url: str, branch: str) -> set[str] | None:
-    """The checks the branch requires, or None where they can't be read."""
+    """The checks the branch requires, or None where they can't be read. A fault that passes, offline or a 5xx, raises Offline, so a saved merge is tried again."""
     try:
         return set(engine.tools.required_checks(url, branch))
     except STOPS as failed:
+        if isinstance(failed, Offline) or isinstance(failed, ToolError) and re.search(r"HTTP 5\d\d", str(failed)):
+            raise Offline(str(failed)) from failed
         engine.store.note(repo, key_of(engine, url), "check_failed", reason=f"reading the checks {branch} requires for {url}: {failed}")
         return None
 
@@ -212,6 +217,8 @@ def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks
     if unfinished(waited_for(checks, required)):
         return False
     if required is None:  # every earlier check is, so it never merges on less
+        if not checks:
+            return False
         required = before
     return required <= present
 

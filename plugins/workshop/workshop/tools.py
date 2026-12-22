@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, livecheck, pack, prs, scanners, system, transcripts, workstreams
+from . import cost, features, hidden, leaks, livecheck, pack, prs, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -430,10 +430,19 @@ FLAGGED_DRIVES = ("pane run", "pane send", "agent prompt", *KEPT_DRIVES)  # refu
 BUILD_DRIVES = ("agent start", "agent prompt")  # how a workstream lead sends a change on
 
 
-def acting_rules(grant: Iterable[str] = (), spared: tuple[str, ...] = ()) -> list[str]:
+def _unmarked() -> dict[str, tuple[str, ...]]:
+    """Each feature command that isn't marked as reading and has no rule of its own, with the ways one can end."""
+    try:
+        added = features.gather("COMMANDS", {}, "")
+    except ToolError:
+        return {}  # docs/reference/safety.md: no feature command runs then, and raising would refuse every Bash call that names workshop
+    return {name: ("", " *", "'*", '"*') for name, one in added.items() if not one.reads and name not in ACTING}
+
+
+def acting_rules(grant: Iterable[str] = (), spared: tuple[str, ...] = (), scans: bool = True) -> list[str]:
     """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane, as written plain or with a flag. `spared` lifts the plain form only."""
     trailing = [f"{words}* --session{end}*" for words in dict.fromkeys((*KEPT_DRIVES, *spared)) for end in (" ", "=")]  # herdr reads --session after them too
-    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in (*(d for d in HERDR_DRIVES if d.removesuffix(" *") not in spared), *_flagged(FLAGGED_DRIVES), *trailing) for wrap in WORKSHOP_WRAPS]
+    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in (ACTING | (_unmarked() if scans else {})).items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in (*(d for d in HERDR_DRIVES if d.removesuffix(" *") not in spared), *_flagged(FLAGGED_DRIVES), *trailing) for wrap in WORKSHOP_WRAPS]
 
 
 def _flagged(drives: Iterable[str]) -> list[str]:
@@ -444,7 +453,7 @@ def _flagged(drives: Iterable[str]) -> list[str]:
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
     parts = [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
-    patterns = [rule[len("Bash("):-1] for rule in acting_rules(grant) if not any(phrase in rule for phrase in AGENT_ALLOW)]
+    patterns = [rule[len("Bash("):-1] for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW)]
     return any(_glob(pattern, part) for pattern in patterns for part in parts)
 
 
@@ -666,7 +675,8 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     # An earlier read-only step's, which would lock a builder out of the code, and another's on hidden tests, which would lock out their writer.
     kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
     # The acting rules ride in the launch flags alone: deny rules from the flags and this file add up, so a talk session in the worktree would be refused them.
-    kept = [rule for rule in kept if rule not in acting_rules()]
+    acting = set(acting_rules())
+    kept = [rule for rule in kept if rule not in acting]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, acting=False)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_session_hook(with_token(with_launch(found, launch), env or {}), hook)
@@ -1179,12 +1189,18 @@ class Tools:
         """
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
-        rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        try:
+            rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        except ToolError as refused:
+            if "to enable this feature" not in str(refused):  # a private repo on a plan with no rules has none to enforce
+                raise
+            rules = []
         if any(rule["type"] == "workflows" for rule in rules):
             raise ToolError(f"{branch} requires whole workflows, whose checks can't be named before they start")
+        scans = [scan["tool"] for rule in rules if rule["type"] == "code_scanning" for scan in rule["parameters"]["code_scanning_tools"]]  # GitHub names the check of each after its tool
         found = run_json("gh", "api", f"{path}/branches/{name}")
         classic = found["protection"]["required_status_checks"]["contexts"] if found["protected"] else []
-        return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + classic
+        return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + scans + classic
 
     def _compare(self, url: str, base: str, head: str) -> dict[str, Any]:
         owner, repo = url.rstrip("/").split("/")[-4:-2]

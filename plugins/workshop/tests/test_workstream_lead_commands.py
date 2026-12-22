@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_own_folders import refused  # noqa: E402
 
-from workshop import features  # noqa: E402
 from workshop.__main__ import COMMANDS  # noqa: E402
 from workshop.pipeline import ACTING  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -33,9 +32,7 @@ class Commands(unittest.TestCase):
         self.denies = [json.loads((home / ".claude" / name).read_text())["permissions"]["deny"] for name in ("settings.local.json", "settings.flag.json")]
 
     def test_each_command_that_does_not_act_is_on_a_list(self):
-        added = features.gather("COMMANDS", COMMANDS, "__main__.py")
-        unlisted = {name for name, one in added.items() if not one.reads}
-        self.assertEqual(sorted(REFUSED + RUN), sorted({*COMMANDS, *unlisted} - set(ACTING)))
+        self.assertEqual(sorted(REFUSED + RUN), sorted(set(COMMANDS) - set(ACTING)))
 
     def test_what_starts_work_or_spends_is_refused(self):
         for deny in self.denies:

@@ -7,6 +7,7 @@ from statistics import median
 from typing import Any
 
 from ..engine import Engine
+from ..launch import work_of
 from ..shell import ToolError
 from ..stats import stats_data
 from . import Command
@@ -93,12 +94,12 @@ def build(data: dict[str, Any], export: dict[str, Any]) -> list[dict[str, Any]]:
     return [one | {"id": number, "state": "pending"} for number, one in enumerate(ranked, 1)]
 
 
-def consult(engine: Engine, work: Any) -> dict[str, Any] | None:
+def consult(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any] | None:
     """Reads only local files and takes no lock. One digest a week: an empty week is recorded too, so the reading isn't repeated each tick."""
     now = engine.clock()
     if now - engine.store.read(DIGEST).get("made", 0) < EVERY:
         return None
-    return {"made": now, "findings": build(stats_data(engine.store.history(), work), latest_export(engine.store.root))}
+    return {"made": now, "findings": build(stats_data(engine.store.history(), work_of(cfg)), latest_export(engine.store.root))}
 
 
 def settle(engine: Engine, found: dict[str, Any]) -> None:
