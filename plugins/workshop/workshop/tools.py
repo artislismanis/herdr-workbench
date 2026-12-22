@@ -448,7 +448,7 @@ def _glob(pattern: str, text: str) -> bool:
 GH_READ_ONLY = {
     "pr": ("create", "new", "edit", "ready", "update-branch", "reopen", "revert", "lock", "unlock"),
     "issue": ("reopen", "transfer", "lock", "unlock", "pin", "unpin", "develop"),
-    "stack": ("merge", "submit", "push", "sync", "link", "unstack", "alias"),
+    "stack": ("merge", "submit", "push", "sync", "link", "unstack", "delete", "alias"),
     "release": ("create", "new", "edit", "upload", "delete-asset"),
     "run": ("cancel", "rerun", "delete"),
     "workflow": ("run", "enable", "disable"),
@@ -460,7 +460,7 @@ GH_READ_ONLY = {
     "discussion": ("create", "comment", "edit"),
     "auth": ("login", "logout", "refresh", "setup-git", "switch", "token"),
     "repo deploy-key": ("add", "delete"),
-    "repo autolink": ("create", "delete"),
+    "repo autolink": ("create", "new", "delete"),
     "issue artifact": ("create", "new", "edit", "delete"),
     "event subscription": ("create", "delete"),
 }
@@ -485,7 +485,8 @@ def read_only_rules() -> list[str]:
         *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", *(f"workshop {name}" for name in ("ci", "size", "sample", "refresh", "doctor", "lead", "pr-context", "open-board", "session-token", "stats* --share")), "herdr agent send-keys", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
         *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
         *_gh_rules(),
-        *(f"Bash(gh{middle}*)" for middle in ("* --show-token", *(m for flag in ("-t", "-at") for m in (f" auth* {flag}", f" {flag}", f" -* {flag}* auth")))),  # each prints the token, and gh takes a flag before `auth` too
+        *(f"Bash(gh{middle}*)" for middle in ("* --show-token", *(m for flag in ("-t", "-at") for m in (f" auth* {flag}", f" {flag}", f" -* {flag}* auth", f" -* auth* {flag}")), "* auth* git-credential")),  # each prints the token, and gh takes a flag before `auth` too
+        "Bash(gh -* api *)",  # the `gh api` rules in DENY need `api` straight after `gh`
         *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
     ]
 
