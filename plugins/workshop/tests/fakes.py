@@ -127,6 +127,9 @@ class FakeThrottle:
     def hold_steps(self):
         return self.held
 
+    def hold_new(self, active):
+        return self.held
+
     def snapshot(self):
         return {"5h": 10, "7d": 20}
 
