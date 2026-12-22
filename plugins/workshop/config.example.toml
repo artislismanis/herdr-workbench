@@ -292,8 +292,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 #                             # the builder looks for a cause. GitHub Actions only
 # merge = "admin"             # default: M on the board merges only an approved PR. admin merges without,
 #                             # with GitHub's admin override, for repos you merge alone
-# without_me = { merge = ["S-low", "M-low"], admin = ["S-low"] }   # what workshop merges with no go from you, by size and risk, and which of
-#                             # those skip the review by someone else. Default: nothing. It needs merge in [lead] act too
+# without_me = { queue = ["S-low", "M-low"], merge = ["S-low", "M-low"], admin = ["S-low"] }   # by size and risk, what the lead queues and what
+#                             # workshop merges with no go from you, and which of those skip the review by someone else. Default: nothing.
+#                             # merge needs merge in [lead] act too
 # decisions = true            # default: false. Design talks propose a glossary and ADRs, committed in the PR and read by
 #                             # tasks and ai-review. Not workflow.md's standing decisions. docs/reference/glossary-and-adrs.md, Glossary and ADRs
 # watch = true                # default: off. Each tick fixes conflicts and failing CI on PRs workshop delivered,

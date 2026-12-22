@@ -3,8 +3,10 @@
 import isolation  # noqa: F401
 import contextlib
 import io
+import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,12 +15,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.__main__ import main  # noqa: E402
 from workshop.engine_base import DROPPED, MERGE_HEADS, MERGES, MERGING  # noqa: E402
-from workshop.features.without_me import check_config, doctor  # noqa: E402
+from workshop.engine import Park  # noqa: E402
+from workshop.features.without_me import check_config, doctor, queue  # noqa: E402
+from workshop.launch import begin_prepare  # noqa: E402
 from workshop.merging import finish_merges, merge, merge_listed  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
-from workshop.without_me import by_person  # noqa: E402
+from workshop.without_me import adds_label, by_person, start_check  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case  # noqa: E402
 from test_lead_tickets import opened  # noqa: E402
@@ -267,6 +271,82 @@ class Reads(unittest.TestCase):
 
 
 
+class Tickets:
+    """A GitHub-like source: its labels, and `ai` as the way into the queue."""
+
+    label = "ai"
+
+    def __init__(self, *labels):
+        self.held = list(labels)
+
+    def labels(self, key):
+        return list(self.held)
+
+    def ready(self):
+        return ["7"] if "ai" in self.held else []
+
+    def tag(self, key, label):
+        self.held.append(label)
+
+    def untag(self, key, label):
+        self.held.remove(label)
+
+    def guard(self, key):
+        return ""
+
+    def closed(self, key):
+        return False
+
+
+class Queue(Case):
+    TABLE = {"queue": ["S-low", "M-medium"]}
+
+    def cfg(self, table):
+        return {"repos": {"repo": {"path": str(self.root), "source": "github"} | ({"without_me": table} if table else {})}}
+
+    def on(self, *labels, person=False):
+        self.engine.person, self.tickets = person, Tickets(*labels)
+        for name in ("workshop.launch.make_source", "workshop.features.without_me.prepare_source", "workshop.without_me.prepare_source"):
+            patch = mock.patch(name, side_effect=(lambda *_: self.tickets) if name.endswith("make_source") else (lambda *_: PrepareSource(self.tickets, {})))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def each(self, ask):
+        """`ask` queues or starts what the list has and refuses the rest, writing no label. A person is never refused."""
+        for table, labels, why in ((None, ("size-s", "risk-low"), "allows no queueing"), (self.TABLE, ("size-m", "risk-low"), "it is M-low"), (self.TABLE, ("size-m", "risk-medium"), ""), (self.TABLE, ("size-s",), "no size or no risk")):
+            with self.subTest(table=table, labels=labels):
+                self.on(*labels)
+                if why:
+                    with self.assertRaisesRegex((ToolError, Park), why):
+                        ask(self.cfg(table))
+                    self.assertEqual(self.tickets.held, list(labels))
+                else:
+                    ask(self.cfg(table))
+                self.on(*labels, person=True)
+                ask(self.cfg(table))
+
+    def test_queue_takes_only_what_the_repo_lists(self):
+        self.each(lambda cfg: self.assertEqual((queue(self.engine, cfg, "repo/7"), "ai" in self.tickets.held), ("Queued repo/7.", True)))
+
+    def test_a_start_of_a_ticket_not_queued_is_held_to_the_same_list(self):
+        self.each(lambda cfg: start_check(self.engine, cfg, "repo", "7"))
+        self.on("size-l", "risk-high", "ai")  # someone queued it
+        start_check(self.engine, self.cfg(None), "repo", "7")
+
+    def test_a_prepare_that_needs_no_talk_is_held_to_it_before_any_label(self):
+        self.on("size-s", "risk-low")
+        with self.assertRaisesRegex(Park, "allows no queueing"):
+            begin_prepare(self.engine, self.cfg(None), "repo/7")
+        self.assertEqual(self.tickets.held, ["size-s", "risk-low"])
+
+    def test_a_move_that_fails_leaves_no_label(self):
+        self.on("size-s", "risk-low")
+        self.tickets.move = mock.Mock(side_effect=ToolError("no such move"))
+        with self.assertRaisesRegex(ToolError, "no such move"):
+            queue(self.engine, self.cfg(self.TABLE), "repo/7")
+        self.assertNotIn("ai", self.tickets.held)
+
+
 class WhoAsked(unittest.TestCase):
     def test_only_the_board_or_a_terminal_outside_claude_is_a_person(self):
         for command, via, env, tty, person in (
@@ -302,9 +382,9 @@ class Config(unittest.TestCase):
                 self.assertEqual(bool(bad), bool(said))
 
     def test_doctor_says_what_each_repo_allows_high_risk_first(self):
-        table = {"merge": ["S-low", "M-low", "S-high"], "admin": ["S-low"]}
+        table = {"queue": ["S-low"], "merge": ["S-low", "M-low", "S-high"], "admin": ["S-low"]}
         said = [r.note for r in doctor({"lead": {"act": ["merge"]}, "repos": {"a": {"merge": "admin", "without_me": table}, "b": {}}})]
-        self.assertEqual(said, ["workshop merges S at high risk, M at low risk, S at low risk. Of those, S at low risk without a review by others. Your own merge skips a review by others", "only you merge. Your own merge needs a review by others"])
+        self.assertEqual(said, ["the lead queues S at low risk. Workshop merges S at high risk, M at low risk, S at low risk. Of those, S at low risk without a review by others. Your own merge skips a review by others", "only you queue. Only you merge. Your own merge needs a review by others"])
         self.assertIn("once `[lead] act` has merge", doctor({"repos": {"a": {"without_me": table}}})[0].note)
 
 
@@ -321,6 +401,29 @@ class LeadTab(unittest.TestCase):
         for command in ("workshop merge u", "gh pr view 9 --json mergeable", "gh pr -R o/r view 9 --json mergeable", "gh api repos/o/r/pulls/9", "git log --merges"):
             self.assertEqual(refused(files[0]["permissions"]["deny"], "Bash", command), [], command)
         self.assertIn("without_me", brief)
+
+    def test_no_gh_command_adds_the_delivery_label(self):
+        for command in (
+            "gh issue edit 5 --add-label ai", "gh issue edit 5 --add-label=ai", "gh issue edit 5 --add-label 'size-m,ai'", 'gh issue edit 5 --add-label "bug, AI"', "gh issue edit --add-label ai 5", "gh issue create -t x -l ai", "gh issue create -lai", "gh issue new --label Ai",
+            "gh -R o/r issue edit 5 --add-label ai", "gh issue -R o/r edit 5 --add-label a\\i", "bash -c 'gh issue edit 5 --add-label ai'", "cd /x; gh issue edit 5 --title 'a; b' --add-label ai", "L=ai; gh issue edit 5 --add-label $L", "gh issue edit 5 --add-label `cat x`", "echo ai | xargs gh issue edit 5 --add-label",
+            "gh issue edit 5 \\\n  --add-label ai", "gh label edit queued --name ai", "gh api repos/o/r/issues/5/labels -f 'labels[]=ai'", "/usr/bin/gh issue edit 5 --add-label ai",
+            "$(gh issue create -l ai)", "(gh issue edit 5 --add-label ai)", "gh issue edit 5 --add-label ai>/dev/null", "gh issue edit 5 --add-label ai<x", "gh issue edit 5 --add-label={ai,bug}", "gh issue edit 5 --add-label a?",
+            "F=--add-label; gh issue edit 5 $F ai", 'A=--add; gh issue edit 5 "$A-label=ai"', "V=edit; gh issue $V 5 --add-label ai", 'bash -c "gh issue edit 5 $A"', "gh issue create -t \"$(gh issue edit 5 --add-label ai)\"", "gh -R o/r label -R o/r edit queued --name ai", "gh label $V queued --name ai",
+        ):
+            self.assertTrue(adds_label(command, {"ai"}), command)
+        for command in ("gh issue edit 5 --add-label risk-low,size-m", "gh issue list --label ai", "gh issue edit 5 --remove-label ai", "gh issue create --label bug --title \"Fix the edit box\"", "gh issue create --title 'label edit' --label bug", "(gh issue edit 5 --add-label bug)>/dev/null 2>&1", 'cd "$W" && gh issue create --label bug --body "$(cat x)" --title "costs $5"', "gh issue create -t 'ai thing' -b 'say ai' --label bug", "gh api repos/o/r/labels", "workshop queue repo/5", "git commit -m 'add label ai'"):
+            self.assertFalse(adds_label(command, {"ai"}), command)
+
+    def test_the_lead_tab_alone_has_the_label_guard_and_it_fails_closed(self):
+        files, _ = opened(lambda tools, home: tools.open_lead(home))
+        for settings in files:
+            self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "workshop acting-guard lead || exit 2")
+        config = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.toml"
+        call = json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh issue edit 5 --add-label go"}})
+        for text, said, code in (('[repos.a]\nlabel = "go"\n', call, 2), ("[repos.a]\n", call, 0), ("not toml", call, 2), ("[repos.a]\n", "not json", 2)):
+            config.write_text(text, encoding="utf-8")
+            with self.subTest(text=text, said=said), mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config)}), mock.patch("sys.stdin", io.StringIO(said)), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["acting-guard", "lead"]), code)
 
 
 if __name__ == "__main__":

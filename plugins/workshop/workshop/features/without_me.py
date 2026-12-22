@@ -1,15 +1,18 @@
 """What each repo lets happen without a person, from `[repos.<name>.without_me]`. With no table, nothing does."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from ..doctor import Result
-from ..launch import acts_of
+from ..engine import Engine
+from ..launch import acts_of, prepare_source
 from ..pipeline import RISKS, SIZES
 from ..profiles import CELLS
-from ..without_me import allowed
+from ..shell import ToolError
+from ..without_me import allowed, queue_refusal
+from . import Command
 
-LISTS = ("merge", "admin")
+LISTS = ("queue", "merge", "admin")
 
 
 def check_config(cfg: Mapping[str, Any]) -> str:
@@ -37,6 +40,33 @@ def doctor(cfg: dict[str, Any]) -> list[Result]:
     for name, repo in cfg.get("repos", {}).items():
         cells, admin = allowed(cfg, name, "merge"), allowed(cfg, name, "admin")
         alone_too = f"workshop merges {in_words(cells)}{off}. Of those, {in_words(admin)} without a review by others" if cells else "only you merge"
+        queues = f"the lead queues {in_words(allowed(cfg, name, 'queue'))}" if allowed(cfg, name, "queue") else "only you queue"
         yours = "skips" if repo.get("merge") == "admin" else "needs"
-        found.append(Result(f"{name}: without you", True, note=f"{alone_too}. Your own merge {yours} a review by others"))
+        found.append(Result(f"{name}: without you", True, note=f"{queues}. {alone_too[0].upper()}{alone_too[1:]}. Your own merge {yours} a review by others"))
     return found
+
+
+def queue(engine: Engine, cfg: dict[str, Any], ticket: str) -> str:
+    name, _, key = ticket.partition("/")
+    if name not in cfg["repos"] or not key:
+        raise ToolError(f"Name the ticket as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
+    source, prep = prepare_source(cfg, name), f"prep-{key}"
+    if engine.store.exists(name, key):
+        raise ToolError(f"{key} is already in delivery.")
+    if key in source.queued():
+        return f"{key} is already queued."
+    if why := queue_refusal(engine, cfg, name, key):
+        raise ToolError(why)
+    try:
+        source.enqueue(prep)
+    except Exception:
+        source.dequeue(prep)  # it labels before it moves
+        raise
+    return f"Queued {name}/{key}."
+
+
+def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> None:
+    locked(lambda: print(queue(engine, cfg, argv[1])))
+
+
+COMMANDS = {"queue": Command("queue <repo>/<key>", 1, command)}

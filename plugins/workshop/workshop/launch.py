@@ -513,6 +513,11 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
         rated, rated_by = risk or held or RISK, "you" if risk else "label" if held else "default"
         talks = preparing(repo, chosen, rated)
     pipeline = None if talks == "none" else load(talks, path, name)  # before the label, as a broken file stops here
+    if pipeline is None:
+        from .without_me import queue_refusal  # it imports this file
+
+        if why := queue_refusal(engine, cfg, name, key, size, risk):
+            raise Park(why)
     if new:
         source.set_size(prep, chosen)
         source.set_risk(prep, rated)
