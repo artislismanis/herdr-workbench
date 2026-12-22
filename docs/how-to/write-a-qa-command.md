@@ -50,4 +50,4 @@ With `touched` set, `qa` runs outside the line for full suites. Several can run 
 - Prompts tell agents to run test files by name and never the full suite.
 - A ticket won't start on a pipeline with no `ci` step after `qa`.
 - The `ci` step waits for each check the base requires. A PR with no checks, or only skipped ones, stops the run.
-- `workshop merge` needs at least one required check that it can read, and a pass from each.
+- `workshop merge` needs at least one required check that it can read, and a pass from each. In a GitHub stack, the branch under the bottom PR sets those checks.

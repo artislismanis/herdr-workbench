@@ -110,14 +110,16 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         raise ToolError(f"{url} isn't merged: workshop can't read which checks {gap['branch']} requires, and none has reported. Merge once they pass.")
     if missing := sorted((required or set()) - {c["name"] for c in checks}):  # after the draft wait and the update, as either can start one
         raise ToolError(f"{url} has checks pending: {gap['branch']} requires {', '.join(missing)}, not started yet. Merge once they pass.")
+    target = basewatch.base_of(engine, url, gap["branch"], usual)  # before the merge, which can close its stack
     if cfg["repos"][repo].get("commands", {}).get("touched"):  # qa ran only some tests, so CI alone proves the rest
+        if target != gap["branch"]:  # the layer below requires nothing, and the merge lands on the foot of the stack
+            required = required_by(engine, repo, url, target)
         if not required:
-            why = f"workshop can't read which checks {gap['branch']} requires" if required is None else f"{gap['branch']} requires no check"
+            why = f"workshop can't read which checks {target} requires" if required is None else f"{target} requires no check"
             raise ToolError(f"{url} isn't merged: {why}, and qa left the full suite to CI. Fix that on GitHub, or merge there.")
-        if unproven := sorted({c["name"] for c in checks if c["name"] in required and c["state"] != "SUCCESS"}):
+        if unproven := sorted(required - {c["name"] for c in checks} | {c["name"] for c in checks if c["name"] in required and c["state"] != "SUCCESS"}):
             raise ToolError(f"{url} isn't merged: {', '.join(unproven)} hasn't passed, and qa left the full suite to CI. Merge once it does.")
     going = sorted({c["name"] for c in checks if unfinished([c])})
-    target = basewatch.base_of(engine, url, gap["branch"], usual)  # before the merge, which can close its stack
     try:
         engine.tools.merge(url, admin, head)
     except tools.HeadMoved as refusal:
