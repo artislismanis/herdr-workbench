@@ -397,6 +397,21 @@ class MovedStop(unittest.TestCase):
         self.assertEqual(self.drain(), [])
         self.assertEqual((self.board.asking.command, self.board.asking.stop[2]), ("retry", "Dev asks: which column?"))
 
+    def test_a_card_opened_again_at_the_old_stop_offers_no_unsent_answer(self):
+        with mock.patch("workshop.board.left", return_value=True):
+            self.stopped("1", status="waiting", reason="Dev asks: which table?")
+            self.opened()
+            self.queued()
+            self.type_in("old words")
+            self.enter()
+            self.opened()
+            self.stopped("1", status="waiting", reason="Dev asks: which column?")
+            self.enter()
+        self.drain()
+        self.board.press(27)
+        self.board.carry_on()
+        self.assertIsNone(self.board.asking)
+
     def test_the_new_stop_is_drawn_before_a_held_offer(self):
         self.gate()
         offer = self.board.drop_ask(self.board.runs[0])._replace(command="keep", stop=())

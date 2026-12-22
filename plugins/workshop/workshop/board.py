@@ -937,13 +937,13 @@ class Board:
         """Opens what's held for the runs just answered, one at a time and never over an open card."""
         while self.follow and not self.asking:
             key = first if first in self.follow else next(iter(self.follow))
-            _, offer, wrote = self.follow.pop(key)
+            stop, offer, wrote = self.follow.pop(key)
             if wrote is not None:
                 self.seen = None
                 self.reload()
                 self.say_moved(key, wrote)
                 if offer:  # the new stop's card goes first
-                    self.follow[key], offer = ((), offer, None), None
+                    self.follow[key], offer = (stop, offer, None), None
             run = next((r for r in self.runs if named(r) == key), None)
             if run and offer:  # most answers are for this run alone, so only a yes makes one a rule
                 self.begin_note(offer)
