@@ -1,0 +1,266 @@
+"""The list of open decisions, read and answered through the command line: features/asks.md."""
+
+import isolation  # noqa: F401
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from cli_patch import cli_patch  # noqa: E402
+from workshop import __main__ as cli  # noqa: E402
+from workshop.features import asks  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.store import Run, Store  # noqa: E402
+
+PIPELINE = {"name": "x", "steps": [{"id": "plan", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "plan"}, {"id": "verify", "kind": "agent", "prompt": "ai-review.md"}]}
+PR = "https://github.com/o/r/pull/9"
+CARD = "Ask: Which table holds widgets?\nWhy now: Two tables could hold them.\nOption 1: Use the existing table.\nOption 2: Add a new table.\nRecommendation: 2, it keeps them apart.\n"
+LEAD = CARD + "Holds up: r/1 and r/2 wait.\n"
+
+
+class Listed(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        config = self.tmp / "config.toml"
+        config.write_text("[repos.r]\npath = '/'\n", encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": tmp.name, "CLAUDECODE": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("WORKSHOP_VIA", None)
+        self.store = Store(cli.state_root())
+
+    def save(self, key="1", status="parked", step=2, **fields):
+        fields.setdefault("reason", "The verify step failed.")
+        run = Run("r", key, "/x", "main", PIPELINE, status=status, step=step, **fields)
+        self.store.save(run)
+        return run
+
+    def stop(self, key="1", **fields):
+        run = self.save(key, **fields)
+        self.store.event(run, "parked" if run.status == "parked" else "waiting", reason=run.reason)
+        return run
+
+    def pr(self, **fields):
+        self.store.write("board.json", {"prs": {"items": [{"repo": "r", "number": 9, "title": "A change", "url": PR, "head": "abc1234", "mine": True, "move": "you", "state": "approved", "checks": "SUCCESS", "updated": "2026-11-01T10:00:00Z", **fields}]}})
+
+    def run_main(self, *argv, via=""):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"WORKSHOP_VIA": via} if via else {}), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def listed(self):
+        code, out, err = self.run_main("needs-you", "--json")
+        self.assertEqual(code, 0, err)
+        return json.loads(out)["decisions"]
+
+    def only(self):
+        found = self.listed()
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def decided(self):
+        return [e for e in self.store.history() if e["type"] == "decided"]
+
+    def test_a_stopped_run_a_gate_a_pr_and_a_lead_question_are_each_one_entry(self):
+        self.stop("1")
+        self.stop("2", status="waiting", step=1, reason="Accept the plan?")
+        self.save("3", status="running", your_turn=True, reason="")
+        self.pr()
+        (self.tmp / "card.md").write_text(LEAD, encoding="utf-8")
+        self.assertEqual(self.run_main("ask", str(self.tmp / "card.md"))[0], 0)
+        found = {one["kind"]: one for one in self.listed()}
+        self.assertEqual(sorted(found), ["gate", "lead", "merge", "stop", "talk"])
+        self.assertEqual(found["merge"]["ref"], PR)
+        self.assertEqual(found["lead"]["recommendation"], {"option": 2, "why": "it keeps them apart."})
+        self.assertEqual([o["text"].split(":")[0] for o in found["stop"]["options"]], ["Run it again (recommended)"])
+
+    def test_a_run_and_its_pr_are_one_entry(self):
+        self.save("1", status="done", pr=PR, reason="")
+        self.pr()
+        self.assertEqual(self.only()["kind"], "draft")
+
+    def test_a_number_stays_and_a_new_stop_gets_a_new_one(self):
+        self.stop("1")
+        first = self.only()["number"]
+        self.stop("2")
+        self.assertIn(first, [one["number"] for one in self.listed()])
+        self.stop("1")
+        self.assertNotIn(first, [one["number"] for one in self.listed()])
+        code, _, err = self.run_main("decide", str(first), "yes")
+        self.assertEqual(code, 1)
+        self.assertIn("is gone", err)
+
+    def test_numbers_wrap_past_999_and_two_readers_agree(self):
+        self.stop("1")
+        self.stop("2")
+        self.store.write(asks.STATE, {"next": 999, "rows": {}})
+        found = []
+        readers = [threading.Thread(target=lambda: found.append(sorted((one.ref, one.number) for one in asks.listing(mock.Mock(store=Store(cli.state_root())), {})))) for _ in range(2)]
+        with mock.patch.object(asks, "cards", return_value=[asks.Ask("r/1", "Q?", (), (), "", "retry")]):
+            for reader in readers:
+                reader.start()
+            for reader in readers:
+                reader.join()
+        self.assertEqual(found[0], found[1])
+        self.assertEqual(sorted(number for _, number in found[0]), [1, 999])
+
+    def test_what_more_runs_wait_on_comes_first_and_says_so(self):
+        self.stop("1")
+        self.stop("2")
+        self.save("3", status="running", below="2")
+        self.save("4", status="running", below="3")
+        first, second = self.listed()
+        self.assertEqual((first["ref"], first["holds_up"]), ("r/2", "r/3, r/4 wait on this."))
+        self.assertEqual(second["holds_up"], "Only this run waits.")
+
+    def test_yes_sends_the_recommendation_and_logs_it_once(self):
+        self.stop("1")
+        number = self.only()["number"]
+
+        def carried_on(engine, run, *args, **kwargs):
+            run.status = "running"
+            engine.store.save(run)
+            return run
+
+        with mock.patch("workshop.engine.Engine.retry", autospec=True, side_effect=carried_on), mock.patch("workshop.engine.Engine.explain", return_value=""):
+            code, _, err = self.run_main("decide", str(number), "yes")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listed(), [])
+        self.assertEqual([(e["decision"], e["via"], e["choice"].split(":")[0]) for e in self.decided()], [(number, "chat", "Run it again (recommended)")])
+
+    def test_an_old_command_logs_one_event_and_says_where_from(self):
+        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+
+        def carried_on(engine, run, *args, **kwargs):
+            run.status = "running"
+            engine.store.save(run)
+            return run
+
+        with mock.patch("workshop.engine.Engine.approve", autospec=True, side_effect=carried_on), mock.patch("workshop.engine.Engine.explain", return_value=""):
+            code, _, err = self.run_main("answer", "r/1", "accept it", via="board")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([(e["via"], e["choice"]) for e in self.decided()], [("card", "accept it")])
+
+    def test_a_command_that_fails_keeps_the_entry_and_logs_nothing(self):
+        self.stop("1")
+        number = self.only()["number"]
+        with mock.patch("workshop.engine.Engine.retry", side_effect=ToolError("no")):
+            self.assertEqual(self.run_main("decide", str(number), "yes")[0], 1)
+        self.assertEqual(self.only()["number"], number)
+        self.assertEqual(self.decided(), [])
+
+    def test_several_questions_refuse_a_bare_number(self):
+        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}{CARD.replace('widgets', 'gadgets')}")
+        one = self.only()
+        self.assertEqual(one["options"], [])
+        code, _, err = self.run_main("decide", str(one["number"]), "1")
+        self.assertEqual(code, 1)
+        self.assertIn("Which table holds gadgets?", err)
+
+    def test_a_merge_the_lead_may_not_make_waits_for_your_key(self):
+        self.pr()
+        number = self.only()["number"]
+        with cli_patch("repo_of", return_value=("r", "9")), cli_patch("merge") as merged:
+            code, _, err = self.run_main("decide", str(number), "yes")
+        self.assertEqual(code, 0, err)
+        merged.assert_not_called()
+        self.assertEqual((self.only()["your_key"], self.only()["choice"]), ("M", "Merge it"))
+        self.assertEqual(self.decided(), [])
+        with mock.patch.object(asks, "repo_of", return_value=("r", "9")), cli_patch("merge", side_effect=lambda engine, cfg, url, sha: engine.store.write("landed.json", {url: sha}) or "Merged."):
+            code, _, err = self.run_main("merge", PR, "abc1234", via="board")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listed(), [])
+        self.assertEqual([e["via"] for e in self.decided()], ["card"])
+
+    def test_a_lead_question_is_recorded_or_dropped(self):
+        (self.tmp / "card.md").write_text(LEAD, encoding="utf-8")
+        for _ in range(2):
+            self.run_main("ask", str(self.tmp / "card.md"))
+        first, second = [one["number"] for one in self.listed()]
+        code, out, _ = self.run_main("decide", str(first), "1")
+        self.assertEqual((code, out), (0, "Which table holds widgets?\nUse the existing table.\n"))
+        self.assertEqual(self.run_main("ask", "drop", str(second))[0], 0)
+        self.assertEqual(self.listed(), [])
+        self.assertEqual(len(self.decided()), 1)
+
+    def test_a_faulty_card_adds_nothing(self):
+        for text, said in ((CARD, "Holds up"), (LEAD.replace("Which table holds widgets?", "word " * 16), "16 words"), (LEAD + LEAD, "one card")):
+            (self.tmp / "card.md").write_text(text, encoding="utf-8")
+            code, _, err = self.run_main("ask", str(self.tmp / "card.md"))
+            self.assertEqual(code, 1)
+            self.assertIn(said, err)
+        self.assertEqual(self.listed(), [])
+
+    def test_plain_needs_you_prints_each_decision(self):
+        self.stop("1")
+        _, out, _ = self.run_main("needs-you")
+        self.assertRegex(out, r"(?m)^  1\. The verify step failed\.\n     Holds up: Only this run waits\.\n     Recommendation: 1\. Run it again.*\n     Age: \d+s$")
+
+    def test_a_dropped_merge_stays_when_the_merge_fails(self):
+        self.store.write("dropped-merges.json", {PR: {"why": "its run went back to work", "run": "", "told": True}})
+        one = self.only()
+        self.assertEqual((one["kind"], one["why_now"]), ("merge", ["its run went back to work"]))
+
+        def fails(engine, cfg, url, sha):
+            engine.store.write("dropped-merges.json", {})
+            raise ToolError("checks pending")
+
+        with mock.patch.object(asks, "merge_refusal", return_value=""), mock.patch.object(asks, "repo_of", return_value=("r", "9")), cli_patch("merge", side_effect=fails):
+            self.assertEqual(self.run_main("decide", str(one["number"]), "yes")[0], 1)
+        self.assertEqual(self.only()["number"], one["number"])
+        self.assertEqual(self.decided(), [])
+
+    def test_listed_prs_the_lead_may_not_merge_keep_the_question(self):
+        run = self.stop("1", status="waiting", step=2, reason="Merge these?")
+        listed = self.store.files(run) / "merges.md"
+        listed.write_text(f"{PR}\n", encoding="utf-8")
+        one = self.only()
+        number = next(o["number"] for o in one["options"] if o["text"].startswith("Approve and merge"))
+        with mock.patch.object(asks, "repo_of", return_value=("r", "9")), cli_patch("merge_listed") as merged:
+            code, _, err = self.run_main("decide", str(one["number"]), str(number))
+        self.assertEqual(code, 0, err)
+        merged.assert_not_called()
+        self.assertEqual(listed.read_text(encoding="utf-8"), f"{PR}\n")
+        self.assertEqual(self.only()["your_key"], "a")
+
+    def test_a_drafted_follow_up_is_skipped_by_its_number(self):
+        self.store.write("follow-ups.json", {"since": "2026-11-01T00:00:00Z", "drafts": [{"number": 4, "repo": "r", "key": "1", "state": "waiting", "finding": "f", "title": "Trim the log", "problem": "It grows.", "where": "", "fix": "Trim it.", "test": "One.", "size": "S"}]})
+        one = self.only()
+        self.assertEqual((one["kind"], one["ref"]), ("draft", "r/1"))
+        code, _, err = self.run_main("decide", str(one["number"]), "2")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.listed(), [])
+        self.assertEqual([e["choice"] for e in self.decided()], ["Skip it"])
+
+    def test_talk_opens_the_talk_and_keeps_the_entry(self):
+        self.stop("1")
+        number = self.only()["number"]
+        with mock.patch("workshop.engine.Engine.talk") as talked:
+            code, _, err = self.run_main("decide", str(number), "talk")
+        self.assertEqual(code, 0, err)
+        talked.assert_called_once()
+        self.assertEqual(self.only()["number"], number)
+
+    def test_events_lists_decided_and_its_fields(self):
+        _, out, _ = self.run_main("events")
+        self.assertRegex(out, r"(?s)## `decided`.*`decision`.*`ask`.*`choice`.*`via`")
+
+    def test_the_lead_chat_is_told_the_commands(self):
+        text = (Path(__file__).resolve().parents[1] / "lead-chat.md").read_text(encoding="utf-8")
+        for words in ("needs-you --json", "workshop decide", "workshop ask", "your_key"):
+            self.assertIn(words, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

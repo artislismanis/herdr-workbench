@@ -83,6 +83,8 @@ The board shows the reason and the report, so you shouldn't need to open the wor
 
 Press `a` on anything stopped for you. A card opens at the bottom with a short brief and the question, the options, and room to write your own. Choose with a number or with up and down, or start typing. `enter` confirms. `tab` moves to the next stopped run, and the card links to the report, diff and run ([keys](board.md#board)). If that run has another question, it follows straight away. When it's done, the board tells you and moves to the next thing that needs you, for `a` to pick up. `d` drops the run. When one answer isn't enough, choose Talk it through: Claude opens beside the run, already briefed on why it stopped, and the run waits until you come back and answer it. `workshop talk <key>` does the same from a terminal.
 
+`workshop needs-you` lists every open decision under a number, and `workshop decide <number> <choice>` answers one without the board. The Lead settles them this way as you name them. See [the list of open decisions](../../plugins/workshop/workshop/features/asks.md).
+
 An answer or retry note goes to a live agent even with every slot full. More than `max_active` runs can then be going until some stop or finish.
 
 With every slot full, an answer waits if its step needs a new agent. It also waits if herdr can't say the agent is alive. Workshop keeps it in `answers.md`, and `workshop status` says `answer queued, waiting for a free slot`.

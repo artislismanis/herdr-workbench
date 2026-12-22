@@ -92,6 +92,9 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
     return entry
 
 
+LANDED = "landed.json"  # by PR URL: the head workshop merged it at, as the PR snapshot lags behind
+
+
 def drop_merge(store: Any, url: str, why: str, repo: str, key: str) -> None:
     """Your go on a PR ends without you asking. The next tick tells the run that listed it, and needs-you says so until the PR merges or closes."""
     if entry := end_go(store, url, why):

@@ -197,12 +197,15 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
 
 def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> None:
     """The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
+    from .features import asks  # here, as `workshop update` loads no feature file
+
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs = [run for row in standing.rows if row.group in ("Needs you", "Snoozed") for run in row.people if heading(run) == "Needs you"]
     dropped, red = engine.store.read(DROPPED), red_merges(engine.store.read(BASES))
     if as_json:
         listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
-        print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()], "red_bases": [{"pr": url, "why": red_advice(entry)} for url, entry in red.items()]}, indent=2))
+        decisions = [one.entry() for one in asks.listing(engine, cfg)]
+        print(json.dumps({"decisions": decisions, "runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()], "red_bases": [{"pr": url, "why": red_advice(entry)} for url, entry in red.items()]}, indent=2))
         return
     for run in runs:
         why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else run.reason
@@ -211,6 +214,8 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
         print(f"{'dropped':9} {url} {notice['why']}")
     for url, entry in red.items():
         print(f"{'red':9} {url} {red_advice(entry)}")
+    if found := asks.listing(engine, cfg):
+        print("\n".join(["Decisions:", *map(asks.text_of, found)]))
 
 
 def show_list(cfg: dict[str, Any], as_json: bool) -> None:
@@ -260,6 +265,16 @@ NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "m
 
 
 def main(argv: list[str]) -> int:
+    after: list[Callable[[], None]] = []
+    try:
+        return dispatch(argv, after)
+    finally:
+        for record in after:
+            record()
+
+
+def dispatch(argv: list[str], after: list[Callable[[], None]] | None = None) -> int:
+    """One command. `after` takes what to run once it ends. A command run by another gets none, so an answer is logged once."""
     command = argv[0] if argv else ""
     via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
     as_json = command in JSON_COMMANDS and "--json" in argv[1:]
@@ -372,7 +387,20 @@ def main(argv: list[str]) -> int:
     engine.acts = acts_of(cfg)
     engine.person = by_person(command, via, os.environ)
     set_room(engine, cfg)
+    engine.via, engine.environ = via, os.environ
+
+    def again(*args: str) -> int:
+        if via:
+            os.environ["WORKSHOP_VIA"] = via
+        return dispatch(list(args))
+
+    engine.dispatch = again
     try:
+        if scans and after is not None:
+            from .features import asks  # here, as `workshop update` loads no feature file
+
+            if command in asks.ANSWERING and (record := asks.watch(engine, cfg, Store(root), argv, via)):
+                after.append(record)
         match command:
             case "tick":
                 timed_tick(engine, cfg, root)
@@ -459,8 +487,8 @@ def main(argv: list[str]) -> int:
                     os.environ["WORKSHOP_VIA"] = via  # popped above, and the command below asks for it again
                     chosen = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), None)
                     if chosen is None:
-                        return main([typed, argv[1], argv[2]])
-                    return main([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])])
+                        return dispatch([typed, argv[1], argv[2]])
+                    return dispatch([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])])
                 else:
                     waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
             case "merge-listed":

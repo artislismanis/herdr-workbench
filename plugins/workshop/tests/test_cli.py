@@ -943,7 +943,8 @@ class JsonOutput(unittest.TestCase):
         for argv in (["Split it", "--to"], ["--to", "tasks"]):
             self.assertEqual(self.run_main("reject", "1", *argv)[0], 2, argv)
 
-    def test_needs_you_lists_what_the_board_does(self):
+    @mock.patch("workshop.features.asks.listing", return_value=[])  # test_asks.py reads the list itself
+    def test_needs_you_lists_what_the_board_does(self, _):
         engine = mock.Mock()
         engine.store.all.return_value = [a_run("1", status="parked", reason="tests fail"), a_run("2", status="waiting", reason="needs approval"), a_run("3", status="running", your_turn=True), a_run("4", status="running"), a_run("5", status="parked", landed="dropped")]
         engine.next_action.return_value = "a on the board"
@@ -953,7 +954,7 @@ class JsonOutput(unittest.TestCase):
         engine.store.history.return_value = []
         code, out, _ = self.run_main("needs-you", "--json", engine=engine)
         shown = json.loads(out)
-        self.assertEqual((code, set(shown)), (0, {"runs", "dropped_merges", "red_bases"}))
+        self.assertEqual((code, set(shown)), (0, {"decisions", "runs", "dropped_merges", "red_bases"}))
         self.assertEqual(shown["dropped_merges"], [{"pr": "https://github.com/o/r/pull/9", "why": "DE-1 was rejected and is back at work"}])
         self.assertEqual([r["key"] for r in shown["runs"]], ["1", "2", "3"])
         self.assertTrue(all(set(r) == RUN_KEYS | {"next", "choices"} for r in shown["runs"]))
@@ -962,7 +963,8 @@ class JsonOutput(unittest.TestCase):
         self.assertEqual(re.findall(r"^\S+(?: turn)? +(r/\d)", text, re.M), ["r/1", "r/2", "r/3"])
         self.assertIn("dropped   https://github.com/o/r/pull/9 DE-1 was rejected and is back at work", text)
 
-    def test_needs_you_says_a_draft_waits_for_self_review(self):
+    @mock.patch("workshop.features.asks.listing", return_value=[])
+    def test_needs_you_says_a_draft_waits_for_self_review(self, _):
         engine = mock.Mock()
         url = "https://github.com/o/r/pull/7"
         engine.store.all.return_value = [a_run("1", status="done", pr=url), a_run("2", status="done", pr=url, reviewing=True)]

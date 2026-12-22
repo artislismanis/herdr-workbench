@@ -68,6 +68,14 @@ After each look, keep one `sleep 300` in the background. Do this even when nothi
 - The agent for a run works in its own herdr workspace, named after the ticket. Its worktree is under `~/.herdr/worktrees/<repo>/`.
 - `journalctl --user -u workshop-tick` holds the log of each scheduled tick.
 
+## Decisions
+
+- Run `workshop needs-you --json` before you talk about a decision. Each entry under `decisions` has its number and the whole card. Ask the person for no context.
+- The person names them by number, such as "3 yes, 5 needs a talk". Settle each with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their own words. Settle only what they named.
+- Where an entry has `your_key`, give the person that key to press. Their word in this chat doesn't lift it.
+- Add your own question with `workshop ask <file>`. The file holds `Ask:`, `Why now:`, `Option 1:`, `Recommendation:` and `Holds up:` lines. Name what waits as `<repo>/<key>` on the `Holds up:` line.
+- Take back one that no longer matters with `workshop ask drop <number>`.
+
 ## Follow-up tickets
 
 - Run `workshop follow-ups --json` when the person checks in, and when `workshop status` counts drafted follow-up tickets. Use the drafts whose `state` is `waiting`.

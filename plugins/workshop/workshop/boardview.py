@@ -210,7 +210,7 @@ def stage_state(run: Run, indexes: list[int]) -> tuple[str, str, str]:
 
 def moved_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
     """When each run last moved, which its age counts from. What you did is left out, as a talk leaves it stopped."""
-    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped", "board_ask") and not e.get("scorer")}  # the watch and the scorers change nothing you're waiting to do
+    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped", "board_ask", "decided") and not e.get("scorer")}  # the watch and the scorers change nothing you're waiting to do
 
 
 def stopped_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], float]:

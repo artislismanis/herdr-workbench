@@ -38,7 +38,7 @@ class Skill(unittest.TestCase):
     def test_every_command_the_skill_says_acts_is_refused_but_follow_up(self):
         line = next(l for l in SKILL.read_text().splitlines() if l.startswith("Acts for the person"))
         named = set(re.findall(r"`([a-z-]+)`", line.split(":", 1)[1]))
-        self.assertEqual(named - {"follow-up", "reset-auto", "queue"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups"})  # follow-ups is the lead's, and the skill is not changed here
+        self.assertEqual(named - {"follow-up", "reset-auto", "queue", "decide", "ask"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups"})  # follow-ups is the lead's, and the skill is not changed here
         for name in named - {"follow-up"}:
             self.assertTrue(refused(deny(), "Bash", typed(name)), name)
 
@@ -61,6 +61,12 @@ class Wordings(unittest.TestCase):
         for command in ("workshop status --json", "workshop explain --json r/5", "workshop pr-context r/5", "workshop ci r/5", "workshop answers", "workshop decisions", "workshop digest", "workshop reconcile", "workshop follow-ups --json", "workshop cause r/5", "workshop follow-up 5 /runs/r--5/follow-up.md",
                         'grep -rn "workshop approve" .', "rg 'workshop merge' docs", 'git commit -m "Deny workshop approve to run agents"'):
             self.assertEqual(refused(deny(), "Bash", command), [], command)
+
+    def test_a_run_agent_is_refused_the_commands_on_the_list_of_decisions_and_the_lead_is_not(self):
+        lead = agent_settings(prepare=False, acting=False)["permissions"]["deny"]
+        for command in ("workshop decide 3 yes", "workshop ask /w/card.md", "workshop ask drop 3"):
+            self.assertTrue(refused(deny(), "Bash", command), command)
+            self.assertEqual(refused(lead, "Bash", command), [], command)
 
     def test_an_assignment_anywhere_before_an_acting_command_is_refused(self):
         starts = ("true & FOO=1", "do FOO=1", "if FOO=1", "! FOO=1", ">/dev/null FOO=1", "A[0]=1", "FOO=1 sudo", "FOO=1 exec", "FOO=1 setsid")
