@@ -57,14 +57,14 @@ class CardHeight(unittest.TestCase):
             self.opened("Dev asks: " + CARD)
             text = self.drawn_at_57()
             self.assertIn("Should widgets go into the", text)
-            self.assertIn("› Use the existing table", text)
+            self.assertIn("› 1. Use the existing table", text)
             self.board.press(27)
         with self.subTest("a picked option taller than the window"):
             self.opened("Dev asks: " + CARD.replace("Add a new table, which keeps things apart but needs a migration.", "x" * 2000))
             self.board.press(curses.KEY_DOWN)
             text = self.drawn_at_57()
             self.assertIn("Should widgets go into the", text)
-            self.assertIn("› xxxx", text)
+            self.assertIn("› 2. xxxx", text)
             self.board.press(27)
             self.board.drafts.clear()
         with self.subTest("the keep offer of a long plain question"):

@@ -1,14 +1,17 @@
 import isolation  # noqa: F401
+import curses
 import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import REVIEW_CALL  # noqa: E402
 from test_board_keys import Keys  # noqa: E402
-from board_fakes import run  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from board_fakes import joined, run  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from test_card import GOOD  # noqa: E402
 
@@ -23,7 +26,7 @@ class Stops(Keys):
         return self.board.runs[0]
 
     def labels(self):
-        return [label for label, _, _ in self.board.asking.options]
+        return [label.split(": ")[0] for label, _, _ in self.board.asking.options]
 
     def test_a_failed_step_shows_one_card_with_the_recommendation_picked(self):
         self.stopped_at()
@@ -149,7 +152,7 @@ class LeadCard(Keys):
         text = " ".join(part.text.strip() for line in self.board.note(56, 17) for part in line.spans)
         self.assertIn("we export from now?", text)
         self.assertIn("Your answer goes to: Store widgets in the existing table?", text)
-        self.assertIn("› xxxx", text)
+        self.assertIn("› 2. xxxx", text)
 
     def test_option_rows_hold_the_agent_words_and_no_lead_text(self):
         self.with_lead(SHARP.replace("Use the existing table.", "Keep both tables [sends: Keep both tables]"))
@@ -168,7 +171,7 @@ class LeadCard(Keys):
         self.board.press(ord("a"))
         self.drawn(57)
         screen = [" ".join(text for _, text in parts).rstrip() for parts in self.board.painted.values()]
-        self.assertTrue(any("› Use the existing table." in row for row in screen))
+        self.assertTrue(any("› 1. Use the existing table." in row for row in screen))
         self.assertTrue(any(row.endswith("…") for row in screen))
 
     def test_the_picked_option_is_shown_in_full(self):
@@ -190,6 +193,224 @@ class LeadCard(Keys):
         found = self.with_lead()
         self.assertEqual(unsettled(self.board.engine, found), found.reason)
         self.assertEqual(seen_of(self.store.files(found))["question"], found.reason)
+
+
+CTRL_R, CTRL_D, CTRL_G, TAB = 18, 4, 7, 9
+PLAN = {"name": "x", "steps": [{"id": "plan", "kind": "agent"}, {"id": "verify", "kind": "agent"}]}
+
+
+class Card(unittest.TestCase):
+    """The links and keys of a stop's card."""
+
+    setUp = Keys.setUp
+    type_in = Keys.type_in
+    sent = Keys.sent
+    drawn = Keys.drawn
+    spot = Keys.spot
+    tap = Keys.tap
+
+    def stopped(self, key="1", status="parked", reason="The verify step failed.", report="Read me.", **fields):
+        steps = fields.pop("pipeline", PLAN)
+        found = run(key, status, step=1, reason=reason, **{"pane": f"w{key}:p1", "worktree": "/tmp/w"} | fields)
+        found.pipeline = steps
+        self.store.save(found)
+        if report:
+            (self.store.files(found) / "verify.md").write_text(report, encoding="utf-8")
+        return found
+
+    def opened(self, key="1"):
+        self.board.seen = None
+        self.board.reload()
+        self.board.picked = ("r", key)
+        self.board.press(ord("a"))
+
+    def kinds(self):
+        return [kind for kind, _ in self.board.asking.links]
+
+    def test_each_kind_of_stop_opens_one_card_with_its_links(self):
+        gate = {"name": "x", "steps": [{"id": "verify", "kind": "agent"}, {"id": "ok", "kind": "gate", "report": "verify", "ask": "Right?"}]}
+        ci = {"name": "x", "steps": [{"id": "implement", "kind": "agent"}, {"id": "verify", "kind": "ci"}]}
+        sweep = {"name": "x", "steps": [{"id": "verify", "kind": "agent"}, {"id": "ok", "kind": "gate", "report": "verify", "proposals": True}]}
+        self.board.engine.budget_for = lambda found: 2.0
+        self.board.engine.proposal = lambda found: "Why: it recurs."
+        self.board.engine._proposals = lambda found: [{"action": "create"}]
+        stops = {
+            "failed step": {},
+            "gate": {"status": "waiting", "pipeline": gate},
+            "agent question": {"status": "waiting", "reason": "Dev asks: " + GOOD},
+            "budget": {"status": "waiting", "over_budget": True},
+            "ci push": {"status": "waiting", "pipeline": ci},
+            "sweep proposal": {"status": "waiting", "pipeline": sweep},
+        }
+        for name, fields in stops.items():
+            with self.subTest(name):
+                found = self.stopped(**fields)
+                (self.store.files(found) / "proposals.json").write_text("[]", encoding="utf-8")
+                self.opened()
+                self.assertEqual(self.kinds(), ["report", "diff", "run"])
+                self.assertEqual(self.board.queue, [])
+                self.board.press(27)
+
+    def test_a_link_shows_only_where_it_has_something_to_open(self):
+        for name, fields, changed, wanted in (
+            ("no report", {"report": ""}, ["a.py"], ["diff", "run"]),
+            ("no diff", {}, [], ["report", "run"]),
+            ("a diff and no PR", {"pr": ""}, ["a.py"], ["report", "diff", "run"]),
+            ("no worktree", {"worktree": ""}, ["a.py"], ["report", "run"]),
+        ):
+            with self.subTest(name):
+                self.tools.changed_lines.return_value, self.tools.changes.return_value = changed, []
+                found = self.stopped(**fields)
+                if not fields.get("report", True):
+                    (self.store.files(found) / "verify.md").unlink(missing_ok=True)
+                self.opened()
+                self.assertEqual(self.kinds(), wanted)
+                self.board.press(27)
+
+    def test_each_link_opens_by_key_and_by_click_and_the_card_and_draft_stay(self):
+        self.stopped()
+        self.opened()
+        self.type_in("hold")
+        report = str(self.store.files(self.board.runs[0]) / "verify.md")
+        for by in ("key", "click"):
+            for code, check in ((CTRL_R, lambda: self.assertEqual(self.board.viewing, report)), (CTRL_D, lambda: self.tools.focus.assert_called_with("w1:p1")), (CTRL_G, lambda: self.assertEqual(self.board.open, ("r", "1")))):
+                with self.subTest((by, code)), mock.patch("workshop.board.threading.Thread"):
+                    self.board.viewing, self.board.open = "", None
+                    self.tools.focus.reset_mock()
+                    if by == "key":
+                        self.board.press(code)
+                    else:
+                        self.drawn()
+                        x, y = self.spot(f"key:{code}")
+                        self.tap(x, y, 119)
+                    check()
+                    self.assertEqual(self.board.typed, "hold")
+                    self.assertIsNotNone(self.board.asking)
+        self.assertIn(("review", "r/1"), self.board.pending)
+
+    def test_a_lost_workspace_says_so_inside_the_card(self):
+        self.stopped(pane="")
+        self.opened()
+        self.board.press(CTRL_D)
+        self.assertIn("That run has no workspace now.", joined(self.board.note(100)))
+        self.assertIsNotNone(self.board.asking)
+
+    def test_a_failed_diff_leaves_the_card_in_view(self):
+        self.stopped()
+        self.opened()
+        self.board.message, self.board.failed = "hunk didn't open a review.", True
+        text = joined(self.board.note(100))
+        self.assertIn("hunk didn't open a review.", text)
+        self.assertIn("The verify step failed.", text)
+
+    def test_a_number_picks_and_only_enter_sends(self):
+        self.stopped()
+        self.opened()
+        self.board.press(ord("2"))
+        self.assertEqual((self.board.choice, self.board.pending), (1, []))
+        self.board.press(ord("9"))
+        self.board.press(ord("0"))
+        self.assertEqual((self.board.choice, self.board.typed), (1, ""))
+        self.board.press(ord("1"))
+        self.assertEqual(self.sent(), ("retry", "r/1"))
+
+    def test_a_digit_types_once_you_are_writing(self):
+        self.stopped()
+        self.opened()
+        self.type_in("use 16")
+        self.assertEqual(self.board.typed, "use 16")
+
+    def test_a_card_that_isnt_a_stops_takes_digits_as_text(self):
+        self.stopped()
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("d"))
+        card = self.board.asking
+        self.board.press(ord("1"))
+        self.board.press(TAB)
+        self.assertEqual((self.board.typed, self.board.asking), ("1", card))
+
+    def test_tab_moves_between_stops_and_keeps_your_draft(self):
+        for key in ("1", "2"):
+            self.stopped(key)
+        self.opened()
+        self.type_in("words")
+        self.board.press(TAB)
+        self.assertEqual((self.board.asking.key, self.board.picked, self.board.typed), ("r/2", ("r", "2"), ""))
+        self.board.press(curses.KEY_BTAB)
+        self.assertEqual((self.board.asking.key, self.board.picked, self.board.typed), ("r/1", ("r", "1"), "words"))
+
+    def test_with_one_stop_tab_keeps_the_card(self):
+        self.stopped()
+        self.opened()
+        card = self.board.asking
+        self.board.press(TAB)
+        self.assertIs(self.board.asking, card)
+
+    def test_leaving_a_series_keeps_the_earlier_answers(self):
+        two = "Dev asks: " + GOOD + GOOD.replace("Store widgets in the existing table?", "Ship it now?")
+        for leave in (27, TAB):
+            with self.subTest(leave):
+                self.board.drafts.clear()
+                self.stopped(status="waiting", reason=two)
+                self.stopped("2")
+                self.opened()
+                self.board.press(10)
+                self.board.press(leave)
+                if leave == TAB:
+                    self.board.press(TAB)
+                else:
+                    self.board.press(ord("a"))
+                sent = self.sent()
+                self.assertIn("Store widgets in the existing table? Use the existing table.", sent[2])
+                self.assertIn("Ship it now? Use the existing table.", sent[2])
+
+    def test_a_new_question_drops_the_answers_to_the_old_one(self):
+        two = "Dev asks: " + GOOD + GOOD.replace("Store widgets in the existing table?", "Ship it now?")
+        self.stopped(status="waiting", reason=two)
+        self.opened()
+        self.board.press(10)
+        self.board.press(27)
+        self.stopped(status="waiting", reason=two.replace("Ship it now?", "Ship it later?"))
+        self.opened()
+        self.assertEqual((self.board.given, self.board.asking.question[:6]), ([], "1 of 2"))
+
+    def test_the_recommendation_cites_the_row_that_the_option_moved_to(self):
+        swapped = GOOD.replace("Recommendation: 1, as nothing else", "Recommendation: 2, as option 2 needs less and nothing else")
+        self.stopped(status="waiting", reason="Dev asks: " + swapped)
+        self.opened()
+        self.assertTrue(self.board.asking.options[0][0].startswith("Add a new table."))
+        self.assertIn("Recommendation: as option 1 needs less and nothing else reads that table yet.", self.board.asking.context)
+
+    def test_a_merge_offer_shows_one_set_of_numbers(self):
+        offer = "Ask: Approve and merge it?\nWhy now: The review is clean.\nOption 1: Approve and merge it.\nOption 2: Leave it, and say what to change.\nRecommendation: 1, as the review is clean.\n"
+        found = self.stopped(status="waiting", reason=offer, offered=True)
+        (self.store.files(found) / "merges").write_text("https://github.com/o/r/pull/1\n", encoding="utf-8")
+        self.opened()
+        text = joined(self.board.note(120))
+        self.assertNotIn("Option 2", text)
+        self.assertIn("- Leave it, and say what to change.", text)
+        self.assertIn("Recommendation: as the review is clean.", text)
+
+    def test_opening_from_a_card_counts_for_its_run(self):
+        self.stopped("1")
+        self.stopped("2")
+        self.opened()
+        self.board.picked = ("r", "2")
+        with mock.patch("workshop.board.threading.Thread"):
+            self.board.press(CTRL_R)
+            self.board.press(CTRL_D)
+        self.board.press(10)
+        answered = [e for e in self.store.history() if e.get("what") == "answered"]
+        self.assertEqual([(e["key"], e["reports"], e["diffs"]) for e in answered], [("1", 1, 1)])
+
+    def test_a_short_window_keeps_the_ask_and_the_picked_row(self):
+        self.stopped()
+        self.opened()
+        self.board.press(ord("2"))
+        text = joined(self.board.note(56, 5))
+        self.assertIn("The verify step failed.", text)
+        self.assertIn("› 2.", text)
 
 
 if __name__ == "__main__":

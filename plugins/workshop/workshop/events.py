@@ -54,14 +54,14 @@ EVENTS = {
     "board_ask": Event(
         "2026-12-21",
         "What you did about a run's question on the board. It is logged under the run, and holds no text: not the question, an option or your words.",
-        {"what": Field("`shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or pressed esc on its card, `snoozed` when you put it aside with `z`, or `answered` for each card you answered. `Send it back` and `Drop it` log once their second card sends, with the `chose` and `options` of the first")},
+        {"what": Field("`shown` when Needs you first listed it in a session, `peeked` when you opened its detail full width or left its card with esc or `tab`, `snoozed` when you put it aside with `z`, or `answered` for each card you answered. `Send it back` and `Drop it` log once their second card sends, with the `chose` and `options` of the first")},
         {
             "waited": Field("on `answered`, the seconds from the run's stop to the answer, null where no stop was logged"),
             "took": Field("on `answered`, the seconds from the card opening to the answer"),
             "chose": Field("on `answered`, `recommended` for the option the card recommends, `first` for the first option of a card with no recommendation, `other` for another, `own` for your own words or `talk` for a talk"),
             "options": Field("on `answered`, how many options the card offered besides the talk, so a card with only a talk can be left out of a share"),
-            "reports": Field("on `answered`, the reports you opened from the run since its stop, counted on the first card of a series"),
-            "diffs": Field("on `answered`, the times you pressed `g` on the run or `o` on its PR link since its stop"),
+            "reports": Field("on `answered`, the reports you opened from the run or its card since its stop, counted on the first card of a series"),
+            "diffs": Field("on `answered`, the times you pressed `g` on the run, `o` on its PR link or the diff link of its card since its stop"),
             "tickets": Field("on `answered`, the times you pressed `o` on its ticket link since its stop"),
         },
     ),
