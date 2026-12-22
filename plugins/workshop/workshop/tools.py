@@ -1419,11 +1419,11 @@ class Tools:
             time.sleep(1)  # herdr shows one a second and drops the rest
 
     def screen(self, pane: str) -> str:
-        """What a pane is showing, on one line: usually the prompt that stopped its agent. Only the last 300 characters, to say in a reason."""
+        """What a pane is showing, on one line: usually the prompt that stopped its agent. The last 300 characters only."""
         return self.screen_text(pane)[-300:]
 
     def screen_text(self, pane: str) -> str:
-        """All of what `screen` reads, uncut, to tell which prompt is up."""
+        """The whole read, as the auto-mode offer is too long for `screen`."""
         if not pane:
             return ""
         done = herdr_run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)

@@ -57,7 +57,7 @@ class Steps:
                 # A pane just made may not be a free shell yet, and is a few seconds later.
                 wait = next(waits, None) if re.search(r"\bagent_pane_busy\b", str(refused)) else None
                 if wait is None:
-                    if re.search(r"\bagent_not_ready\b", str(refused)) and on_screen(self.tools.screen_text(pane)) == TRUST:
+                    if re.search(r"\bagent_not_ready\b", str(refused)) and on_screen(self.tools.screen(pane)) == TRUST:
                         raise Park(f"{step['id']} {BLOCKED_AT_TRUST} Run `claude` in {run.repo_path}, accept, then /exit, and retry.") from refused
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
@@ -619,7 +619,7 @@ class Steps:
     def _replaces(self, run: Run, step: dict[str, Any], status: str) -> bool:
         """Whether the run's own agent, though not gone, gives way to a new one."""
         # A token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is.
-        return run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen_text(run.pane)) == TRUST)
+        return run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
