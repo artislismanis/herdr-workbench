@@ -203,6 +203,8 @@ class Keeping:
             return
         state = ci_state(checks)
         partly = bool(run.commands.get("touched"))  # qa left the full suite to CI
+        if partly and state == "passed" and all(c["state"] == "SKIPPED" for c in checks):
+            state = "none"
         unlisted = self._unlisted(run, checks) if partly and state == "passed" else []
         if unlisted:
             state = "pending"

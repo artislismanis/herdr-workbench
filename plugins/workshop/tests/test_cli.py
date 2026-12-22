@@ -69,7 +69,7 @@ class Merge(unittest.TestCase):
             with self.assertRaisesRegex(ToolError, "checks"):
                 self.merge({"merge": "admin"}, "")
 
-    def requiring(self, required, **states):
+    def requiring(self, required, commands=None, **states):
         """A merge with these checks on the head, where the base requires those in required, or can't say."""
         engine = merging_engine()
         engine.tools.checks.return_value = ("head", [{"name": name, "state": state, "link": ""} for name, state in states.items()])
@@ -78,7 +78,7 @@ class Merge(unittest.TestCase):
         engine.store.all.return_value = []
         with cli_patch("repo_of", return_value=("r", "9")):
             try:
-                return engine, cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL)
+                return engine, cli.merge(engine, {"repos": {"r": {"merge": "admin", "commands": commands or {}}}}, self.URL)
             except ToolError as refused:
                 engine.tools.merge.assert_not_called()
                 return engine, str(refused)
@@ -110,6 +110,21 @@ class Merge(unittest.TestCase):
     def test_with_no_rules_readable_and_no_check_reported_it_refuses_and_says_why(self):
         self.assertRegex(self.requiring(ToolError("403"))[1], "can't read which checks main requires, and none has reported")
         self.requiring([])[0].tools.merge.assert_called_once_with(self.URL, True, "head")
+
+    def test_where_qa_leaves_the_full_suite_to_ci_only_green_required_checks_merge(self):
+        partly = {"qa": "lint", "touched": {"tests/*.bats": "bats {files}"}}
+        for required, states, why in (
+            (ToolError("403"), {"lint": "SUCCESS"}, "can't read which checks main requires"),
+            ([], {}, "main requires no check"),
+            ([], {"lint": "SUCCESS"}, "main requires no check"),
+            (["test"], {"test": "SKIPPED", "lint": "SUCCESS"}, "test hasn't passed"),
+            (["test"], {"test": "NEUTRAL"}, "test hasn't passed"),
+        ):
+            with self.subTest(required=required, states=states):
+                self.assertIn(why, self.requiring(required, partly, **states)[1])
+                if required != [] or states:
+                    self.requiring(required, **states)[0].tools.merge.assert_called_once()  # as before without the setting
+        self.requiring(["test"], partly, test="SUCCESS", lint="SKIPPED")[0].tools.merge.assert_called_once()
 
     def test_an_open_thread_stops_even_an_admin_merge(self):
         self.threads = 2

@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -127,6 +128,21 @@ class Runs(Case):
         self.assertEqual((quick, ran), ("lint", "bats tests/a.bats"))
         self.assertIn("1 changed test file", said)
         self.assertEqual(self.tools.touched_between[0], "abc123")
+
+    def test_qa_takes_the_line_for_full_suites_only_where_it_runs_one(self):
+        self.tools.listed = lambda work, pattern: []
+        for touched in (False, True):
+            with self.subTest(touched=touched):
+                commands = self.commands if touched else {"qa": "lint"}
+                run = self.engine.start("r", "1", self.root, "main", load("ticket"), self.source, commands=commands, restart=touched)
+                run.step, run.phase = run.index_of("qa"), ""
+                with mock.patch.object(self.tools, "start_command", wraps=self.tools.start_command) as started:
+                    run = self.engine.advance(run)
+                self.assertEqual("line" in started.call_args.kwargs, not touched)
+                self.assertEqual((self.engine.store.files(run) / "qa.line").exists(), not touched)  # one left from before would date the time limit
+        self.now += 46 * 60
+        self.engine.advance(run)
+        self.assertEqual(self.tools.stopped, [4242])  # the limit counts from the start
 
     def test_a_ticket_whose_pipeline_never_watches_ci_is_refused(self):
         with self.assertRaisesRegex(Park, "no `ci` step after `qa`"):

@@ -534,7 +534,8 @@ class Steps:
         limit = self._time_limit(run, step)
         stack_dump = max(1, min(120, int(limit / 4))) if step["id"] == "qa" else 0
         line = {}
-        if step["id"] == "qa":
+        report.with_suffix(".line").unlink(missing_ok=True)
+        if step["id"] == "qa" and not run.commands.get("touched"):  # a few tests need no turn in the line for full suites
             report.with_suffix(".line").write_text("", encoding="utf-8")  # empty while it waits, and no file means a qa with no line
             line = {"line": report.with_suffix(".line")}
         # No agent event will wake the run.

@@ -1176,6 +1176,14 @@ class TicketCi(Case):
         self.assertEqual(run.status, "parked")
         self.assertIn("No checks ran on the PR, and qa ran only", run.reason)
 
+    def test_checks_that_were_all_skipped_count_as_none(self):
+        self.tools.ci = [{"name": name, "state": "SKIPPED", "link": ""} for name in ("bats", "test")]
+        run = self.later(self.at_partly())
+        self.assertEqual(run.status, "running")
+        run = self.later(run, CI_NONE)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("No checks ran on the PR", run.reason)
+
     def test_a_required_check_not_listed_yet_is_waited_for_where_ci_has_the_full_suite(self):
         for commands, status in ((self.PARTLY, "running"), ({}, "done")):
             with self.subTest(commands=commands):
