@@ -1,6 +1,8 @@
 ## Denied calls
 
-The prompt of each step tells the agent to stop and ask when a command is denied. It must not reach the same end another way. The Lead tab puts the same rule in the task of each agent it starts.
+The prompt of each step tells the agent not to do a denied command another way. Where the work can be finished without the command, the agent leaves it out, goes on and lists it in its report. It stops and asks only where the work can't be finished. It is told to name the tool. It says in words what the command was for and what denied it. It copies no value from the command or the message.
+
+The Lead tab is told to review such a stop first and decide it. It takes it to you only where the risk and the effect are high. A change to a guard is one case. So is something git can't undo. It never tells the agent to get round the denial. It also puts the rule for agents, above, in the task of each agent it starts. These are instructions, so workshop doesn't enforce them.
 
 One exception is a slip in a path. The agent can repeat the call with the full path to its own worktree or scratch folder. It says so in its report. A way named in your workflow choices or in the step prompt stays open.
 

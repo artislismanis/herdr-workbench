@@ -23,7 +23,10 @@ SLIP = "One exception is a slip in a path: you may repeat the call with the full
 HOOK = "A hook that asks for something first, such as loading a skill, is no denial: do it and repeat the call."
 NAMED = "Where the person's workflow choices or the prompt of this step already name another way, take that way."
 AGAIN = "Nor is a message that asks you to make the same call again."
-STOP = "Stop and ask a person in `{run}/ask.md`, or in the chat where this step is a talk. Name the command and the message you got"
+SKIP = "Can you finish the work without the command? Then leave it out, go on and list it in your report."
+STOP = "Stop only where you can't finish without it. Ask in `"
+FIRST = "The Lead tab is told to review that ask first."
+NO_VALUES = "Copy no value from the command or the message."
 
 # A real wording of each kind, but for `tool_rule`, which is assumed. With MARKER where a command or a path goes.
 WORDINGS = {
@@ -37,6 +40,7 @@ WORDINGS = {
 OTHER_PATHS = [
     "ls from '/w/hidden-tests' was blocked by a deny rule.",
     "Output redirection to '/w/x.md' was blocked by a deny rule.",
+    "sed reads '/w/MARKER' after a cd whose target cannot be resolved, and a deny rule (//w/**) names that file under a directory it may run in",
     "<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>",
 ]
 NOT_DENIALS = {
@@ -129,11 +133,10 @@ class Stats(unittest.TestCase):
 
 class Told(Case):
     def assert_rule(self, text, where):
-        for words in (RULE, SLIP, HOOK, AGAIN, NAMED, "Stop and ask a person in `"):
+        for words in (RULE, SKIP, STOP, FIRST, NO_VALUES, SLIP, HOOK, AGAIN, NAMED):
             self.assertIn(words, text, where)
 
     def test_every_shipped_steps_prompt_has_the_rule(self):
-        self.assertIn(STOP, contract_text("contract.md"))
         steps = [*blocks().values()]
         for path in (PLUGIN / "pipelines").glob("*.toml"):
             steps += load(path.stem)["steps"]
@@ -159,7 +162,16 @@ class Told(Case):
 
     def test_the_lead_passes_the_rule_and_its_exception_on(self):
         text = (PLUGIN / "lead-chat.md").read_text(encoding="utf-8")
-        self.assertIn("A denied command isn't done another way. The agent stops and asks", text)
+        for words in (
+            RULE,
+            "Where the agent can finish the work without it, it leaves it out, goes on and lists it in its report.",
+            "It stops and asks in its pane only where the work can't be finished without it.",
+            "It copies no value from the command or the message",
+            "comes to you first. Review it and decide.",
+            "Take it to the person only where the risk and the effect are high",
+            "Never answer by telling the agent to get round the denial.",
+        ):
+            self.assertIn(words, text)
         self.assertIn("One exception is a slip in a path: it can repeat the call with the full path to its own worktree or scratch folder", text)
 
 

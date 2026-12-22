@@ -109,7 +109,7 @@ GUARD_HOOK = "workshop acting-guard"
 DENIALS = {
     "bash_rule": DENIED,
     "tool_rule": re.compile(r"^Permission to use \S+( .*)? has been denied\.$", re.DOTALL),
-    "path_rule": re.compile(r"^(<tool_use_error>)?(File is in a directory that is denied by your permission settings|(\S+ (from|to)|Output redirection to) '[^\n]*' was blocked by a deny rule)"),
+    "path_rule": re.compile(r"^(<tool_use_error>)?(File is in a directory that is denied by your permission settings|(\S+ (from|to)|Output redirection to) '[^\n]*' was blocked by a deny rule|\S+ reads '[^\n]*' after a cd whose target cannot be resolved, and a deny rule )"),
     "auto_mode": re.compile(r"^Permission for this action was denied by the Claude Code auto mode classifier\."),
     "safety_check": re.compile(r"^Permission for this command was denied by a built-in Claude Code safety check"),
     "guard": re.compile(rf"^PreToolUse:\w+ hook error: \[{GUARD_HOOK}\]: Refused: "),
