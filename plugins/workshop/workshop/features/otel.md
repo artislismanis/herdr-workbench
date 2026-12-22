@@ -8,6 +8,8 @@ A send adds at most 5 seconds to a tick. After a failed send, events go one at a
 
 An event the store won't take holds up the later ones. The tick says why, and `workshop doctor` names the event. Fix the cause of the error it gives.
 
+Workshop skips an event that is too old for the store. That works only where events go straight to Loki. The send then prints how many, and `workshop doctor` gives the total. The collector in `telemetry/compose.yaml` answers 200 instead, and Loki drops them unseen.
+
 A store can also accept a batch and reject some events in it. Workshop doesn't send those again. It prints the count, and `workshop doctor` gives the total. A `workshop send-past` run with rejected events fails.
 
 `workshop send-past` sends the events from before telemetry was on. [Track Claude Code spend](../../../../docs/how-to/track-claude-code-spend.md#workshops-events) has the steps.
@@ -22,6 +24,8 @@ Claude Code tags its telemetry with `repo`, `ticket` and `step`. It also tags `r
 
 If it doesn't, set `sent_as`. The `round` of a `finding` goes out as `step_round`. A `ticket` naming another ticket goes out as `other_ticket`.
 
-## How the send keeps its place
+## Streams, offsets and where a send got to
 
-`otel.json` holds how far live and past events have got. Loki drops an event that comes over an hour late to a stream, and the collector may send requests on in any order. Each batch of a backlog gets its own `service.namespace`. Loki also limits how many streams it holds. An event sent alone gets a `service.namespace` for the hour in its `at` field. The names start again every 2000 hours.
+`otel.json` holds how far live and past events have got. Loki drops an event that comes over an hour late to a stream. The `service.namespace` of each event is the hour in its `at` field, counted since 1970. No two events in a stream are an hour apart. The order of sends then doesn't matter. Loki limits how many streams it holds, so a very long `send-past` can be refused. Run it again later.
+
+Each record holds the `offset` of its line in `events.jsonl`. Events alike in the same second then stay apart. A record sent twice is the same both times. Loki keeps one, and `claude-code-events.jsonl` of the collector keeps both.

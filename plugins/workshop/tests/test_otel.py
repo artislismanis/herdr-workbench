@@ -12,7 +12,6 @@ import threading
 import time
 import unittest
 from contextlib import redirect_stdout
-from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -67,11 +66,16 @@ def listening(case, then=lambda taken: None):
 
 
 def records(body):
-    return body["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
+    return [record for stream in body["resourceLogs"] for record in stream["scopeLogs"][0]["logRecords"]]
 
 
 def attributes(record):
     return {one["key"]: next(iter(one["value"].values())) for one in record["attributes"]}
+
+
+def placed(body):
+    """Each record of a request with the stream it goes in, which with the record is all Loki tells two apart by."""
+    return [(attributes(stream["resource"])["service.namespace"], json.dumps(record, sort_keys=True)) for stream in body["resourceLogs"] for record in stream["scopeLogs"][0]["logRecords"]]
 
 
 class Telemetry(unittest.TestCase):
@@ -108,6 +112,14 @@ class Telemetry(unittest.TestCase):
     def sent(self, status=200):
         return [record for _, _, body, answered in self.server.got if answered == status for record in records(body)]
 
+    def placed(self):
+        return [one for _, _, body, _ in self.server.got for one in placed(body)]
+
+    def log(self, *ats):
+        with (self.store.root / "events.jsonl").open("a", encoding="utf-8") as log:
+            for at in ats:
+                log.write(json.dumps({"at": at, "type": "resumed", "repo": "r", "key": "7"}) + "\n")
+
     def types(self):
         return [r["body"]["stringValue"] for r in self.sent()]
 
@@ -124,12 +136,12 @@ class Fields(Telemetry):
             self.on()
             self.note("noted", arm="arm-b", words="my own words", extra="more words")
             self.tick()
-        self.assertEqual(attributes(self.sent()[0]), {"type": "noted", "repo": "r", "ticket": "7", "arm": "arm-b"})
+        self.assertEqual(attributes(self.sent()[0]), {"type": "noted", "repo": "r", "ticket": "7", "arm": "arm-b", "offset": "0"})
         self.assertNotIn("words", json.dumps(self.server.got[0][2]))
 
     def test_what_goes_out_for_events_that_mix_both(self):
         self.on()
-        common = {"type", "repo", "ticket"}
+        common = {"type", "repo", "ticket", "offset"}
         cases = {
             "spent": ({"step": "qa", "turns": 1, "model": "m", "tokens_in": 1, "tokens_out": 1, "minutes": 1.5, "usd": None, "round": 2, "session_id": "s"}, {"step", "turns", "model", "tokens_in", "tokens_out", "minutes", "round", "session_id"}),
             "finding": ({"step": "ai-review", "id": "F1", "kind": "note", "outcome": "fixed", "round": 1, "model": "m", "reason": "secret"}, {"step", "id", "kind", "outcome", "step_round", "model"}),
@@ -159,7 +171,8 @@ class Where(Telemetry):
         self.assertEqual((path, headers["Authorization"]), ("/v1/logs", f"Bearer {TOKEN}"))
         resource = attributes(body["resourceLogs"][0]["resource"])
         own = self.store.read(otel.STATE)["id"]
-        self.assertEqual(resource, {"service.name": "workshop", "service.namespace": "live", "service.instance.id": own, "host": "box"})
+        hour = str(int(records(body)[0]["timeUnixNano"]) // 3_600_000_000_000)
+        self.assertEqual(resource, {"service.name": "workshop", "service.namespace": hour, "service.instance.id": own, "host": "box"})
 
     def test_an_endpoint_for_logs_is_used_as_it_is(self):
         self.on(OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=f"{self.url}/own", OTEL_EXPORTER_OTLP_ENDPOINT="")
@@ -297,6 +310,90 @@ class Ids(Telemetry):
         self.assertNotEqual(first, other)
 
 
+class Streams(Telemetry):
+    def test_an_event_goes_the_same_way_in_a_batch_alone_and_again(self):
+        self.on()
+        self.log("2026-12-22T09:59:59Z", "2026-12-22T10:00:00Z", "2026-12-22T10:59:59Z")
+        self.tick()
+        together = self.placed()
+        self.assertEqual(len(self.server.got), 1)
+        self.assertEqual(together[1][0], together[2][0])
+        self.assertEqual(int(together[1][0]) - int(together[0][0]), 1)
+        self.server.got.clear()
+        state = self.store.read(otel.STATE)
+        self.store.write(otel.STATE, state | {"live": 0, "behind": {"live": ""}})
+        with mock.patch.object(otel, "BATCH", 1):
+            self.tick()
+        self.assertEqual((len(self.server.got), self.placed()), (3, together))
+
+    def test_a_past_event_goes_the_same_way_as_a_live_one(self):
+        self.on()
+        self.log("2026-12-22T10:00:00Z")
+        self.tick()
+        live = self.placed()
+        self.server.got.clear()
+        state = self.store.read(otel.STATE)
+        self.store.write(otel.STATE, state | {"start": state["live"]})
+        self.past()
+        self.assertEqual(self.placed(), live)
+
+    def test_events_alike_in_the_same_second_stay_apart(self):
+        self.on()
+        self.log(*["2026-12-22T10:00:00Z"] * 5)
+        self.tick()
+        self.assertEqual(len(set(self.placed())), 5)
+
+
+class TooOld(Telemetry):
+    def refuse(self, body):
+        if any(int(r["timeUnixNano"]) < 1_700_000_000 * 10**9 for r in records(body)):
+            return 400, b"entry has timestamp too old: 2020-01-01T00:00:00Z"
+        return 200, {}
+
+    def test_send_past_skips_and_counts_what_is_too_old_and_sends_the_rest(self):
+        self.log("2020-01-01T00:00:00Z", "2026-12-22T10:00:00Z", "2020-01-02T00:00:00Z", "2026-12-22T10:00:01Z")
+        self.set_up()
+        self.server.reply = self.refuse
+        with redirect_stdout(io.StringIO()) as out:
+            otel.send_past(self.engine, {}, ["send-past"], None)
+        self.assertIn("refused 2 events as too old", out.getvalue())
+        self.assertEqual([r["timeUnixNano"] for r in self.sent()], [str(at * 10**9) for at in (1_797_933_600, 1_797_933_601)])
+        self.assertIn("refused 2 events as too old", otel.doctor({})[0].note)
+        self.past()
+        self.assertEqual(len(self.sent()), 2)
+
+    def test_a_tick_skips_it_too(self):
+        self.on()
+        self.log("2020-01-01T00:00:00Z")
+        self.server.reply = self.refuse
+        self.assertIn("refused 1 events as too old", self.tick())
+        self.assertEqual(self.tick(), "")
+
+    def test_another_400_still_holds_the_events(self):
+        self.on()
+        self.log("2026-12-22T10:00:00Z")
+        self.server.reply = lambda body: (400, b"entry too far behind")
+        self.assertIn("it answered 400", self.tick())
+        self.assertEqual(self.store.read(otel.STATE).get("too_old"), None)
+
+
+class Unset(Telemetry):
+    def test_an_env_of_null_is_not_set_up(self):
+        (self.folder / "settings.json").write_text('{"env": null}', encoding="utf-8")
+        self.assertEqual((self.tick(), otel.doctor({})), ("", []))
+        with self.assertRaisesRegex(ToolError, "isn't set up"):
+            self.past()
+
+    def test_an_empty_state_file_is_started_again(self):
+        self.on()
+        (self.store.root / otel.STATE).write_text("", encoding="utf-8")
+        self.assertEqual(otel.doctor({})[0].note, "")
+        self.tick()
+        self.note("resumed")
+        self.tick()
+        self.assertEqual(self.types(), ["resumed"])
+
+
 class Past(Telemetry):
     def test_it_sends_what_was_logged_before_the_first_tick_and_only_once(self):
         self.note("resumed")
@@ -307,17 +404,6 @@ class Past(Telemetry):
         self.past()
         self.past()
         self.assertEqual(self.types(), ["approved", "resumed", "ready"])
-        streams = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, _ in self.server.got]
-        self.assertEqual(streams, ["live", "past-0"])
-
-    def test_each_request_of_a_backlog_has_a_stream_of_its_own(self):
-        self.on()
-        for kind in ("resumed", "ready", "approved"):
-            self.note(kind)
-        with mock.patch.object(otel, "BATCH", 1):
-            self.tick()
-        streams = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, _ in self.server.got]
-        self.assertEqual((len(set(streams)), streams[-1]), (3, "live"))
 
     def test_rejected_events_fail_the_command_and_are_not_sent_again(self):
         self.note("resumed")
@@ -351,19 +437,6 @@ class Past(Telemetry):
         self.assertRegex(otel.doctor({})[0].note, "send-past.*400.*`resumed` event of `r` 7")
         self.past()
         self.assertEqual(otel.doctor({})[0].note, "")
-
-    def test_the_stream_names_of_lone_events_start_again_after_2000_hours(self):
-        self.on()
-        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        with (self.store.root / "events.jsonl").open("a", encoding="utf-8") as log:
-            for hours in (0, 1, 2000):
-                log.write(json.dumps({"at": (start + timedelta(hours=hours)).isoformat(), "type": "resumed", "repo": "r", "key": "7"}) + "\n")
-        self.server.reply = lambda body: (503, {})
-        self.tick()
-        self.server.reply = lambda body: (200, {})
-        self.tick()
-        first, second, third = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, status in self.server.got if status == 200]
-        self.assertEqual((first == third, first == second), (True, False))
 
 
 if __name__ == "__main__":
