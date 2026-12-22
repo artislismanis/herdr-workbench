@@ -32,6 +32,15 @@ toml() {
   cmp "$REPO_ROOT/claude/skills/operate-workshop/SKILL.md" "$HOME/.claude/skills/operate-workshop/SKILL.md"
 }
 
+@test "the installed rule caps a wait on a long job" {
+  install
+  rule="$HOME/.claude/rules/herdr-workshop/workbench.md"
+  grep -q "CI or another long job, look again within 50 minutes" "$rule"
+  grep -q "1-hour prompt cache stays warm" "$rule"
+  grep -q "read the live state. A job with no progress is stuck" "$rule"
+  grep -q "Never check every few seconds" "$rule"
+}
+
 @test "the Claude rule follows CLAUDE_CONFIG_DIR" {
   CLAUDE_CONFIG_DIR="$BATS_TEST_TMPDIR/claude" install
   [ "$status" -eq 0 ]

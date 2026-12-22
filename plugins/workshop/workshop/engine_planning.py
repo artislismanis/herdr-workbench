@@ -92,7 +92,7 @@ class Planning:
         text = re.sub(r"^PR: .*$", "", text, flags=re.MULTILINE)
         owns = re.findall(r"^OWNS:(.*)$", text, re.MULTILINE)
         text = re.sub(r"^OWNS:.*$", "", text, flags=re.MULTILINE)
-        owned = owned_files(owns, len(parts)) if len(parts) > 1 else {}
+        owned = owned_files(owns, max(len(parts), 1))
         check_overlap(parts, owned)  # before any write, so a split that's refused leaves nothing behind
         records = step["section"] == "Design" and self.keeps_adrs(run)
         record = self._agreed_adrs(run, report) if records else {}  # before any write too
@@ -108,7 +108,7 @@ class Planning:
         text = re.sub(r"^HANDOFF: .*$", "", text, flags=re.MULTILINE)
         if handed:
             text = text.rstrip() + "\n\n### Handed on\n\n" + "".join(f"- {key}: {what}\n" for key, what in self._hand_on(run, source, handed))
-        if 1 in owned:
+        if len(parts) > 1 and 1 in owned:
             text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this ticket's own PR, not a limit: {_listed(owned[1])}.\n"
         source.publish(run.key, step["section"], text, step["label"])
         source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
@@ -124,6 +124,8 @@ class Planning:
                 workstreams.drop_owns(self.store, run.repo, run.key.removeprefix("prep-"))  # a talk that ends in one PR replaces the lists an earlier one kept
             except STOPS as failed:  # only a measure, and the ticket is written
                 self.store.event(run, "check_failed", reason=f"files planned: {failed}")
+        if step.get("queues") and "section" in step:
+            workstreams.keep_one(self.store, run.repo, run.key.removeprefix("prep-"), [] if len(parts) > 1 else owned.get(1, []))
 
     def _agreed_adrs(self, run: Run, report: Path) -> dict[str, Any]:
         glossary = Path(run.worktree) / adr.GLOSSARY
