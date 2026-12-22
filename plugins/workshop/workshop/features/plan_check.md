@@ -8,8 +8,16 @@ A changed part is one of these:
 
 - A function, class or top-level name in Python.
 - A dict entry in Python.
-- A function in a `.sh`, `.bash`, `.zsh` or `.bats` file.
+- A function in a plain `.sh`, `.bash`, `.zsh` or `.bats` file.
 - A doc section in Markdown.
+
+A shell file is plain only where both its old and new text are. Any change to another gives the bare path. It is not plain where it has one of these:
+
+- A heredoc, `$'` or a backtick outside a comment.
+- A line that ends in a backslash or inside a quote.
+- A quote or a second `(` inside `$( )`, or a `$( )` left open.
+- A `#` straight after `;`, `&`, `|`, `(`, `)`, `<` or `>`.
+- Nested functions, or anything after the closing `}` of one.
 
 A change to a class field counts as the class. Workshop always skips blank lines. Outside any name, it also skips these:
 

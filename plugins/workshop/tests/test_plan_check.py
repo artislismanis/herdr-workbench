@@ -87,9 +87,24 @@ class Changed(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(self.changed(path, code.format(1), code.format(2)), [path])
 
-    def test_a_shell_function_is_named_with_the_one_round_it(self):
-        code = "outer() {{\n  inner() {{\n    echo {0}\n  }}\n}}\none() {{ echo {0}; }} # why\ntwo() {{\n  :\n}}\n"
-        self.assertEqual(self.changed("a.sh", code.format(1), code.format(2)), ["a.sh#one", "a.sh#outer.inner"])
+    def test_a_plain_shell_file_names_its_functions(self):
+        code = "# it's\none() {{ echo {0}; }}\ntwo() {{\n  x=\"$(pwd)\" y=${{#x}} # don't {0}\n}}\n"
+        self.assertEqual(self.changed("a.sh", code.format(1), code.format(2)), ["a.sh#one", "a.sh#two"])
+
+    def test_a_shell_file_that_is_not_plain_gives_only_its_path(self):
+        for hard in (
+            "cat <<<x", "x=$'a'", "echo 'a\nb'", 'x="$(f "a")"', "x=$( (f) )", "x=$(\nf\n)", "echo a \\\nb", "echo a\\ #b",
+            "x=`f`", ":;#a", ":&#a", ":|#a", "(#a\n)", "g() {\n  :\n} >&2", "g() { :; } # why", "g() (\n  :\n)", "g() {\n  h() {\n    :\n  }\n}",
+        ):
+            code = f"f() {{{{\n  echo {{0}}\n}}}}\n{hard.replace('{', '{{').replace('}', '}}')}\n"
+            with self.subTest(hard=hard):
+                self.assertEqual(self.changed("a.sh", code.format(1), code.format(2)), ["a.sh"])
+
+    def test_a_shell_file_hard_on_one_side_gives_only_its_path(self):
+        plain, hard = "f() {\n  echo 1\n}\n", "f() {\n  cat <<A\nA\n}\n"
+        for before, after in ((plain, hard), (hard, plain), (f"# a\n{hard}", f"# b\n{hard}")):
+            with self.subTest(before=before, after=after):
+                self.assertEqual(self.changed("a.sh", before, after), ["a.sh"])
 
     def changed(self, path, before, after):
         with tempfile.TemporaryDirectory() as folder:

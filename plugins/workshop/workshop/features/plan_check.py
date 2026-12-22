@@ -16,7 +16,9 @@ from ..store import Run, stamp
 HEADING = re.compile(r" {0,3}#{1,6}\s+(.*?)(\s+#+)?\s*$")
 FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-HEREDOC = re.compile(r"""(?<!<)<<-?\s*\\?(['"]?)([A-Za-z_][\w.-]*)\1""")
+HARD = re.compile(r"""<<|\$'|\\$|\$\([^)]*(?:['"(]|$)|(?<![^\s;&)])\}\s*\S""")
+PLAIN = re.compile(r"""(?:\\\S|'[^']*'|"(?:\\.|[^"\\`])*"|(?<=[^\s;&|()<>])#|[^'"\\#`])*(?:(?<!\S)#.*)?""")
+OPENS = re.compile(r"(\{|\(\)|[;\s]\})\s*$")
 SOURCE = re.compile(r"""\s*(source|\.)\s+("[^"]*"|'[^']*'|[^\s;&|<>"'`()]+)(\s+#.*)?\s*$""")
 
 Span = tuple[int, int, str]  # first line, last line and name
@@ -81,53 +83,26 @@ def names_at(spans: list[Span], line: int) -> set[str]:
     return {name for name in tied if not any(name.startswith(f"{other}.") for other in tied)}
 
 
-def shell_spans(tree: pack.Tree, lines: list[str]) -> list[Span]:
-    """The functions of a shell file, a nested one as `outer.inner`."""
-    spans: list[Span] = []
-    # a comment after `}` would hide the end of a one-line function
-    bare = [re.sub(r"\}\s+#.*", "}", line) for line in lines]
-    for at, end, name in pack.script_functions(bare, tree):
-        outer = [known for start, last, known in spans if start <= at and end + 1 <= last]
-        spans.append((at + 1, end + 1, f"{outer[-1]}.{name}" if outer else name))
-    return spans
-
-
 def python_comments(text: str) -> set[int]:
     """The lines that hold a comment and nothing else."""
     tokens = tokenize.generate_tokens(io.StringIO(text).readline)
     return {t.start[0] for t in tokens if t.type == tokenize.COMMENT and not t.line[: t.start[1]].strip()}
 
 
-def open_quote(line: str, quote: str) -> str:
-    """The quote still open as a shell line ends, given the one open as it starts."""
-    at = 0
-    while at < len(line):
-        char = line[at]
-        if char == "\\" and quote != "'":
-            at += 1
-        elif quote:
-            quote = "" if char == quote else quote
-        elif char in "'\"":
-            quote = char
-        elif char == "#" and (not at or line[at - 1].isspace()):
-            break
-        at += 1
-    return quote
-
-
-def shell_skipped(lines: list[str]) -> set[int]:
-    """The comment and `source` lines of a shell file. A heredoc and a quoted string hold neither."""
-    found, ends, quote = set(), "", ""
-    for number, line in enumerate(lines, 1):
-        if ends:
-            ends = "" if line.strip() == ends else ends
-        elif not quote and (line.lstrip().startswith("#") or SOURCE.match(line)):
-            found.add(number)
-        else:
-            quote = open_quote(line, quote)
-            if not quote and (opened := HEREDOC.search(line)):
-                ends = opened[2]
-    return found
+def plain_shell(tree: pack.Tree, path: str) -> bool:
+    """Whether a shell file holds only what can be read line by line, as plan_check.md lists."""
+    if (text := tree.read([path]).get(path)) is None:
+        return False
+    lines = re.split(r"\r?\n", text)
+    if any(HARD.search(line) or not PLAIN.fullmatch(line) for line in lines):
+        return False
+    closed = 0
+    for at, end, _ in pack.script_functions(lines, tree):
+        unclosed = not lines[end].rstrip().endswith("}")
+        if at < closed or unclosed or not OPENS.search(lines[at]):
+            return False
+        closed = end + 1
+    return True
 
 
 def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]:
@@ -146,7 +121,8 @@ def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]
         spans, imports = python_spans(parsed[2])
         skipped = imports | python_comments(text)
     elif path.lower().endswith(SHELL):
-        spans, skipped = shell_spans(tree, lines), shell_skipped(lines)
+        spans = [(at + 1, end + 1, name) for at, end, name in pack.script_functions(lines, tree)]
+        skipped = {number for number, line in enumerate(lines, 1) if line.lstrip().startswith("#") or SOURCE.match(line)}
     else:
         spans = sections(lines)
     if lines[0].startswith("#!"):
@@ -167,7 +143,7 @@ def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]
 def changed(work: Path, base: str) -> list[str]:
     """What the branch changes since it left `base`, both sides of each file.
 
-    A new, deleted or renamed file is its bare path. So is a submodule, and any file but Python, Markdown or shell.
+    A new, deleted or renamed file is its bare path. So is a submodule, a shell file that is not plain on either side, and any file but Python, Markdown or shell.
     """
     deadline = time.monotonic() + pack.SECONDS
     tip = pack.Tree(work, "HEAD", (), deadline)
@@ -183,6 +159,8 @@ def changed(work: Path, base: str) -> list[str]:
             found |= {path, said[at]}
             at += 1
         elif status != "M" or "160000" in head[1] or not path.lower().endswith(NAMED):
+            found.add(path)
+        elif path.lower().endswith(SHELL) and not all(plain_shell(tree, path) for tree in (old, tip)):
             found.add(path)
         else:
             diff = tip.git("diff", "-U0", "--no-ext-diff", "--no-textconv", f"{old.tree}:{path}", f"{tip.tree}:{path}")
