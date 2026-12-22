@@ -17,9 +17,9 @@ class WrongNames(unittest.TestCase):
             repo(Path(folder), {path: before}, {path: after})
             return plan_check.changed(Path(folder), "main")
 
-    def test_a_one_line_arrow_function_is_named(self):
+    def test_a_one_line_arrow_function_gives_the_bare_path(self):
         code = "const double = (x) => x * {0};\n"
-        self.assertEqual(self.changed("a.js", code.format(2), code.format(3)), ["a.js#double"])
+        self.assertEqual(self.changed("a.js", code.format(2), code.format(3)), ["a.js"])
 
     def test_a_nested_function_stays_under_the_one_round_it(self):
         code = "export function outer() {{\n  const inner = () => {{\n    return {0};\n  }};\n  return inner();\n}}\n"
