@@ -408,7 +408,7 @@ class Landing:
         raise ToolError(f"{run.branch} has {_commits(count)} that {'is' if count == 1 else 'are'}n't on {run.base} or in a merged PR")
 
     def _check_unseen(self, run: Run) -> None:
-        """Raises, and tells you, where the checkout of a run that's over can hold work `git status` can't see."""
+        """Raises, and tells you, where the checkout of a dropped or merged run can hold work `git status` can't see."""
         if not self._owned(run):
             why = "workshop has no record that it made this worktree"
         else:
@@ -484,7 +484,7 @@ class Landing:
         if not run.worktree:
             return ""
         self._sweep_scratchpads(run)  # first, as the transcripts that name them are found by the checkout
-        over = dropped or (run.status == "done" and (run.merged_by or run.landed == "merged"))
+        over = dropped or run.merged_by or run.landed == "merged"
         try:
             if Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
                 if dropped:

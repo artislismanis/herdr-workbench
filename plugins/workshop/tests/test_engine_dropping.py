@@ -202,14 +202,14 @@ class OnRealGit(Case):
                     self.assertRegex(self.tools.bodies[-1], why)
 
     def ignore(self, path, here, there):
-        (self.repo / ".git" / "info" / "exclude").write_text(".env*\nnode_modules/\n")
+        (self.repo / ".git" / "info" / "exclude").write_text(".env*\n*.db\n*.sqlite*\nnode_modules/\n")
         for root, text in ((self.work, here), (self.repo, there)):
             if text is not None:
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_text(text)
 
     def test_an_ignored_file_that_is_only_here_keeps_the_worktree(self):
-        for path, there, why in ((".env", None, r"git ignores \.env"), ("app/.env.local", "b", r"git ignores app/\.env\.local"), (".env", "a", ""), ("node_modules/x/.env", None, "")):
+        for path, there, why in ((".env", None, r"git ignores \.env"), ("app/.env.local", "b", r"git ignores app/\.env\.local"), (".env", "a", ""), ("data/x.db", None, r"git ignores data/x\.db"), ("x.sqlite3", "b", r"git ignores x\.sqlite3"), ("node_modules/x/.env", None, "")):
             self.both_ends(lambda: self.ignore(path, "a", there), why)
 
     def tracked(self):
@@ -241,21 +241,19 @@ class OnRealGit(Case):
         git(self.work, "commit", "-q", "-m", "lib")
         git(self.work, "push", "-q", "origin", "HEAD:main")
 
-    def test_a_submodule_with_work_of_its_own_keeps_the_worktree(self):
-        def edit():
+    def test_a_submodule_repo_of_its_own_keeps_the_worktree(self):
+        def deinit():
             self.submodule()
-            git(self.work, "config", "submodule.lib.ignore", "all")
-            (self.work / "lib" / "f").write_text("mine")
+            git(self.work, "submodule", "--quiet", "deinit", "--force", "lib")
 
-        def commit_on_a_branch():
-            self.submodule()
-            lib = self.work / "lib"
-            git(lib, "switch", "-q", "-c", "side")
-            git(lib, "commit", "-q", "--allow-empty", "-m", "mine")
-            git(lib, "switch", "-q", "main")
+        for arrange in (self.submodule, deinit):
+            self.both_ends(arrange, "it has a submodule repo of its own")
 
-        for arrange in (edit, commit_on_a_branch):
-            self.both_ends(arrange, "the submodule lib has edits")
+    def test_a_submodule_never_checked_out_there_keeps_nothing(self):
+        self.submodule()
+        other = self.root / "other"
+        git(self.repo, "worktree", "add", "-q", "--detach", str(other), "origin/main")
+        self.assertEqual(self.tools.unseen_work(other, self.repo), "")
 
     def test_a_worktree_workshop_has_no_record_of_making_stays(self):
         def theirs():
@@ -287,6 +285,23 @@ class Dropping(Case):
             self.engine._tidy(run)
             self.engine._tidy(run)
         self.assertEqual(self.tools.notes, ["Workshop: 7 kept its worktree"])
+
+    def test_a_merged_run_that_waits_keeps_a_worktree_with_unseen_work(self):
+        run = self.stopped(status="running", merged_by="ann")
+        with mock.patch.object(self.tools, "unseen_work", return_value="mine"):
+            self.engine._follow(run, {"id": "x"}, {"wait": 60, "max": 3}, "LATER", "")
+        self.assertEqual((self.tools.removed, run.worktree), ([], str(self.tools.work)))
+
+    def test_a_notice_that_cant_be_sent_is_logged_and_the_worktree_stays(self):
+        with mock.patch.object(self.tools, "unseen_work", return_value="mine"), mock.patch.object(self.tools, "notify", side_effect=ToolError("no notifier")):
+            run = self.engine.drop(self.stopped())
+        self.assertEqual((run.status, self.tools.removed, self.engine.kept_why(run)), ("done", [], "mine"))
+        self.assertIn("notice: no notifier", [e.get("reason") for e in self.engine.store.events(run)])
+
+    def test_a_kept_branch_is_still_listed_where_git_cant_say_it_exists(self):
+        run = self.stopped(status="done", landed="dropped", worktree="", kept_branch="it moved")
+        with mock.patch.object(self.tools, "has_branch", side_effect=FileNotFoundError("moved")):
+            self.assertEqual(self.engine.kept_why(run), "it moved")
 
     def test_a_shared_checkout_stays_with_the_other_runs_pane(self):
         for fields, holds in (({"replying": True, "pr": PR}, ""), ({}, str(self.tools.work))):

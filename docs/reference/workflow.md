@@ -142,11 +142,11 @@ After a delivery is dropped, the ticket stays open with a comment and a `dropped
 
 - A `.env*`, `*.db` or `*.sqlite*` file that git ignores, with no equal copy in the main checkout. Cache folders such as `node_modules` don't count. Other ignored files go with the checkout.
 - A file marked `assume-unchanged` or `skip-worktree`. A sparse checkout stays for this reason.
-- A submodule with edits, or with commits on no remote.
+- A submodule repo in the git folder of the worktree, even a clean one. `git submodule deinit` leaves that repo there.
 - A run on a PR whose branch doesn't start with `workshop/`. Workshop has no record that it made that worktree.
 - One of these checks failing to run.
 
-Workshop sends you a notice with the reason. A step that runs after the merge frees the checkout without these checks.
+Workshop sends you a notice with the reason. Workshop also makes these checks where a step after the merge waits or goes to your list.
 
 In delivery, everything you do leaves a comment on the ticket, so the ticket is the full history. Prepare and sweeps touch a ticket only on your go.
 

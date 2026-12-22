@@ -1630,9 +1630,9 @@ class Tools:
         for line in run("git", "ls-files", "-v", cwd=work).splitlines():
             if line[0].islower() or line[0] == "S":
                 return f"git status skips edits to {line[2:]}, which is marked assume-unchanged or skip-worktree"
-        each = 'edits=$(git status --porcelain --untracked-files=all) && commits=$(git rev-list --max-count=1 HEAD --branches --not --remotes) || exit 1; [ -z "$edits$commits" ] || echo "$displaypath"'
-        if held := run("git", "submodule", "foreach", "--quiet", "--recursive", each, cwd=work).splitlines():
-            return f"the submodule {held[0]} has edits, or commits that are on no remote"
+        modules = work / run("git", "rev-parse", "--git-path", "modules", cwd=work).strip()
+        if modules.is_dir() and any(modules.iterdir()):
+            return f"it has a submodule repo of its own, which would go with it, in {modules}"
         return ""
 
     def tracked_changes(self, work: Path) -> list[str]:
