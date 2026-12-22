@@ -33,12 +33,12 @@ At each look, work in this order. A look is one check of `workshop status`.
 
 After each look, keep one `sleep 300` in the background. Do this even when nothing is building, such as while a ticket is blocked. When it ends, take your next look.
 
-- `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk beats that line. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
-- Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. An AI rating is fine.
+- `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk wins over that line. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
+- Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. Add any that is missing. An AI rating is fine.
 - Start more work while load is under about three quarters of the cores. Hold back once load passes the core count.
 - As a PR opens, check for a clash with `main`. On a clash, run `workshop fix-conflict <url>` once that run has finished.
 - Send a stopped review back with `workshop retry <repo>/<key> "<note>" --to implement`. A plain `retry` reruns the review.
-- A build whose agent has ended its turn with a shell still running for 10 minutes is stuck. Read its pane and act.
+- An agent can end its turn and leave a shell running. After 10 minutes, that build is stuck. Read its pane and act.
 - Ask before you drop a run, in one line. A pause goes to the person, as no command pauses a run.
 - The person reorders the queue with `p` on the Backlog tab. `workshop merge-after` changes the order of merges, not of the queue.
 - Ask before any start that takes a repo past `max_open_prs`. That covers `start --override` too.
