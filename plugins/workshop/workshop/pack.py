@@ -251,10 +251,11 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
                     for name, _ in called(f.node):
                         calls.setdefault(name, set()).add(now)
             if was:
-                kept = {f.qualname for f in here[1]} if here else set()
                 _, found, _ = before[was]
+                fewer = Counter(f.qualname for f in found) - Counter(f.qualname for f in (here[1] if here else []))
                 for f in found if not now else touched(found, ranges[0]):
-                    if f.qualname not in kept and searched(f.name):
+                    if f.qualname in fewer and searched(f.name):
+                        del fewer[f.qualname]  # noted once
                         notes.append(f"`{f.qualname}` in `{was}` is removed or renamed.")
                         names[f.name] = None
             continue

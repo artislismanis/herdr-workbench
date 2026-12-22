@@ -140,6 +140,15 @@ class Matched(Repo):
         self.assertLess(callers.index("### app/bill.py:4 bill"), callers.index("- release.sh:3"))
 
 
+    def test_a_removed_setter_is_noted_though_its_getter_stays(self):
+        getter = "class C:\n    @property\n    def v(self):\n        return self._v\n"
+        self.base = self.commit({"app/c.py": getter + "\n    @v.setter\n    def v(self, value):\n        self._v = value\n", "use/c.py": "def use(c):\n    v(c)\n"})
+        text = self.built({"app/c.py": getter})
+        self.assertEqual(text.count("`C.v` in `app/c.py` is removed or renamed."), 1)
+        self.assertIn("### use/c.py:1 use", section(text, "Callers"))
+        self.assertNotIn("app/c.py:2 C.v", section(text, "Changed functions"))
+
+
 class Limits(Repo):
     def test_a_build_past_its_time_limit_stops(self):
         self.write({"app/money.py": CHANGE["app/money.py"]})
