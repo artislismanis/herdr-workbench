@@ -124,6 +124,18 @@ def closing(step: dict[str, Any]) -> str:
     return "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
 
 
+def name_form(command: str | list[str] | None) -> str:
+    """What the builder is told of a regression test's name: an example where the command gives its form away, else the command alone."""
+    said = " then ".join([command] if isinstance(command, str) else command or [])
+    if not said:
+        return ""
+    # Only where `$TEST` is a word of its own, as anything joined to it changes what a name has to look like.
+    alone = re.search(r"""(?<![^\s"'])\$\{?TEST\}?(?![^\s"';&|)])""", said) and not re.search(r"\s-k\s", said)
+    examples = [example for runner, example in (("unittest", "test_x.Class.test_y"), ("pytest", "tests/test_x.py::test_y")) if re.search(rf"\b{runner}\b", said)]
+    example = f", such as `{examples[0]}`" if alone and len(examples) == 1 else ""
+    return f"{example}. The command is `{said}`"
+
+
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
     """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
     text = method

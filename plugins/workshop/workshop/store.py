@@ -44,6 +44,8 @@ class Run:
     preflighting: bool = False  # the command running is preflight, which goes before qa
     qa_tree: str = ""  # the worktree as it was before qa, which has to leave it that way
     qa_failed_tree: str = ""  # the files qa last failed on, as a fix that changes none would fail the same way
+    name_asked: bool = False  # the builder was asked for a test's right name, once until work is next sent back
+    name_tree: str = ""  # the worktree as it was then, which qa doesn't run on again
     started_at: float = 0.0
     launched_at: float = 0.0  # when an agent started that no spent line has counted yet, so its first turn is told from a resumed one's
     baseline: list[str] = field(default_factory=list)

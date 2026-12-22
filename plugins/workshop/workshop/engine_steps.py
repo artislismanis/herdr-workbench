@@ -13,7 +13,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, holding, listed, listed_prs, pack_note, refused_note, step_prompt, waits_for
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, holding, listed, listed_prs, pack_note, name_form, refused_note, step_prompt, waits_for
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -428,6 +428,11 @@ class Steps:
             self._finding_tests(run, step)
             return
         if run.phase == "":
+            if qa and run.name_tree:  # a round that only put a test's name right, so this passed on the same files
+                asked, run.name_tree = run.name_tree, ""
+                if asked == self.tools.snapshot(Path(run.worktree)):
+                    run.step += 1
+                    return
             if qa and run.on_a_pr and not run.reviewing and self._block_weakened(run, step):
                 return
             if not run.commands.get(step["id"]):
@@ -696,7 +701,7 @@ class Steps:
         if _is_security(step):
             run.scanned = self.tools.scan(work, since or self.tools.fork_point(work, run.base))
             (self.store.files(run) / "scanners.md").write_text(f"## Scanners\n\n{run.scanned}\n", encoding="utf-8")
-        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": self._last_seen(run, step), "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
+        fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": self._last_seen(run, step), "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane, "{test-id}": name_form(run.commands.get("test"))} | (self.live_fills(run) if step["id"] == "live-check" else {})
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
             command = run.commands.get("test")
             fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"

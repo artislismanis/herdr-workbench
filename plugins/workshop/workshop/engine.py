@@ -330,6 +330,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         back = target < run.index_of(step["id"])
         if back:
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
+            run.name_asked, run.name_tree = False, ""
             self.store.event(run, "sent_back", step=rule["goto"], by=step["id"], verdict=verdict)
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])

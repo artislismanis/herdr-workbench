@@ -27,6 +27,11 @@ SLASH_COMMENTS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".java", 
 QUOTES = "'\"`"
 JS_LIKE = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
 DOC_LINE = re.compile(r"\*(\s|/|$)")  # not `*p = 1`, which is code
+# What `unittest` and `pytest` print for a test they can't find or import. Anything else counts as a test that ran.
+UNITTEST_SUMMARY = re.compile(r"FAILED \(errors=(\d+)(?:, skipped=\d+)?\)")
+UNITTEST_UNLOADED = re.compile(r"^ERROR: .+ \(unittest\.loader\._FailedTest\b", re.MULTILINE)
+PYTEST_SUMMARY = re.compile(r"(?:=+ )?(?:no tests ran|\d+ (?:errors?|warnings?)(?:, \d+ (?:errors?|warnings?))*) in [\d.]+s.*")
+PYTEST_UNFOUND = re.compile(r"^(?:ERROR: (?:file or directory not found|not found|found no collectors)\b|ImportError while importing test module )", re.MULTILINE)
 
 
 def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[str]]] | None:
@@ -55,6 +60,15 @@ def criteria(text: str) -> list[dict[str, str]] | None:
 def regression(text: str) -> tuple[str, list[str]] | None:
     """The test and the files to lay over the base, from `## Regression test`. None unless both are there."""
     return _named_test(section(text, "regression test"))
+
+
+def name_not_found(log: str) -> bool:
+    """Whether a failed run's output says only that the named test couldn't be found or imported. The runner's summary has to be its last line."""
+    lines = log.rstrip().splitlines()
+    last = lines[-1] if lines else ""
+    if summary := UNITTEST_SUMMARY.fullmatch(last):
+        return int(summary[1]) == len(UNITTEST_UNLOADED.findall(log))
+    return bool(PYTEST_SUMMARY.fullmatch(last) and PYTEST_UNFOUND.search(log))
 
 
 def finding_tests(text: str) -> dict[str, tuple[str, list[str]]]:
