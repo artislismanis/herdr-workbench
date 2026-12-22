@@ -21,6 +21,12 @@
 - Never activate a venv. Use the project's tool: `uv run ...` with `uv.lock`, `poetry run ...` with `poetry.lock`, `npm run` / `npx` with `package.json`.
 - Add dependencies with `uv add` / `poetry add`. A bare `pip install` is refused outside a venv, on purpose.
 
+## Waiting
+
+- When you wait on CI or another long job, look again within 50 minutes. A 1-hour prompt cache stays warm that way, and you catch a hung job.
+- On each look, read the live state. A job with no progress is stuck.
+- Never check every few seconds.
+
 ## Reviews
 
 Only when `HERDR_ENV=1`. Every code review reaches me through hunk, whichever skill does the analysis, my workflow choices included. The `hunk-review` skill has the session commands; always pass `--repo`.
