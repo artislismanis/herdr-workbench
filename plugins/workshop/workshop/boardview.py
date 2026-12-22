@@ -8,12 +8,13 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import groupby, zip_longest
+from pathlib import Path
 from typing import Any, NamedTuple
 
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
 from .engine import FAILED_CHECKS
-from .engine_base import SELF_REVIEW_FILES, hidden_notes
+from .engine_base import CHECKED, MERGE_HEADS, MERGES, PLACES, PR_BODY, SELF_REVIEW_FILES, hidden_notes
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
@@ -1056,7 +1057,15 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
     return " " + ("  " if not in_stage else "└ " if last else "├ ")
 
 
-STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security"}  # written by or for that step, beside its report
+STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security", "evidence.md": "proof"}  # written by or for that step, beside its report
+TICKET_FILES = ("brief.md", "answers.md", "context.md")  # all that sits with the ticket: the start and what people added
+RUN_FILES = (  # written mid-run: they sit with the step running at their last write
+    "feedback.md", "ask.md", "lead.json", MERGES, MERGE_HEADS, "findings.json", "finding-tests.md", "finding-tests.json", "release.md", "sweep.md",
+    "acceptance-tests.md", "fix-conflict.md", "proposals-answered.json", CHECKED, "published.md", PLACES, "links.json", "parts.json", "handoffs.json", "settings.local.changed.json",
+    "copilot-replies.json", PR_BODY, "fix-pr.json", "follow-up.md",
+    "draft.md", "annotations.md", "talk-settings.json",
+)
+NEXT_FILES = ("standards.md", "rubric.md", "glossary.md", "rounds.md", "rounds-earlier.md", "rounds.json", "departures.md", "disputed.md")  # written as a prompt is built, before its step logs `running`
 EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
 
 
@@ -1073,7 +1082,28 @@ def home_step(path: str, run: Run, events: list[dict[str, Any]]) -> int | None:
         running = next((e["step"] for e in reversed(events[:at]) if e["type"] == "step" and e.get("state") == "running"), None) if at >= 0 else None
         found = [i for i, step in enumerate(steps) if step["id"] == running]
         return found[-1] if found else min(run.step, len(steps) - 1) if steps else None
+    early = name in NEXT_FILES or name.startswith("held-")
+    if steps and (early or name in RUN_FILES or name.startswith("premise") or name.endswith("-draft.md")):
+        return running_at(Path(path).parent, name, run, events, early)
     return None
+
+
+def running_at(folder: Path, name: str, run: Run, events: list[dict[str, Any]], early: bool) -> int:
+    """The step running when any round of a file was last written, or the next to start for one written `early`. The current step where that's unknown."""
+    try:
+        written = max((path.stat().st_mtime for path in folder.glob("*") if latest_name(path.name) == name), default=None)
+    except OSError:
+        written = None
+    steps = run.pipeline["steps"]
+    starts = [(stamp(e["at"]), e["step"]) for e in events if e["type"] == "step" and e.get("state") == "running"]
+    if written is None:
+        running = None
+    elif early:
+        running = next((step for at, step in starts if at >= int(written)), None)  # events hold whole seconds
+    else:
+        running = next((step for at, step in reversed(starts) if at <= written), None)
+    found = [i for i, step in enumerate(steps) if step["id"] == running]
+    return found[-1] if found else min(run.step, len(steps) - 1)
 
 
 def ticket_rows(run: Run, files: list[str], staged: bool, room: int) -> list[Line]:
@@ -1099,7 +1129,9 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
         if (home := home_step(path, run, events)) is not None:
             placed.setdefault(home, []).append(path)
     homed = {path for paths in placed.values() for path in paths}
-    lines = ticket_rows(run, sorted((path for path in reports if path not in owned and path not in homed), key=lambda path: not path.endswith("/brief.md")), staged, room)
+    loose = [path for path in reports if path not in owned and path not in homed]
+    ticket = [path for path in loose if path.rsplit("/", 1)[-1] in TICKET_FILES]
+    lines = ticket_rows(run, sorted(ticket, key=lambda path: not path.endswith("/brief.md")), staged, room)
     # Only workshop's own prompts and proposing steps are asked for these, so a step of your own after them doesn't take them.
     # security runs after the review and writes none, so it doesn't take the review's either.
     writes_notes = max((index for index, step in enumerate(steps) if step["kind"] == "agent" and (shipped(step.get("prompt", "")) and step["prompt"] != "security.md" or step.get("proposes"))), default=-1)
@@ -1142,6 +1174,9 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
             lines += findings(stopped[1], stopped[0], width - 4, under)
         if staged and index in ends and index < len(steps) - 1:
             lines.append(plain())
+    other = [path for path in loose if path not in ticket]
+    if other:
+        lines += [plain(), Line([Span(" Other ", "bold")]), *(file_row([Span("  ", "dim")], path, room, FILE_NOTES.get(latest_name(path.rsplit("/", 1)[-1]), "")) for path in other)]
     return lines
 
 
