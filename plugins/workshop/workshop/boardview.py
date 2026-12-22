@@ -7,6 +7,7 @@ import unicodedata
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cached_property
 from itertools import groupby, zip_longest
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -211,6 +212,11 @@ def stage_state(run: Run, indexes: list[int]) -> tuple[str, str, str]:
 def moved_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
     """When each run last moved, which its age counts from. What you did is left out, as a talk leaves it stopped."""
     return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped", "board_ask") and not e.get("scorer")}  # the watch and the scorers change nothing you're waiting to do
+
+
+def stopped_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], float]:
+    """When each run last stopped for you."""
+    return {(e["repo"], e["key"]): stamp(e["at"]) for e in events if e["type"] in ("parked", "waiting")}
 
 
 def recent(events: list[dict[str, Any]], count: int) -> list[Line]:
@@ -597,6 +603,7 @@ class Standing:
     def __init__(self, runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None, hours: float = DONE_HOURS, operate: float = OPERATE_HOURS, whole: bool = False, rows: bool = True, last: dict[tuple[str, str], str] | None = None, bases: dict[str, Any] | None = None) -> None:
         """`whole` takes `items` as the PRs to list, as a caller has already chosen them. Without `rows` it only works out what has settled. `last` is `moved_at(events)`, for a caller that has it already."""
         self.now, self.hold, self.last, self.whole = now, hold or Hold(), moved_at(events) if last is None else last, whole
+        self.events = events
         self.window = {"Operate": operate} | {tab: hours for tab in ("Backlog", "Delivery", "Review")}
         self.prs = {p["url"]: p for p in items}
         self.settled: dict[tuple[str, str], float] = {}
@@ -623,10 +630,14 @@ class Standing:
         settle.keep_settled(store, self.fresh)
         settle.forget(store, self.lapsed, self.woke)
 
+    @cached_property
+    def stops(self) -> dict[tuple[str, str], float]:
+        return stopped_at(self.events)
+
     def settle(self, run: Run, hours: float) -> None:
         ref, key = (run.repo, run.key), f"{run.repo}/{run.key}"
         if key in self.hold.settled:
-            if run.status == "running" or (run.merged_by and not run.landed):
+            if run.status == "running" or (run.merged_by and not run.landed) or self.stopped_anew(run, self.hold.settled[key]):
                 self.lapsed.add(key)
             else:
                 self.settled[ref] = self.hold.settled[key]
@@ -636,7 +647,13 @@ class Standing:
             else:
                 self.settled[ref] = float("-inf")
         elif self.stale(run) or self.quiet(run, hours):
-            self.settled[ref] = self.fresh[key] = self.now
+            self.settled[ref] = self.fresh[key] = max(self.now, self.stops.get(ref, float("-inf")) + 1)  # past a stop of this same second: docs/reference/board.md
+
+    def stopped_anew(self, run: Run, settled: float) -> bool:
+        """Stopped since it settled. Stops are logged to the whole second, so one in the same second counts."""
+        if run.status not in ("parked", "waiting") or run.landed or self.stale(run):
+            return False
+        return self.stops.get((run.repo, run.key), float("-inf")) >= int(settled)
 
     def stale(self, run: Run) -> bool:
         """An ask on a PR that merged without workshop handling it: a helper's, or a delivery's that never saw the merge."""
