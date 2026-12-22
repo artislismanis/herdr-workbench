@@ -1771,6 +1771,11 @@ class Tools:
         """The files that differ between two snapshots. Trees, as a file that was already modified looks the same to git status."""
         return _names(work, "diff-tree", "-r", "--name-only", before, after)
 
+    def listed(self, work: Path, pattern: str) -> list[str]:
+        """The files a pattern finds in the worktree, new ones included and ignored ones left out."""
+        found = _names(work, "ls-files", "--cached", "--others", "--exclude-standard", "--", f":(glob){pattern}")
+        return sorted({path for path in found if (work / path).is_file()})
+
     def edits(self, work: Path, since: str, path: str) -> bool:
         """Whether a file differs from the commit, committed or not. No snapshot, which would cost the review its own."""
         return bool(_names(work, "diff", "--name-only", since, "--", path)) or bool(run("git", "status", "--porcelain", "--untracked-files=all", "--", path, cwd=work).strip())

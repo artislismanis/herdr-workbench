@@ -1164,6 +1164,44 @@ class TicketCi(Case):
         self.assertEqual(run.status, "done")
         self.assertIn("No checks ran on the draft", (self.kept() / "ci.md").read_text(encoding="utf-8"))
 
+    PARTLY = {"qa": "lint", "touched": {"tests/*.bats": "bats {files}"}}
+
+    def at_partly(self):
+        run = self.at_ci()
+        run.commands = self.PARTLY
+        return run
+
+    def test_no_checks_stop_a_run_whose_qa_left_the_full_suite_to_ci(self):
+        run = self.later(self.at_partly(), CI_NONE + 1)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("No checks ran on the PR, and qa ran only", run.reason)
+
+    def test_a_required_check_not_listed_yet_is_waited_for_where_ci_has_the_full_suite(self):
+        for commands, status in ((self.PARTLY, "running"), ({}, "done")):
+            with self.subTest(commands=commands):
+                self.setUp()
+                run = self.at_ci()
+                run.commands = commands
+                self.tools.required, self.tools.ci = ["test"], [{"name": "bats", "state": "SUCCESS", "link": "https://ci.test/3"}]
+                run = self.later(run)
+                self.assertEqual(run.status, status)
+                if commands:
+                    self.tools.ci = self.tools.ci + self.GREEN
+                    self.assertEqual(self.later(run).status, "done")
+
+    def test_a_required_check_that_never_starts_is_named_at_the_time_limit(self):
+        run = self.at_partly()
+        self.tools.required, self.tools.ci = ["test"], [{"name": "bats", "state": "SUCCESS", "link": "https://ci.test/3"}]
+        run = self.later(self.later(run, 61 * 60), 31 * 60)  # it gets longer once
+        self.assertEqual(run.status, "parked")
+        self.assertIn("test, which main requires, never started", run.reason)
+
+    def test_required_checks_that_cannot_be_read_do_not_hold_a_green_pr(self):
+        run = self.at_partly()
+        self.tools.required_checks = mock.Mock(side_effect=ToolError("no access"))
+        self.tools.ci = self.GREEN
+        self.assertEqual(self.later(run).status, "done")
+
     def test_red_goes_back_to_the_builder_then_stops_naming_the_checks(self):
         run = self.at_ci()
         self.tools.ci = self.RED

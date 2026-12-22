@@ -11,9 +11,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
+from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, sharing, step_prompt, waits_reason
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -536,9 +536,19 @@ class Steps:
             report.with_suffix(".line").write_text("", encoding="utf-8")  # empty while it waits, and no file means a qa with no line
             line = {"line": report.with_suffix(".line")}
         # No agent event will wake the run.
-        run.command_pid = self.tools.start_command(run.commands[step["id"]], Path(run.worktree), report, finished, "workshop advance", limit=limit, stack_dump=stack_dump, **line)
+        run.command_pid = self.tools.start_command(self._step_commands(run, step), Path(run.worktree), report, finished, "workshop advance", limit=limit, stack_dump=stack_dump, **line)
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running")
+
+    def _step_commands(self, run: Run, step: dict[str, Any]) -> str | list[str]:
+        """What the step runs. With `touched` set, qa's own commands are the quick checks, and the tests for this change come after them."""
+        command, touched = run.commands[step["id"]], run.commands.get("touched")
+        if step["id"] != "qa" or not touched:
+            return command
+        work = Path(run.worktree)
+        changed = self.tools.touched(work, self.tools.fork_point(work, run.base), run.qa_tree or self.tools.snapshot(work))
+        found = {pattern: self.tools.listed(work, pattern) for pattern in touched}
+        return [*([command] if isinstance(command, str) else command), *covering.commands(work, touched, found, changed)]
 
     def _preflight(self, run: Run, step: dict[str, Any], report: Path, finished: Path, checked: Path, gone: bool) -> None:
         """A failure is a login to renew, not the code's fault, so it never follows the step's FAILED rule."""
@@ -742,6 +752,8 @@ class Steps:
         text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
+        if run.commands.get("touched"):
+            text = text.replace(FULL_SUITE, NAMED_TESTS)
         run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]
         run.next_prompt, run.sent_back = "", ""
         # One short typed line: a long paste reaches the agent as pasted text, where a /skill is only words.

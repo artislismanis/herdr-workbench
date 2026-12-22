@@ -25,7 +25,7 @@ class Run:
     repo_path: str
     base: str
     pipeline: dict[str, Any]  # copied in, so editing the file can't change a run in flight
-    commands: dict[str, str | list[str]] = field(default_factory=dict)  # the repo's, by step id, and preflight
+    commands: dict[str, Any] = field(default_factory=dict)  # the repo's, by step id, and preflight and touched
     step: int = 0
     phase: str = ""  # "" before a step starts, "prompted" while an agent or command works on it
     status: str = "running"  # running, waiting (for a person, as planned), parked (stopped), done
