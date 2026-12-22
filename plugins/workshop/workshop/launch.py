@@ -128,7 +128,7 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
     rating = source.rating(size_named(fields.get("size", "")), fields.pop("risk", "").lower())
     fields["labels"] = list(dict.fromkeys([*fields.get("labels", []), *rating]))
     if why := source.unrated(fields["labels"]):
-        raise KeyError(f"{path} {why} Add a `size:` line of S, M or L and a `risk:` line of low, medium or high.")
+        raise KeyError(f"{path} {why} Add a `size:` line, a choice of the estimate or else S, M or L, and a `risk:` line of low, medium or high.")
     key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), **fields)
     engine.store.event(run, "follow_up_filed", ticket=key)
     return key
@@ -475,7 +475,7 @@ def take_suggestion(engine: Engine, ticket: str) -> tuple[str, str]:
     return found[-1]["size"], found[-1].get("risk", "")  # one saved before risk was rated has none
 
 def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "", risk: str = "") -> Run | None:
-    """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. No size given is L, and no risk is low."""
+    """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. A ticket needs both, apart from a folder or command source's, where no size is L and no risk is low."""
     name, key = find_ticket(engine, cfg, ticket, create=bool(size and risk))
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()

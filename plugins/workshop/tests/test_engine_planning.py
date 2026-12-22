@@ -134,7 +134,7 @@ class Sweeps(unittest.TestCase):
     def test_a_sweep_never_queues_anything(self):
         self.engine.approve(self.swept([{**self.CREATE, "labels": ["ai"]}]))
         self.assertEqual(len(self.ticket.create.call_args.args), 2)
-        self.assertEqual([c.args[1] for c in self.ticket.tag.call_args_list], ["size-s", "risk-low"])
+        self.ticket.tag.assert_not_called()
 
     def test_n_skips_it_and_asks_the_next(self):
         run = self.engine.reject(self.swept([self.CREATE, self.CLOSE]), "n")
@@ -235,6 +235,11 @@ class Sweeps(unittest.TestCase):
         run = self.agent_rewrites(self.guided(), [self.CLOSE, {"action": "comment", "key": "2", "why": "No text"}])
         self.assertEqual(run.status, "parked")
         self.assertIn("proposal 2 has no text", run.reason)
+        self.ticket.close.assert_not_called()
+
+    def test_a_new_ticket_with_no_real_risk_stops_before_anything_is_done(self):
+        run = self.agent_rewrites(self.guided(), [self.CLOSE, {**self.CREATE, "risk": "tiny"}])
+        self.assertIn("proposal 2's size isn't S, M or L, or its risk", run.reason)
         self.ticket.close.assert_not_called()
 
     def test_retrying_a_broken_file_asks_the_agent_again(self):
