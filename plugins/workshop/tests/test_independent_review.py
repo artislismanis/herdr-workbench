@@ -15,7 +15,7 @@ from workshop.engine_base import MERGE_HEADS, MERGES  # noqa: E402
 from workshop.merging import merge_listed  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.pipeline import prompt_text  # noqa: E402
-from workshop.tick import check_tickets  # noqa: E402
+from workshop.tick import advance_all, check_tickets  # noqa: E402
 from workshop.sources import IndependentSource, ReplySource, Ticket  # noqa: E402
 from workshop.tick import start_reviews  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
@@ -209,6 +209,87 @@ class Review(Case):
         self.assertTrue(self.engine.other_run(delivery))
         self.report(review, CLEAN)
         self.assertFalse(self.engine.other_run(self.engine.store.load("repo", "DE-1")))
+
+    def writer(self, key="conflict-9", **kind):
+        with mock.patch.object(self.source, "details", return_value={"baseRefName": "main"}, create=True):
+            return self.engine.start("repo", key, self.root, "main", {"steps": [{"id": "fix-conflict", "stage": "Build", "kind": "agent", "prompt": "fix-conflict.md", "report": "fix-conflict"}]}, self.source, pr=URL, **(kind or {"fixing": True, "resolving": True}))
+
+    def ended(self, run, **how):
+        run = self.engine.store.load("repo", run.key)
+        for name, value in ({"status": "done", "landed": "green"} | how).items():
+            setattr(run, name, value)
+        self.engine.save(run)
+
+    def test_a_review_waits_for_a_clash_fix_and_reads_the_head_it_leaves(self):
+        self.draft()
+        fix = self.writer()
+        for status in ("running", "waiting", "parked"):
+            self.ended(fix, status=status, landed="")
+            self.tick()
+            self.assertEqual(self.reviews(), [], status)
+        self.tools.heads[0] = "merged"
+        self.ended(fix)
+        self.tick()
+        (review,) = self.reviews()
+        self.assertEqual((review.status, review.read_head), ("running", "merged"))
+
+    def test_a_review_waits_until_a_reply_is_sent(self):
+        self.draft()
+        reply = self.writer("reply-9", replying=True)
+        self.ended(reply, landed="")
+        self.tick()
+        self.assertEqual(self.reviews(), [])
+        self.ended(reply, landed="", replied=True)
+        self.tick()
+        self.assertEqual(len(self.reviews()), 1)
+
+    def test_a_writer_ends_a_running_review_which_starts_again_on_the_new_head(self):
+        self.draft()
+        self.tick()
+        fix = self.writer()
+        (review,) = self.reviews()
+        self.assertEqual((fix.status, review.status, review.landed, review.worktree), ("running", "done", "dropped", ""))
+        self.tools.heads[0] = "merged"
+        advance_all(self.engine)
+        self.tick()
+        self.assertEqual([r.status for r in self.reviews()], ["done"])
+        self.ended(fix)
+        self.tick()
+        (review,) = self.reviews()
+        self.assertEqual((review.status, review.landed, review.read_head), ("running", "", "merged"))
+        self.assertEqual(self.report(review, CLEAN).offered, True)
+        self.assertNotIn("parked", [e["type"] for e in self.engine.store.events(review)])
+
+    def test_a_review_that_changed_a_file_stops_when_a_writer_starts(self):
+        self.draft()
+        self.tick()
+        self.tools.changed = [" M a.py"]
+        self.writer()
+        (review,) = self.reviews()
+        self.assertEqual((review.status, review.reason), ("parked", "independent-review is read-only but changed files."))
+
+    def test_a_review_that_changes_a_file_still_stops(self):
+        self.draft()
+        self.tick()
+        (review,) = self.reviews()
+        self.tools.changed = [" M a.py"]
+        review = self.report(review, CLEAN)
+        self.assertEqual((review.status, review.reason), ("parked", "independent-review is read-only but changed files."))
+
+    def test_a_rework_of_the_delivery_ends_its_review_within_one_tick(self):
+        delivery = self.draft()
+        self.tick()
+        (self.engine.store.files(delivery) / "rework.md").write_text("Change it.", encoding="utf-8")
+        advance_all(self.engine)
+        (review,) = self.reviews()
+        delivery = self.engine.store.load("repo", "DE-1")
+        self.assertEqual((review.status, review.landed, delivery.status, delivery.reviewed_by), ("done", "dropped", "running", ""))
+
+    def test_a_merge_offer_is_kept_when_a_writer_starts(self):
+        self.review(CLEAN)
+        self.writer()
+        (review,) = self.reviews()
+        self.assertEqual((review.status, review.offered), ("waiting", True))
 
 
 class Real(Case):

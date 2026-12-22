@@ -289,7 +289,7 @@ class Ticks(unittest.TestCase):
 
     def test_a_tick_over_several_runs_with_herdr_silent_is_told_and_the_next_one_asks_again(self):
         store, tool = Store(Path(tempfile.mkdtemp())), Tools()
-        runs = [mock.Mock(status="running") for _ in range(3)]
+        runs = [mock.Mock(status="running", repo="r", key=key) for key in "abc"]
         engine = mock.Mock(store=mock.Mock(all=lambda: runs), tools=tool)
         engine.rework.side_effect = engine.answered_in_pane.side_effect = engine.answered_prompt.side_effect = lambda run: run
 
@@ -300,6 +300,7 @@ class Ticks(unittest.TestCase):
         engine.advance.side_effect = advance
         engine.store = store
         engine.store.all = lambda: runs
+        engine.store.load = lambda repo, key: next(r for r in runs if (r.repo, r.key) == (repo, key))
         with mock.patch.object(tools, "herdr_run", side_effect=subprocess.TimeoutExpired("herdr", 10)) as herdr, mock.patch.object(tools.time, "sleep"):
             tick.advance_all(engine)
             self.assertEqual(herdr.call_count, tools.LOOKUP_TRIES)

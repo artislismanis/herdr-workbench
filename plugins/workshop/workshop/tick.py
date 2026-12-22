@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import followups, lead, outcomes, reconcile, workstream_lead
+from . import features, followups, lead, outcomes, reconcile, workstream_lead
 from .backlog import poll
 from .boardview import DONE_HOURS, Standing
 from .chat import CHAT
@@ -97,7 +97,8 @@ def advance_talks(engine: Engine) -> None:
 
 def advance_all(engine: Engine) -> None:
     engine.tools.begin_tick()
-    for run in engine.store.all():
+    for found in engine.store.all():
+        run = engine.store.load(found.repo, found.key)  # a rework ends its review, which an older copy would undo
         run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the self-review agent goes idle once it has written the plan
         if run.status == "running":
             engine.live_tick(run)  # a live check's own step: the runs inside move, and the check can end here
@@ -452,7 +453,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
 def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
     """One independent review for each drafted PR whose cell asks for one, then a reply run for each blocking verdict. Both obey max_active and the usage limits, and neither needs the watch."""
     for run in engine.store.all():
-        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)):
+        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)) or engine.writer_on(run):
             continue
         if no_room(engine, cfg):
             return
@@ -499,10 +500,9 @@ def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, st
             found.append((run.repo, run.key, "stop", stop))
     if proposed := lead.consult_proposals(engine, settings):
         found.append(("", "", "decisions", proposed))
-    from .features import digest  # not at the top: a broken feature file must not stop the acting guard
-
-    if weekly := digest.consult(engine, work_of(cfg)):
-        found.append(("", "", "digest", weekly))
+    for name, module in features.having("consult").items():
+        if seen := module.consult(engine, cfg):
+            found.append(("", name, "feature", seen))
     found += [("", "", "reconcile", landing) for landing in reconcile.consult(engine, cfg)]
     found += [("", "", "follow-ups", drafted) for drafted in followups.consult(engine, cfg)]
     return found
@@ -513,10 +513,9 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
         if kind == "decisions":
             lead.settle_proposals(engine, found)
             continue
-        if kind == "digest":
-            from .features import digest
-
-            digest.settle(engine, found)
+        if kind == "feature":
+            if module := features.having("settle").get(key):
+                module.settle(engine, found)
             continue
         if kind == "reconcile":
             reconcile.settle(engine, found)
