@@ -26,10 +26,17 @@ from .tools import HUNG, PREFLIGHT_SECONDS, launch_profile
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
 
 
+
 def _kept_verdict(step: dict[str, Any]) -> str:
     """The verdict a skip keeps: PASS, or READY for a step that can only say READY; else empty."""
     verdicts = step.get("verdict", ())
     return "PASS" if "PASS" in verdicts else "READY" if list(verdicts) == ["READY"] else ""
+
+
+def _armed(run: Run, step: dict[str, Any]) -> dict[str, Any]:
+    """The step on the model its run drew for it, where that is the trial one."""
+    drawn = run.arms.get(step.get("id", ""), {})
+    return step | {"model": drawn["model"]} if drawn.get("arm") == "trial" else step
 
 
 def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
@@ -41,6 +48,7 @@ class Steps:
     """The part of the engine that runs one step of a run."""
 
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
+        step = _armed(run, step)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
@@ -62,6 +70,43 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _new_agent(self, run: Run, step: dict[str, Any]) -> None:
+        """A new agent for a fresh step, under a new name."""
+        run.loops[f"{step['id']}#"] = attempt = run.loops.get(f"{step['id']}#", 0) + 1
+        self._let_go_of_step(run)  # the reviewer from last time
+        self._pane_kept(run)
+        suffix = f"-{step['id']}-{attempt}"
+        run.step_agent = run.agent[: AGENT_NAME - len(suffix)] + suffix
+        run.step_pane = "" if run.solo else self.tools.split(run.pane, Path(run.worktree))
+        self._start_agent(run, run.step_agent, run.step_pane or run.pane, step)
+
+    def _fresh_agent(self, run: Run, step: dict[str, Any]) -> None:
+        """A new agent for a fresh step. A trial start gets two tries, then the run takes the main arm for this step. See features/trial.md."""
+        if "trial" in step and step["id"] not in run.arms:
+            from .features import trial  # here, as `workshop update` loads no feature file
+
+            run.arms[step["id"]] = trial.draw(step)
+            self.save(run)
+        if said := run.model_refused.pop(step["id"], ""):
+            self._leave_trial(run, step, said)
+        if run.arms.get(step["id"], {}).get("arm") == "trial":
+            for _ in range(2):
+                try:
+                    return self._new_agent(run, step)
+                except Unanswered:
+                    raise  # says nothing about the model: see features/trial.md
+                except (Park, *STOPS) as failed:
+                    reason = str(failed)
+            self._leave_trial(run, step, reason)
+        self._new_agent(run, step)
+
+    def _leave_trial(self, run: Run, step: dict[str, Any], reason: str) -> None:
+        """The main arm for this step from here on, counted as one failed trial start."""
+        drawn = run.arms[step["id"]]
+        run.arms[step["id"]] = drawn | {"arm": "main", "model": step.get("model", "")}
+        self.store.event(run, "trial_start_failed", step=step["id"], model=drawn["model"], reason=reason)
+        self.save(run)
 
     def _prompt_failed(self, run: Run, step: dict[str, Any], stop: Exception) -> str:
         """The reason for a step that failed, with what the pane shows where herdr couldn't hand over a prompt."""
@@ -668,13 +713,7 @@ class Steps:
             run.unchecked = run.unchecked or self.tools.head(work)  # a step that stopped partway is checked from where it first began
         if step.get("fresh"):
             # A new agent each time: nothing checks its own work.
-            run.loops[f"{step['id']}#"] = attempt = run.loops.get(f"{step['id']}#", 0) + 1
-            self._let_go_of_step(run)  # the reviewer from last time
-            self._pane_kept(run)
-            suffix = f"-{step['id']}-{attempt}"
-            run.step_agent = run.agent[: AGENT_NAME - len(suffix)] + suffix
-            run.step_pane = "" if run.solo else self.tools.split(run.pane, work)
-            self._start_agent(run, run.step_agent, run.step_pane or run.pane, step)
+            self._fresh_agent(run, step)
             agent = run.step_agent
         else:
             agent = run.agent
@@ -857,6 +896,9 @@ class Steps:
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
         self._log_spent(run, step)
+        run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
+        if run.arms.get(step["id"], {}).get("arm") == "trial" and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
+            run.model_refused[step["id"]] = said  # read when the step next starts
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)
         if ask.exists() and (told := self._card_back(run, step, ask)):
@@ -1331,6 +1373,7 @@ class Steps:
     def _keep(self, run: Run, step: dict[str, Any], read_only: bool, handover: bool = False, own: bool = False) -> None:
         """Puts this step's model, base, launch profile and the token of this kind in the local settings, as a resume of its agent would need them."""
         self._restore_settings(run)
+        step = _armed(run, step)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))

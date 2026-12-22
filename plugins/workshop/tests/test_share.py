@@ -279,6 +279,17 @@ def every_event():
     return found
 
 
+class Arms(unittest.TestCase):
+    def test_each_step_arm_and_model_has_counts_and_a_step_of_your_own_reads_other(self):
+        log = []
+        for key, step, model in (("1", "ai-review", "sonnet"), ("2", "ai-review", "sonnet[1m]"), ("3", "my-step", "acct-1234-private")):
+            drawn = {"step": step, "arm": "trial", "model": model, "share": 30}
+            log += [ev("claimed", 5, key=key), ev("step", 5, key=key, state="running", **drawn), spent(5, key, step, 0.5), ev("step", 5, key=key, state="done", verdict="PASS", **drawn)]
+        found = build(log, "", "2026-12-22", None, None)["arms"]
+        self.assertEqual([(row["step"], row["model"], row["runs"], row["passed"], row["cost_usd"]) for row in found], [("ai-review", "sonnet", 2, 2, 1.0), ("other", "other", 1, 1, 0.5)])
+        self.assertEqual(build(log, "2026-12-06", "2026-12-22", None, None)["arms"], [])
+
+
 class Output(unittest.TestCase):
     def share(self, log, *args, config="[repos]\n"):
         """The command line's run: its exit code, what it printed, and the files it wrote."""
@@ -385,7 +396,8 @@ class Output(unittest.TestCase):
 
     def test_the_output_keys_are_the_allowlist_and_the_doc_lists_the_same(self):
         log = [*LOG, ev("claimed", 5, key="a", override=False, restart=False), ev("shadow", 5, key="a", step="handover", verdict="passes", source="ticket", head="h"), ev("merged", 6, key="a", head="h"), ev("sized", 3, key="prep-9", size="M", by="you", suggested=""), ev("signed_off", 3, 1, key="prep-9", step="design", section="Design"),
-               finding(5, "F1", "note", "fixed", ""), ev("scored", 6, key="1", scorer="s", target="run", label="good", score=1.0, passed=True, step_model="", week="2026-W50")]
+               finding(5, "F1", "note", "fixed", ""), ev("scored", 6, key="1", scorer="s", target="run", label="good", score=1.0, passed=True, step_model="", week="2026-W50"),
+               ev("step", 6, key="a", step="qa", state="running", arm="main", model="", share=30)]
         found = build(log, "", "2026-12-20", "c" * 40, "2.1.5")
         keys = set(paths(found))
         self.assertEqual(keys - FIELDS, set())
@@ -395,7 +407,7 @@ class Output(unittest.TestCase):
 
     def test_every_text_value_is_from_a_fixed_list_or_a_number_day_or_version(self):
         found = build([*every_event(), *LOG], "", "2026-12-20", "d" * 40, "2.1.5")
-        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {*causes.CAUSES, *causes.CAUSE_SOURCES} | {"other", "unset", "you", "drafted", "talked", "staged", "not recorded", "S", "M", "L"}
+        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {*causes.CAUSES, *causes.CAUSE_SOURCES} | {"main", "trial", "other", "unset", "you", "drafted", "talked", "staged", "not recorded", "S", "M", "L"}
         for text in texts(found):
             self.assertTrue(text in fixed or re.fullmatch(r"(?:repo|scorer)-\d+|\d{4}-W\d{2}|\d{4}-\d{2}-\d{2}|[0-9a-f]{40}|\d+\.\d+\.\d+", text), text)
 

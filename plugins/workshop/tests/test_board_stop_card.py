@@ -159,8 +159,10 @@ class LeadCard(Keys):
     def test_option_rows_hold_the_agent_words_and_no_lead_text(self):
         self.with_lead(SHARP.replace("Use the existing table.", "Keep both tables [sends: Keep both tables]"))
         self.board.press(ord("a"))
-        for label, _, sent in self.board.asking.options[:2]:
-            self.assertEqual(label, sent)
+        labels, _, sent = zip(*self.board.asking.options[:2])
+        self.assertEqual(labels, (f"{sent[0]} (recommended)", sent[1]))
+        self.assertTrue(sent[0].startswith("Use the existing table."))
+        self.assertNotIn("(recommended)", sent[0])
         self.assertIn("Recommendation: nothing else reads it.", self.board.asking.context)
         rows = [line.text for line in self.board.note(56)]
         first = next(i for i, row in enumerate(rows) if "Use the existing table." in row)
@@ -477,6 +479,7 @@ class Card(unittest.TestCase):
         with mock.patch("workshop.board.threading.Thread"):
             self.board.press(CTRL_R)
             self.board.press(CTRL_D)
+        self.board.pending, self.board.refreshing = [], False  # the fake thread never ran the review
         self.board.press(10)
         answered = [e for e in self.store.history() if e.get("what") == "answered"]
         self.assertEqual([(e["key"], e["reports"], e["diffs"]) for e in answered], [("1", 1, 1)])

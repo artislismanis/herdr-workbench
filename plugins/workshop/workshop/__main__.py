@@ -1,5 +1,5 @@
 # Keep the assignment, as `python -OO` strips a docstring. See `test_usage_without_docstrings.py`.
-__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
+__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | stats --by-arm [--json] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
 
 import fcntl
 import json
@@ -45,6 +45,7 @@ from .throttle import Throttle, hours_of, usage_path
 from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
 from .tools import Tools, temp_folder
 from .usage import sample
+from .without_me import by_person, label_guard, start_check
 
 
 # Commands that print JSON on --json. Only these take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
@@ -268,6 +269,13 @@ def main(argv: list[str]) -> int:
     if command in ("reject", "retry") and "--to" in argv[:-1]:
         at = argv.index("--to")
         to, argv = argv[at + 1], [*argv[:at], *argv[at + 2 :]]
+    if argv == ["acting-guard", "lead"]:
+        try:
+            refusal = label_guard(sys.stdin.read(), config())
+        except Exception as failed:  # only exit 2 stops a command
+            refusal = f"Refused: the guard can't read this call or the config ({failed})."
+        print(refusal, end="\n" if refusal else "", file=sys.stderr)
+        return 2 if refusal else 0
     if command == "acting-guard":
         try:
             allow = config().get("agents", {}).get("allow", [])
@@ -362,6 +370,7 @@ def main(argv: list[str]) -> int:
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg))
     engine.acts = acts_of(cfg)
+    engine.person = by_person(command, via, os.environ)
     set_room(engine, cfg)
     try:
         match command:
@@ -370,7 +379,7 @@ def main(argv: list[str]) -> int:
             case "advance":
                 locked(root, lambda: advance_all(engine), ADVANCE_WAIT, "advance")  # an agent's event comes once, so a busy tick mustn't drop it
             case "start":
-                return each(root, "start", [word for word in argv[2:] if not word.startswith("--")], lambda key: print(engine.explain(begin(engine, cfg, argv[1], key, "--override" in argv, "--restart" in argv))))
+                return each(root, "start", [word for word in argv[2:] if not word.startswith("--")], lambda key: (start_check(engine, cfg, argv[1], key), print(engine.explain(begin(engine, cfg, argv[1], key, "--override" in argv, "--restart" in argv)))))
             case "status":
                 show_status(engine, cfg, as_json)
             case "needs-you":
@@ -447,6 +456,7 @@ def main(argv: list[str]) -> int:
                 elif run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
                     # A stop that offers options: an option's label runs its command, and any other text is the typed answer.
                     options, _, typed = engine.choices(run)
+                    os.environ["WORKSHOP_VIA"] = via  # popped above, and the command below asks for it again
                     chosen = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), None)
                     if chosen is None:
                         return main([typed, argv[1], argv[2]])
@@ -498,6 +508,12 @@ def main(argv: list[str]) -> int:
                 history = engine.store.history()
                 if sharing:
                     print(write_share(root, history, since))
+                elif "--by-arm" in argv[1:]:
+                    from .features import trial  # here, as `workshop update` loads no feature file
+
+                    found = trial.rows(history)
+                    print(json.dumps({"arms": found}, indent=2) if as_json else trial.render(found))
+                    engine.store.note("workshop", "trial", "trial_read")
                 elif as_json:
                     print(json.dumps(stats_data(history, work_of(cfg)), indent=2))
                 else:

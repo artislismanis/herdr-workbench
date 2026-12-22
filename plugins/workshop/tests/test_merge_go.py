@@ -12,13 +12,17 @@ from workshop.merging import finish_merges, fix_first  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
-from fakes import Case, OnAPr, to_draft  # noqa: E402
+from fakes import ALONE, Case, OnAPr, allow_merges, to_draft  # noqa: E402
 
 URL = "https://github.com/o/r/pull/9"
 
 
 class GoEnds(Case):
     """Your go on a merge covers the code you saw, so a run that goes back to work takes its PR out of MERGING."""
+
+    def setUp(self):
+        super().setUp()
+        allow_merges(self)
 
     def go(self, run, lister=""):
         """Your go, saved while the PR waits for checks, as `workshop merge` leaves it."""
@@ -101,7 +105,7 @@ class GoEnds(Case):
 
     def finish(self):
         with cli_patch("repo_of", return_value=("repo", "9")):
-            finish_merges(self.engine, {"lead": {"act": ["merge"]}, "repos": {"repo": {"merge": "admin", "path": str(self.root)}}})
+            finish_merges(self.engine, {"lead": {"act": ["merge"]}, "repos": {"repo": {"merge": "admin", "path": str(self.root), "without_me": ALONE}}})
         return self.engine.store.read(MERGING).get(URL)
 
     def test_with_merge_in_act_a_conflict_fix_keeps_the_go_and_moves_it_to_the_fix(self):
@@ -164,7 +168,7 @@ class GoEnds(Case):
         """`M` at seen on a PR that conflicts, with no go before it. begin stands in for starting the fix."""
         self.engine.store.write(MERGING, {})
         gap = {"behind": 1, "base": "b1", "branch": "main", "mergeable": "CONFLICTING"}
-        cfg = {"lead": {"act": ["fix", "merge"]}, "repos": {"repo": {"merge": "admin", "path": str(self.root)}}}
+        cfg = {"lead": {"act": ["fix", "merge"]}, "repos": {"repo": {"merge": "admin", "path": str(self.root), "without_me": ALONE}}}
         with cli_patch("repo_of", return_value=("repo", "9")), cli_patch("begin_fix_conflict", side_effect=begin):
             fix_first(self.engine, cfg, URL, seen, [], gap, None, "")
 

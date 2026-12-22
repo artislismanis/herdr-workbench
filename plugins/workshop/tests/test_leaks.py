@@ -28,6 +28,9 @@ class Shapes(unittest.TestCase):
                 with self.subTest(line=line):
                     self.assertEqual(leaks.kind_of(line), kind)
 
+    def test_a_value_of_any_length_is_matched(self):
+        self.assertEqual(leaks.kind_of("DB_PASSWORD=" + VALUE * 5000), "a password or token")
+
     def test_what_only_resembles_one_passes(self):
         for line in (
             '"integrity": "sha512-' + BODY + '==",',

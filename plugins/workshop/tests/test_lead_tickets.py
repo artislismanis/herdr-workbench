@@ -47,7 +47,7 @@ class LeadTab(unittest.TestCase):
         for settings in files:
             for command in FOUR:
                 self.assertTrue(refused(settings["permissions"]["deny"], "Bash", command), command)
-        self.assertIn("Ask before you merge, approve, post to people", brief)
+        self.assertIn("Ask before you approve, post to people", brief)
         self.assertIn("merge, review, comment, close or delete", brief)
 
     def test_allow_still_lifts_with_tickets(self):

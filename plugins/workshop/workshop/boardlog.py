@@ -53,9 +53,10 @@ class Record:
         if run:
             self.opens[(run.repo, run.key)].append((self.clock(), kind))
 
-    def answered(self, run: Run, events: list[dict[str, Any]], chose: str, options: int) -> None:
-        """Opens since the stop count once: a series of cards for one run shares them, so the first card takes them."""
+    def answered(self, run: Run, events: list[dict[str, Any]], chose: str, options: int) -> Callable[[], None]:
+        """Opens since the stop count once: a series of cards for one run shares them, so the first card takes them. Returns what logs the answer, once it's sent."""
         now, stop = self.clock(), stopped_at(events)[1]
         opens = [kind for at, kind in self.opens.pop((run.repo, run.key), []) if stop is None or at >= stop]
         waited = None if stop is None else round(now - stop, 1)
-        self.store.note(run.repo, run.key, "board_ask", what="answered", took=round(now - self.card, 1), waited=waited, chose=chose, options=options, reports=opens.count("reports"), diffs=opens.count("diffs"), tickets=opens.count("tickets"))
+        took = round(now - self.card, 1)
+        return lambda: self.store.note(run.repo, run.key, "board_ask", what="answered", took=took, waited=waited, chose=chose, options=options, reports=opens.count("reports"), diffs=opens.count("diffs"), tickets=opens.count("tickets"))
