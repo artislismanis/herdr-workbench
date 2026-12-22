@@ -57,6 +57,12 @@ class Isolation(unittest.TestCase):
         for root, home in found:
             self.assertTrue(Path(home).is_relative_to(root), found)
 
+    def test_a_root_with_a_home_in_it_still_imports(self):
+        root = tempfile.mkdtemp()
+        os.mkdir(os.path.join(root, "home"))
+        code = f"import sys, tempfile; sys.path.insert(0, {str(Path(__file__).parent)!r}); real = tempfile.mkdtemp; tempfile.mkdtemp = lambda *a, **k: {root!r} if k.get('prefix') == 'workshop-tests-' else real(*a, **k); import isolation"
+        subprocess.run([sys.executable, "-c", code], check=True)
+
     def test_the_sweep_removes_roots_a_day_old_and_leaves_fresher_ones(self):
         folder = Path(tempfile.mkdtemp())
         old, fresh, other = (folder / name for name in ("workshop-tests-old", "workshop-tests-fresh", "bats-run-old"))
