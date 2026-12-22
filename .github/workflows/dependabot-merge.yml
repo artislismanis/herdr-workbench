@@ -44,7 +44,8 @@ jobs:
               echo "::notice::A check failed, so this update waits for a person."
               exit 0
             fi
-            jq -e 'any(.bucket == "pending")' <<<"$others" >/dev/null || break
+            # ci.yml's `test` is listed only once the jobs it needs have ended.
+            jq -e 'any(.name == "test") and all(.bucket != "pending")' <<<"$others" >/dev/null && break
             sleep 30
           done
           if ! jq -e 'any(.bucket == "pass")' <<<"$others" >/dev/null; then
