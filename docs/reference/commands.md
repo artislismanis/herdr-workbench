@@ -84,7 +84,7 @@ A file in `features/` can hold any of these names:
 
 `workshop resume`: Carries on a stopped run at the same step, with no note.
 
-`workshop retry`: Runs a stopped step again. A note, if you give one, guides it.
+`workshop retry`: Runs a stopped step again. A note, if you give one, guides it. Where a talk has your yes and the write to the ticket failed, a retry with no note finishes that write from the saved report. With a note, the talk goes on, and nothing is written until your next yes.
 
 `workshop retry --to`: [Sends a stopped run back](../how-to/send-work-back.md#sending-work-back) to an earlier step, such as `acceptance-tests` from a `proof` stop.
 
