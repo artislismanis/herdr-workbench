@@ -555,7 +555,9 @@ class Board:
         if card := self.asking:
             if self.failed:  # the card holds the message, so a key has been read past it
                 self.message, self.failed = "", False
-            stale = card.stop and self.stop_now(card.key) != card.stop  # the new card shows the typed words: docs/reference/board.md
+            closes = key in (ESCAPE, TAB_KEY, curses.KEY_BTAB, *ENTERS)
+            # Only keys that close a card, as the stop read is slow. Words stay for the new card: docs/reference/board.md
+            stale = closes and card.key in self.printed and card.stop and self.stop_now(card.key) != card.stop
             if key in (curses.KEY_NPAGE, curses.KEY_PPAGE):
                 self.scroll(PAGE if key == curses.KEY_NPAGE else -PAGE, width)
             else:
