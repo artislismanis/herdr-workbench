@@ -21,7 +21,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop.board import OPERATE  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
 from workshop.engine_base import BASES, CI_MINUTES, CI_SETTLE, MERGING  # noqa: E402
-from workshop.merging import Updating, finish_merges  # noqa: E402
+from workshop.merging import Updating, cancel, finish_merges  # noqa: E402
 from workshop.remind import remind  # noqa: E402
 from workshop.settle import put_aside
 from workshop.shell import ToolError  # noqa: E402
@@ -96,6 +96,34 @@ class Skip(Base):
                 self.assertIsInstance(self.merge(TWO), Updating)
         self.assertEqual(self.merged, [])
 
+    def test_a_required_check_not_on_the_head_brings_it_up_to_date_first(self):
+        self.merge(ONE)
+        for name, required in (("not there", [["ci", "scan"]]), ("unreadable", ToolError("no"))):
+            with self.subTest(name):
+                self.engine.store.write(MERGING, {})
+                self.engine.tools.required_checks.side_effect = required
+                self.assertIsInstance(self.merge(TWO), Updating)
+        self.assertEqual(self.merged, [ONE])
+
+    def test_required_checks_on_the_head_merge_with_no_update(self):
+        self.engine.tools.required_checks.return_value = ["ci"]
+        self.merge(ONE)
+        self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+        self.engine.tools.update_branch.assert_not_called()
+
+    def test_a_link_with_a_slash_is_recorded_as_one_without(self):
+        self.merge(ONE + "/")
+        self.assertEqual(self.engine.store.read(BASES)[ONE]["slug"], "o/r")
+
+    def test_a_waiting_merge_is_cancelled_by_a_link_with_a_slash(self):
+        self.files[TWO] = ["a.py"]
+        self.merge(ONE)
+        self.merge(TWO)
+        with cli_patch("repo_of", return_value=("r", "2")):
+            cancel(self.engine, CFG, TWO + "/")
+        self.assertEqual(self.engine.store.read(MERGING), {})
+
     def test_a_merge_the_compare_is_late_to_show_still_counts(self):
         self.files[TWO] = ["a.py"]
         self.merge(ONE)
@@ -168,6 +196,11 @@ class Stop(Base):
         self.ci["merge1"] = check("SUCCESS")
         self.merge(TWO)
         self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_a_link_with_a_slash_is_stopped_too(self):
+        self.red()
+        with self.assertRaisesRegex(ToolError, "red after .*/pull/1, as ci failed"):
+            self.merge(TWO + "/")
 
     def test_a_running_or_cancelled_base_holds_nothing(self):
         for state in ("IN_PROGRESS", "CANCELLED"):

@@ -128,6 +128,8 @@ def catch_up(engine: Engine, repo: str, url: str, head: str, checks: list[dict[s
                 return gap
             if engine.tools.strict(url, gap["branch"]) or engine.tools.in_stack(url):
                 return gap
+            if set(engine.tools.required_checks(url, gap["branch"])) - {c["name"] for c in checks}:
+                return gap
         slug = "/".join(url.split("/")[-4:-2])
         for entry in engine.store.read(BASES).values():
             recent = (entry["slug"], entry["branch"]) == (slug, gap["branch"]) and engine.clock() - entry["at"] < LAG

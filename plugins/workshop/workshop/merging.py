@@ -46,6 +46,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     Your go is also the go to leave draft, so a draft is marked ready before anything else is asked of it.
     Where that starts checks, this says Updating too.
     """
+    url = url.rstrip("/")
     repo = repo_of(cfg, url)[0]
     forget_drop(engine, url)  # this is a new go
     head, checks = engine.tools.checks(url)
@@ -251,7 +252,7 @@ def forget_drop(engine: Engine, url: str) -> None:
 
 def cancel(engine: Engine, cfg: dict[str, Any], url: str) -> str:
     """Ends a waiting merge at your word. The run that listed the PR is answered, and no notice is left, as you asked."""
-    why = "you cancelled the merge"
+    url, why = url.rstrip("/"), "you cancelled the merge"
     if not (entry := end_go(engine.store, url, why)):
         raise ToolError(f"{url} has no merge waiting.")
     forget_drop(engine, url)

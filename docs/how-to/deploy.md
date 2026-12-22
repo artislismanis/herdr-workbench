@@ -22,6 +22,7 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 - a list of files failed to load, or holds the 300 files GitHub stops at
 - the head has no checks
 - the base asks for an up-to-date branch, even with `merge = "admin"`
+- a check the base requires is not on the head, or workshop can't read which are required
 - the PR is in a GitHub stack or conflicts
 
 **A red base.** Workshop watches CI on each merge commit it makes. A failed check there stops the next merge into that branch of that repo. A cancelled or running check stops nothing, and a commit with no checks after 60 minutes counts as not red. The board lists the first red merge under Needs you, `workshop needs-you` lists it too, and you're told once. A merge waiting for checks ends, and you're told why.
