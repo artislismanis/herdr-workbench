@@ -19,7 +19,7 @@ from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
 from .store import Run
-from .tools import PREFLIGHT_SECONDS, launch_profile
+from .tools import HUNG, PREFLIGHT_SECONDS, launch_profile
 
 
 
@@ -456,13 +456,15 @@ class Steps:
         if run.preflighting:
             self._preflight(run, step, report, finished, checked, gone)
             return
-        if not finished.exists():
+        hung = qa and finished.exists() and finished.read_text(encoding="utf-8").strip() == str(HUNG)
+        if hung or not finished.exists():
             since = self._line_taken(run, report) if qa else run.started_at
-            died = gone or since is not None and self.clock() - since > self._time_limit(run, step)
+            died = hung or gone or since is not None and self.clock() - since > self._time_limit(run, step)
             if died:
-                self.tools.stop_command(run.command_pid)
+                if not hung:  # else it is stopped already
+                    self.tools.stop_command(run.command_pid)
                 run.phase, run.command_pid = "", 0
-                what = "process died without an exit code" if gone else "ran past its time limit"
+                what = "process died without an exit code" if gone and not hung else "ran past its time limit"
                 raise Park(f"{step['id']} {what}{self._also_changed(run, step, report)}. See {report}.")
             return
         run.phase, run.command_pid = "", 0
@@ -530,7 +532,7 @@ class Steps:
     def _start_step_command(self, run: Run, step: dict[str, Any], report: Path, finished: Path) -> None:
         finished.unlink(missing_ok=True)
         limit = self._time_limit(run, step)
-        stack_dump = max(1, min(300, int(limit / 4))) if step["id"] == "qa" else 0
+        stack_dump = max(1, min(120, int(limit / 4))) if step["id"] == "qa" else 0
         line = {}
         if step["id"] == "qa":
             report.with_suffix(".line").write_text("", encoding="utf-8")  # empty while it waits, and no file means a qa with no line

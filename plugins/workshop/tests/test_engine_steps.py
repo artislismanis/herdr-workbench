@@ -22,7 +22,7 @@ from workshop.sources import Comment, MarkdownSource  # noqa: E402
 from workshop.store import FOCUS, Run, Store, run_fields  # noqa: E402
 from workshop.throttle import Throttle  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
-from workshop.tools import CommitRefused, Tools  # noqa: E402
+from workshop.tools import HUNG, CommitRefused, Tools  # noqa: E402
 from fakes import Case, FakeSource, FakeThrottle, FakeTools, TEMPLATE, to_draft  # noqa: E402
 
 
@@ -316,14 +316,21 @@ class Commands(unittest.TestCase):
         run = self.engine.advance(run)
         self.now += 60
         run = self.engine.advance(run)
-        self.assertEqual((run.status, self.tools.limits[-1]), ("running", (3600, 300)))  # run again, on the new limit
+        self.assertEqual((run.status, self.tools.limits[-1]), ("running", (3600, 120)))  # run again, on the new limit
         self.now += 3601
         self.assertEqual(self.engine.advance(run).status, "parked")
 
-    def test_the_stack_dump_waits_at_most_five_minutes(self):
+    def test_the_stack_dump_comes_before_a_hung_suite_is_stopped(self):
         self.engine.qa_minutes_for = lambda run: 90
         self.at_qa({"qa": "x"})
-        self.assertEqual(self.tools.limits, [(5400, 300)])
+        self.assertEqual(self.tools.limits, [(5400, 120)])
+
+    def test_a_qa_stopped_for_no_progress_runs_again_and_is_not_sent_back(self):
+        run = self.end(self.at_qa({"qa": "x"}), HUNG)
+        self.now += 60
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.current["id"], self.tools.commands), ("running", "qa", ["x", "x"]))
+        self.assertEqual((self.end(run, HUNG).status, self.tools.stopped), ("parked", []))
 
 class RealCommand(unittest.TestCase):
     def test_output_and_exit_code_are_kept(self):
