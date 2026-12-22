@@ -271,7 +271,8 @@ class GitHubSource:
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
         """An issue for work no ticket held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
-        kept = [name for name in (*(self.labels(origin) if origin.isdigit() else ()), *labels) if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
+        dropped = {name.lower() for name in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)}
+        kept = [name for name in (*(self.labels(origin) if origin.isdigit() else ()), *labels) if name.lower() not in dropped]
         for name in dict.fromkeys(kept):
             run("gh", "label", "create", name, "--force", cwd=self.repo)
         body = f"Taken over from #{origin}.\n\n{what}"
