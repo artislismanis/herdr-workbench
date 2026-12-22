@@ -555,11 +555,12 @@ class Board:
         if card := self.asking:
             if self.failed:  # the card holds the message, so a key has been read past it
                 self.message, self.failed = "", False
+            stale = card.stop and self.stop_now(card.key) != card.stop  # the new card shows the typed words: docs/reference/board.md
             if key in (curses.KEY_NPAGE, curses.KEY_PPAGE):
                 self.scroll(PAGE if key == curses.KEY_NPAGE else -PAGE, width)
             else:
                 self.type_key(key)
-            if not self.asking or self.asking.key != card.key:
+            if not stale and (not self.asking or self.asking.key != card.key):
                 self.printed.pop(card.key, None)
             return True
         if self.finding:
