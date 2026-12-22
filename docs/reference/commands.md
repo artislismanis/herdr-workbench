@@ -44,7 +44,7 @@ Commands that act on a run take the lock in the order they asked, `workshop adva
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
 | `workshop rethink <key> [note]` | At a review's round cap, sends the run back to `implement` to build another way, with the open findings and what each round tried in its prompt |
 | `workshop retry <key> [note] --to <step>` | [Sends a stopped run back](../how-to/send-work-back.md#sending-work-back) to an earlier step, such as `acceptance-tests` from a `proof` stop |
-| `workshop pass <key> [note]` | Accepts a stopped agent or command step, or a `ci` step that stopped while watching checks, and moves on |
+| `workshop pass <key> [note]` | Accepts a stopped agent or command step, or a `ci` step that stopped while watching checks, and moves on. At `proof` it also [passes the done lines](pipelines.md#pipelines) whose hidden test failed |
 | `workshop drop <key> [reason]` | Ends a stopped run. The worktree and branch stay |
 | `workshop tidy <key>` | Tries again to remove the worktree and workspace of a landed run that kept them, and says why if it still keeps them. If you removed the worktree yourself, it clears it from the run, a dropped one too |
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |
@@ -69,7 +69,7 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 |---|---|---|
 | `status` | `runs`, `held`, `skipped` | `runs`: the run fields. `skipped`: ticket to reason |
 | `needs-you` | `runs`, `dropped_merges`, `red_bases` | `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why`. `red_bases`: `pr` and `why`, for the last red merge on each base |
-| `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
+| `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](tickets.md#several-sources), `ready` still lists what the others have |
 | `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `analysis`, `sent_back`, `send_back_causes`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls`, `findings`, `corrections`, `scores`, `risk_review` | `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back`. `findings`: `by_kind`, `by_model` and `by_month`, each a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share`, `noise_share`. `scores`: scorer to `by_repo`, `by_model` (the step model) and `by_week`, each a name to `scored`, `passed`, `pass_share`, `mean_score`. `risk_review`: `rated` and `by_default`, each a rated risk to `compared`, `matched`, `too_low`, `too_high`, and `not_reviewed`, a count of tickets. `send_back_causes`: source (`self-review`, `ai-review`, `copilot`) to cause to count, with `unset` for send-backs with no cause. `analysis`: `finished` and `cost_per_run`, for runs that ended in a report, which no ticket figure includes |
 
