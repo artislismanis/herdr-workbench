@@ -1,13 +1,15 @@
 """The weekly digest: at most five findings from the stats and the latest export, each with one action you pick or skip."""
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from statistics import median
 from typing import Any
 
-from .engine import Engine
-from .shell import ToolError
-from .stats import stats_data
+from ..engine import Engine
+from ..shell import ToolError
+from ..stats import stats_data
+from . import Command
 
 DIGEST = "digest.json"  # the week's findings, and how you answered each
 EVERY = 7 * 24 * 3600
@@ -124,3 +126,13 @@ def decide(engine: Engine, word: str, number: str) -> str:
     one["state"] = word
     engine.store.write(DIGEST, state)
     return f"Picked. Nothing is filed: {one['action']}" if word == "go" else "Skipped."
+
+
+def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> None:
+    if len(argv) == 1:
+        print(cards(engine))
+    else:
+        locked(lambda: print(decide(engine, argv[1], argv[2] if len(argv) > 2 else "")))
+
+
+COMMANDS = {"digest": Command("digest [go|no <number>]", 0, command)}

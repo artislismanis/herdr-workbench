@@ -25,7 +25,7 @@ A source that can't be read doesn't stop the others starting work or showing on 
 
 Give the ticket the label `priority` and its run waits for no files. On GitHub, make the label once with `gh label create priority`. A folder of Markdown files has no labels, so you can't put its tickets first.
 
-A run that shares a file with it finishes the step it is on, then waits. It goes on once the priority PR merges, or opens with `overlap_waits_for = "pr"`. Workshop fixes conflicts in the PR that merges second, as usual. The label does not change the order of the queue or free a slot.
+A run that shares a file with it finishes the step it is on, then waits. It goes on once the priority PR opens, or merges with `overlap_waits_for = "merge"`. Workshop fixes conflicts in the PR that merges second, as usual. The label does not change the order of the queue or free a slot.
 
 Workshop reads the label again as it goes. Add it to a held ticket to free its run. Remove it from a priority ticket to free the runs waiting on it. `workshop pass <run>` lets a held run go ahead by hand. A follow-up ticket does not get the label.
 

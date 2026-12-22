@@ -1399,10 +1399,10 @@ class SharedFiles(unittest.TestCase):
     def test_two_tickets_on_one_file_start_one_at_a_time(self):
         self.queued("1", "src/a.py")
         self.queued("2", "lib/", "src/a.py")
-        begun, skipped = self.tick()
+        begun, skipped = self.tick(overlap_waits_for="merge")
         self.assertEqual(begun, ["1"])
         self.assertEqual(skipped, {"r/2": "Waits for 1, which plans to change `src/a.py` too, until its PR merges."})
-        self.assertEqual(self.tick(), ([], skipped))
+        self.assertEqual(self.tick(overlap_waits_for="merge"), ([], skipped))
 
     def test_a_queued_priority_ticket_starts_past_a_run_that_shares_a_file(self):
         self.started("9", tasks=["src/a.py"])
@@ -1425,29 +1425,29 @@ class SharedFiles(unittest.TestCase):
         self.queued("1", "src/a.py")
         self.queued("2", "src/b.py", "docs/")
         self.queued("3", "docs/x.md")
-        self.assertEqual(self.tick(), (["1", "2"], {"r/3": "Waits for 2, which plans to change `docs/x.md` too, until its PR merges."}))
+        self.assertEqual(self.tick(overlap_waits_for="merge"), (["1", "2"], {"r/3": "Waits for 2, which plans to change `docs/x.md` too, until its PR merges."}))
 
-    def test_by_default_a_ticket_waits_until_the_pr_merges(self):
+    def test_with_merge_a_ticket_waits_until_the_pr_merges(self):
         self.ready = ["1"]
         self.queued("1", "src/a.py")
-        for table in ({}, {"overlap_waits_for": "merge"}):
-            with self.subTest(table=table):
-                run = self.started("9", talk=["src/a.py"], pr="https://x/pull/9", status="done")
-                self.assertEqual(self.tick(**table)[0], [])
-                run.landed, run.merged_by = "merged", "me"
-                self.store.save(run)
-                self.assertEqual(self.tick(**table)[0], ["1"])
-                self.store.path("r", "1").unlink()
+        run = self.started("9", talk=["src/a.py"], pr="https://x/pull/9", status="done")
+        self.assertEqual(self.tick(overlap_waits_for="merge")[0], [])
+        run.landed, run.merged_by = "merged", "me"
+        self.store.save(run)
+        self.assertEqual(self.tick(overlap_waits_for="merge")[0], ["1"])
 
     def test_with_pr_a_ticket_waits_until_the_pr_opens(self):
         self.ready = ["1"]
         self.queued("1", "src/a.py")
-        run = self.started("9", talk=["src/a.py"])
-        begun, skipped = self.tick(overlap_waits_for="pr")
-        self.assertEqual((begun, skipped), ([], {"r/1": "Waits for 9, which plans to change `src/a.py` too, until its PR opens."}))
-        run.pr = "https://x/pull/9"
-        self.store.save(run)
-        self.assertEqual(self.tick(overlap_waits_for="pr")[0], ["1"])
+        for table in ({}, {"overlap_waits_for": "pr"}):
+            with self.subTest(table=table):
+                run = self.started("9", talk=["src/a.py"])
+                begun, skipped = self.tick(**table)
+                self.assertEqual((begun, skipped), ([], {"r/1": "Waits for 9, which plans to change `src/a.py` too, until its PR opens."}))
+                run.pr = "https://x/pull/9"
+                self.store.save(run)
+                self.assertEqual(self.tick(**table)[0], ["1"])
+                self.store.path("r", "1").unlink()
 
     def test_a_dropped_or_closed_run_holds_nothing_and_a_parked_one_holds(self):
         self.ready = ["1"]
@@ -1473,7 +1473,7 @@ class SharedFiles(unittest.TestCase):
         self.queued("2", "src/a.py")
         self.started("9", talk=["src/a.py"])
         self.started("8")
-        self.assertEqual(self.tick(), (["1"], {"r/2": "Waits for 9, which plans to change `src/a.py` too, until its PR merges."}))
+        self.assertEqual(self.tick(overlap_waits_for="merge"), (["1"], {"r/2": "Waits for 9, which plans to change `src/a.py` too, until its PR merges."}))
 
     def test_only_a_delivery_in_the_same_repo_holds_files(self):
         self.ready = ["1"]
@@ -1516,14 +1516,14 @@ class SharedFiles(unittest.TestCase):
         self.ready = ["1"]
         workstreams.split(self.store, "r", [("9", ""), ("1", "")], "design", {"9": ["src/a.py"], "1": ["src/"]})
         self.started("9")
-        self.assertEqual(self.tick(), ([], {"r/1": "Waits for 9, which plans to change `src/a.py` too, until its PR merges."}))
+        self.assertEqual(self.tick(overlap_waits_for="merge"), ([], {"r/1": "Waits for 9, which plans to change `src/a.py` too, until its PR merges."}))
 
     def test_a_run_with_both_lists_holds_the_talks_alone(self):
         self.ready = ["1", "2"]
         self.queued("1", "src/a.py")
         self.queued("2", "src/b.py")
         self.started("9", talk=["src/b.py"], tasks=["src/a.py"])
-        self.assertEqual(self.tick(), (["1"], {"r/2": "Waits for 9, which plans to change `src/b.py` too, until its PR merges."}))
+        self.assertEqual(self.tick(overlap_waits_for="merge"), (["1"], {"r/2": "Waits for 9, which plans to change `src/b.py` too, until its PR merges."}))
 
 
 class NameCheck(unittest.TestCase):

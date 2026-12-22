@@ -1,5 +1,6 @@
 """The hidden acceptance tests: where they're kept, the deny rules that keep other agents from them, and what their manifest must hold."""
 
+import hashlib
 import json
 import os
 import re
@@ -145,6 +146,12 @@ def lay(folder: Path, work: Path, paths: list[str]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.unlink(missing_ok=True)  # or a link left there would be written through
         shutil.copyfile(folder / TREE / name, path)
+
+
+def line_key(folder: Path, entry: dict[str, Any], text: str) -> str:
+    """What makes a done line and its hidden test the same ones as before. The line's number is left out, as it can change."""
+    files = [[name, hashlib.sha256((folder / TREE / name).read_bytes()).hexdigest()] for name in entry["files"]]
+    return hashlib.sha256(json.dumps([text, entry["test"], files]).encode()).hexdigest()
 
 
 def command_file(files: Path, phase: str, suffix: str) -> Path:

@@ -178,7 +178,7 @@ def bad_queue(cfg: dict[str, Any]) -> str:
             count = repo.get(key, 0)
             if not whole(count, 0):
                 return f"repos.{name}.{key} must be a whole number, 0 or more"
-        if repo.get("overlap_waits_for", "merge") not in OVERLAP_WAITS:
+        if repo.get("overlap_waits_for", "pr") not in OVERLAP_WAITS:
             return f"repos.{name}.overlap_waits_for must be \"merge\" or \"pr\""
     return ""
 
@@ -196,7 +196,7 @@ def bad_liveness(cfg: dict[str, Any]) -> str:
 
 def overlap_waits_for(cfg: dict[str, Any]) -> Callable[[Run], str]:
     """Whether a shared file holds a run until the other PR merges or until it opens."""
-    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("overlap_waits_for", "merge")
+    return lambda run: cfg.get("repos", {}).get(run.repo, {}).get("overlap_waits_for", "pr")
 
 def flaky_for(cfg: dict[str, Any]) -> Callable[[Run], list[str]]:
     """The names of the repo's checks that get one rerun when they fail."""
@@ -587,7 +587,7 @@ def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
 
 def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below: Run | None) -> str:
     """Why a ticket waits, if a started delivery in its repo plans to change one of its files. The runs below it in its stack hold nothing, as it builds on them."""
-    until = cfg["repos"][name].get("overlap_waits_for", "merge")
+    until = cfg["repos"][name].get("overlap_waits_for", "pr")
     if not (runs := holding(engine.store, name, until)) or not (ours := workstreams.talked(engine.store, name, key)):
         return ""
     under = {below.key, *(layer.key for layer in engine.store.stacked_on(below))} if below else set()

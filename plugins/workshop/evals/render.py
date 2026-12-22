@@ -12,20 +12,23 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine_base import NOTHING_QUEUED, commit_rules, estimating, step_prompt  # noqa: E402
+from workshop import pack  # noqa: E402
+from workshop.engine_base import NOTHING_QUEUED, PACKED, commit_rules, estimating, pack_note, step_prompt  # noqa: E402
 from workshop.pipeline import expand, load, prompt_text, standards, write_standards  # noqa: E402
 from workshop.store import Run  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
 
 PIPELINES = {"requirements": "prepare", "grill-plan": "prepare-medium"}  # the steps the ticket pipeline has none of
 
 
 def render(name: str, run: Path, since: str, branch: str = "main", pipeline: str | dict = "", fixing: bool = False, **gathered) -> str:
+    """`gathered` takes `packed`, the file name of the run's review pack, among the rest."""
     return filled("prompt", {}, name, run, since, branch, pipeline, fixing, **gathered)
 
 
-def render_again(name: str, run: Path, base: str, since: str, now: str, branch: str = "main", pipeline: str | dict = "") -> str:
+def render_again(name: str, run: Path, base: str, since: str, now: str, branch: str = "main", pipeline: str | dict = "", packed: str = "") -> str:
     """A later round's, from the step's `again` prompt: `since` is what the last round judged, and `now` what this one does."""
-    return filled("again", {"{since}": since, "{now}": now}, name, run, base, branch, pipeline)
+    return filled("again", {"{since}": since, "{now}": now}, name, run, base, branch, pipeline, packed=packed)
 
 
 def rounds(run: Path, name: str) -> int:
@@ -34,7 +37,7 @@ def rounds(run: Path, name: str) -> int:
 
 
 def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, branch: str, pipeline: str | dict, fixing: bool = False,
-           values: dict[str, str] | None = None, notes: str = "", told: str = "", records: str = "") -> str:
+           values: dict[str, str] | None = None, notes: str = "", told: str = "", records: str = "", packed: str = "") -> str:
     """`pipeline` is a shipped one's name or one already built. `values` fills the marks only a run has, such as `{pr}`.
     `notes`, `told` and `records` are what the engine gathers from a run's state."""
     with tempfile.TemporaryDirectory() as empty:
@@ -50,6 +53,8 @@ def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, 
                      "{out}": str(run / f"{name}.md"), "{queued}": NOTHING_QUEUED if step.get("queues") else "", **(values or {}), **marks}
             # As for an empty queue, and a source with no sizes to agree.
             sizes = estimating([]) if step.get("queues") and "section" in step else ""
+            if packed and step[prompt] in PACKED:
+                records += pack_note(str(run / packed))
             text = step_prompt(ticket, step, prompt_text(step[prompt]), fills, notes=sizes + notes, tests="", told=told, after=records)
         finally:
             os.environ.clear()
@@ -67,7 +72,14 @@ if __name__ == "__main__":
         since, now, *args = args[1:]
     name, folder, base, *rest = args
     run = Path(folder)
-    text = render_again(name, run, base, since, now, *rest) if since else render(name, run, base, *rest, fixing=bool(link), values={"{pr}": link} if link else None)
+    packed = ""
+    if name in ("ai-review", "security") and Path(".git").exists():  # a walk case has no repo
+        # The checkout the script is run in, as the engine packs the run's worktree.
+        work, tools = Path.cwd(), Tools()
+        before, after = (tools.tree_id(work, ref) for ref in ((since, now) if since else (base, tools.snapshot(work))))
+        packed = f"pack-{before[:12]}-{after[:12]}.txt"
+        (run / packed).write_text(pack.build(work, before, after), encoding="utf-8")
+    text = render_again(name, run, base, since, now, *rest, packed=packed) if since else render(name, run, base, *rest, fixing=bool(link), values={"{pr}": link} if link else None, packed=packed)
     if str(run / "standards.md") in text:  # workshop's default, as the eval's repo has none of its own
         write_standards(run / "standards.md", *standards("", None, "", lambda *_: None))
     number = rounds(run, name) + 1 if since else 1

@@ -60,11 +60,14 @@ def key(step: str, case: str, model: str, effort: str, runs: int, version: str, 
             built["history"] = said("git", "log", "--format=%T")
     place = (Path("/case/run"), "base")
 
+    # A review's prompt points to its pack, whose own text is hashed with the run folder.
+    packed = {"packed": "pack.txt"} if step in ("ai-review", "security") else {}
+
     def rendered(name: str, *pipeline: str) -> str:
-        return render.render(name, *place, branch, *pipeline)
+        return render.render(name, *place, branch, *pipeline, **packed)
 
     if again:
-        prompt = render.render_again(step, *place, "since", "now", branch)
+        prompt = render.render_again(step, *place, "since", "now", branch, **packed)
     else:
         prompt = [rendered(name, "ticket-solo") for name in SOLO] if step == "solo" else rendered(step)
     # The prompt as rendered, so contract.md, the commit rules and the pipeline count, and not only the step's own file.

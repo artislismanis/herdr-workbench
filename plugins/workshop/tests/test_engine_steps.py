@@ -1014,6 +1014,7 @@ class SharedFilesAfterTasks(Case):
         return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", f"{line}\nVERDICT: READY\n")
 
     def test_two_tickets_with_no_talk_build_one_file_one_at_a_time(self):
+        self.engine.overlap_waits_for = lambda run: "merge"
         other = self.earlier(["src/"])
         run = self.tasks_ends()
         self.assertEqual((run.status, run.current["id"], run.phase), ("running", "implement", ""))
@@ -1104,6 +1105,7 @@ class PriorityHolds(Case):
         super().setUp()
         self.labelled, self.read = set(), []
         self.source.labels = lambda key: self.read.append(key) or (["priority"] if key in self.labelled else [])
+        self.engine.overlap_waits_for = lambda run: "merge"
 
     def other(self, key="DE-0", files=("src/a.py",), at=2000.0, **fields):
         run = Run("repo", key, "/x", "main", {"name": "ticket", "steps": []}, files_planned=list(files), files_at=at, begun=at, **fields)
