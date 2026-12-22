@@ -24,6 +24,7 @@ NAMED = 12  # source files one line of the cut list names
 READ = (60, 40)  # the files parsed for callers, outside the tests and in them
 DEFINITIONS = 5  # of one name, past which a callee is likely another's
 BIG_FILE = 1_000_000
+LONG_LINE = 500  # past it `NAME_DEF` is too slow to run
 PROSE = (".md", ".mdx", ".rst", ".txt", ".adoc")  # never a caller
 DATA = (".yml", ".yaml", ".toml", ".json")  # can run a script, but a function's name there is a word
 # Each section's share of the room, in the order spare room goes round.
@@ -37,6 +38,7 @@ NAME_DEF = re.compile(
     r"|(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::.*?)?=\s*(?:async\b\s*)?(?:function\b|(?:<.*?>\s*)?\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*(?:$|\)\s*(?::.*)?=>)|[A-Za-z_$][\w$]*\s*=>)"
     r"|([A-Za-z_][\w-]*)\s*\(\))"
 )
+VARIABLE = re.compile(r"\s*(export\s+)?(const|let|var)\s")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
@@ -75,6 +77,10 @@ class Tree:
             raise ToolError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout.decode(errors="replace")
 
+    def in_time(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise ToolError(f"building the pack ran past {SECONDS} seconds")
+
     def read(self, paths: Iterable[str]) -> dict[str, str]:
         """The text of each path the tree has, less binary files and ones past `BIG_FILE`."""
         wanted = [path for path in dict.fromkeys(paths) if "\n" not in path]
@@ -110,8 +116,7 @@ class Tree:
         paths = list(paths)
         texts = self.read(path for path in paths if path not in self.parsed)
         for path, text in texts.items():
-            if time.monotonic() > self.deadline:
-                raise ToolError(f"building the pack ran past {SECONDS} seconds")
+            self.in_time()
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
@@ -172,19 +177,47 @@ def rank(path: str) -> int:
 
 def defined(line: str) -> str:
     """The function a line outside Python defines, or an empty string."""
-    match = NAME_DEF.match(line)
+    match = NAME_DEF.match(line) if len(line) <= LONG_LINE else None
     return next(filter(None, match.groups()), "") if match else ""
 
 
 def body_end(lines: list[str], start: int) -> int:
     """The last line of the function outside Python that starts at this index."""
     first = lines[start].rstrip()
-    arrow = re.match(r"\s*(export\s+)?(const|let|var)\s", first)
-    if first.endswith(("}", "};")) or (arrow and not first.endswith(("{", "(", "[", ",", "=>"))):
-        return start
     indent = first[: len(first) - len(first.lstrip())]
-    ends = {f"{indent}{close}" for close in (("}", "};", ")", ");", "]", "];") if arrow else ("}",))}
-    return next((i for i in range(start + 1, len(lines)) if lines[i].rstrip() in ends), start)
+    if not VARIABLE.match(first):
+        if first.endswith(("}", "};")):
+            return start
+        return next((i for i in range(start + 1, len(lines)) if lines[i].rstrip() == f"{indent}}}"), start)
+    if first.endswith(("}", "};")):
+        return start
+    opens = ("{", "(", "[")
+    end, held = start, first.endswith(opens)
+    for at in range(start + 1, len(lines)):
+        line = lines[at].rstrip()
+        if not line:
+            continue
+        rest = line[len(indent) :] if line.startswith(indent) else ""
+        if rest.startswith(("}", ")", "]")):
+            end, held = at, line.endswith(opens)
+        elif rest[:1].isspace():
+            end = at
+        elif not held:  # inside a bracket, a template literal can start at the margin
+            break
+    return start if held else end
+
+
+def wrapped_value(lines: list[str], start: int, end: int) -> bool:
+    """Whether the paren a variable opens closes with no arrow after it."""
+    opening = VARIABLE.match(lines[start]) and re.search(r"=\s*(async\b\s*)?(<.*?>\s*)?\(", lines[start])
+    if not opening:
+        return False
+    block, depth = "\n".join(lines[start : end + 1]), 0
+    for at in range(opening.end() - 1, len(block)):
+        depth += (block[at] == "(") - (block[at] == ")")
+        if not depth:
+            return not block[at + 1 :].lstrip().startswith(("=>", ":"))
+    return True
 
 
 def changed_lines(diff: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
@@ -287,16 +320,17 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
         for text, spans, live in ((texts.get(now, ""), ranges[1], True), (earlier.get(was, ""), ranges[0], False)):
             lines = text.split("\n")
             for at, line in enumerate(lines):
+                new.in_time()
                 if not (name := defined(line)):
                     continue
                 end = body_end(lines, at)
-                if not any(first <= end + 1 and first + max(count, 1) - 1 >= at + 1 for first, count in spans):
+                if wrapped_value(lines, at, end) or not any(first <= end + 1 and first + max(count, 1) - 1 >= at + 1 for first, count in spans):
                     continue
                 if live:
                     body = "\n".join(lines[at : end + 1])
                     changed.add((now, at + 1))
                     sections["Changed functions"].append(Block("changed functions", now, f"### {now}:{at + 1} {name}\n\n{body}\n"))
-                    shell_words |= set(re.findall(r"[A-Za-z_][\w-]*", body)) - {name}
+                    shell_words |= set(re.findall(r"[A-Za-z_$][\w$-]*", body)) - {name}
                 names[name] = None
     callers(new, names, scripts, changed_paths, changed, sections)
     wanted_modules = {path: imported(file[2]) for path, file in after.items() if file}
@@ -319,7 +353,7 @@ def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: s
     parsed = new.python([*others[: READ[0]], *tests[: READ[1]]])
     stems = {PurePosixPath(path).stem for path in near}
     found: list[tuple[tuple[int, int, str, int], str, Block]] = []
-    wanted = re.compile(rf"\b({'|'.join(map(re.escape, names))})\b") if names else None
+    wanted = re.compile(rf"(?<![\w$])({'|'.join(map(re.escape, names))})(?![\w$])") if names else None
     for path, file in parsed.items():
         if not file:
             continue
@@ -344,6 +378,7 @@ def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: s
             text = shown(f, lines, line) if f else f"### {path}:{line} (module level)\n\n{lines[line - 1]}\n"
             found.append(((rank(path), order, path, line), "Callers", Block(f"callers of `{name}`", path, text)))
     for path, number, line in hits:
+        new.in_time()
         suffix = PurePosixPath(path).suffix.lower()
         if suffix in PROSE and PurePosixPath(path).name != "CMakeLists.txt":
             continue
@@ -377,12 +412,21 @@ def callees(new: Tree, calls: dict[str, set[str]], modules: dict[str, set[str]],
                     found.append(((rank(path), order, path, f.start), Block(f"callees named `{f.name}`", path, shown(f, lines))))
     if shell_words:
         hits = [(path, int(number), line) for path, number, line in new.grep("-n", "-E", "-e", GREP_DEF) if not path.endswith(".py")]
-        hits = [(path, number, name) for path, number, line in hits if (name := defined(line)) in shell_words]
+        named = []
+        for path, number, line in hits:
+            new.in_time()
+            if (name := defined(line)) in shell_words:
+                named.append((path, number, name))
+        hits = named
         texts = new.read(path for path, *_ in hits)
         for path, number, name in hits:
             if (path, number) not in changed and path in texts:
                 lines = texts[path].split("\n")
-                body = "\n".join(lines[number - 1 : body_end(lines, number - 1) + 1])
+                new.in_time()
+                end = body_end(lines, number - 1)
+                if wrapped_value(lines, number - 1, end):
+                    continue
+                body = "\n".join(lines[number - 1 : end + 1])
                 found.append(((rank(path), 0 if path in near else 2, path, number), Block(f"callees named `{name}`", path, f"### {path}:{number} {name}\n\n{body}\n")))
     seen: Counter[str] = Counter()
     for _, block in sorted(found, key=lambda item: item[0]):
@@ -411,16 +455,18 @@ def cut_list(cut: list[Block]) -> str:
     counts: dict[str, list[str]] = {}
     for block in cut:
         counts.setdefault(block.label, []).append(block.path)
-    lines = []
-    for label, paths in counts.items():
-        files = list(dict.fromkeys(paths))
-        source = sum(not rank(path) for path in files) if label in ("diff of", "changed functions") else 0
-        most = min(max(source, 3), NAMED)
-        where = ", ".join(f"`{path}`" for path in files[:most]) + (f" and {len(files) - most} more files" if len(files) > most else "")
-        lines.append(f"- {label}: {len(paths)} left out or cut short, in {where}")
     said = "## Cut by the cap\n\n"
-    if len(said) + sum(len(line) + 1 for line in lines) <= CUT_ROOM:
-        return said + "".join(f"{line}\n" for line in lines)
+    # Fewer source names before any line loses all of its own.
+    for named in range(NAMED, 2, -1):
+        lines = []
+        for label, paths in counts.items():
+            files = list(dict.fromkeys(paths))
+            source = sum(not rank(path) for path in files) if label in ("diff of", "changed functions") else 0
+            most = min(max(source, 3), named)
+            where = ", ".join(f"`{path}`" for path in files[:most]) + (f" and {len(files) - most} more files" if len(files) > most else "")
+            lines.append(f"- {label}: {len(paths)} left out or cut short, in {where}")
+        if len(said) + sum(len(line) + 1 for line in lines) <= CUT_ROOM:
+            return said + "".join(f"{line}\n" for line in lines)
     # Totals first, so no kind of cut goes unsaid where the names don't all fit.
     totals = Counter(block.label.partition(" `")[0] for block in cut)
     said += "".join(f"- {kind}: {count} left out or cut short in all\n" for kind, count in totals.items())
