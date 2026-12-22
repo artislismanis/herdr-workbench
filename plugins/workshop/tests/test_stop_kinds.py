@@ -4,6 +4,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from workshop import features
 from workshop.learn import _kind
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -54,7 +55,7 @@ def reasons() -> list[tuple[str, str]]:
     """Each reason the code parks a run for, as (where, text), from `Park(...)`, `_park(...)` and `_stopped(...)`."""
     engine_base = constants(ast.parse((PLUGIN / "workshop/engine_base.py").read_text(encoding="utf-8")))
     found = []
-    for path in sorted((PLUGIN / "workshop").glob("*.py")):
+    for path in sorted({*(PLUGIN / "workshop").rglob("*.py"), *(path for folder in features.__path__ for path in Path(folder).glob("*.py"))}):
         if path.name in CLI_ONLY:
             continue
         source = path.read_text(encoding="utf-8")

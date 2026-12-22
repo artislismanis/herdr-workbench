@@ -2,9 +2,25 @@
 
 import isolation  # noqa: F401
 import hashlib
+import importlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
 
-from workshop import __main__ as cli, events
+import test_acting_commands
+import test_events
+import test_stop_kinds
+from cli_patch import cli_patch
+from workshop import __main__ as cli, events, features
+from workshop.store import Store
 
 # What there was before the first feature file. Only subsets are checked, so an addition needs no edit here.
 NEEDS = {
@@ -60,11 +76,153 @@ def mark(event):
 
 class Unmoved(unittest.TestCase):
     def test_every_command_keeps_its_usage_and_the_arguments_it_needs(self):
-        self.assertLessEqual(NEEDS.items(), cli.COMMANDS.items())
-        self.assertLessEqual(USAGE, set(entries(cli.__doc__)))
+        added = features.gather("COMMANDS", cli.COMMANDS, "__main__.py")
+        self.assertLessEqual(NEEDS.items(), (cli.COMMANDS | {name: one.needs for name, one in added.items()}).items())
+        self.assertLessEqual(USAGE, set(entries(run("help")[1])))
 
     def test_every_event_keeps_its_fields_and_text(self):
-        self.assertLessEqual(EVENTS.items(), {kind: mark(event) for kind, event in events.EVENTS.items()}.items())
+        self.assertLessEqual(EVENTS.items(), {kind: mark(event) for kind, event in events.table().items()}.items())
+
+
+PLUGIN = Path(__file__).resolve().parents[1]
+ECHO = """from . import Command
+
+
+def echo(engine, cfg, argv, locked):
+    locked(lambda: print("echo", *argv[1:]))
+
+
+COMMANDS = {"echo": Command("echo <word>", 1, echo)}
+"""
+NOTED = """from ..events import Event, Field
+
+EVENTS = {"noted": Event("2026-12-22", "A test logged it.", {"word": Field("any text")})}
+"""
+
+
+@contextmanager
+def added(**files):
+    """Feature files from a temporary folder. Tests run side by side, so none writes to features/."""
+    with tempfile.TemporaryDirectory() as folder:
+        for name, text in files.items():
+            Path(folder, f"{name}.py").write_text(text, encoding="utf-8")
+        with mock.patch.object(features, "__path__", [*features.__path__, folder]):
+            importlib.invalidate_caches()
+            try:
+                yield Path(folder)
+            finally:
+                for name in files:
+                    sys.modules.pop(f"workshop.features.{name}", None)
+                    vars(features).pop(name, None)
+
+
+def run(*argv):
+    with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+        code = cli.main(list(argv))
+    return code, out.getvalue().strip(), err.getvalue().strip()
+
+
+class Added(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        config = Path(folder.name) / "config.toml"
+        config.write_text("[repos]\n", encoding="utf-8")
+        patch = mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": folder.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_its_command_runs_and_help_prints_its_usage(self):
+        with added(echo=ECHO):
+            self.assertEqual(run("echo", "hi"), (0, "echo hi", ""))
+            self.assertIn("echo <word>", entries(run("help")[1]))
+            code, out, err = run("echo")
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("echo <word>", err)
+
+    def test_help_and_events_need_no_config(self):
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": "/nowhere/config.toml"}):
+            self.assertEqual(run("help")[0], 0)
+            code, out, _ = run("events")
+        self.assertEqual(code, 0)
+        self.assertIn("## `landed`", out)
+
+    def test_the_store_logs_its_event_and_events_prints_it(self):
+        store = Store(Path(os.environ["XDG_STATE_HOME"]))
+        with added(noted=NOTED):
+            store.note("r", "1", "noted", word="x")
+            with self.assertRaisesRegex(events.Refused, "a noted event needs word"):
+                store.note("r", "1", "noted")
+            self.assertIn("## `noted`", run("events")[1])
+        self.assertEqual([line["type"] for line in store.history()], ["noted"])
+
+    def test_a_name_used_twice_names_both_files(self):
+        cases = (
+            ({"one": ECHO, "two": ECHO}, "`echo` is in both features/one.py and features/two.py"),
+            ({"one": NOTED, "two": NOTED}, "`noted` is in both features/one.py and features/two.py"),
+            ({"echo": ECHO.replace('{"echo"', '{"tick"')}, "`tick` is in both __main__.py and features/echo.py"),
+            ({"noted": NOTED.replace('{"noted"', '{"landed"')}, "`landed` is in both events.py and features/noted.py"),
+        )
+        for files, said in cases:
+            with self.subTest(said), added(**files):
+                self.assertEqual(run("help"), (1, "", f"workshop: {said}"))
+
+    def test_a_file_that_wont_import_is_named_not_skipped(self):
+        with added(bad="import no_such_module\n"):
+            code, _, err = run("status")
+        self.assertEqual(code, 1)
+        self.assertIn("features/bad.py won't import: ModuleNotFoundError: No module named 'no_such_module'", err)
+
+    def test_cli_patch_reaches_a_file_nothing_had_imported(self):
+        with added(late="from ..launch import config\n"):
+            self.assertNotIn("workshop.features.late", sys.modules)
+            with cli_patch("config", return_value={}):
+                self.assertEqual(sys.modules["workshop.features.late"].config(), {})
+            self.assertIs(sys.modules["workshop.features.late"].config, cli.config)
+
+    def test_the_scan_for_events_reads_feature_files(self):
+        with added(odd='def log(store):\n    store.note("r", "1", "nowhere")\n'):
+            self.assertIn("nowhere", [kind for _, kind, _, _ in test_events.calls()])
+            result = unittest.TestResult()
+            test_events.Events("test_every_event_the_code_logs_is_in_the_table_with_its_fields").run(result)
+        self.assertFalse(result.wasSuccessful())
+
+    def test_the_scan_for_stop_reasons_reads_feature_files(self):
+        with added(odd='def stop(Park):\n    raise Park("Something no one wrote a kind for.")\n'):
+            self.assertIn(("odd.py:2", "Something no one wrote a kind for."), test_stop_kinds.reasons())
+
+    def test_a_command_must_say_it_reads_or_have_a_deny_rule(self):
+        reads = ECHO.replace("1, echo)", "1, echo, reads=True)")
+        acting = reads.replace('{"echo"', '{"echo2"')
+        for name, text, rules, passes in (("unmarked", ECHO, {}, False), ("reads", reads, {}, True), ("reads and acts", acting, {"echo2": ("*",)}, False)):
+            with self.subTest(name), added(echo=text), mock.patch.dict(test_acting_commands.ACTING, rules):
+                result = unittest.TestResult()
+                test_acting_commands.Skill("test_each_command_is_acting_or_not_and_a_new_one_must_be_put_in_a_list").run(result)
+                self.assertEqual(result.wasSuccessful(), passes)
+
+
+class Apart(unittest.TestCase):
+    """In a new process, on a copy of the plugin where a test breaks it."""
+
+    def python(self, root, *args, stdin="", **env):
+        return subprocess.run([sys.executable, *args], input=stdin, capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(root)} | env, cwd=root)
+
+    def test_the_store_and_the_events_import_no_feature_file(self):
+        done = self.python(PLUGIN, "-c", "import sys, workshop.store, workshop.events; print([m for m in sys.modules if m.startswith('workshop.features.')])")
+        self.assertEqual(done.stdout.strip(), "[]", done.stderr)
+
+    def test_the_guard_still_refuses_where_a_feature_file_is_broken_or_clashes(self):
+        for name, files in (("broken", {"digest": "def (\n"}), ("clash", {"one": ECHO, "two": ECHO})):
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                shutil.copytree(PLUGIN, root, ignore=shutil.ignore_patterns("__pycache__", "tests", "evals"), dirs_exist_ok=True)
+                for stem, text in files.items():
+                    (root / "workshop/features" / f"{stem}.py").write_text(text, encoding="utf-8")
+                call = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "workshop approve r/5"}, "cwd": str(root / ".herdr/worktrees/r")}
+                done = self.python(root, "-m", "workshop", "acting-guard", stdin=json.dumps(call), HOME=folder, XDG_STATE_HOME=folder)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertIn("Refused", done.stderr)
+                self.assertEqual(self.python(root, "-m", "workshop", "help", HOME=folder).returncode, 1)
 
 
 if __name__ == "__main__":

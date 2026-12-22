@@ -106,12 +106,6 @@ When a run merges, the next `tick` makes one model call about its findings, and 
 
 Escalation, which asks you to reopen the design after enough deviations, is a later layer.
 
-### The weekly digest
-
-Once a week the next `tick` reads `workshop stats` and the newest `shares/stats-share-<day>.json` in workshop's state folder. It makes no model call and takes no lock to read. A fixed rule makes at most five findings, one for each source that has something to report, worst first: the largest cause of send-backs, the step that holds the most spend, the commonest stop kind, the source where the shadow check agrees least, and the dearest ticket. Your self-review feedback is counted under `you` in `stats`, and the digest says so in words.
-
-A source reports only past a floor: two or more send-backs or stops, a step with 40% of the spend, a shadow source with 5 verdicts and under 80% agreement, and a ticket over twice the median cost, with at least three tickets. A week with nothing to report makes no digest and no notice. Otherwise you get one notice, and a second tick in the same seven days adds nothing. `workshop digest` shows each finding as a card with its action. `go <number>` records your pick and `no <number>` skips it. Neither files a ticket, edits config or posts: you run the action yourself. A card answers once. The state is `digest.json` in the state folder.
-
 ### The workstream lead
 
 A Claude session for one workstream, briefed from its record on each start: the design, where each part stands, the tickets in order and the log. It answers questions about the whole design and drafts realignments and sibling edits as text for you to paste. It changes nothing without your go, and writes to no ticket. It is off for every workstream until `workshop workstream on <[repo/]key>` turns it on for that one. `workshop workstream open <[repo/]key>` opens it in a tab of its own, with a fresh session each time, so it never carries an old briefing. The ticket can be any in the workstream. The session takes the name of its tab, such as `Lead repo--DE-1`.

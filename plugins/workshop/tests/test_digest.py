@@ -9,7 +9,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import digest  # noqa: E402
+from workshop.features import digest  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Store  # noqa: E402
 
@@ -101,6 +101,15 @@ class Digest(unittest.TestCase):
         with self.assertRaises(ToolError):
             digest.decide(self.engine, "maybe", "2")
         self.engine.tools.assert_not_called()
+
+    def test_only_a_pick_takes_the_lock(self):
+        self.week()
+        taken = mock.Mock()
+        with mock.patch("builtins.print"):
+            digest.command(self.engine, {}, ["digest"], taken)
+            taken.assert_not_called()
+            digest.command(self.engine, {}, ["digest", "go", "1"], taken)
+        taken.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -1,7 +1,9 @@
-"""Every event workshop logs and the fields each holds. The store checks what it writes against this, and docs/reference/events.md is generated from it, so neither drifts from the other."""
+"""Every event workshop logs and the fields each holds. The store checks what it writes against this, and `workshop events` prints it, so neither drifts from the other. A feature's events are in its file in features/."""
 
 from collections.abc import Collection
 from dataclasses import dataclass, field
+
+from . import features
 
 
 @dataclass(frozen=True)
@@ -348,12 +350,17 @@ EVENTS = {
 }
 
 
+def table() -> dict[str, Event]:
+    return EVENTS | features.gather("EVENTS", EVENTS, "events.py")
+
+
 def check(kind: str, given: Collection[str]) -> None:
     """Whether a field is there, not what it holds: an empty reason or an unknown price is a value too."""
-    if kind not in EVENTS:
-        raise Refused(f"{kind!r} isn't an event: add it to workshop/events.py")
-    if missing := [name for name in EVENTS[kind].required if name not in given]:
-        raise Refused(f"a {kind} event needs {', '.join(missing)}: see workshop/events.py")
+    known = EVENTS if kind in EVENTS else table()  # not a scan for each old event, so a broken feature file stops none
+    if kind not in known:
+        raise Refused(f"{kind!r} isn't an event: add it to a file in workshop/features/")
+    if missing := [name for name in known[kind].required if name not in given]:
+        raise Refused(f"a {kind} event needs {', '.join(missing)}: see `workshop events`")
 
 
 def _table(rows: list[tuple[str, Field, str]]) -> list[str]:
@@ -362,15 +369,6 @@ def _table(rows: list[tuple[str, Field, str]]) -> list[str]:
 
 def render() -> str:
     lines = [
-        "---",
-        "type: Reference",
-        "title: Events",
-        "description: Each event workshop logs to events.jsonl, with what it means, when it's logged and what it holds.",
-        "tags: [events, log, fields]",
-        "status: draft",
-        "---",
-        "<!-- Generated from plugins/workshop/workshop/events.py, so don't edit it. Run: cd plugins/workshop && python3 -m workshop.events > ../../docs/reference/events.md -->",
-        "",
         "Workshop appends one JSON object a line to `~/.local/state/workshop/events.jsonl`. This lists each type: what it means, when it's logged and what it holds.",
         "",
         "A date under an event is when it was first logged. A date beside a field means it came later, so older lines don't have it. A field marked `always` is on every line written since then, `sometimes` only where it applies, and `older lines` is no longer written.",
@@ -381,11 +379,7 @@ def render() -> str:
         "|---|---|",
         *(f"| `{name}` | {found.meaning} |" for name, found in COMMON.items()),
     ]
-    for kind, event in sorted(EVENTS.items()):
+    for kind, event in sorted(table().items()):
         rows = [(name, found, there) for there, group in (("always", event.required), ("sometimes", event.optional), ("older lines", event.retired)) for name, found in group.items()]
         lines += ["", f"## `{kind}`", "", f"{event.meaning} Since {event.since}.", *(["", *_table(rows)] if rows else [])]
     return "\n".join(lines) + "\n"
-
-
-if __name__ == "__main__":
-    print(render(), end="")
