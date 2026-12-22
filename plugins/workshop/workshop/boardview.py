@@ -578,12 +578,9 @@ class Row:
 
 
 def red_merges(records: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """By PR URL, the first red merge on each base, which is the one to name."""
-    firsts: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
-    for url, entry in sorted(records.items(), key=lambda found: found[1]["at"]):
-        if entry["red"]:
-            firsts.setdefault((entry["slug"], entry["branch"]), (url, entry))
-    return dict(firsts.values())
+    """By PR URL, the last red merge on each base, which is the one to name."""
+    oldest_first = sorted(records.items(), key=lambda found: found[1]["at"])
+    return dict({(entry["slug"], entry["branch"]): (url, entry) for url, entry in oldest_first if entry["red"]}.values())
 
 
 def red_name(url: str, entry: dict[str, Any]) -> str:
@@ -591,7 +588,7 @@ def red_name(url: str, entry: dict[str, Any]) -> str:
 
 
 def red_advice(entry: dict[str, Any]) -> str:
-    return f"CI on {entry['branch']} failed after this merge: {', '.join(entry['red'])}. No more PRs merge into {entry['branch']}. Rerun the check, or merge a fix whose branch has this commit. A skipped check lifts nothing. A renamed check needs a hand fix: remove this merge from base-merges.json."
+    return f"CI on {entry['branch']} failed after this merge: {', '.join(entry['red'])}. No more PRs merge into {entry['branch']}. Rerun the check, or merge a fix whose branch has this commit and passed the check. For a check that runs on {entry['branch']} alone, rerun it there or merge on GitHub. A skipped check lifts nothing. A renamed check needs a hand fix: remove this merge from base-merges.json."
 
 
 class Standing:

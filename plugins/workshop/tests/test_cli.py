@@ -498,13 +498,13 @@ class MergeListed(unittest.TestCase):
         self.assertIn(f"Waiting on checks: {self.TWO}", said)
         self.assertEqual([c.args[0] for c in self.engine.tools.merge.call_args_list], [self.ONE])
         self.assertEqual(files["merging.json"][self.TWO]["run"], "r/DE-1")
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "MERGED" if url == self.ONE else "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
         self.assertIn("Waiting on checks", self.go())  # pressed again
         self.engine.tools.update_branch.assert_called_once()
         self.engine.answer.assert_not_called()
 
         self.heads[self.TWO] = "3333333ccc"
         self.engine.clock.return_value = 2000.0
-        self.engine.tools.pr_state.side_effect = lambda url: {"state": "MERGED" if url == self.ONE else "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
         with cli_patch("repo_of", return_value=("r", "9")):
             said = cli.merge_listed(self.engine, {"repos": {"r": {}}}, self.run_, ready=self.TWO)
         self.assertEqual(self.engine.tools.merge.call_args.args, (self.TWO, False, "3333333ccc"))
