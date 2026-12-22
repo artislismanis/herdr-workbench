@@ -4,6 +4,7 @@
 load helpers
 
 setup() {
+  PID=
   START="$(step_script "start a sleep outside the suites")"
   CHECK="$(step_script "the suites left the outside sleep alone")"
   export RUNNER_TEMP="$BATS_TEST_TMPDIR"
