@@ -26,6 +26,8 @@ A number stays while its decision waits. A new stop gets a new number, and so do
 | A follow-up ticket | `1` files it and `2` skips it |
 | A question from the Lead | `yes`, a number, `talk` or your own words |
 
+You can type the label of an option in place of its number. At a gate, `decide` refuses other words of yes, such as "approve". Words you type there reject the gate. `decide` can't send `Drop it`, so it names the command to run.
+
 An answer can wait while workshop is busy. A run can ask something new in that time. `decide` then sends the run nothing. It says the decision is gone. A merge sends the commit in the list instead.
 
 Some choices wait for your own key. Once you have tried `decide`, the entry names that key in `your_key`:

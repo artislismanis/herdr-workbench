@@ -442,6 +442,74 @@ class Listed(unittest.TestCase):
         self.assertEqual(self.answering("reject", argv=("decide", number, "Split", "it"))[0], "Split it")
         self.assertEqual([e["choice"] for e in self.decided()], ["Split it"])
 
+    def test_words_of_yes_never_reject_a_gate(self):
+        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+        number = str(self.only()["number"])
+        for words in ("approve", "Agree", "Yes.", "1 yes", "Yes please", "looks good"):
+            with self.subTest(words), mock.patch("workshop.engine.Engine.reject", autospec=True) as rejected:
+                code, _, err = self.run_main("decide", number, words)
+                self.assertEqual(code, 1)
+                self.assertIn("workshop approve r/1", err)
+                rejected.assert_not_called()
+
+    def test_the_label_of_an_option_sends_that_option(self):
+        for words in ("Accept it", "accept it.", "Accept it (recommended)"):
+            with self.subTest(words):
+                self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+                self.answering("approve", argv=("decide", str(self.only()["number"]), words))
+
+    def test_drop_it_typed_on_a_failed_stop_does_not_retry(self):
+        self.stop("1")
+        with mock.patch("workshop.engine.Engine.retry", autospec=True) as retried:
+            code, _, err = self.run_main("decide", str(self.only()["number"]), "drop IT")
+        self.assertEqual(code, 1)
+        self.assertIn("workshop drop r/1", err)
+        retried.assert_not_called()
+
+    def test_a_pr_a_run_lists_and_that_is_ready_shows_once(self):
+        run = self.stop("1", status="waiting", step=2, reason="Merge these?")
+        (self.store.files(run) / "merges.md").write_text(f"{PR}\n", encoding="utf-8")
+        self.pr()
+        self.assertEqual(self.only()["ref"], "r/1")
+        self.store.write("dropped-merges.json", {PR: {"why": "a check failed", "run": "r/1", "told": True}})
+        self.assertIn("Your go on #9 was dropped: a check failed", self.only()["why_now"])
+
+    def test_a_dropped_go_stays_while_the_run_of_its_pr_is_stopped(self):
+        self.stop("1", pr=PR)
+        self.pr()
+        self.store.write("dropped-merges.json", {PR: {"why": "its run went back to work", "run": "", "told": True}})
+        self.assertEqual(sorted(one["ref"] for one in self.listed()), [PR, "r/1"])
+
+    def test_an_odd_state_file_counts_as_empty(self):
+        self.stop("1")
+        for file, text in (("asks.json", "[]"), ("asks.json", '{"rows": [1], "next": "x"}'), ("landed.json", "{"), ("merging.json", "[]"), ("follow-ups.json", "[]")):
+            with self.subTest(file, text=text):
+                (cli.state_root() / file).write_text(text, encoding="utf-8")
+                self.assertEqual(self.only()["ref"], "r/1")
+                self.answering("retry", argv=("retry", "r/1"))
+                self.stop("1")
+                (cli.state_root() / file).unlink(missing_ok=True)
+
+    def test_a_missing_proposals_file_keeps_the_run_on_the_list(self):
+        steps = [{"id": "plan", "kind": "agent", "prompt": "tasks.md"}, {"id": "approve", "kind": "gate", "report": "plan", "proposals": True}]
+        run = Run("r", "1", "/x", "main", {"name": "x", "steps": steps}, status="waiting", step=1, reason="Create it?")
+        self.store.save(run)
+        one = self.only()
+        self.assertIn("can't be read", one["why_now"][0])
+        code, _, err = self.run_main("decide", str(one["number"]), "do it")
+        self.assertEqual(code, 1)
+        self.assertIn("workshop retry r/1", err)
+
+    def test_a_broken_landed_file_does_not_crash_a_merge(self):
+        self.pr()
+        (cli.state_root() / "landed.json").write_text("{", encoding="utf-8")
+        number = str(self.only()["number"])
+        github = FakeTools(self.tmp)
+        with cli_patch("Tools", return_value=github), mock.patch.object(github, "pr_state", return_value={"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}), mock.patch.object(github, "checks", return_value=("abc1234", [{"name": "build", "state": "SUCCESS", "link": ""}])), mock.patch.object(github, "open_threads", create=True, return_value=0), mock.patch.object(github, "stale_below", create=True, return_value=None), mock.patch.object(github, "against_base", create=True, return_value={"branch": "main", "base": "b1", "behind": 0, "files": []}), mock.patch.object(github, "merge", create=True), mock.patch.object(asks, "repo_of", return_value=("r", "9")), cli_patch("repo_of", return_value=("r", "9")):
+            code, _, err = self.run_main("decide", number, "yes", via="board")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.store.read("landed.json"), {PR: "abc1234"})
+
     def test_yes_on_a_card_that_did_not_parse_lists_the_options(self):
         self.stop("1", status="waiting", step=0, reason="plan asks: Ask: Which one?")
         self.save("2", status="waiting", step=1, reason="Accept the plan?")

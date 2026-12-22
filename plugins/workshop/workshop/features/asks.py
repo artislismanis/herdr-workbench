@@ -16,7 +16,7 @@ from ..backlog import SNAPSHOT
 from ..boardview import DONE_HOURS, YOUR_MOVE, Standing, ago, doing, heading, moved_at, name, rank
 from ..card import parse
 from ..engine import Engine, Park
-from ..engine_base import DROPPED, LANDED, MERGES, MERGING, listed_prs
+from ..engine_base import DROPPED, LANDED, MERGES, MERGING, listed_prs, read_state
 from ..events import Event, Field
 from ..finishing import here
 from ..launch import repo_of
@@ -34,6 +34,8 @@ RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop"
 ANSWERING = (*RUN_ANSWERS, "merge", "follow-ups", "finish")  # every command besides `decide` that can answer a listed decision
 NAMED = re.compile(r"[\w.-]+/[\w.-]+")
 HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)
+UNREADABLE = (Park, PipelineError, ToolError, KeyError, IndexError, OSError, ValueError)
+YES_WORDS = frozenset("accept accepted agree agreed ahead approve approved as confirm confirmed correct do fine for go good great is it lgtm looks ok okay option please proceed recommendation right ship sounds sure that the this with works y yeah yep yes yup".split())
 
 
 @dataclass
@@ -68,10 +70,11 @@ def locked_state(engine: Engine) -> Iterator[dict[str, Any]]:
     """Its own lock, as `needs-you` never waits for workshop's. Written only where it changed."""
     with (Path(engine.store.root) / LOCK).open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
-        state = engine.store.read(STATE)
+        state = read_state(engine.store, STATE)
         before = json.dumps(state, sort_keys=True)
-        state.setdefault("rows", {})
-        state.setdefault("next", 1)
+        rows = state.get("rows")
+        state["rows"] = {ident: row for ident, row in rows.items() if isinstance(row, dict) and isinstance(row.get("number"), int)} if isinstance(rows, dict) else {}
+        state["next"] = state["next"] if isinstance(state.get("next"), int) else 1
         yield state
         if json.dumps(state, sort_keys=True) != before and (state["rows"] or before != "{}"):
             engine.store.write(STATE, state)
@@ -129,9 +132,10 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
     """What waits on you by the files alone. The questions from the Lead are kept apart."""
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs, events = engine.store.all(), engine.store.history()
-    merging, landed = engine.store.read(MERGING), engine.store.read(LANDED)
+    merging, landed, dropped = (read_state(engine.store, file) for file in (MERGING, LANDED, DROPPED))
     found: list[Found] = []
-    covered: set[str] = set()
+    covered: set[str] = set()  # PRs a run's row stands for, unless your go on one was dropped
+    shown: set[str] = set()  # PRs a run's row names, so they get no row of their own
     for row in standing.rows:
         if row.red or row.group not in ("Needs you", "Snoozed"):
             continue
@@ -142,14 +146,18 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
             folder = engine.store.files(run)
             if (folder / MERGES).exists() and (urls := listed_prs(folder)) and any(merging.get(url, {}).get("run") == name(run) for url in urls):
                 continue  # your go is given, and one of them still waits for checks
-            found.append(run_row(engine, run, events, runs, row.group == "Snoozed"))
-    dropped = engine.store.read(DROPPED)
+            one = run_row(engine, run, events, runs, row.group == "Snoozed")
+            names = set(listed_prs(folder)) if any(command == "merge-listed" for card in one.cards for _, command, _ in card.options) else set()
+            names |= {run.pr} if one.kind == "draft" else set()
+            one.why_now += [f"Your go on #{url.rsplit('/', 1)[-1]} was dropped: {dropped[url]['why']}" for url in sorted(names & set(dropped))]
+            shown |= names
+            found.append(one)
     prs = {p["url"]: p for p in engine.store.read(SNAPSHOT).get("prs", {}).get("items", [])}
     ready = {url for url, pr in prs.items() if pr["mine"] and pr["move"] != "done" and YOUR_MOVE.get(pr["state"]) == "merge"}
     for url in sorted(ready | set(dropped)):
         pr = prs.get(url, {})
         working = any(run.pr == url and run.status == "running" for run in runs)
-        if url in covered or url in merging or url in merged or (url not in dropped and (working or url in landed)):
+        if url in shown or (url in covered and url not in dropped) or url in merging or url in merged or (url not in dropped and (working or url in landed)):
             continue
         waiting = sorted({ref for run in runs if run.pr == url for ref in behind(runs, run)})
         number = url.rsplit("/", 1)[-1]
@@ -161,7 +169,7 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
         head = pr.get("head", "")
         options = [(1, "Merge it", "merge", head)] if head else []
         found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head else None, why=why if head else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, len(waiting), rank("merge")), repo=repo, key="merge", url=url, head=head))
-    for draft in followups.waiting(engine):
+    for draft in (d for d in followups.drafts_of(read_state(engine.store, followups.STATE)) if d["state"] == "waiting"):
         ref = f"{draft['repo']}/{draft['key']}"
         found.append(Found(f"follow|{draft['number']}", "draft", f"File a follow-up ticket: {draft['title']}?", ref=ref, why_now=[draft["problem"], f"Fix: {draft['fix']}"], options=[(1, "File it", "file", str(draft["number"])), (2, "Skip it", "skip", str(draft["number"]))], holds_up="Only this draft waits.", order=(False, 0, rank("check")), repo=draft["repo"], key=draft["key"]))
     return found
@@ -186,7 +194,10 @@ def run_row(engine: Engine, run: Run, events: list[dict[str, Any]], runs: list[R
         gate = run.status == "waiting" and bool(run.current) and run.current["kind"] == "gate"
         one.ident, one.kind = f"run|{one.ref}|{len(stops)}|{run.status}|{step}|{run.sent}|{run.reason}", "gate" if gate else "stop"
         one.since = stops[-1]["at"] if stops else one.since
-        fill(one, cards(engine, run))
+        try:
+            fill(one, cards(engine, run))
+        except UNREADABLE as failed:  # the run is still stopped, so it stays on the list
+            one.ask, one.why_now = (run.reason or f"{run.key} stopped at {step}.").splitlines()[0], [f"Its card can't be read: {failed}"]
     return one
 
 
@@ -239,13 +250,13 @@ def unlogged_on_failure() -> Iterator[None]:
     """The record never stops an answer, as `drop` is how you clear a run with a broken file."""
     try:
         yield
-    except (Park, PipelineError, ToolError, KeyError, IndexError, OSError, ValueError) as failed:
+    except UNREADABLE as failed:
         print(f"workshop: this answer isn't logged: {failed}", file=sys.stderr)
 
 
 def went_in(engine: Engine, urls: list[str]) -> None:
     """A merge command that passed takes its PR off the list at once, unless it waits for checks or its go was dropped."""
-    waiting = engine.store.read(MERGING) | engine.store.read(DROPPED)
+    waiting = read_state(engine.store, MERGING) | read_state(engine.store, DROPPED)
     with locked_state(engine) as state:
         state["merged"] = sorted({*state.get("merged", []), *(url for url in urls if url not in waiting)})
 
@@ -258,11 +269,11 @@ def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], vi
         targets = {f"run|{name(run)}|" for run in runs if words[0] in (run.key, name(run))}
         choice = " ".join(words[1:] if command == "answer" else [command, *words[1:]])
     elif command == "merge":
-        known = {p["url"] for p in store.read(SNAPSHOT).get("prs", {}).get("items", [])} | set(store.read(DROPPED)) | {run.pr for run in runs}
+        known = {p["url"] for p in read_state(store, SNAPSHOT).get("prs", {}).get("items", [])} | set(read_state(store, DROPPED)) | {run.pr for run in runs}
         targets = {f"pr|{word.rstrip('/')}|" for word in words if word.rstrip("/") in known}
         choice = command
     elif command == "follow-ups":
-        targets = {f"follow|{number}" for number in words[1:] if store.read(followups.STATE)}
+        targets = {f"follow|{number}" for number in words[1:] if read_state(store, followups.STATE)}
         choice = words[0] if words else ""
     else:
         folder = here() if runs else ""
@@ -277,7 +288,7 @@ def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], vi
     before: dict[str, Found] = {}
     with unlogged_on_failure():
         before = open_now()
-    landed = store.read(LANDED)
+    landed = read_state(store, LANDED)
 
     def after(code: int) -> None:
         with unlogged_on_failure():
@@ -286,7 +297,7 @@ def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], vi
             left = open_now() if before else {}
             for ident, one in before.items():
                 # A merge that fails also forgets a dropped go, so only a go that took counts.
-                took = not one.url or code == 0 or one.url in store.read(MERGING) or store.read(LANDED).get(one.url) != landed.get(one.url)
+                took = not one.url or code == 0 or one.url in read_state(store, MERGING) or read_state(store, LANDED).get(one.url) != landed.get(one.url)
                 if ident not in left and took:
                     record(engine, one, choice, via)
 
@@ -309,6 +320,36 @@ def option(one: Found, choice: str) -> tuple[int, str, str, str] | None:
     if found := next((o for o in one.options if o[0] == int(choice)), None):
         return found
     raise refuse(one, f"Decision {one.number} has no option {choice}.")
+
+
+def plain(words: str) -> str:
+    """As a label is matched: any case, with no end mark and no `(recommended)`."""
+    return words.replace(" (recommended)", "").strip().rstrip(".!? ").casefold()
+
+
+def forms(label: str) -> set[str]:
+    """The ways to type a card's label: with or without its gain and cost, and without the mark."""
+    return {plain(part) for part in (label, label.rsplit(": ", 1)[0])}
+
+
+def spelled(one: Found, choice: str) -> str:
+    """The choice, as a number where it spells out an option. Refuses what would reject a gate or retry a run by mistake."""
+    if choice in ("yes", "talk") or choice.isdecimal():
+        return choice
+    rows = [(n, label, command) for card in one.cards for n, (label, command, _) in zip(numbered(card), card.options)] or [(n, text, command) for n, text, command, _ in one.options]
+    hits = [(n, command) for n, label, command in rows if plain(choice) in forms(label)]
+    if hits and len(one.cards) < 2:
+        number, command = hits[0]
+        if command == TALK:
+            return "talk"
+        if command in (DROP_IT, SEND_BACK):
+            run_it = f"workshop drop {one.ref}" if command == DROP_IT else f"workshop retry {one.ref} --to <step>"
+            raise ToolError(f"`decide` can't send that. Run `{run_it}`.")
+        return str(number)
+    if one.cards and one.cards[0].command == "reject" and (hits or all(word in YES_WORDS or word.isdecimal() for word in re.findall(r"\w+", choice.casefold()))):
+        how = f"Say `yes`, the number of an option or your change in full. To accept it as it is, run `workshop approve {one.ref}`."
+        raise refuse(one, f"That would reject decision {one.number}. {how}")
+    return choice
 
 
 def hold(engine: Engine, one: Found, choice: str, key: str) -> None:
@@ -347,12 +388,16 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
         return engine.dispatch("talk", one.ref)
     if one.kind == "merge" and not one.head:
         raise ToolError(f"The list has no commit to merge for {one.url}. Check the PR, then run `workshop merge {one.url} <commit>` with the commit you checked.")
+    choice = spelled(one, choice)
+    if choice == "talk":  # the card's own row, spelled out
+        return engine.dispatch("talk", one.ref)
     if len(one.cards) > 1:
         return send_series(engine, cfg, one, choice)
     found = option(one, choice)
     if found is None:
         if not one.cards:
-            raise refuse(one, f"Decision {number} takes one of its options.")
+            unread = f"Decision {number}'s card can't be read. Run `workshop retry {one.ref}` or `workshop drop {one.ref}`."
+            raise refuse(one, unread if one.run and not one.options else f"Decision {number} takes one of its options.")
         return send(engine, cfg, one, one.cards[0].command, choice, choice)
     _, text, command, words = found
     if one.kind == "merge":
@@ -392,10 +437,10 @@ def send_merge(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> 
         hold(engine, one, choice, MERGE_KEY)
         print(f"Only you can merge this: {why}. Press {MERGE_KEY} on it on the board.")
         return 0
-    notice = engine.store.read(DROPPED).get(one.url)
+    notice = read_state(engine.store, DROPPED).get(one.url)
     code = send_and_record(engine, cfg, one, choice, "merge", one.url, one.head)
     if code and notice:  # a merge forgets the notice before it can fail
-        engine.store.write(DROPPED, engine.store.read(DROPPED) | {one.url: notice})
+        engine.store.write(DROPPED, read_state(engine.store, DROPPED) | {one.url: notice})
     return code
 
 
@@ -417,7 +462,7 @@ def decide_lead(engine: Engine, one: Found, choice: str) -> int:
     if choice == "talk":
         print(f"Decision {one.number} stays open while you talk it through.")
         return 0
-    found = option(one, choice)
+    found = option(one, spelled(one, choice))
     said = found[1] if found else choice
     with locked_state(engine) as state:
         if not state["rows"].pop(one.ident, None):
