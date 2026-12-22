@@ -3,7 +3,7 @@
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
 
@@ -392,6 +392,11 @@ def _scores(events: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _counted_for(merges: list[Merged], e: dict[str, Any]) -> Merged:
+    """A ticket that merged twice: an event counts for the next merge after it, or else the last."""
+    return merges[0] if len(merges) == 1 else next((m for m in merges if m.at >= spent_at(e)), merges[-1])
+
+
 def _merges(events: list[dict[str, Any]]) -> list[Merged]:
     """Each merged PR with its cost: its ticket's delivery and preparing, and the runs on the PR."""
     found = merged_prs(events)
@@ -406,9 +411,29 @@ def _merges(events: list[dict[str, Any]]) -> list[Merged]:
             if m := by_pr.get((e["repo"], fix[1])):
                 m.spent.append(e)
         elif rounds := by_ticket.get((e["repo"], e["key"].removeprefix("prep-"))):
-            # A ticket that merged twice: a round counts for the next merge after it, or else the last.
-            (rounds[0] if len(rounds) == 1 else next((m for m in rounds if m.at >= spent_at(e)), rounds[-1])).spent.append(e)
+            _counted_for(rounds, e).spent.append(e)
     return found
+
+
+def _send_back_figures(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """By the Monday of each week of merges: the tickets merged, and the send-backs a step made over every attempt at them."""
+    by_ticket: dict[tuple[str, str], list[Merged]] = defaultdict(list)
+    weeks: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for m in merged_prs(events):
+        by_ticket[m.repo, m.key].append(m)
+        weeks[_week(m.at)].add((m.repo, m.key))
+    sent = Counter(_week(_counted_for(merges, e).at) for e in _machine_send_backs(events) if (merges := by_ticket.get((e["repo"], e["key"]))))
+    return {week: {"merged": len(tickets), "send_backs": sent[week], "per_ticket": sent[week] / len(tickets)} for week, tickets in sorted(weeks.items())}
+
+
+def _week(at: float) -> str:
+    day = datetime.fromtimestamp(at, UTC).date()
+    return (day - timedelta(days=day.weekday())).isoformat()
+
+
+def _send_backs(events: list[dict[str, Any]]) -> list[str]:
+    lines = [f"  {week}: {n['per_ticket']:.2f} ({n['send_backs']} over {n['merged']} merged)" for week, n in _send_back_figures(events).items()]
+    return ["Send-backs per merged ticket, by week merged:", *lines] if lines else []
 
 
 def _unchanged(merges: list[Merged]) -> str:
@@ -480,6 +505,11 @@ def _analysis(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> dict
     return {"finished": len(runs), "cost_per_run": sum(e["usd"] or 0 for e in rows) / len(runs) if runs else None}
 
 
+def _machine_send_backs(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The send-backs a step made. A rejected gate logs sent_back too, so the verdict says whether it was you, whichever step it names."""
+    return [e for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED"]
+
+
 def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     """The figures over finished tickets, the rounds those tickets spent, and how many finished."""
     by_run, by_ticket = defaultdict(list), defaultdict(list)
@@ -492,8 +522,7 @@ def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tupl
     if done:
         # A step that ran twice in a ticket means something sent it back. Stopping to ask a question doesn't.
         found["first_pass"] = sum(max(Counter(e["step"] for e in by_run[run] if not e.get("asked") and not e.get("check")).values()) == 1 for run in done)
-        # A rejected gate logs sent_back too, so the verdict says whether it was you, whichever step it names.
-        by_machine = {(e["repo"], e["key"]) for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED"}
+        by_machine = {(e["repo"], e["key"]) for e in _machine_send_backs(events)}
         found["first_pass_machine"] = len(done - by_machine)
         total, prepare = (sum(e["usd"] or 0 for e in some) / len(done) for some in (ticket_rounds, [e for e in ticket_rounds if e["key"].startswith("prep-")]))
         found["cost_per_ticket"] = {"total": total, "delivery": total - prepare, "prepare": prepare}
@@ -503,7 +532,7 @@ def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tupl
 
 def _senders(events: list[dict[str, Any]]) -> dict[str, int]:
     """Who sent work back, most first."""
-    senders = Counter(e["by"] for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED")
+    senders = Counter(e["by"] for e in _machine_send_backs(events))
     senders["you"] += sum(e["type"] in ("rejected", "rework") for e in events)  # rework is your self-review's feedback
     return dict((+senders).most_common())
 
@@ -511,7 +540,7 @@ def _senders(events: list[dict[str, Any]]) -> dict[str, int]:
 def _causes(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     """Why work came back, by who sent it, as counts of each fixed cause. A send-back with no cause chosen, or from before causes were logged, is `unset`."""
     sent: Counter[str] = Counter({"self-review": sum(e["type"] == "rework" for e in events)})
-    sent.update(e["by"] for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED" and e["by"] in ("ai-review", "copilot"))
+    sent.update(e["by"] for e in _machine_send_backs(events) if e["by"] in ("ai-review", "copilot"))
     tagged: Counter[str] = Counter()
     found: dict[str, Counter[str]] = {}
     for e in events:
@@ -608,6 +637,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "analysis": _analysis(events, spent),
         "sent_back": _senders(events),
         "send_back_causes": _causes(events),
+        "send_backs_per_merged": _send_back_figures(events),
         "interventions": interventions,
         "board": _board_figures(events),
         "retried_by_rule": _rules(events),
@@ -643,7 +673,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
     if found := _causes(events):
         lines += ["Sent back, by cause:", *(f"  {source}: " + ", ".join(f"{cause} {n}" for cause, n in counts.items()) for source, counts in found.items())]
-    lines += _interventions(events, work) + _board(events) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events)
+    lines += _interventions(events, work) + _board(events) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events) + _send_backs(events)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]

@@ -1,0 +1,21 @@
+Before the `VERDICT:` line, add a section headed `## Approach`. It weighs how to do the work before anyone builds it. Keep it short.
+
+Name two or three real ways to do it. One is the smallest change that works. One uses what the repo or its tools already have. A signed-off `## Design` counts as one of the ways.
+
+Stress each way. Say what breaks it:
+
+- a crash halfway
+- two runs at once
+- a slow or failed call
+- odd input
+
+Say how many cases it must list by hand to be right.
+
+Look wider than this ticket:
+
+- Which open tickets touch the same part? Where you can't list them, say so and don't guess.
+- Does the way fit where the code is going?
+- What does it cost to keep?
+- Will what it leans on still be there?
+
+Pick one, say why, and say what would prove the pick wrong. The pick is advice, so give no file-by-file steps. The builder can leave it, with a reason. Where the best pick goes against a signed-off `## Design`, that's a question for the person.

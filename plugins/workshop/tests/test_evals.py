@@ -2088,6 +2088,12 @@ class PackTrigger(unittest.TestCase):
                 self.assertIn('- "plugins/workshop/workshop/pack.py"', (workflows / name).read_text(encoding="utf-8"))
 
 
+class ApproachTrigger(unittest.TestCase):
+    def test_a_change_to_the_approach_starts_the_tasks_eval(self):
+        caller = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "prompt-evals-tasks.yml"
+        self.assertIn('- "plugins/workshop/workshop/prompts/approach.md"', caller.read_text(encoding="utf-8"))
+
+
 class PlantedHoles(unittest.TestCase):
     SECURITY = EVALS / "security"
     CASES = (

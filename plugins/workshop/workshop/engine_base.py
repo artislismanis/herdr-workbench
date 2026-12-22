@@ -124,6 +124,9 @@ def closing(step: dict[str, Any]) -> str:
     return "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
 
 
+SKIP_APPROACH = "This ticket is small and at low risk, so leave `## Approach` out, unless the plan touches a lock, a deletion, permissions or money. Where it does, write the section as follows."
+
+
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
     """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
     text = method
@@ -131,6 +134,9 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
         text += f"\n\n{contract_text('rubric.md').strip()}"
     if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
         text += f"\n\n{contract_text('visible.md').strip()}"
+    if step["id"] == "tasks" and step["prompt"] != "analysis-tasks.md":  # a report changes no code
+        skip = f"{SKIP_APPROACH}\n\n" if run.cell == "S-low" else ""
+        text += f"\n\n{skip}{contract_text('approach.md').strip()}"
     extra = closing(step)  # what the others write becomes the PR
     if extra and not (step.get("proposes") and run.revised) and not run.on_a_pr:
         text += contract_text(extra, run.repo)
