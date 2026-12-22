@@ -1164,6 +1164,29 @@ class Keys(unittest.TestCase):
         self.board.carry_on()
         self.assertEqual((self.board.asking, self.board.sizing), (None, []))
 
+    def test_a_failed_size_command_stays_failed_past_the_next_command(self):
+        self.board.tab = BACKLOG
+        self.board.press(ord("p"))
+        self.type_in("7")
+        with mock.patch("workshop.board.threading.Thread"):
+            self.board.press(10)
+        self.store.write(SIZING, {"7": {"ticket": "r/7", "size": "S", "why": "", "label": False, "ask": True}})
+        self.board.begin_note(Ask("r/1", "Run it again?", (), (("Yes", "retry", ""),), "", "retry"))
+
+        def said(*args):
+            if args[0] == "size":
+                raise ToolError("size did not run")
+            return ""
+
+        self.tools.workshop.side_effect = said
+        with mock.patch.object(self.board, "catch_up"), mock.patch("workshop.board.threading.Thread"):
+            self.board.work_through()
+            self.board.send("review", "r/1")
+            self.board.work_through()
+        self.board.press(27)
+        self.board.carry_on()
+        self.assertEqual((self.board.asking, self.board.sizing), (None, []))
+
     def test_with_nothing_saved_the_board_stops_waiting(self):
         self.asked_for_size()
         self.board.carry_on()

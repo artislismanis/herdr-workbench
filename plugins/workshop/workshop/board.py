@@ -1197,6 +1197,8 @@ class Board:
             except STOPS as failed:
                 self.say(str(failed))
                 self.failed = True
+                if args[0] == SIZE:  # a later command clears `failed`, and an older entry mustn't answer for this one
+                    self.sizing = [one for one in self.sizing if one != args[-1]]
                 if args[0] == "merge" and (found := HeadMoved.SAID.search(str(failed))):
                     if args[1] not in self.reasked:
                         self.moved = args[1], found[1]
