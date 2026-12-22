@@ -266,9 +266,11 @@ def main(argv: list[str]) -> int:
         except (OSError, ValueError, AttributeError):
             token = read = ""  # the record of a run agent is written even where the config is broken, as the guard needs it
         return session_token.main(state_root(), token, read)
+    scans = command != "update"  # docs/reference/commands.md
     try:
-        added = features.gather("COMMANDS", COMMANDS, "__main__.py")
-        features.gather("EVENTS", events.EVENTS, "events.py")
+        added = features.gather("COMMANDS", COMMANDS, "__main__.py") if scans else {}
+        if scans:
+            features.gather("EVENTS", events.EVENTS, "events.py")
     except ToolError as broken:
         print(f"workshop: {broken}", file=sys.stderr)
         return 1
@@ -333,6 +335,9 @@ def main(argv: list[str]) -> int:
         hours_of(cfg.get("throttle", {}))
         token, read, lead_held = agent_token(cfg), read_only_token(cfg), lead_token(cfg)
     except ValueError as bad:
+        print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
+        return 1
+    if scans and (bad := features.bad_settings(cfg)):
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     root = state_root()

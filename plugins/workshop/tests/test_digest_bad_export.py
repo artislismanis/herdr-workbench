@@ -22,7 +22,7 @@ class BadExport(unittest.TestCase):
         shares = Path(tmp.name) / "shares"
         shares.mkdir()
         (shares / "stats-share-2026-12-01.json").write_text(body, encoding="utf-8")
-        return digest.consult(engine, mock.ANY)
+        return digest.consult(engine, {})
 
     def test_a_list_for_an_export_is_ignored_not_raised(self):
         self.assertEqual(self.week_with("[]")["findings"], [])
