@@ -300,6 +300,13 @@ def api_error(work: Path, since: float) -> tuple[str, bool]:
     return plain(fields(reply.get("message")).get("content")), passing and reply.get("apiError") != USAGE_LIMIT
 
 
+def model_refused(work: Path, since: float) -> str:
+    """Claude Code's own words where the last reply since then says it can't use the model. Otherwise ""."""
+    _, _, reply = last_said(work, since)
+    refused = reply.get("isApiErrorMessage") and reply.get("error") == "model_not_found"
+    return plain(fields(reply.get("message")).get("content")) if refused else ""
+
+
 TASK = "toolUseResult.backgroundTaskId on a user line"
 NOTICE = "a task notification carrying <task-id>"
 NOTICE_LIMIT = "a system line of subtype 'informational' saying 'Usage limit reached'"
