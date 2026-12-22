@@ -378,10 +378,6 @@ class Store:
         """The size chosen at prepare, from the log, as a ticket's label can be changed by others."""
         return self._chosen(repo, key, "sized", "size")
 
-    def rated(self, repo: str, key: str) -> str:
-        """The risk chosen at prepare, from the log, as the size is."""
-        return self._chosen(repo, key, "rated", "risk")
-
     def logged(self, repo: str, key: str, kind: str) -> dict[str, Any]:
         """The last `sized` or `rated` event of a ticket, or nothing."""
         return next((e for e in reversed(self.history()) if e["type"] == kind and e["repo"] == repo and e["key"] == f"prep-{key}"), {})

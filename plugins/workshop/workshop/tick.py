@@ -21,7 +21,7 @@ from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
-from .sources import MultiSource, ReplySource, failures, for_key, make_source
+from .sources import MultiSource, ReplySource, SweepSource, failures, for_key, make_source
 from .store import HERDR, UNRATED, Run
 from .tools import owner_repo
 
@@ -601,7 +601,7 @@ def clear_unrated(engine: Engine, cfg: dict[str, Any]) -> None:
         try:
             if name in cfg["repos"] and not engine.store.exists(name, key):
                 source, prep = prepare_source(cfg, name), f"prep-{key}"
-                if not source.closed(prep) and not (len(source.sizes(prep)) == len(source.risks(prep)) == 1):
+                if not SweepSource(source.ticket, "", []).filed_closed(key) and not (len(source.sizes(prep)) == len(source.risks(prep)) == 1):
                     continue
         except STOPS:
             continue
@@ -661,14 +661,18 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                         print(f"{name}: {key} didn't start, {failing[ticket]}")
                     continue
                 if found.read:  # the lock was let go, so what was read before is read again
-                    if engine.store.exists(name, key) or being_prepared(engine, name, key) or key not in source.ready() or no_room(engine, cfg):
+                    if no_room(engine, cfg):
+                        save_skipped(skipped)
+                        engine.store.write(UNSTARTED, said | failing)
+                        return
+                    if engine.store.exists(name, key) or being_prepared(engine, name, key) or key not in source.ready():
                         continue
                     if held := open_prs_held(engine, cfg, name) or overlap_held(engine, cfg, name, key, below):
                         skipped[ticket] = held
                         continue
                 try:  # here and not around begin, so one ticket's floor never stops the rest
                     floor = floor_of(engine, cfg, name, key)
-                except BadFloor as bad:
+                except (BadFloor, Unrated) as bad:  # the floor reads the labels again, which others can change
                     skipped[ticket] = str(bad)
                     continue
             except STOPS as failed:

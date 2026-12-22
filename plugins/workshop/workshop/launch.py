@@ -378,11 +378,16 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
     source, prep, ref, given = prepare_source(cfg, name), f"prep-{key}", f"{name}/{key}", given or {}
     kinds = {"size": (size_of, source.sizes, source.set_size), "risk": (risk_of, source.risks, source.set_risk)}
     values, by = dict(given), dict.fromkeys(given, "prepare")
+
+    def held_once(kind: str) -> list[str]:
+        if len(found := kinds[kind][1](prep)) > 1:
+            raise Unrated(f"{key} has two {kind} labels, {' and '.join(found)}. Remove one.")
+        return found
+
     try:
-        for kind, (of, held, write) in kinds.items():
+        for kind, (of, _, write) in kinds.items():
             if kind not in given:
-                if len(found := held(prep)) > 1:
-                    raise Unrated(f"{key} has two {kind} labels, {' and '.join(found)}. Remove one.")
+                found = held_once(kind)
                 values[kind], by[kind] = of(engine, cfg, name, key)
                 if by[kind] == "prepare" and not found:
                     write(prep, values[kind])
@@ -397,6 +402,7 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
                 engine.tools.cool()  # the ticket can change while the model reads
                 for kind in missing:
                     of, _, write = kinds[kind]
+                    held_once(kind)
                     values[kind], by[kind] = of(engine, cfg, name, key)
                     if values[kind]:
                         continue

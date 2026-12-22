@@ -55,20 +55,18 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
     sizes: dict[tuple[str, str], str] = {}
     rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     blocked, drafted = set(), _drafted(events)
-    read, talked_over = set(), set()  # tickets a read sized, and those with a round that is more than a read
+    read, chosen, talked_over = set(), set(), set()  # tickets with a read, with a size nobody read, and with a round that is more than a read
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
         if e["type"] == "sized":
             sizes[ticket] = e["size"]  # the last one, as you can choose again
-            if e.get("by") == "ai":
-                read.add(ticket)
+            (read if e.get("by") == "ai" else chosen).add(ticket)
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
-            if e["step"] not in ("size", "risk"):
-                talked_over.add(ticket)
+            (read if e["step"] in ("size", "risk") else talked_over).add(ticket)
             rounds[ticket].append(e)
         elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
             blocked.add(ticket)
-    for ticket in read - talked_over:  # a read with no talk prepared nothing, so it would pull the average down
+    for ticket in read - chosen - talked_over:  # a read with no talk prepared nothing, so it would pull the average down
         sizes.pop(ticket, None)
         rounds.pop(ticket, None)
     talked = {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") in TALKED}

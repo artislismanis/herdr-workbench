@@ -39,18 +39,6 @@ At high risk, an S ticket gets M's one talk, and an M ticket gets L's two. A rep
 
 The suggested size is the first option, so Enter takes it. It comes from the ticket's size label, `size-s`, `size-m` or `size-l`, or else from one Haiku read of the ticket with no tools, which `workshop size <key or idea>` makes for the board. If that read fails, M is first. The risk is suggested the same way, from the labels `risk-low`, `risk-medium` and `risk-high` or a second Haiku read of the title and body, and if that read fails, low is first. `workshop prepare <key>` takes a flag for each, such as `--small --high-risk`, and without one [uses the label or a read](#every-ticket-has-a-size-and-a-risk). What you choose becomes the ticket's labels, so you can also set them by hand beforehand. `[backlog]` renames the risk labels with `low_risk`, `medium_risk` and `high_risk`. A ticket past new or queued isn't asked, and a flag on one is refused. A folder of intent files has no labels, so delivery reads its size and risk from the log alone.
 
-## Every ticket has a size and a risk
-
-No work starts on a ticket until it has one size label and one risk label. `workshop start`, `workshop prepare` and the timer all check first.
-
-- A missing label is read from the ticket, then written. A label that is there stays.
-- A size or risk you chose at prepare beats the label, and goes back on a ticket that lost it.
-- Where the read fails, or a ticket has two labels of one kind, it doesn't start. It shows under Needs you with the reason.
-- The timer waits an hour, or until a usage limit resets, to read again. Your `start` or `prepare` reads at once.
-- Follow-ups, sweeps and `HANDOFF: new` lines file tickets with both labels. Where the read fails, nothing is filed.
-
-A folder of intent files and a command source can't take a label, so the log alone holds what was read. The log says who gave each value: `prepare`, `ai` or `label`.
-
 For a ticket that gets two talks:
 
 1. A fresh agent grills you on the requirements, one question at a time, in the `prep-<key>` workspace. `g` on the board goes there. `your turn` means it's waiting for you, which is normal, so there's no time limit.
@@ -74,6 +62,18 @@ Nothing but the size and risk labels reaches the ticket before your yes. Where t
 - `join`, a last talk, checks the parts against each other and puts the design together. Your yes there does what the design talk's yes does.
 - Until that yes, the outline and the parts stay in the run's folder. Nothing writes to the ticket.
 - `workshop stats` shows staged tickets apart, as `L, staged`.
+
+## Every ticket has a size and a risk
+
+No work starts on a ticket until it has one size label and one risk label. `workshop start`, `workshop prepare` and the timer all check first.
+
+- A missing label is read from the ticket, then written. A label that is there stays.
+- A size or risk you chose at prepare beats the label, and goes back on a ticket that lost it.
+- Where the read fails, or a ticket has two labels of one kind, it doesn't start. It shows under Needs you with the reason.
+- The timer waits an hour, or until a usage limit resets, to read again. Your `start` or `prepare` reads at once.
+- Follow-ups, sweeps and `HANDOFF: new` lines file tickets with both labels. Where the read fails, nothing is filed.
+
+A folder of intent files and a command source can't take a label, so the log alone holds what was read. The log says who gave each value: `prepare`, `ai` or `label`.
 
 ## PRs
 

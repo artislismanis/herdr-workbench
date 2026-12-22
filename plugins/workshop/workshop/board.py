@@ -287,10 +287,11 @@ class Board:
         return next((i for i in self.snapshot.get("repos", {}).get(repo, {}).get("items", []) if i["key"] == key), None)
 
     def detail(self, ref: tuple[str, str] | None, width: int) -> list[Line]:
+        if ref and ref[0] == "#ticket" and (entry := self.unrated.get(ref[1])):  # first, as the row cuts its reason short
+            item = self.ticket(ref)
+            return [*wrapped(entry["why"], width, "red"), plain(), *(ticket_view(ref[1], item, self.skipped, width) if item else [plain(ref[1], "dim")])]
         if (item := self.ticket(ref)) and ref:
             return ticket_view(ref[1], item, self.skipped, width)
-        if ref and ref[0] == "#ticket" and (entry := self.unrated.get(ref[1])):
-            return [*wrapped(entry["why"], width, "red"), plain(), plain(ref[1], "dim")]
         if ref and ref[0] == "#pr" and (entry := red_merges(self.bases).get(ref[1])):
             return [*wrapped(red_advice(entry), width, "red"), plain(), plain(ref[1], "dim")]
         if pr := next((p for p in self.pr_items() if ("#pr", p["url"]) == ref), None):

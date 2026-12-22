@@ -101,6 +101,7 @@ class Sweeps(unittest.TestCase):
         run = self.engine.approve(self.swept([self.CREATE]))
         self.assertEqual((run.status, run.landed), ("done", "swept"))
         self.assertIn("docs sweep", self.ticket.create.call_args.args[1])
+        self.assertEqual(self.ticket.create.call_args.kwargs["labels"], ["size-m", "risk-low"])
 
     def test_nothing_to_propose_ends_quietly(self):
         run = self.swept([])
@@ -1378,6 +1379,12 @@ class Prepare(unittest.TestCase):
         self.assertEqual(filed, [("7", "infra", "Grant the read", "Grant SELECT on both catalogs.", ["planned", "designed", "size-s", "size-m", "size-l", "risk-low", "risk-medium", "risk-high"])])
         self.assertNotIn("HANDOFF", self.ticket.text)
         self.assertIn("### Handed on\n\n- 9: Test the edge cases end to end.\n- 12: Grant SELECT on both catalogs.", self.ticket.text)
+
+    def test_a_new_handover_is_filed_with_both_labels(self):
+        filed = []
+        self.ticket.hand_on_new = lambda *args, labels=(): filed.append(labels) or "12"
+        self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: new infra | Grant the read | Grant it.\nVERDICT: READY\n")
+        self.assertEqual(filed, [["size-m", "risk-low"]])
 
     def test_new_with_a_comma_still_files_a_ticket(self):
         _, filed = self.handing()

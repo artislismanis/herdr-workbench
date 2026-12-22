@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 from .chat import Chat
-from .engine_base import STOPS
+from .engine_base import STOPS, size_named
 from .prs import FAILING
 from .guard import Change, check
 from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
@@ -1172,9 +1172,9 @@ def holds_labels(source: Any) -> bool:
 def rating_labels(names: dict[str, str], title: str, body: str, rate: Rate, labels: Sequence[str] = (), size: str = "") -> list[str]:
     """`labels` with one size label and one risk label, keeping any named there. Else `size` gives the size where it reads as one, else `rate` reads it."""
     made, ticket = list(labels), Ticket("", title, body)
-    size = size.strip().upper()
+    size = size_named(size.strip())
     if not any(size_label(names, one) in made for one in SIZES):
-        made.append(size_label(names, size if size in SIZES else rate("size", ticket)))
+        made.append(size_label(names, size or rate("size", ticket)))
     if not any(risk_label(names, one) in made for one in RISKS):
         made.append(risk_label(names, rate("risk", ticket)))
     return made
@@ -1320,6 +1320,8 @@ class PrepareSource:
         """With `rate`, the ticket is filed with one size label and one risk label, and `rate` reads each that `fields` doesn't name."""
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")
+        if "labels" in fields:  # a new ticket is at no stage
+            fields["labels"] = [name for name in fields["labels"] if name not in {self._label(stage) for stage in STAGES}]
         if rate and self.holds_labels(key):
             fields["labels"] = rating_labels(self.names, title, what, rate, fields.get("labels", ()), fields.get("size", ""))
         drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES), *(self._risk_label(risk) for risk in RISKS)]

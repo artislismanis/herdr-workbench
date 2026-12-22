@@ -19,8 +19,8 @@ from workshop.doctor import rating_labels_made  # noqa: E402
 from workshop.engine import Park  # noqa: E402
 from workshop.launch import begin, carry_rating, rate  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import PrepareSource, SweepSource, rating_labels  # noqa: E402
-from workshop.stats import stats_data  # noqa: E402
+from workshop.sources import MarkdownSource, PrepareSource, SweepSource, rating_labels  # noqa: E402
+from workshop.stats import stats, stats_data  # noqa: E402
 from workshop.store import UNRATED, Run, Store  # noqa: E402
 from workshop.tick import clear_unrated  # noqa: E402
 from workshop.tools import UsageLimit  # noqa: E402
@@ -102,6 +102,16 @@ class Rating(unittest.TestCase):
         self.assertEqual((self.held, self.events("sized")), (["size-s", "risk-high"], []))
         self.assertEqual(self.events("profiled")[0]["sized_by"], "label")
 
+    def test_a_second_label_added_during_the_read_stops_it(self):
+        def read(*args, **how):
+            self.held = ["size-s", "size-m"]
+            return rates(*args, **how)
+
+        self.engine.tools.claude.side_effect = read
+        with self.assertRaisesRegex(Park, "two size labels"):
+            self.begin()
+        self.engine.start.assert_not_called()
+
     def test_a_failed_read_starts_and_writes_nothing_even_with_override(self):
         for override in (False, True):
             for reply in ({"result": "Small, I think"}, ToolError("claude failed")):
@@ -160,6 +170,31 @@ class Rating(unittest.TestCase):
         self.engine.start.assert_not_called()
         self.assertEqual((out.getvalue().count("didn't start"), self.engine.tools.claude.call_count), (1, 1))
 
+    def test_a_slot_filled_during_the_read_starts_no_other_ticket(self):
+        self.engine.in_order.side_effect = lambda repo, keys: keys
+        self.engine.throttle.hold_new.return_value = ""
+        self.ticket.ready.return_value, self.ticket.held.return_value = ["7", "8"], []
+        active = []
+        self.ticket.labels.side_effect = lambda key: ["size-s", "risk-low"] if key == "8" else list(self.held)
+        self.engine.tools.claude.side_effect = lambda *args, **how: (active.extend(["x", "y"]), rates(*args, **how))[1]
+        with cli_patch("running", side_effect=lambda _: active), cli_patch("save_skipped"), contextlib.redirect_stdout(io.StringIO()):
+            cli.start_ready(self.engine, self.CFG | {"max_active": 2})
+        self.engine.start.assert_not_called()
+
+    def test_prepare_reads_and_labels_before_its_talk(self):
+        self.engine.start.side_effect = lambda *args, **how: self.calls.append("talk")
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.begin_prepare(self.engine, self.CFG, "r/7")
+        self.assertEqual(self.calls, ["read size", "read risk", "label size-l", "label risk-low", "talk"])
+
+    def test_prepare_with_a_failed_read_neither_talks_nor_queues(self):
+        self.engine.tools.claude.side_effect = ToolError("claude failed")
+        with self.assertRaises(Park):
+            cli.begin_prepare(self.engine, self.CFG, "r/7")
+        self.assertEqual(self.held, [])
+        self.engine.start.assert_not_called()
+        self.ticket.move.assert_not_called()
+
     def test_needs_you_lists_it_until_it_has_both_labels_or_closes(self):
         self.held = ["risk-low", "risk-high"]
         with self.assertRaises(Park):
@@ -180,6 +215,15 @@ class Rating(unittest.TestCase):
             self.held, self.ticket.closed.return_value = held, closed
             clear_unrated(self.engine, self.CFG)
             self.assertEqual(self.unrated(), {})
+
+    def test_the_row_goes_when_an_intent_file_is_closed(self):
+        folder = self.engine.store.root / "intents"
+        (folder / "closed").mkdir(parents=True)
+        (folder / "closed" / "a.md").write_text("# A\n")
+        self.engine.store.write(UNRATED, {"r/a": {"why": "x", "since": "2026-12-22T10:00:00Z", "retry_at": 0}})
+        with cli_patch("make_source", return_value=MarkdownSource(folder)):
+            clear_unrated(self.engine, self.CFG)
+        self.assertEqual(self.unrated(), {})
 
     def test_a_run_on_a_pr_carries_its_deliverys_rating(self):
         delivery = Run("r", "7", "/x", "main", {"steps": []}, pr="u")
@@ -216,6 +260,15 @@ class Filing(unittest.TestCase):
         [create] = [a for a in made if a[1:3] == ("issue", "create")]
         self.assertEqual([create[i + 1] for i, a in enumerate(create) if a == "--label"], ["bug", "size-m", "risk-high"])
 
+    def test_a_github_follow_up_cannot_ask_for_a_stage(self):
+        from workshop.sources import GitHubSource
+
+        made = []
+        with mock.patch("workshop.sources.run", side_effect=lambda *a, **k: made.append(a) or "u/12"), mock.patch("workshop.sources.run_json", return_value={"labels": []}):
+            PrepareSource(GitHubSource(Path("/x"), "ai"), {}).hand_on_new("7", "", "T", "B", labels=["planned", "extra"])
+        [create] = [a for a in made if a[1:3] == ("issue", "create")]
+        self.assertEqual([create[i + 1] for i, a in enumerate(create) if a == "--label"], ["extra"])
+
     def test_a_failed_read_files_nothing(self):
         tickets = mock.Mock()
 
@@ -248,6 +301,12 @@ class Doctor(unittest.TestCase):
 
 
 class Stats(unittest.TestCase):
+    def test_a_ticket_that_only_had_reads_is_no_prepare_by_size(self):
+        spent = {"type": "spent", "repo": "r", "key": "prep-7", "step": "risk", "usd": 0.01, "minutes": 0.1, "tokens_in": 1, "tokens_out": 1}
+        sized = {"type": "sized", "repo": "r", "key": "prep-7", "size": "M", "by": "ai"}
+        for events in ([spent], [sized, spent]):
+            self.assertNotIn("Prepare cost by size", stats(events))
+
     def test_finished_tickets_are_tabled_by_size_and_risk_with_their_pr_runs(self):
         spent = lambda key, usd: {"type": "spent", "repo": "r", "key": key, "step": "implement", "usd": usd, "minutes": 2.0, "tokens_in": 1, "tokens_out": 1}
         done = lambda key, pr: {"type": "finished", "repo": "r", "key": key, "pr": pr, "at": "2026-12-22T10:00:00Z"}
