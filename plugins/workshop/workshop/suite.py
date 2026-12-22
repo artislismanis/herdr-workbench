@@ -8,6 +8,7 @@ import select
 import signal
 import sys
 import time
+from collections.abc import Set
 from pathlib import Path
 from typing import Any
 
@@ -84,7 +85,7 @@ def run(argv: list[str], started: str = "", what: str = "") -> int:
     idle = float(os.environ.get(IDLE) or 180)
     root = line_root()
     root.mkdir(parents=True, exist_ok=True)
-    what = what or " ".join(argv)[:80]
+    what = what or Path(argv[0]).name  # not its arguments, as one can hold a token
     turn = Turn(root, what)
     # A holder above this one already has the line, so waiting for it would never end.
     held = os.environ.get(HELD, "").rpartition(":")
@@ -92,7 +93,7 @@ def run(argv: list[str], started: str = "", what: str = "") -> int:
         # saving, as a suite runs whatever workshop's own code has become while it waited.
         turn.take(math.inf, lambda said: print(f"Waiting in line to run a full test suite. {said}", file=sys.stderr, flush=True), saving=True)
         os.environ[HELD] = f"{root}:{os.getpid()}"
-        _keep(turn.lock.fileno(), program(what), idle)
+        _keep(turn.lock.fileno(), what, idle)
     if started:
         # Whole or not at all, as a part of the number would read as a time long past.
         Path(f"{started}.new").write_text(str(time.time()), encoding="utf-8")
@@ -111,6 +112,7 @@ def _keep(lock: int, name: str, idle: float) -> None:
     """Leaves a process holding the lock until this one ends or is stopped for no progress. The suite can then be this very process, and nothing it leaves behind holds the line."""
     top, taken = os.getpid(), time.monotonic()
     suite = os.pidfd_open(top)
+    others = _tree(top).keys() - {top}  # a job of the shell that became this process is no part of the suite
     if middle := os.fork():
         os.close(suite)
         # A caller that ignores SIGCHLD leaves no child to wait for.
@@ -129,16 +131,21 @@ def _keep(lock: int, name: str, idle: float) -> None:
     os.closerange(3, low)
     os.closerange(low + 1, high)
     os.closerange(high + 1, os.sysconf("SC_OPEN_MAX"))
+    _watch(top, suite, name, idle, others, taken)
+
+
+def _watch(top: int, suite: int, name: str, idle: float, others: Set[int], taken: float) -> None:
+    """Never returns. An `idle` of 0 only waits for the suite to end."""
     try:
-        if _hung(top, suite, idle):
-            _stop(top, name, idle, int(time.monotonic() - taken))
+        if idle > 0 and _hung(top, suite, idle, others):
+            _stop(top, name, idle, int(time.monotonic() - taken), others)
     finally:  # a fault in the watch must neither free the line early nor go on to run the suite again
         select.select([suite], [], [])
         os._exit(0)
 
 
-def _tree(top: int) -> dict[int, float]:
-    """The CPU seconds of `top` and of each process under it, with those of the children each has seen end."""
+def _tree(top: int, others: Set[int] = frozenset()) -> dict[int, float]:
+    """The CPU seconds of `top` and of each process under it, with those of the children each has seen end. Leaves out `others` and what they start."""
     found: dict[int, tuple[int, float]] = {}
     for stat in Path("/proc").glob("[0-9]*/stat"):
         with contextlib.suppress(FileNotFoundError, ProcessLookupError):
@@ -146,7 +153,7 @@ def _tree(top: int) -> dict[int, float]:
             found[int(stat.parent.name)] = int(fields[1]), sum(map(int, fields[11:15])) / os.sysconf("SC_CLK_TCK")
     tree = [top] if top in found else []
     for pid in tree:  # grows as it goes
-        tree += [child for child, (parent, _) in found.items() if parent == pid]
+        tree += [child for child, (parent, _) in found.items() if parent == pid and child not in others]
     return {pid: found[pid][1] for pid in tree}
 
 
@@ -158,11 +165,11 @@ def _written(pid: int) -> int:
         return 0
 
 
-def _hung(top: int, suite: int, idle: float) -> bool:
+def _hung(top: int, suite: int, idle: float, others: Set[int]) -> bool:
     """Waits until the suite ends, or until its whole tree has written nothing and used under 1% of a core for `idle` seconds."""
     since, before = time.monotonic(), (0.0, -1)
     while not select.select([suite], [], [], min(5, idle / 10))[0]:
-        tree = _tree(top)
+        tree = _tree(top, others)
         used = sum(tree.values()), sum(map(_written, tree))
         if used[1] != before[1] or abs(used[0] - before[0]) >= idle / 100:
             since, before = time.monotonic(), used
@@ -171,13 +178,13 @@ def _hung(top: int, suite: int, idle: float) -> bool:
     return False
 
 
-def _stop(top: int, name: str, idle: float, held: int) -> None:
+def _stop(top: int, name: str, idle: float, held: int, others: Set[int]) -> None:
     """Stops the suite and what it started, each by a handle on the process, so a reused pid is never hit. Not its group, which can be the caller's."""
     handles = {}
-    for pid in _tree(top):
+    for pid in _tree(top, others):
         with contextlib.suppress(ProcessLookupError):
             handles[pid] = os.pidfd_open(pid)
-    tree = _tree(top)
+    tree = _tree(top, others)
     handles = {pid: handle for pid, handle in handles.items() if pid in tree}
     folder = os.readlink(f"/proc/{top}/cwd")
     with contextlib.suppress(OSError):  # the event says it too, where the output is closed or full
@@ -187,6 +194,7 @@ def _stop(top: int, name: str, idle: float, held: int) -> None:
     # The top first, by a signal no program uses, so the caller gets this exit code and not one the program picks as its children die.
     for pid, handle in handles.items():
         _signal(handle, signal.SIGRTMAX if pid == top else signal.SIGTERM)
+        _signal(handle, signal.SIGCONT)  # a suspended one gets the signal only once it goes on
     left, deadline = set(handles.values()), time.monotonic() + min(KILL_GRACE, idle)
     while left and (wait := deadline - time.monotonic()) > 0:
         left -= set(select.select(list(left), [], [], wait)[0])

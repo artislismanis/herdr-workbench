@@ -106,6 +106,34 @@ class Hung(unittest.TestCase):
         self.assertIn("workshop suite: stopped qa,", report.read_text())
         self.assertEqual((self.logged()["repo"], self.logged()["command"]), ("workshop", "qa"))
 
+    def test_a_job_the_caller_started_first_is_left_alone(self):
+        # The shell becomes the suite, as this is its last command, so the job is a child of the suite.
+        said = subprocess.run(["bash", "-c", 'sleep 30 >/dev/null 2>&1 & echo $!; exec "$@"', "bash", WORKSHOP, "suite", "--", "sleep", "60"], env=self.env, cwd=self.work, capture_output=True, text=True, timeout=20)
+        job = int(said.stdout)
+        self.logged()
+        left = alive(job)
+        if left:
+            os.kill(job, signal.SIGKILL)
+        self.assertEqual((said.returncode, left), (128 - HUNG, True))
+
+    def test_a_suspended_command_gives_the_same_code(self):
+        process = self.spawn("import os, signal; os.kill(os.getpid(), signal.SIGSTOP)")
+        process.communicate(timeout=20)
+        self.assertEqual(process.returncode, 128 - HUNG)
+
+    def test_an_idle_time_of_0_turns_the_watch_off(self):
+        with mock.patch.object(suite, "_hung") as hung, mock.patch.object(suite.select, "select"), mock.patch.object(suite.os, "_exit"):
+            suite._watch(1, 1, "x", 0, set(), 0)
+        hung.assert_not_called()
+
+    def test_those_who_wait_see_the_program_and_not_its_arguments(self):
+        first = self.spawn("import time; time.sleep(1)  # s3cret", **{suite.IDLE: "60"})
+        until(lambda: suite.holder(self.home / ".local/state/workshop-suite"))
+        said = self.spawn("pass").communicate(timeout=20)[1]
+        first.communicate(timeout=20)
+        self.assertIn(f"held for {Path(sys.executable).name} for", said)
+        self.assertNotIn("s3cret", said)
+
     def test_status_says_who_holds_the_line(self):
         engine = fake_engine(self.store)
         self.store.save(Run("r", "1", "/r", "main", {"steps": []}, worktree=str(self.work)))
