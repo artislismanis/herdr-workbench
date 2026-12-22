@@ -71,7 +71,7 @@ class Found:
 
 def sound(entry: object, kinds: dict[str, Any]) -> bool:
     """The guard on an entry of a state file: one that fails it is skipped, and the rest still shows."""
-    return isinstance(entry, dict) and all(isinstance(entry.get(key), kind) for key, kind in kinds.items())
+    return isinstance(entry, dict) and all(key in entry and isinstance(entry[key], kind) for key, kind in kinds.items())
 
 
 def sound_row(row: object) -> bool:
