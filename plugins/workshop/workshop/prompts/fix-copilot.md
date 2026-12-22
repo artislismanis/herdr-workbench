@@ -11,6 +11,8 @@ Before you write new production code, go up this ladder and take the first rung 
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
+Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper.
+
 {commits}
 
 Do not post, comment, reply to or resolve anything on GitHub. Workshop pushes what isn't pushed yet, then replies to and resolves each thread.

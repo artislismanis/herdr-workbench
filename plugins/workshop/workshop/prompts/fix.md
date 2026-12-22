@@ -6,6 +6,8 @@ Before you write new production code, go up this ladder and take the first rung 
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
+Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper.
+
 Before you change anything, write `{run}/premise.md` with one line, `PREMISE: <what you believe is wrong>`.
 
 Its report is `{report}`. Where it marks its findings by kind, fix only the `blocking` ones, and leave each `note` to the person, and each `pre-existing` one too. If you think a `blocking` finding is wrong, change no code for it: list it in your report under `## Disputed`, as `- F1 from {sender}: why`, as each reviewer numbers its own findings, and the reviewer decides. Where it marks none, fix what it found. {commits}
