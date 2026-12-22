@@ -13,7 +13,7 @@ from typing import Any
 
 from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, sharing, step_prompt, waits_reason
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -1054,6 +1054,11 @@ class Steps:
                     run.files_planned = listed([found[-1]])
                 except ValueError as wrong:  # only a guess, so it never stops the run
                     self.store.event(run, "check_failed", reason=f"files planned: the `FILES:` line {wrong}")
+                try:
+                    run.files_planned = self.tools.planned_parts(Path(run.worktree), run.files_planned)
+                except Exception as failed:  # `ast` raises MemoryError on a long enough file
+                    self.store.event(run, "check_failed", reason=f"files planned: {failed!r}")
+                    run.files_planned = [bare(entry) for entry in run.files_planned]
             run.files_due = delivers(run) and not workstreams.talked(self.store, run.repo, run.key)
             run.files_at = run.files_at or (self.clock() if run.files_due else 0.0)  # a run with a talk list had it from its start
 
