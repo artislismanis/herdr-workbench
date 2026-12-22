@@ -541,6 +541,7 @@ class Planning:
             self._checked_out(run, Path(run.worktree))
         elif run.on_a_pr and not run.start:  # what a drop counts this run's commits from
             run.start = self.tools.head(Path(run.worktree))
+            run.began_level = run.replying and self._level(run)
         if not run.pane:
             # A fix in the delivery's checkout opens the delivery's workspace, and herdr would relabel it after the fix.
             owner = next((r.key for r in self.store.all() if r.repo == run.repo and r.key != run.key and r.worktree == run.worktree), run.key)

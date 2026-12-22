@@ -126,6 +126,62 @@ class Merge(unittest.TestCase):
                     self.requiring(required, **states)[0].tools.merge.assert_called_once()  # as before without the setting
         self.requiring(["test"], partly, test="SUCCESS", lint="SKIPPED")[0].tools.merge.assert_called_once()
 
+    def answer(self, given):
+        if isinstance(given, Exception):
+            raise given
+        return given
+
+    def stacked(self, foot, commands, states, stack=True, base="main", below=()):
+        """A merge of a PR on the branch layer1, which requires nothing. foot is what the base under the stack requires, and below the checks of each open PR under this one."""
+        engine = merging_engine()
+        engine.tools.against_base.return_value["branch"] = "layer1"
+        engine.tools.in_stack.side_effect = lambda url: self.answer(stack)
+        engine.tools.stack_base.side_effect = lambda url: self.answer(base)
+        every = {self.URL: states} | {f"{self.URL}{n}": found for n, found in enumerate(below)}
+        engine.tools.open_below.return_value = [{"html_url": url} for url in every if url != self.URL]
+        engine.tools.checks.side_effect = lambda url: ("head", [{"name": name, "state": state, "link": ""} for name, state in every[url].items()])
+        engine.tools.open_threads.return_value = 0
+        engine.tools.required_checks.side_effect = lambda url, branch: [] if branch == "layer1" else foot() if callable(foot) else foot
+        engine.store.all.return_value = []
+        with cli_patch("repo_of", return_value=("r", "9")):
+            try:
+                return engine, cli.merge(engine, {"repos": {"r": {"merge": "admin", "commands": commands}}}, self.URL)
+            except ToolError as refused:
+                engine.tools.merge.assert_not_called()
+                return engine, str(refused)
+
+    def test_a_stacked_pr_merges_on_the_checks_the_foot_of_its_stack_requires(self):
+        partly, green = {"touched": {"tests/*.bats": "bats {files}"}}, {"test": "SUCCESS", "lint": "SUCCESS"}
+        self.stacked(["test"], partly, green)[0].tools.merge.assert_called_once_with(self.URL, True, "head")
+        unreadable = mock.Mock(side_effect=ToolError("403"))
+        for foot, states, more, why in (
+            (["test"], {"test": "FAILURE", "lint": "SUCCESS"}, {}, "checks failed"),
+            (["test"], {"test": "IN_PROGRESS", "lint": "SUCCESS"}, {}, "checks pending"),
+            (["test"], {"test": "SKIPPED", "lint": "SUCCESS"}, {}, "test hasn't passed"),
+            (["test"], {"lint": "SUCCESS"}, {}, "main requires test, not started yet"),
+            (["test"], {}, {}, "main requires test, not started yet"),
+            ([], green, {}, "main requires no check"),
+            (unreadable, green, {}, "can't read which checks main requires"),
+            (["test"], green, {"stack": False}, "layer1 requires no check"),
+            (["test"], green, {"stack": ToolError("no stacks")}, "no stacks"),
+            (["test"], green, {"base": ToolError("no foot")}, "no foot"),
+        ):
+            with self.subTest(why, states=states):
+                self.assertIn(why, self.stacked(foot, partly, states, **more)[1])
+
+    def test_every_open_pr_that_lands_with_a_stacked_one_needs_the_same_checks(self):
+        partly, green = {"touched": {"tests/*.bats": "bats {files}"}}, {"test": "SUCCESS"}
+        self.stacked(["test"], partly, green, below=[green | {"lint": "FAILURE"}, green])[0].tools.merge.assert_called_once()
+        for bad in ({"test": "FAILURE"}, {"test": "IN_PROGRESS"}, {"test": "SKIPPED"}, {"lint": "SUCCESS"}, {}):
+            for below in ([bad, green], [green, bad]):
+                with self.subTest(below):
+                    self.assertIn(f"test hasn't passed on {self.URL}{below.index(bad)}, which merges with it", self.stacked(["test"], partly, green, below=below)[1])
+
+    def test_a_stacked_pr_merges_as_before_where_qa_runs_the_full_suite(self):
+        engine, _ = self.stacked(["test"], {}, {"lint": "SUCCESS"})
+        engine.tools.merge.assert_called_once_with(self.URL, True, "head")
+        engine.tools.required_checks.assert_called_once_with(self.URL, "layer1")
+
     def test_an_open_thread_stops_even_an_admin_merge(self):
         self.threads = 2
         with self.assertRaisesRegex(ToolError, "2 open threads"):
