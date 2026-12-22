@@ -4,6 +4,8 @@ Before you write new production code, go up this ladder and take the first rung 
 
 <!-- workshop -->
 
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
 What failed is in `{report}`. The ticket is in `{run}/brief.md`, with earlier steps' reports beside it. {commits}
 
 When you're done, write `{out}` again, updated for what you changed. Keep its `##` sections, with `## Acceptance criteria`, `## Regression test` and `## How to revert` in the form below.

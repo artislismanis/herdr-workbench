@@ -521,7 +521,7 @@ class ReviewKinds(unittest.TestCase):
         self.engine._record_findings(self.run, review, "waved")
         self.assertEqual(len(self.events("finding")), 1)
 
-    def repeated(self, body=FOUND, changed=()):
+    def repeated(self, body=FOUND, changed=(), judged="", later=""):
         """F1 is fixed in round 2, after another finding sends the work back, and raised again in round 3."""
         self.built()
         self.named()
@@ -530,7 +530,8 @@ class ReviewKinds(unittest.TestCase):
         self.reviewed("CHANGES_NEEDED", "## Findings\n\n### F2 blocking: The name is wrong\n\n## Addressed\n\n- F1 fixed: a.py:3\n")
         self.built()
         self.tools.touched_files = list(changed)
-        self.reviewed("CHANGES_NEEDED", body)
+        self.tools.replies = [judged] if judged else []
+        self.reviewed("CHANGES_NEEDED", later or body)
 
     def test_a_settled_finding_raised_again_on_unchanged_code_is_dropped(self):
         self.pipeline["steps"][1]["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 5}}
@@ -561,6 +562,85 @@ class ReviewKinds(unittest.TestCase):
                 self.repeated(body, changed)
                 self.assertEqual((self.run.current["id"], len(self.events("sent_back"))), ("implement", 3))
                 self.assertNotIn("Checked and dropped", self.report())
+
+    AGAIN = "## Findings\n\n### F3 blocking: The sum comes out wrong\n\nIn a.py:3 it adds the tax twice.\n"
+
+    def again(self, body=AGAIN, changed=(), judged="SAME | the same fault"):
+        self.pipeline["steps"][1]["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 5}}
+        self.run = self.engine.start("r", "1", self.root, "main", self.pipeline, self.source, restart=True)
+        self.repeated(self.FOUND, changed, judged, body)
+
+    def test_a_settled_finding_raised_under_a_new_id_on_unchanged_code_is_dropped(self):
+        self.again()
+        self.assertEqual((self.run.current["id"], len(self.events("sent_back"))), ("ai-review", 2))
+        self.assertIn("the same claim as F1, settled in round 2 as fixed; the code under it hasn't changed", self.report())
+        self.assertEqual(findings(self.report()), [])
+        self.assertEqual([e["repeats"] for e in self.events("checked") if "repeats" in e], [["F3"]])
+        judge = next(call for call in self.tools.asked if "Settled claim" in call["prompt"])
+        for text in ("The total is wrong", "it adds the tax twice", "SAME", "DIFFERENT"):
+            self.assertIn(text, judge["prompt"])
+        self.assertEqual(judge["tools"], [])
+
+    def test_a_new_id_still_blocks_where_it_cannot_be_called_a_repeat(self):
+        elsewhere = self.AGAIN.replace("a.py", "b.py")
+        cases = (
+            ("the file changed", self.AGAIN, ["a.py"], "SAME | x"),
+            ("no settled finding names the file", elsewhere, [], "SAME | x"),
+            ("it also names a changed file", self.AGAIN.replace("a.py:3", "a.py:3 and b.py:9"), ["b.py"], "SAME | x"),
+            ("the judge says the claims differ", self.AGAIN, [], "DIFFERENT | another fault"),
+            ("the judge brings new evidence", self.AGAIN, [], "DIFFERENT | it now fails on a null"),
+            ("the judge gives no clear answer", self.AGAIN, [], "maybe"),
+            ("the judge gives two answers", self.AGAIN, [], "SAME | x\nDIFFERENT | y"),
+            ("the judge fails", self.AGAIN, [], ToolError("down")),
+        )
+        for case, body, changed, judged in cases:
+            with self.subTest(case):
+                self.setUp()
+                self.again(body, changed, judged)
+                self.assertEqual((self.run.current["id"], len(self.events("sent_back"))), ("implement", 3))
+                self.assertNotIn("Checked and dropped", self.report())
+                self.assertEqual([e for e in self.events("checked") if e.get("repeats")], [])
+
+    def test_no_judge_is_asked_while_nothing_is_settled(self):
+        self.built()
+        self.named()
+        self.reviewed("CHANGES_NEEDED", self.FOUND)
+        self.assertEqual([call for call in self.tools.asked if "DIFFERENT" in call["prompt"]], [])
+
+    def test_the_stop_at_the_round_cap_offers_the_rethink(self):
+        self.capped(self.BLOCKING, self.BLOCKING, self.BLOCKING)
+        self.assertEqual(self.engine.choices(self.run), ([("Rethink the approach", "rethink", ""), ("Run it again", "retry", "")], "Say what to change first", "retry"))
+        self.assertIn("ai-review still says CHANGES_NEEDED after 2 rounds.", self.run.reason)
+        self.assertEqual(lead.stopped(self.run), "")
+
+    def sent(self, step):
+        """The newest prompt the step was sent."""
+        found = {int(m[1]): path for path in self.files().glob(f"prompt-{step}-*.md") if (m := re.fullmatch(rf"prompt-{step}-(\d+)\.md", path.name))}
+        return found[max(found)].read_text()
+
+    def test_a_rethink_sends_implement_the_open_findings_and_what_was_tried(self):
+        self.capped(self.BLOCKING, self.BLOCKING + "Tried: rounded it\n", self.BLOCKING + "Tried: used decimals\n### F2 blocking: A leak\n")
+        self.run = self.engine.rethink(self.run, "Split it differently")
+        self.assertEqual((self.run.current["id"], self.run.status), ("implement", "running"))
+        told = self.sent("implement")
+        for text in ("Build the change the task list asks for", "- F1: The total is wrong", "Tried: rounded it", "Tried: used decimals", "- F2: A leak", "Tried: nothing yet", "Name the approach that failed and build another", "feedback.md"):
+            self.assertIn(text, told)
+        self.assertNotIn("{open}", told)
+        self.assertIn("Split it differently", (self.files() / "feedback.md").read_text())
+
+    def test_the_review_after_a_rethink_is_a_full_first_round(self):
+        self.capped(self.BLOCKING, self.BLOCKING, self.BLOCKING)
+        self.run = self.engine.rethink(self.run)
+        self.built()
+        self.assertEqual(self.run.current["id"], "ai-review")
+        self.assertNotIn("git diff tree", self.sent("ai-review"))
+        self.assertEqual(self.run.loops.get("ai-review", 0), 0)
+
+    def test_a_rethink_needs_a_stop_at_a_round_cap(self):
+        self.needs_you()
+        with self.assertRaisesRegex(KeyError, "round cap"):
+            self.engine.rethink(self.run)
+        self.assertEqual((self.run.current["id"], self.run.status), ("ai-review", "parked"))
 
     def test_your_call_parks_with_its_recommendation_first_and_the_lead_leaves_it(self):
         self.needs_you()
@@ -738,6 +818,17 @@ class SecurityFindings(unittest.TestCase):
     def ledger(self):
         return json.loads((self.files() / "findings.json").read_text())
 
+    def test_a_second_security_round_reads_the_diff_since_the_last(self):
+        self.to_security()
+        self.assertNotIn("git diff tree", self.tools.prompts[-1][1])
+        first_saw = self.run.checking
+        self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nVERDICT: CHANGES_NEEDED\n")
+        self.finish("implement", "Done\n")
+        self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
+        self.assertEqual(self.run.current["id"], "security")
+        self.assertNotEqual(first_saw, self.run.reviewed)
+        self.assertIn(f"git diff {first_saw} {self.run.checking}", self.tools.prompts[-1][1])
+
     def test_only_workshops_security_step_has_its_findings_handled(self):
         self.assertTrue(_sorts_findings({"id": "security"} | blocks()["security"]))
         self.assertFalse(_sorts_findings({"id": "security"} | blocks()["security"] | {"own": True}))
@@ -823,6 +914,61 @@ class SecurityFindings(unittest.TestCase):
         self.to_security("## Findings\n\n## Handover\n\n- Built it.\n- Recommendation: approve\n")
         self.finish("security", "## Findings\n\n### F2 pre-existing: An old hole\n### F3 note: A weak default\n\nVERDICT: PASS\n")
         self.assertEqual(self.engine.handover(self.run, []), "- Built it.\n- Recommendation: approve\n- security F2 pre-existing (candidate follow-up): An old hole\n- security F3 note: A weak default")
+
+
+class RoundCap(unittest.TestCase):
+    """Both reviewers of a medium cell stop at round 3, and offer the rethink there."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+        by = {s["id"]: s for s in profiles.build("M-medium", profiles.shipped()["M-medium"])["steps"]}
+        pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"]]}
+        self.run = self.engine.start("r", "1", self.root, "main", pipeline, self.source)
+        self.files = self.engine.store.files(self.run)
+
+    def finish(self, step, text):
+        (self.files / f"{step}.md").write_text(text)
+        self.tools.statuses[self.run.step_agent or self.run.agent] = "idle"
+        self.run = self.engine.advance(self.run)
+
+    def stop(self, step):
+        for _ in range(3):
+            self.finish("implement", "Done\n")
+            if step == "security":
+                self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
+            self.finish(step, "## Findings\n\n### F1 blocking: An injection\n\nIn a.py:3.\n\nVERDICT: CHANGES_NEEDED\n")
+
+    def test_each_reviewer_stops_at_round_three_with_the_rethink_first(self):
+        for step in ("ai-review", "security"):
+            with self.subTest(step):
+                self.setUp()
+                self.stop(step)
+                self.assertEqual((self.run.status, self.run.current["id"]), ("parked", step))
+                self.assertIn(f"{step} still says CHANGES_NEEDED after 2 rounds.", self.run.reason)
+                self.assertEqual(self.engine.choices(self.run), ([("Rethink the approach", "rethink", ""), ("Run it again", "retry", "")], "Say what to change first", "retry"))
+                self.assertEqual(lead.stopped(self.run), "")
+
+    def test_a_rethink_from_the_security_stop_goes_to_implement_with_its_findings(self):
+        self.stop("security")
+        self.run = self.engine.rethink(self.run)
+        self.assertEqual(self.run.current["id"], "implement")
+        sent = max(self.files.glob("prompt-implement-*.md"), key=lambda path: int(path.stem.rpartition("-")[2]))
+        self.assertIn("- F1: An injection", sent.read_text())
+
+    def test_the_security_prompt_asks_for_the_class_of_bug_and_every_place(self):
+        asked = "A finding names the class of bug and every place in the diff where it occurs, each as `path:line`, not only the first, so that one round of fixes clears it."
+        self.assertIn(asked, prompt_text("security.md"))
+        self.assertIn(asked, prompt_text("ai-review.md"))
+
+    def test_the_command_is_known_and_names_a_run(self):
+        from workshop.__main__ import COMMANDS, NAMES_A_RUN
+        from workshop.share import WHAT
+
+        self.assertIn("rethink", COMMANDS)
+        self.assertIn("rethink", NAMES_A_RUN)
+        self.assertIn("rethink", WHAT)
 
 
 class Replies(unittest.TestCase):

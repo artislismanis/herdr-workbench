@@ -12,6 +12,8 @@ If the merge is in already, and the checks failed afterwards, fix what the merge
 
 <!-- workshop -->
 
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
 {commits}
 
 Do not post, or change anything outside this checkout.
