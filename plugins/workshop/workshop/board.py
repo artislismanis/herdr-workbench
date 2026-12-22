@@ -935,10 +935,10 @@ class Board:
             if not self.asking:  # never over a question you're answering
                 self.reasked.add(url)
                 self.begin_note(self.merge_ask(url, head, again=True))
-        while self.refused:
-            self.draw_current(self.refused.pop(0))
         if self.refreshing:
             return
+        while self.refused:
+            self.draw_current(self.refused.pop(0))
         self.follow_up()
         if self.sizing and not self.asking and not (self.failed and self.message):  # never over a question, and an unread message would drop it
             self.ask_size(self.sizing.pop(0))

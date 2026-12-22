@@ -369,6 +369,24 @@ class MovedStop(unittest.TestCase):
         self.board.carry_on()
         self.assertIsNone(self.board.asking)
 
+    def test_a_refused_answer_opens_no_card_while_a_newer_one_is_sent(self):
+        self.gate()
+        self.queued()
+        self.enter()
+        self.gate(step=1)
+        self.type_in("newer")
+        self.enter()
+        seen = []
+
+        def sending(*args):
+            self.board.carry_on()
+            seen.append(self.board.asking)
+            self.saved(status="running", step=1)
+
+        self.tools.workshop.side_effect = sending
+        self.drain()
+        self.assertEqual(seen, [None])
+
     def test_the_same_answer_queued_twice_offers_nothing_and_opens_the_new_card(self):
         with mock.patch("workshop.board.left", return_value=True):
             for reason in ("Dev asks: which table?", "Dev asks: which column?"):
