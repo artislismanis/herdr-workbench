@@ -20,7 +20,7 @@ from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
-from .sources import MultiSource, ReplySource, failures, for_key, make_source
+from .sources import ReplySource, failures, for_key, make_source
 from .store import HERDR, SNAPSHOT, Run
 from .tools import owner_repo
 
@@ -591,10 +591,12 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     start_reviews(engine, cfg)
     if consulted is None:
         check_chat(engine, cfg)
-    start_ready(engine, cfg)
-    start_sweeps(engine, cfg)
-    for module in features.having("tick_ended").values():
-        module.tick_ended(engine, cfg)
+    try:
+        start_ready(engine, cfg)
+        start_sweeps(engine, cfg)
+    finally:
+        for module in features.having("tick_ended").values():
+            module.tick_ended(engine, cfg)
     note_herdr(engine, whole=True)  # last, as watch_prs and the rest ask herdr too
 
 def why_unstarted(pipeline: str, failed: Exception) -> str:
@@ -613,7 +615,7 @@ def in_turn(engine: Engine, cfg: dict[str, Any], skipped: dict[str, str]) -> tup
         try:
             keys = engine.in_order(name, source.ready())
         except STOPS as failed:
-            broken = broken or failed
+            broken, skipped[f"{name}/queue"] = broken or failed, str(failed)
             continue
         # A repo with several sources notes each that failed, and starts from the rest.
         skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}
@@ -662,8 +664,6 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                     skipped[ticket] = str(bad)
                     continue
             except STOPS as failed:
-                if not isinstance(source, MultiSource):
-                    raise
                 skipped[ticket] = str(failed)  # its source can't be read, and the others still start
                 continue
             if held := overlap_held(engine, cfg, name, key, below):
@@ -673,12 +673,13 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                 print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
             try:
                 begin(engine, cfg, name, key, below=below, floor=floor)
-            except (Park, PipelineError) as failed:  # both come before the claim, so the next tick can just try again
+            except (Park, PipelineError, *STOPS) as failed:  # it stops no other ticket, and the next tick tries again
                 skipped[ticket] = failing[ticket] = why_unstarted(pipeline, failed)
                 if said.get(ticket) != failing[ticket]:
                     print(f"{name}: {key} didn't start, {failing[ticket]}")
-                continue
-            if said.pop(ticket, None):
+                if not engine.store.exists(name, key):
+                    continue  # one that failed with its run made can hold a slot
+            if ticket not in failing and said.pop(ticket, None):
                 print(f"{name}: started {key}")
             if no_room(engine, cfg):
                 save_skipped(skipped)

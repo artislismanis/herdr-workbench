@@ -147,7 +147,7 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 
 A `decide` run stopped as planned, at a gate, with a question or over its budget (see Cost). A `fix` run stopped because something went wrong. Neither counts towards `max_active`, so agents can keep starting tickets while your pile grows. `max_waiting` stops that: with that many items waiting on you, no new tickets or sweeps start, and the board says `held`. Reviews and replies you start yourself still run. It's off by default.
 
-While the load on the machine is above `max_load`, no new tickets or sweeps start. The PR watch starts no fixes then either. The load is the average over the last minute. `workshop status` says so on one line, `held new tickets`, and the board on its bottom line. Runs under way and your own `workshop start` go on. It's off by default.
+While the load on the machine is above `max_load`, no new tickets or sweeps start. The PR watch starts no fixes then either. Independent reviews wait too, and so do the replies to what they find. The load is the average over the last minute. `workshop status` says so on one line, `held new tickets`, and the board on its bottom line. Runs under way and your own `workshop start` go on. It's off by default.
 
 `max_open_prs`, in a repo's table, limits the PRs rather than your pile: while that many of the repo's delivery PRs are open and unmerged, drafts included, the timer starts none of its tickets, and `workshop status` says why. It's counted from workshop's run files, so a run still on its way to a PR doesn't count yet, and as many as `max_active` can start below the limit. Sweeps, reviews, replies, fixes and your own `workshop start` still run. It's off by default.
 

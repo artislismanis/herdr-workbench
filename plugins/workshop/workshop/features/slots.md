@@ -7,7 +7,7 @@
 
 A tick looks at the slots once it has started what it can. It logs a `slots` event when the answer changes. The minutes are as exact as the time between ticks. A slot that frees and fills between two ticks counts as full.
 
-The first held ticket gives the reason. A limit on all tickets goes by name: `usage limits`, `max_waiting` or `max_load`. Under one, the tick looks for a waiting ticket in the queue saved for the board.
+The first held ticket gives the reason, or the first queue a tick could not read. A limit on all tickets goes by name: `usage limits`, `max_waiting` or `max_load`. Under one, the tick looks for a waiting ticket in the queue saved for the board.
 
 A wait of over 30 minutes between two ticks is left out. The machine was asleep, or the timer was off. A day has no line if no slot stood free, or if it came before the first `slots` event.
 

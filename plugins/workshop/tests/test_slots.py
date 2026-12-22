@@ -44,16 +44,31 @@ class Slots(unittest.TestCase):
         """What the board saves, with every ticket queued and these labelled `priority`."""
         self.store.write(SNAPSHOT, {"repos": {name: {"items": [{"key": key, "column": "queued"} | ({"priority": True} if key == first else {}) for key in ("1", "2")]} for name, first in labelled.items()}})
 
-    def start(self, max_active=9, broken=""):
-        begun = []
+    def start(self, max_active=9, broken="", unguarded="", failing="", leaves_run=False):
+        """What one start_ready began, then the error it raised. `skipped` holds what it saved for status."""
+        begun, self.skipped = [], {}
+
+        def guard(key):
+            if key == unguarded:
+                raise ToolError("no guard")
+            return ""
+
+        def begin(_engine, _cfg, name, key, **_):
+            if f"{name}/{key}" != failing:
+                begun.append(f"{name}/{key}")
+                return
+            if leaves_run:
+                self.run_file(key, status="running")
+                begun.append("half begun")
+            raise ToolError("no claim")
 
         def source(name, *_):
             made = mock.Mock()
             made.ready.side_effect = ToolError("no answer") if name == broken else lambda: ["1", "2"]
-            made.guard.return_value, made.held.return_value, made.body.return_value = "", [], ""
+            made.guard.side_effect, made.held.return_value, made.body.return_value = guard, [], ""
             return made
 
-        with cli_patch_multiple(make_source=mock.Mock(side_effect=source), begin=lambda _e, _c, name, key, **_: begun.append(f"{name}/{key}"), save_skipped=mock.Mock(), running=lambda _: begun), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
+        with cli_patch_multiple(make_source=mock.Mock(side_effect=source), begin=begin, save_skipped=self.skipped.update, running=lambda _: begun), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
             try:
                 cli.start_ready(self.engine, self.cfg | {"max_active": max_active})
             except ToolError as failed:
@@ -72,6 +87,18 @@ class Slots(unittest.TestCase):
     def test_a_repo_that_cant_be_read_raises_after_the_others_start(self):
         self.assertEqual(self.start(broken="a"), ["b/1", "b/2", "no answer"])
         self.assertEqual(self.start(max_active=1, broken="a"), ["b/1", "no answer"])
+        self.assertEqual(self.skipped, {"a/queue": "no answer"})
+
+    def test_a_priority_ticket_whose_guard_or_start_fails_stops_no_other(self):
+        self.poll(a="", b="2")
+        self.assertEqual(self.start(unguarded="2"), ["a/1", "b/1"])
+        self.assertEqual(self.skipped, {"b/2": "no guard", "a/2": "no guard"})
+        self.assertEqual(self.start(failing="b/2"), ["a/1", "a/2", "b/1"])
+        self.assertEqual(self.skipped, {"b/2": "no claim"})
+
+    def test_a_start_that_fails_with_its_run_made_still_takes_the_slot(self):
+        self.poll(a="1", b="")
+        self.assertEqual(self.start(max_active=1, failing="a/1", leaves_run=True), ["half begun"])
 
     def test_a_poll_saves_which_tickets_have_the_label(self):
         source = mock.Mock()
@@ -124,7 +151,13 @@ class Slots(unittest.TestCase):
             for name in names:
                 stack.enter_context(cli_patch(name))
             cli.tick(self.engine, self.cfg)
-        self.assertEqual([e["state"] for e in self.store.history()], ["empty"])
+            self.assertEqual([e["state"] for e in self.store.history()], ["empty"])
+            self.run_file("1", status="running")
+            for name in ("start_ready", "start_sweeps"):
+                (self.store.root / slots.STATE).unlink()
+                with cli_patch(name, side_effect=ToolError("no answer")), self.assertRaises(ToolError):
+                    cli.tick(self.engine, self.cfg)
+        self.assertEqual([e["state"] for e in self.store.history()], ["empty", "full", "full"])
 
     def test_the_minutes_split_by_reason_and_day_and_leave_out_a_gap(self):
         looks = [(-13 * 60, "empty", ""), (-11 * 60, "held", "max_load"), (-10 * 60, "held", "max_load"), (-9.5 * 60, "full", ""), (0, "empty", "")]
