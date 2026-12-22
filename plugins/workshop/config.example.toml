@@ -14,7 +14,7 @@
 # ── General ──────────────────────────────────────────────────────────────────────────────────────
 # Top-level keys. TOML puts any key under the [table] above it, so these must stay above every table.
 
-# max_active = 2              # agent runs at once. Runs stopped on you don't count, and your answer waits for a free slot
+# max_active = 2              # agent runs at once. Runs stopped on you don't count. An answer to an open agent goes at once, else it waits for a slot
 # max_waiting = 0             # 0 is off. At this many items waiting on you, no new tickets or sweeps start
 # done_hours = 24             # how long finished work stays on Delivery and Review
 # comment_prefix = "[ai]"     # starts everything workshop posts, so it never reads as your comment. Can't be empty
