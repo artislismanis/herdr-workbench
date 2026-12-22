@@ -1108,6 +1108,32 @@ class Tools:
     def behind(self, url: str, base: str, head: str) -> int:
         return self._compare(url, base, head)["behind_by"]
 
+    def files_between(self, url: str, old: str, new: str) -> list[str] | None:
+        """The files changed from one commit of the base to a later one. None where the list may be cut short, or old isn't on the way to new."""
+        found = self._compare(url, old, new)
+        return None if found["behind_by"] else _paths(found)
+
+    def tested_base(self, url: str, head: str, checks: list[dict[str, str]]) -> str:
+        """The commit of the base that the PR's checks ran on, or nothing where that can't be told: docs/how-to/deploy.md, "Checks against the base".
+
+        It's the first parent of GitHub's merge commit for the PR. GitHub can remake that commit after the checks ran, so it must be older than each run behind them.
+        """
+        made = run_json("gh", "pr", "view", url, "--json", "potentialMergeCommit")["potentialMergeCommit"]
+        if not made:
+            return ""
+        api = f"repos/{owner_repo(url)}"
+        commit = run_json("gh", "api", f"{api}/commits/{made['oid']}")
+        parents = [parent["sha"] for parent in commit["parents"]]
+        if len(parents) != 2 or parents[1] != head:
+            return ""
+        found = run_json("gh", "api", f"{api}/actions/runs?head_sha={head}&event=pull_request&per_page=100")
+        if found["total_count"] > len(found["workflow_runs"]):
+            return ""
+        first = {str(run["id"]): run["created_at"] for run in found["workflow_runs"]}  # a rerun renews its other times
+        ran = [(first[match[1]], c["state"]) for c in checks if (match := re.search(r"/actions/runs/(\d+)(?:/|$)", c["link"])) and match[1] in first]
+        proven = any(state == "SUCCESS" for _, state in ran) and all(at > commit["commit"]["committer"]["date"] for at, _ in ran)
+        return parents[0] if proven else ""
+
     def strict(self, url: str, branch: str) -> bool:
         """Whether the base asks for an up-to-date branch. Classic protection hides that from read access, so GitHub's state for the PR stands in."""
         owner, repo = url.rstrip("/").split("/")[-4:-2]

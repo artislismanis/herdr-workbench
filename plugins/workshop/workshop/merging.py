@@ -1,6 +1,6 @@
 """Merging a PR on your go: only the commit you were shown, and only where its base can't have changed what its checks saw.
 
-A PR behind its base that shares a file with it has the base merged into it first. A draft marked ready may start checks of its own.
+A PR whose files changed on its base since its checks ran has the base merged into it first. A draft marked ready may start checks of its own.
 Checks can take an hour, so either way the merge waits in MERGING and the tick finishes it. A wait for the second kind has "ready" set.
 A PR below it in a GitHub stack that's behind stops the merge, as workshop updates only the one you named.
 Your go covers the code you saw. A PR turned back into a draft, or with a run at work on it, loses it, and so does one whose run went back to work.

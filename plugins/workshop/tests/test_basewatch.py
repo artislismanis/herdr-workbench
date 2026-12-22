@@ -64,6 +64,7 @@ class Base(unittest.TestCase):
         tools.strict.return_value = False
         tools.in_stack.return_value = False
         tools.required_checks.return_value = []
+        tools.tested_base.return_value = ""
 
     def gap(self, url, head):
         theirs = [f for other in self.merged for f in self.files[other]]
@@ -161,6 +162,152 @@ class Skip(Base):
         self.engine.tools.stack_base.return_value = "main"
         self.merge(TWO)
         self.assertEqual(self.engine.store.read(BASES)[TWO]["branch"], "main")
+
+
+class Tested(Base):
+    """A PR whose merge base is far back, with a commit on its file since. "base" is the head of the base, and "tested" an older commit the checks ran on."""
+
+    def setUp(self):
+        super().setUp()
+        self.behind, self.draft = 10, False
+        tools = self.engine.tools
+        tools.against_base.side_effect = lambda url, head: {"behind": self.behind, "base": "base", "branch": "main", "mergeable": "MERGEABLE", "files": ["b.py"], "theirs": ["b.py", "c.py"]}
+        tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": self.draft, "baseRefName": "main", "mergeCommit": None}
+        tools.tested_base.return_value = "tested"
+
+    def updates(self):
+        self.assertIsInstance(self.merge(TWO), Updating)
+        self.engine.tools.update_branch.assert_called_once_with(TWO, "head2")
+        self.assertEqual(self.merged, [])
+
+    def merges(self):
+        self.merge(TWO)
+        self.engine.tools.update_branch.assert_not_called()
+        self.assertEqual(self.merged, [TWO])
+
+    def test_a_base_that_has_not_moved_since_the_checks_merges_with_no_update(self):
+        self.engine.tools.tested_base.return_value = "base"
+        self.engine.tools.files_between.return_value = []
+        self.merges()
+        self.engine.tools.files_between.assert_called_once_with(TWO, "base", "base")
+
+    def test_a_base_that_moved_on_a_shared_file_since_the_checks_brings_it_up_to_date(self):
+        self.engine.tools.files_between.return_value = ["b.py"]
+        self.updates()
+
+    def test_a_base_that_moved_on_other_files_since_the_checks_merges_with_no_update(self):
+        self.engine.tools.files_between.return_value = ["c.py"]
+        self.merges()
+
+    def test_a_tested_base_or_a_list_that_cant_be_told_brings_it_up_to_date(self):
+        for name, tested, files in (("no tested base", "", []), ("cut short", "tested", None), ("unreadable base", ToolError("no"), []), ("unreadable list", "tested", ToolError("no"))):
+            with self.subTest(name):
+                self.engine.store.write(MERGING, {})
+                self.engine.tools.update_branch.reset_mock()
+                self.engine.tools.tested_base.side_effect = [tested]
+                self.engine.tools.files_between.side_effect = [files]
+                self.updates()
+
+    def test_the_other_unsure_cases_still_bring_it_up_to_date(self):
+        self.engine.tools.files_between.return_value = []
+        for name, value in (("strict", True), ("in_stack", True), ("required_checks", ["scan"])):
+            with self.subTest(name), mock.patch.object(self.engine.tools, name, return_value=value):
+                self.engine.store.write(MERGING, {})
+                self.engine.tools.update_branch.reset_mock()
+                self.updates()
+
+    def test_a_level_pr_costs_no_read_of_the_tested_base(self):
+        self.behind = 0
+        self.merges()
+        self.engine.tools.tested_base.assert_not_called()
+
+    def test_a_recent_merge_counts_only_where_the_tested_base_lacks_it(self):
+        self.engine.tools.files_between.return_value = []
+        self.engine.store.write(BASES, {ONE: {"repo": "r", "slug": "o/r", "branch": "main", "commit": "merge1", "files": ["b.py"], "at": self.now, "red": [], "done": False}})
+        self.updates()
+        self.engine.store.write(MERGING, {})
+        self.engine.tools.update_branch.reset_mock()
+        self.engine.tools.behind.side_effect = lambda url, commit, head: int((commit, head) != ("merge1", "tested"))
+        self.merges()
+
+    def test_a_draft_leaves_draft_and_merges_at_once_with_no_update(self):
+        self.draft = True
+        self.engine.tools.files_between.return_value = []
+        self.merges()
+        self.engine.tools.mark_ready.assert_called_once()
+
+    def test_a_draft_that_starts_checks_waits_for_them_and_merges_with_no_update(self):
+        self.draft, state = True, "SUCCESS"
+        self.engine.tools.files_between.return_value = []
+
+        def leave(run, url):
+            nonlocal state
+            self.draft, state = False, "IN_PROGRESS"
+
+        self.engine.tools.mark_ready.side_effect = leave
+        self.engine.tools.checks.side_effect = lambda url: ("head2", ran(ci="SUCCESS", evals=state))
+        self.assertIsInstance(self.merge(TWO), Updating)
+        self.assertEqual(self.merged, [])
+        self.now, state = self.now + CI_SETTLE, "SUCCESS"
+        with cli_patch("repo_of", return_value=("r", "2")):
+            finish_merges(self.engine, CFG)
+        self.engine.tools.update_branch.assert_not_called()
+        self.assertEqual(self.merged, [TWO])
+
+
+class TestedBase(unittest.TestCase):
+    """Which commit of the base the PR's checks ran on, from the merge commit GitHub made and the runs on the head."""
+
+    MADE = "2026-12-22T09:00:26Z"
+
+    def read(self, runs=((1, "2026-12-22T09:00:28Z"),), checks=((1, "SUCCESS"),), parents=("tested", "head"), merge=True, total=None):
+        checks = [{"name": f"c{n}", "state": state, "link": f"https://github.com/o/r/actions/runs/{n}/job/5" if n else "https://ci.example/1"} for n, state in checks]
+        listed = {"total_count": len(runs) if total is None else total, "workflow_runs": [{"id": n, "created_at": at, "run_started_at": "2026-12-22T19:00:00Z"} for n, at in runs]}
+        answers = {
+            ("pr", "view", TWO, "--json", "potentialMergeCommit"): {"potentialMergeCommit": {"oid": "made"} if merge else None},
+            ("api", "repos/o/r/commits/made"): {"parents": [{"sha": sha} for sha in parents], "commit": {"committer": {"date": self.MADE}}},
+            ("api", "repos/o/r/actions/runs?head_sha=head&event=pull_request&per_page=100"): listed,
+        }
+        with mock.patch("workshop.tools.run_json", side_effect=lambda gh, *args: answers[args]):
+            return Tools.tested_base(mock.Mock(), TWO, "head", checks)
+
+    def test_it_is_the_first_parent_of_the_merge_commit_the_checks_ran_on(self):
+        self.assertEqual(self.read(), "tested")
+
+    def test_a_check_on_the_head_alone_neither_proves_nor_blocks_it(self):
+        self.assertEqual(self.read(checks=((1, "SUCCESS"), (2, "SUCCESS"), (0, "SUCCESS"))), "tested")
+        self.assertEqual(self.read(checks=((2, "SUCCESS"), (0, "SUCCESS"))), "")
+
+    def test_a_run_first_started_before_the_merge_commit_leaves_it_unknown(self):
+        early = "2026-12-22T09:00:20Z"  # each run here was started again later, as a rerun is
+        self.assertEqual(self.read(runs=((1, early),)), "")
+        self.assertEqual(self.read(runs=((1, "2026-12-22T09:00:28Z"), (2, early)), checks=((1, "SUCCESS"), (2, "SUCCESS"))), "")
+        self.assertEqual(self.read(runs=((1, self.MADE),)), "")
+
+    def test_a_merge_commit_of_another_head_or_none_leaves_it_unknown(self):
+        self.assertEqual(self.read(parents=("tested", "older")), "")
+        self.assertEqual(self.read(merge=False), "")
+
+    def test_a_skipped_check_alone_or_a_list_cut_short_leaves_it_unknown(self):
+        self.assertEqual(self.read(checks=((1, "SKIPPED"),)), "")
+        self.assertEqual(self.read(total=101), "")
+
+
+class FilesBetween(unittest.TestCase):
+    def read(self, **compared):
+        tools = mock.Mock()
+        tools._compare = lambda url, base, head: Tools._compare(tools, url, base, head)
+        with mock.patch("workshop.tools.run_json", return_value={"behind_by": 0, "files": [{"filename": "a.py"}]} | compared) as read:
+            found = Tools.files_between(tools, ONE, "old", "new")
+        read.assert_called_once_with("gh", "api", "repos/o/r/compare/old...new")
+        return found
+
+    def test_it_lists_the_files_changed_between_two_commits(self):
+        self.assertEqual(self.read(), ["a.py"])
+
+    def test_a_list_cut_short_or_a_commit_no_longer_on_the_base_is_none(self):
+        self.assertIsNone(self.read(files=[{"filename": "f"}] * 300))
+        self.assertIsNone(self.read(behind_by=1))
 
 
 class Reads(unittest.TestCase):

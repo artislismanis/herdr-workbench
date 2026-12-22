@@ -1,5 +1,6 @@
 """CI on a base after workshop merges into it, and whether a PR behind its base can merge as it is: docs/how-to/deploy.md, "Checks against the base"."""
 
+from functools import cache
 from typing import Any
 
 from .engine import STOPS, Engine
@@ -129,12 +130,16 @@ def refusal(engine: Engine, url: str, pr: dict[str, Any], head: str, usual: str,
 
 def catch_up(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str, str]], gap: dict[str, Any]) -> dict[str, Any] | None:
     """The gap to bring the PR up to date across, or None where it merges as it is. Anything unsure brings it up to date."""
-    mine = gap.get("files")
+    mine, tested = gap.get("files"), cache(lambda: engine.tools.tested_base(url, head, checks))
     try:
         if gap["behind"]:
             theirs = gap.get("theirs")
-            if mine is None or theirs is None or not checks or gap["mergeable"] == "CONFLICTING" or set(mine) & set(theirs):
+            if mine is None or theirs is None or not checks or gap["mergeable"] == "CONFLICTING":
                 return gap
+            if set(mine) & set(theirs):
+                since = engine.tools.files_between(url, tested(), gap["base"]) if tested() else None
+                if since is None or set(mine) & set(since):
+                    return gap
             if engine.tools.strict(url, gap["branch"]) or engine.tools.in_stack(url):
                 return gap
             if set(engine.tools.required_checks(url, gap["branch"])) - {c["name"] for c in checks}:
@@ -144,6 +149,8 @@ def catch_up(engine: Engine, repo: str, url: str, head: str, checks: list[dict[s
             recent = (entry["slug"], entry["branch"]) == (slug, gap["branch"]) and engine.clock() - entry["at"] < LAG
             unknown = recent and (mine is None or entry["files"] is None)
             if recent and (unknown or set(mine or []) & set(entry["files"] or [])) and not holds(engine, url, entry["commit"], head):
+                if gap["behind"] and tested() and holds(engine, url, entry["commit"], tested()):
+                    continue
                 return gap | {"base": entry["commit"] or gap["base"]}
     except STOPS as failed:
         engine.store.note(repo, "merge", "check_failed", reason=f"weighing whether {url} needs {gap['branch']}: {failed}")
