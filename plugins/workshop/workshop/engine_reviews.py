@@ -6,6 +6,7 @@ from typing import Any
 
 from . import app_evidence, autoapprove, causes, shadow
 from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
+from .engine_landing import unpushed_line
 from .pipeline import approvals_source
 from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
@@ -195,6 +196,58 @@ class Reviews:
         """The agent's draft replies. It writes this file by hand, so a bad one means none, not a stop."""
         return load_replies(self.store.files(run) / "replies.json")
 
+    def _level(self, run: Run) -> bool:
+        """Whether a reply starts from a worktree that holds only what GitHub has, so all it ends with is its own."""
+        work = Path(run.worktree)
+        try:
+            return not self.tools.changes(work) and self.tools.head(work) == self.tools.remote_tip(work, run.branch)
+        except STOPS:
+            return False
+
+    def _reply_waits(self, run: Run) -> str:
+        """Why a reply's fixes wait for your go, or nothing on a draft, which is yours alone."""
+        if not run.began_level:
+            return "The worktree wasn't known to be clean and level with GitHub when the run began."
+        pr = self.tools.pr_state(run.pr, fresh=True)
+        return "" if pr["state"] == "OPEN" and pr["isDraft"] else "The PR isn't a draft."
+
+    def _push_reply(self, run: Run, work: Path) -> None:
+        """Pushes a reply's fixes before it ends, where nothing has them wait for your go. Always a plain push, so git refuses one that would lose a commit."""
+        run.push_waits = ""
+        try:
+            changed = bool(self.tools.changes(work) or self.tools.unpushed(work, run.branch))
+        except STOPS:  # not known, which must not read as none
+            changed = True
+        try:
+            if not changed or (waits := self._reply_waits(run)):
+                run.push_waits = waits if changed else ""
+                try:
+                    self._note_commits(run, work, [])
+                except STOPS as failed:
+                    self.store.event(run, "check_failed", reason=str(failed))
+                return
+            if self.tools.merging(work):  # committing now would stage the conflict markers
+                raise Park("A merge is still in progress")
+            self._commit(run, work, f"Address review comments on {run.key.removeprefix('reply-')}")
+            if self._fix_checks(run, work) or self.tools.branch_secrets(work, run.base):
+                run.push_waits = "They change check config, or a commit looks like it holds a secret."
+                return
+            self._hold_reply_approvals(run)
+            if waits := self._reply_waits(run):  # again, as the commit's hooks can take minutes
+                run.push_waits = waits
+                return
+            self.tools.push(work, run.branch)
+            if (tip := self.tools.remote_tip(work, run.branch)) != (head := self.tools.head(work)):
+                raise Park(f"GitHub has {tip[:7] or 'no such branch'}, not {head[:7]}")
+        except (Park, *STOPS) as failed:
+            raise Park(f"The fixes in {work} may not be on GitHub: {str(failed).rstrip('.')}. Settle that there, then run workshop retry {run.repo}/{run.key}.") from failed
+        self.store.event(run, "pushed")
+
+    def _hold_reply_approvals(self, run: Run) -> None:
+        """Under the delivery's key where there is one, as the layers above sit on it."""
+        owner = next((r.key for r in self.store.all() if r.repo == run.repo and r.pr == run.pr and not r.on_a_pr and not r.landed), run.key)
+        self._hold_approvals(run.repo, owner, run.pr)
+
     def send_replies(self, run: Run) -> Run:
         """Your go: fixes first, so a reply that says fixed is true when it lands. Sent ones are recorded, so a retry doesn't repeat them."""
         if not run.replying or run.status != "done":
@@ -202,6 +255,7 @@ class Reviews:
         work = Path(run.worktree)
         self._commit(run, work, f"Address review comments on {run.key.removeprefix('reply-')}")
         if self.tools.unpushed(work, run.branch):
+            self._hold_reply_approvals(run)
             self.tools.push(work, run.branch)
             self.store.event(run, "pushed")
         run.left_unpushed = 0
@@ -232,6 +286,8 @@ class Reviews:
             report = self._report(run, step)
             if step["kind"] == "agent" and report.exists() and (said := section(report.read_text(encoding="utf-8", errors="replace"), "handover")):
                 break
+        if run.replying and run.left_unpushed:
+            said = [f"- When it ended: {unpushed_line(run.left_unpushed, run.branch)} {run.push_waits} prefix+shift+u pushes what's left with the replies.", *said]
         said = [*said, *self._security_handover(run)]
         events = self.store.events(run) if events is None else events
         # From what workshop saw, as an agent's report can leave it out.

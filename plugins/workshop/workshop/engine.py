@@ -473,9 +473,11 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             return
         if not run.on_a_pr:
             self._guard_hooks(run)  # before anything is posted, as the lead agent starts here
-        elif (run.replying or run.reviewing) and run.worktree:
+        elif run.replying and run.worktree:
+            self._push_reply(run, Path(run.worktree))
+        elif run.reviewing and run.worktree:
             try:
-                self._note_commits(run, Path(run.worktree), [])  # a reply's commits wait for your go, or it's someone's PR: you read the handover first
+                self._note_commits(run, Path(run.worktree), [])  # it's someone's PR: you read the handover first
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=str(failed))
         verdict = self._shadow(run, "handover") if not run.on_a_pr else ""  # before the post, as the handover shows its percentile
