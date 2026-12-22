@@ -1035,8 +1035,9 @@ class Tools:
         if who:
             run("gh", "pr", "edit", number, "--add-reviewer", ",".join(who), cwd=repo)
 
-    def pr_state(self, url: str) -> dict[str, Any]:
-        if (hit := self._warmed("pr_state", url)) is not None:
+    def pr_state(self, url: str, fresh: bool = False) -> dict[str, Any]:
+        """`fresh` asks GitHub even where a tick has read it already."""
+        if not fresh and (hit := self._warmed("pr_state", url)) is not None:
             return hit
         pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews")
         # GitHub leaves the decision blank on a branch whose rules ask for no review, though people approved it.

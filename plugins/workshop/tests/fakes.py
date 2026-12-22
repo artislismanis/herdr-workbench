@@ -475,7 +475,7 @@ class FakeTools:
         self.notes.append(title)
         self.bodies = [*getattr(self, "bodies", []), body]
 
-    def pr_state(self, url):
+    def pr_state(self, url, fresh=False):
         return {"state": "OPEN", "isDraft": True} | (self.pr if isinstance(self.pr, dict) else {})
 
     in_merge = False

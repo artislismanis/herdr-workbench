@@ -14,13 +14,17 @@ git = dropping.git
 
 class PushTools(dropping.RealGit):
     unpushed, push, remote_tip, contains, fork_point = Tools.unpushed, Tools.push, Tools.remote_tip, Tools.contains, Tools.fork_point
-    commit_all, made_here, merging, stage = Tools.commit_all, Tools.made_here, Tools.merging, Tools.stage
+    commit_all, made_here, merging, stage, force_push = Tools.commit_all, Tools.made_here, Tools.merging, Tools.stage, Tools.force_push
 
 
 class ReplyCase(dropping.Case):
+    def fix(self):
+        """What the agent does between its start and its report."""
+
     def finish(self, repo_path, **pr):
         self.tools.pr = {"isDraft": True} | pr
         run = self.engine.start("r", "reply-9", repo_path, "main", load("reply"), self.source, pr=dropping.PR, replying=True)
+        self.fix()
         return self.answer(run)
 
     def answer(self, run):
@@ -47,8 +51,18 @@ class OnRealGit(ReplyCase):
         git(self.repo, "fetch", "-q")
         git(self.repo, "worktree", "add", "-q", "-B", "workshop/7", str(self.work), "origin/workshop/7")
         self.tools.pr_worktree = lambda *args: (self.work, "workshop/7")
+        self.was = self.on_origin()
+
+    def fix(self):
         git(self.work, "commit", "-q", "--allow-empty", "-m", "the fix")
-        self.fix = git(self.work, "rev-parse", "HEAD")
+
+    def head(self):
+        return git(self.work, "rev-parse", "HEAD")
+
+    def theirs(self):
+        git(self.root, "clone", "-q", "-b", "workshop/7", "origin.git", "theirs")
+        git(self.root / "theirs", "-c", "user.name=s", "-c", "user.email=s@example.test", "commit", "-q", "--allow-empty", "-m", "theirs")
+        git(self.root / "theirs", "push", "-q", "origin", "workshop/7")
 
     def on_origin(self):
         return git(self.origin, "rev-parse", "workshop/7")
@@ -56,7 +70,7 @@ class OnRealGit(ReplyCase):
     def test_a_draft_has_the_fix_before_the_run_is_done_and_the_replies_wait(self):
         run = self.finish(self.repo)
         self.assertEqual((run.status, run.label, run.replied), ("done", "drafted", False), run.reason)
-        self.assertEqual((self.on_origin(), run.left_unpushed), (self.fix, 0))
+        self.assertEqual((self.on_origin(), run.left_unpushed), (self.head(), 0))
 
     def test_a_push_that_fails_stops_the_run_and_a_retry_sends_it(self):
         hook = self.origin / "hooks" / "pre-receive"
@@ -69,16 +83,42 @@ class OnRealGit(ReplyCase):
             self.assertIn(said, run.reason)
         hook.unlink()
         run = self.engine.retry(run)
-        self.assertEqual((run.status, self.on_origin()), ("done", self.fix), run.reason)
+        self.assertEqual((run.status, self.on_origin()), ("done", self.head()), run.reason)
 
-    def test_a_commit_someone_else_pushed_stops_the_run(self):
-        git(self.root, "clone", "-q", "-b", "workshop/7", "origin.git", "theirs")
-        git(self.root / "theirs", "-c", "user.name=s", "-c", "user.email=s@example.test", "commit", "-q", "--allow-empty", "-m", "theirs")
-        git(self.root / "theirs", "push", "-q", "origin", "workshop/7")
-        theirs = self.on_origin()
+    def test_work_in_the_worktree_before_the_run_is_never_pushed_early(self):
+        for before in ("a commit", "a new file"):
+            with self.subTest(before):
+                self.setUp()
+                if before == "a commit":
+                    git(self.work, "commit", "-q", "--allow-empty", "-m", "yours")
+                else:
+                    (self.work / "yours.txt").write_text("mine")
+                run = self.finish(self.repo)
+                self.assertEqual((run.status, self.on_origin()), ("done", self.was), run.reason)
+                self.assertIn("aren't pushed" if before == "a commit" else "isn't pushed", self.engine.handover(run))
+                self.assertIn("when the run began", self.engine.handover(run))
+
+    def test_a_teammates_commit_the_agent_dropped_stays_on_github(self):
+        def fix():
+            self.theirs()
+            git(self.work, "fetch", "-q")
+            git(self.work, "checkout", "-q", "--detach", "origin/workshop/7")
+            git(self.work, "checkout", "-q", "workshop/7")
+            git(self.work, "commit", "-q", "--allow-empty", "-m", "the fix")
+
+        self.fix = fix
         run = self.finish(self.repo)
-        self.assertEqual((run.status, self.on_origin()), ("parked", theirs))
-        self.assertIn("someone else has pushed", run.reason)
+        self.assertEqual((run.status, git(self.origin, "log", "-1", "--format=%s", "workshop/7")), ("parked", "theirs"))
+        self.assertIn("git push failed", run.reason)
+
+    def test_a_pr_marked_ready_since_the_tick_began_gets_no_push(self):
+        asked = mock.Mock(return_value={"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"})
+        self.tools.pr_state = lambda url, fresh=False: Tools.pr_state(self.tools, url, fresh)
+        self.tools._warmed = lambda read, *args: {"state": "OPEN", "isDraft": True}
+        with mock.patch("workshop.tools.run_json", asked):
+            run = self.finish(self.repo)
+        self.assertEqual((run.status, self.on_origin()), ("done", self.was), run.reason)
+        self.assertIn("isn't a draft", self.engine.handover(run))
 
 
 class WhatWaits(ReplyCase):
@@ -86,7 +126,7 @@ class WhatWaits(ReplyCase):
 
     def setUp(self):
         super().setUp()
-        self.tools.behind = 2
+        self.tools.behind, self.tools.tips = 2, {"their-branch": "one"}
 
     def test_these_wait_for_your_go_and_say_so(self):
         for why, pr, tools in (("open to the team", {"isDraft": False}, {}), ("check config", {}, {"edited_checks": {"origin/their-branch": ["ci.yml"]}}), ("a secret", {}, {"in_branch": ["key.pem"]})):
@@ -99,7 +139,7 @@ class WhatWaits(ReplyCase):
                     self.assertIn("2 commits on their-branch aren't pushed.", said)
 
     def test_github_at_another_head_after_the_push_stops_the_run(self):
-        self.tools.push = lambda work, branch: None
+        self.tools.push = lambda work, branch: setattr(self.tools, "tips", {branch: "other"})
         run = self.finish(self.root)
         self.assertEqual(run.status, "parked")
         self.assertIn("workshop retry r/reply-9", run.reason)
