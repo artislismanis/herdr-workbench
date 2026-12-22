@@ -28,11 +28,25 @@ jobs:
       - name: workshop undefined names
         run: uvx ruff@0.17.6 check --select F821 plugins/workshop
 
+      - name: start a sleep outside the suites
+        run: |
+          setsid sleep 6543 > /dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/outside.pid"
+
       - name: bats
         run: bats --print-output-on-failure tests/
 
       - name: workshop
         run: uvx --with pytest-xdist==3.9.0 pytest@9.2.0 -n auto --dist worksteal --durations=30 plugins/workshop/tests
+
+      - name: the suites left the outside sleep alone
+        run: |
+          pid=$(cat "$RUNNER_TEMP/outside.pid")
+          if [ "$(ps -o comm= -p "$pid")" != sleep ]; then
+            echo "A test killed a process it did not start: sleep, id $pid"
+            exit 1
+          fi
+          kill "$pid"
 
       # No secrets and no network: stand-in agents and recorded gh answers. See plugins/workshop/evals/README.md.
       - name: free evals
