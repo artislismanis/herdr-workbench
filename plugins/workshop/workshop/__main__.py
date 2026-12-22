@@ -160,12 +160,18 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     file = state_root() / "skipped.json"
     found = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
     skipped = {ticket: reason for ticket, reason in found.items() if not engine.store.exists(*ticket.split("/", 1))}
+    kept = {f"{run.repo}/{run.key}": f"{run.worktree}: {why}" for run in runs if (why := engine.kept_why(run))}
+    unpushed = {f"{run.repo}/{run.key}": line for run in runs if run.status == "done" and (line := engine.unpushed_left(run))}
     if as_json:
-        print(json.dumps({"runs": [run_fields(run) for run in runs], "held": held, "skipped": skipped}, indent=2))
+        print(json.dumps({"runs": [run_fields(run) for run in runs], "held": held, "skipped": skipped, "kept": kept, "unpushed": unpushed}, indent=2))
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
         print(f"{run.label:9} {run.repo}/{run.key} {step} {run.held or run.reason or run.pr}")
+    for ref, why in kept.items():
+        print(f"kept     {ref} {why}")
+    for ref, line in unpushed.items():
+        print(f"unpushed {ref} {line}")
     if held:
         print(f"held     new tickets: {held}")
     if proposed := lead.pending(engine):

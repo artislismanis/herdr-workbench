@@ -1,0 +1,226 @@
+import isolation  # noqa: F401
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workshop import __main__ as cli  # noqa: E402
+from workshop.engine import Engine  # noqa: E402
+from workshop.pipeline import load  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.store import Run, Store  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
+from fakes import FakeSource, FakeThrottle, FakeTools, OnAPr, to_draft  # noqa: E402
+
+PR = "https://example.test/o/r/pull/9"
+
+
+def git(cwd, *args):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class RealGit(FakeTools):
+    """Real git for what a drop checks and removes, so a branch can be seen to go."""
+
+    changes, current_branch, tip, ahead, on_pr, head = Tools.changes, Tools.current_branch, Tools.tip, Tools.ahead, Tools.on_pr, Tools.head
+    own_commits, has_branch, delete_branch, remove_worktree = Tools.own_commits, Tools.has_branch, Tools.delete_branch, Tools.remove_worktree
+
+
+class Case(unittest.TestCase):
+    TOOLS = FakeTools
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.tools, self.source = self.TOOLS(self.root), FakeSource()
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+
+    def stopped(self, key="7", **fields):
+        fields = {"repo": "r", "repo_path": str(self.root), "base": "main", "worktree": str(self.tools.work), "branch": "workshop/7", "pane": "w5:1", "status": "parked"} | fields
+        run = Run(key=key, pipeline=to_draft(), **fields)
+        self.engine.store.save(run)
+        return run
+
+
+class OnRealGit(Case):
+    TOOLS = RealGit
+
+    def setUp(self):
+        super().setUp()
+        self.repo, self.work = self.root / "repo", self.tools.work
+        git(self.root, "init", "-q", "--bare", "-b", "main", "origin.git")
+        git(self.root, "clone", "-q", "origin.git", "repo")
+        for name, value in (("user.name", "t"), ("user.email", "t@example.test")):
+            git(self.repo, "config", name, value)
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "start")
+        git(self.repo, "push", "-q", "origin", "main")
+        git(self.repo, "worktree", "add", "-q", "-b", "workshop/7", str(self.work))
+        # As wt does: it takes a clean worktree, and keeps a branch it can't see is merged.
+        stub = self.root / "bin" / "wt"
+        stub.parent.mkdir()
+        stub.write_text('#!/bin/sh\nfor last; do :; done\nexec git -C "$5" worktree remove "$last"\n')
+        stub.chmod(0o755)
+        patched = mock.patch.dict(os.environ, {"PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}"})
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def commit(self, name):
+        (self.work / name).write_text(name)
+        git(self.work, "add", name)
+        git(self.work, "commit", "-q", "-m", name)
+        return git(self.work, "rev-parse", "HEAD")
+
+    def drop(self, **fields):
+        run = self.engine.drop(self.stopped(repo_path=str(self.repo), **fields))
+        self.assertEqual((run.status, run.landed), ("done", "dropped"))
+        return run
+
+    def assert_gone(self, run):
+        self.assertEqual((self.work.exists(), git(self.repo, "branch", "--list", "workshop/7"), self.tools.closed_workspaces), (False, "", ["w5:1"]))
+        self.assertEqual((run.worktree, run.pane), ("", ""))
+
+    def assert_kept(self, run, why):
+        self.assertEqual((self.work.exists(), bool(git(self.repo, "branch", "--list", "workshop/7")), self.tools.closed_workspaces), (True, True, []))
+        self.assertIn(why, self.engine.kept_why(run))
+
+    def test_a_clean_run_leaves_nothing(self):
+        self.assert_gone(self.drop())
+
+    def test_a_run_squashed_into_the_base_by_its_pr_leaves_nothing(self):
+        head = self.commit("a")
+        git(self.repo, "merge", "-q", "--squash", "workshop/7")
+        git(self.repo, "commit", "-q", "-m", "squashed")
+        git(self.repo, "push", "-q", "origin", "main")
+        self.tools.pr = {"state": "MERGED", "headRefOid": head}
+        self.assert_gone(self.drop(pr=PR))
+
+    def test_commits_that_arent_merged_keep_it_all(self):
+        head = self.commit("a")
+        for state in ("OPEN", "CLOSED"):
+            with self.subTest(state):
+                self.tools.pr = {"state": state, "headRefOid": head}
+                self.assert_kept(self.drop(pr=PR), "workshop/7 has 1 commit that isn't on main or in a merged PR")
+
+    def test_an_untracked_file_keeps_it_all(self):
+        (self.work / "note.txt").write_text("mine")
+        self.assert_kept(self.drop(), "uncommitted or untracked files")
+
+    def test_an_uncommitted_change_keeps_it_all(self):
+        self.commit("a")
+        git(self.work, "push", "-q", "origin", "HEAD:main")
+        (self.work / "a").write_text("changed")
+        self.assert_kept(self.drop(), "uncommitted or untracked files")
+
+    def test_a_review_of_an_open_pr_leaves_nothing_as_github_has_it_all(self):
+        head = self.commit("a")
+        self.tools.pr = {"state": "OPEN", "headRefOid": head}
+        self.assert_gone(self.drop(pr=PR, reviewing=True))
+
+    def test_a_run_on_an_open_pr_keeps_what_it_committed(self):
+        start = git(self.work, "rev-parse", "HEAD")
+        head = self.commit("a")
+        self.tools.pr = {"state": "OPEN", "headRefOid": head}
+        self.assert_kept(self.drop(pr=PR, fixing=True, start=start), "1 commit of this run's")
+
+    def test_another_branch_checked_out_keeps_it_all(self):
+        git(self.work, "switch", "-q", "-c", "other")
+        self.assert_kept(self.drop(), "it's on other, not workshop/7")
+
+
+class Dropping(Case):
+    def setUp(self):
+        super().setUp()
+        self.tools.work.mkdir()
+        self.tools.on_branch, self.tools.ahead_count = "workshop/7", 0
+
+    def test_a_check_that_fails_keeps_it_and_the_run_still_ends(self):
+        with mock.patch.object(self.tools, "changes", side_effect=ToolError("git broke")):
+            run = self.engine.drop(self.stopped())
+        self.assertEqual((run.status, run.landed, self.tools.removed, self.tools.closed_workspaces, self.engine.kept_why(run)), ("done", "dropped", [], [], "git broke"))
+
+    def test_a_shared_checkout_stays_with_the_other_runs_pane(self):
+        for fields, holds in (({"replying": True, "pr": PR}, ""), ({}, str(self.tools.work))):
+            with self.subTest(**fields):
+                self.stopped("other", pane="w5:1")
+                run = self.engine.drop(self.stopped(**fields))
+                self.assertEqual((run.status, run.worktree, self.tools.removed, self.tools.closed, self.tools.closed_workspaces), ("done", holds, [], [], []))
+                self.assertEqual(self.engine.store.load("r", "other").worktree, str(self.tools.work))
+
+    def test_a_restart_makes_a_new_worktree(self):
+        self.engine.drop(self.stopped("DE-1", repo="repo"))
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
+        self.assertEqual((run.worktree, self.tools.worktrees, run.status), (str(self.tools.work), 1, "running"))
+
+    def test_status_lists_a_finished_run_that_kept_its_checkout(self):
+        self.tools.ahead_count = 2
+        self.engine.drop(self.stopped())
+        self.stopped("old", status="done", landed="dropped")
+        self.stopped("gone", status="done", landed="dropped", worktree=str(self.root / "gone"))
+        self.stopped("clean", status="done", landed="dropped", worktree="")
+        self.stopped("review", status="done", worktree=str(self.tools.work))
+        why = f"{self.tools.work}: workshop/7 has 2 commits that aren't on main or in a merged PR"
+        for as_json in (True, False):
+            with self.subTest(as_json=as_json), mock.patch.object(self.engine.throttle, "hold_new", lambda active: "", create=True), mock.patch.object(cli, "your_pile", return_value=""), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)}), contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.show_status(self.engine, {}, as_json)
+            if as_json:
+                self.assertEqual(json.loads(out.getvalue())["kept"], {"r/7": why, "r/old": f"{self.tools.work}: dropped before workshop recorded why"})
+            else:
+                self.assertIn(f"kept     r/7 {why}", out.getvalue())
+
+    def test_status_lists_a_landed_run_that_kept_its_checkout(self):
+        run = self.stopped(status="done", landed="merged")
+        self.tools.remove_fails = True
+        self.engine._tidy(run)
+        self.assertEqual(self.engine.kept_why(run), "wt: worktree has uncommitted changes")
+        shutil.rmtree(self.tools.work)
+        self.assertEqual(self.engine.kept_why(run), "")
+
+
+class Unpushed(OnAPr):
+    """A reply or conflict run that ends with commits only on this machine."""
+
+    REPLY = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS"]}]}
+
+    def reply(self, count):
+        self.tools.behind = count
+        run = self.engine.start("r", "reply-7", self.root, "main", self.REPLY, self.source, pr=self.URL, replying=True)
+        (self.engine.store.files(run) / "ai-review.md").write_text("VERDICT: PASS\n")
+        self.tools.statuses[run.step_agent or run.agent] = "idle"
+        return self.engine.advance(run)
+
+    def conflict(self, count):
+        run = self.engine.start("r", "conflict-7", self.root, "main", load("fix-conflict"), self.source, pr=self.URL, fixing=True, resolving=True)
+        (self.engine.store.files(run) / "fix-conflict.md").write_text("Merged.\n\nVERDICT: FIXED\n")
+        self.tools.statuses[run.agent] = "idle"
+        run = self.engine.advance(run)
+        self.tools.behind, self.tools.ci = count, self.GREEN  # as where you pass a ci step that stopped before its push
+        return self.later(run)
+
+    def test_the_notice_and_status_say_how_many_and_where(self):
+        for ends in (self.reply, self.conflict):
+            for count, line in ((2, "2 commits on their-branch aren't pushed."), (0, "")):
+                with self.subTest(ends=ends.__name__, count=count):
+                    self.setUp()
+                    run = ends(count)
+                    self.assertEqual(run.status, "done", run.reason)
+                    notice = self.tools.bodies[-1]
+                    self.assertEqual(("pushed" in notice, line in notice), (bool(count), True))
+                    self.assertEqual(self.engine.unpushed_left(run), line)
+
+    def test_a_push_of_your_own_clears_it(self):
+        run = self.reply(2)
+        self.tools.behind = 0
+        self.assertEqual(self.engine.unpushed_left(run), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

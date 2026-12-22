@@ -282,7 +282,7 @@ class Interventions:
         return self.advance(run)
 
     def drop(self, run: Run, reason: str = "", person: bool = True) -> Run:
-        """End a stopped run. Its worktree and branch stay, for a person to keep or delete."""
+        """End a stopped run. Its worktree, branch and workspace go where they hold no work."""
         self._check(run, "drop")
         return self._drop(run, reason, person)
 
@@ -304,6 +304,10 @@ class Interventions:
                 self.store.event(run, "check_failed", reason=f"proof restore: {failed}")
         if run.fixing:
             self._leave_head(run)
+        try:
+            self._take_out_hidden(run)  # workshop's own copies, so they aren't taken for your work
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
         if run.merged_by:  # the work has merged, so only the checks stop, and the ticket still follows the PR to prod
             self._post(run, f"Stopped the checks after the merge. {reason}".strip())
             self.store.event(run, "dropped", reason=reason)
@@ -312,7 +316,7 @@ class Interventions:
             run.status, run.reason, run.blocked_at, run.your_turn, run.wake_at = "done", "", 0.0, False, 0.0
             run.step = len(run.pipeline["steps"])
             self.save(run)
-            self._tidy(run)
+            self._clear_dropped(run)
             return run
         self._post(run, f"Dropped. {reason}".strip())
         self.store.event(run, "dropped", reason=reason)
@@ -320,10 +324,9 @@ class Interventions:
         self._let_go(run, keep=False)  # nothing runs on, so a lost worktree needs no pane
         run.status, run.landed, run.reason, run.blocked_at, run.your_turn = "done", "dropped", reason, 0.0, False
         self._move(run, "dropped")
+        self._count_unpushed(run)
         self.save(run)
-        self._sweep_scratchpads(run)  # the worktree stays, but its agents' work is over
-        if run.preparing or run.sweeping:
-            self._tidy(run)  # it never holds work
+        self._clear_dropped(run)
         return run
 
     def resume(self, run: Run, person: bool = False) -> Run:

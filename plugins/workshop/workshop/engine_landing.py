@@ -16,6 +16,14 @@ from .shell import ToolError
 from .store import Run, stamp
 
 
+def _commits(count: int) -> str:
+    return f"{count} commit{'' if count == 1 else 's'}"
+
+
+def unpushed_line(count: int, branch: str) -> str:
+    return f"{_commits(count)} on {branch} {'is' if count == 1 else 'are'}n't pushed." if count else ""
+
+
 class Landing:
     """The part of the engine that lands a finished run."""
 
@@ -71,6 +79,8 @@ class Landing:
                 self._restore_proof(run)  # a delivery's checkout outlives its fix
                 self._let_go(run, keep=False)
                 self._end_wait(run)
+                if left := self._count_unpushed(run):
+                    self.tools.notify(f"Workshop: {run.key} {how}", f"{run.pr} {left}")
                 run.status, run.landed, run.reason, run.phase = "done", how, "", ""
                 run.held, run.blocked_at, run.command_pid, run.preflighting = "", 0.0, 0, False
                 self.store.event(run, "landed", state=how)
@@ -84,7 +94,7 @@ class Landing:
         if run.worktree and self._shares_checkout(run):
             self._sweep_scratchpads(run)
             delivery = self._sharing(run)
-            panes = [pane for pane in (run.step_pane, run.pane) if pane]
+            panes = [pane for pane in (run.step_pane, "" if self._shares_pane(run) else run.pane) if pane]
             run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
             self.save(run)
             for pane in panes:  # last, as one can be the pane this is running in
@@ -326,12 +336,10 @@ class Landing:
     def tidy(self, run: Run) -> str:
         """Tries again to take away the checkout and workspace of a run that's over, and says why if they stay."""
         over = run.landed or run.merged_by
-        # What drop keeps for you: not a checkout that's gone already, nor a prepare's or sweep's, which never holds work.
-        held = run.landed == "dropped" and not (run.preparing or run.sweeping) and run.worktree and Path(run.worktree).is_dir()
+        dropped = run.landed == "dropped"
         refused = (
             f"is {run.label}, not done" if run.status != "done"
             else "is waiting for you to finish it" if run.with_you
-            else "was dropped, so its worktree is yours to keep or delete" if held
             else "has a PR still in review, which needs its checkout" if not (over or run.on_a_pr)
             else ""
         )
@@ -343,9 +351,9 @@ class Landing:
             raise ToolError(f"{run.key} shares its worktree with {other.repo}/{other.key}, so it stays.")
         head, path = "", run.worktree
         # As when it landed: only a delivery's checkout holds the PR's commits. One removed by hand needs no answer from GitHub.
-        if Path(path).is_dir() and run.pr and not run.on_a_pr and not run.branch.endswith(AFTER_BRANCH):
+        if Path(path).is_dir() and run.pr and not (dropped or run.on_a_pr or run.branch.endswith(AFTER_BRANCH)):
             head = self.tools.pr_state(run.pr)["headRefOid"]
-        if kept := self._tidy(run, head):
+        if kept := self._tidy(run, head, dropped):
             raise ToolError(f"Kept {path}: {kept}")
         return f"Tidied {run.key}: worktree removed and workspace closed."
 
@@ -369,16 +377,80 @@ class Landing:
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"scratchpad stays: {failed}")
 
-    def _tidy(self, run: Run, landed_head: str = "") -> str:
-        """A landed run's checkout goes, unless it holds work: wt refuses uncommitted changes, and a head the PR's head doesn't contain has commits nobody pushed. Says why it stayed, or nothing."""
+    def _check_holds_nothing(self, run: Run) -> None:
+        """Raises where a dropped run's checkout holds anything that is only on this machine. A check that fails raises too, so it never counts as clean."""
+        work = Path(run.worktree)
+        if self.tools.changes(work):
+            raise ToolError("it has uncommitted or untracked files")
+        if (on := self.tools.current_branch(work)) != run.branch:  # the checks below read HEAD, and the branch is what goes
+            raise ToolError(f"it's on {on or 'a detached HEAD'}, not {run.branch}")
+        if run.on_a_pr:
+            pr = self.tools.pr_state(run.pr)
+            if not self.tools.on_pr(work, run.pr, pr["headRefOid"]):
+                raise ToolError(f"{run.branch} has commits that aren't on the PR")
+            # A review commits nothing, and its HEAD moves as the PR does.
+            if pr["state"] != "MERGED" and not run.reviewing and (count := self.tools.own_commits(work, run.start)):
+                raise ToolError(f"{run.branch} has {_commits(count)} of this run's, on a PR that isn't merged")
+            return
+        self.tools.tip(work, run.base)  # fetched, as origin's copy here can be old
+        if not (count := self.tools.ahead(work, run.base)):
+            return
+        if run.pr and (pr := self.tools.pr_state(run.pr))["state"] == "MERGED" and self.tools.on_pr(work, run.pr, pr["headRefOid"]):
+            return
+        raise ToolError(f"{run.branch} has {_commits(count)} that {'is' if count == 1 else 'are'}n't on {run.base} or in a merged PR")
+
+    def _clear_dropped(self, run: Run) -> None:
+        """A dropped run's checkout goes where it holds no work. One that another run records stays: a run on a PR only gives up its claim."""
+        if not run.worktree or not self._shares_checkout(run):
+            self._tidy(run, dropped=True)
+        elif run.on_a_pr:
+            self._release(run)
+        else:
+            self._sweep_scratchpads(run)
+            self.store.event(run, "kept_worktree", reason=f"another run, {self._sharing(run).key}, uses it too")
+
+    def _count_unpushed(self, run: Run) -> str:
+        """What a reply or conflict run ends with that is only on this machine, as a line for you, or nothing."""
+        if not (run.replying or run.resolving) or not run.worktree or not Path(run.worktree).is_dir():
+            return ""
+        try:
+            run.left_unpushed = self.tools.unpushed(Path(run.worktree), run.branch)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"unpushed commits: {failed}")
+            return ""
+        return unpushed_line(run.left_unpushed, run.branch)
+
+    def unpushed_left(self, run: Run) -> str:
+        """The same line, counted again, as you may have pushed since. The count from the end stands where git can't say."""
+        if not run.left_unpushed or not self.tools.has_branch(Path(run.repo_path), run.branch):
+            return ""
+        try:
+            return unpushed_line(self.tools.unpushed(Path(run.repo_path), run.branch, run.branch), run.branch)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"unpushed commits: {failed}")
+            return unpushed_line(run.left_unpushed, run.branch)
+
+    def kept_why(self, run: Run) -> str:
+        """Why a finished run still has its checkout, or nothing where it has none or isn't finished with it."""
+        if run.status != "done" or not (run.landed or run.merged_by) or not run.worktree or not Path(run.worktree).is_dir():
+            return ""
+        said = next((e["reason"] for e in reversed(self.store.events(run)) if e["type"] == "kept_worktree"), "")
+        return said or ("dropped before workshop recorded why" if run.landed == "dropped" else "")
+
+    def _tidy(self, run: Run, landed_head: str = "", dropped: bool = False) -> str:
+        """A finished run's checkout goes, unless it holds work: wt refuses uncommitted changes, and a head the PR's head doesn't contain has commits nobody pushed. A dropped run's is checked first, and its branch goes too. Says why it stayed, or nothing."""
         if not run.worktree:
             return ""
         self._sweep_scratchpads(run)  # first, as the transcripts that name them are found by the checkout
         try:
             if Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
-                if landed_head and not self.tools.on_pr(Path(run.worktree), run.pr, landed_head):
+                if dropped:
+                    self._check_holds_nothing(run)
+                elif landed_head and not self.tools.on_pr(Path(run.worktree), run.pr, landed_head):
                     raise ToolError("it has commits that aren't on the PR")
                 self.tools.remove_worktree(Path(run.repo_path), Path(run.worktree))
+                if dropped:
+                    self._delete_branch(run)
             self._forget_settings(run.worktree)
             pane = run.pane
             run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
@@ -390,6 +462,14 @@ class Landing:
             self.store.event(run, "kept_worktree", reason=str(failed))
             return str(failed)
         return ""
+
+    def _delete_branch(self, run: Run) -> None:
+        """wt keeps a branch it can't see is merged, such as one squashed into another base. The check before has proved it."""
+        try:
+            if self.tools.has_branch(Path(run.repo_path), run.branch):
+                self.tools.delete_branch(Path(run.repo_path), run.branch)
+        except STOPS as failed:  # the checkout has gone already, so the rest of the tidy goes on
+            self.store.event(run, "check_failed", reason=f"branch {run.branch} stays: {failed}")
 
     def _open_fix_pr(self, run: Run, report: Path) -> None:
         """Opens the draft for a fix made after the merge, as the agent's token can't. The file is the agent's, so nothing in it is taken on trust."""

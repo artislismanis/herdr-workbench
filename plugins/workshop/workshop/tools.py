@@ -1999,8 +1999,11 @@ class Tools:
     def ahead(self, work: Path, base: str) -> int:
         return int(run("git", "rev-list", "--count", f"origin/{base}..HEAD", cwd=work).strip())
 
-    def unpushed(self, work: Path, branch: str) -> int:
-        return int(run("git", "rev-list", "--count", f"origin/{branch}..HEAD", cwd=work).strip())
+    def unpushed(self, work: Path, branch: str, tip: str = "HEAD") -> int:
+        return int(run("git", "rev-list", "--count", f"origin/{branch}..{tip}", cwd=work).strip())
+
+    def delete_branch(self, repo: Path, branch: str) -> None:
+        run("git", "branch", "-D", branch, cwd=repo)
 
     def has_branch(self, repo: Path, branch: str) -> bool:
         return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=repo, capture_output=True).returncode == 0

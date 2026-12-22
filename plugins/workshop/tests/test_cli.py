@@ -738,7 +738,7 @@ class Status(unittest.TestCase):
         self.assertEqual(shown["held"], "5h pace")
         self.assertEqual(shown["skipped"], {"r/9": "blocked by #3."})
         self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
-        self.assertEqual(set(shown), {"runs", "held", "skipped"})
+        self.assertEqual(set(shown), {"runs", "held", "skipped", "kept", "unpushed"})
         self.assertEqual(set(shown["runs"][0]), RUN_KEYS)
 
 

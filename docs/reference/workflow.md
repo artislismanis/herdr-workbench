@@ -130,7 +130,7 @@ To treat a failed step as passed without running it again, use `workshop pass <k
 
 A fix that's watching checks goes on by itself when [workshop brings its PR up to date](../how-to/deploy.md#deploy). An update that lands before the fix has pushed is merged into it first. Where someone else pushed, it stops without overwriting them, and you can have it go on from the PR's head, merging it into a fix that hadn't pushed, or pass the step. If merging that update into the fix fails, the run stops at `fix` with the git command to run, and only a retry goes on from there.
 
-After a delivery is dropped, the ticket stays open with a comment and a `dropped` state, so you can close it or start over with `workshop start <repo> <key> --restart`. Its worktree and branch stay too, for you to keep or remove. Prepare and sweeps hold no work, so dropping one removes its checkout, and the ticket is left as it was.
+After a delivery is dropped, the ticket stays open with a comment and a `dropped` state, so you can close it or start over with `workshop start <repo> <key> --restart`. Its worktree, local branch and workspace go where they hold no work. Any uncommitted or untracked file keeps all three. So does a commit that isn't on the base or in a merged PR, or a check that fails. A run on a PR also keeps them where its branch has commits the PR lacks, or its own on a PR that isn't merged. A checkout another run uses stays. `workshop status` lists what was kept, and why. Dropping a prepare or a sweep follows the same rule and leaves the ticket as it was.
 
 In delivery, everything you do leaves a comment on the ticket, so the ticket is the full history. Prepare and sweeps touch a ticket only on your go.
 
