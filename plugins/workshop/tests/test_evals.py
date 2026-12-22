@@ -810,7 +810,7 @@ class Walk(unittest.TestCase):
         text = (work / "run" / "prompt-fix-ci-1.md").read_text(encoding="utf-8")
         self.assertIn(engine_base.NO_PUSH, text)
         self.assertNotIn("git push", text)
-        self.assertNotIn("If only a person can settle something", text)
+        self.assertNotIn("If you ask a person a question", text)
 
     def test_each_case_asks_its_three_questions_of_the_answer_file(self):
         for case in self.FOLDERS:
