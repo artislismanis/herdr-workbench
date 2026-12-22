@@ -513,7 +513,8 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
             lead.settle_proposals(engine, found)
             continue
         if kind == "feature":
-            features.having("settle")[key].settle(engine, found)
+            if module := features.having("settle").get(key):
+                module.settle(engine, found)
             continue
         if kind == "reconcile":
             reconcile.settle(engine, found)

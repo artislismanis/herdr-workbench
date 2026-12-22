@@ -174,6 +174,39 @@ class Added(unittest.TestCase):
                 tick.ask_lead(engine, {"seen": ["x"]})
         self.assertEqual(calls, [["x"]])
 
+    def test_a_tick_consults_outside_the_lock_and_settles_inside_it(self):
+        work = """from ..launch import locked
+
+SEEN = []
+
+
+def free(engine):
+    return bool(locked(engine.store.root, lambda: None))
+
+
+def consult(engine, cfg):
+    SEEN.append(("consult", free(engine), cfg["repos"]))
+    return "x"
+
+
+def settle(engine, found):
+    SEEN.append(("settle", free(engine), found))
+"""
+        stubs = [mock.patch(f"workshop.tick.{name}", return_value=None) for name in ("name_check", "read_limits", "warm_tickets", "look_outcomes", "check_chat", "poll", "sync_checkouts", "score")]
+        with added(worker=work, quiet="def consult(engine, cfg):\n    return 'unsettled'\n"):
+            for stub in [*stubs, mock.patch("workshop.tick.warm_watched", return_value=set())]:
+                stub.start()
+                self.addCleanup(stub.stop)
+            self.assertEqual(run("tick")[::2], (0, ""))
+            seen = sys.modules["workshop.features.worker"].SEEN
+        self.assertEqual(seen, [("consult", True, {}), ("settle", False, "x")])
+
+    def test_doctor_prints_its_results_and_fails_on_a_failed_one(self):
+        ill = "from ..doctor import Result\n\ndef doctor(cfg):\n    return [Result('ill', False, 'sick')]\n"
+        with added(health=ill), mock.patch("workshop.__main__.doctor", side_effect=lambda cfg, *_: [workshop.doctor.Result("today", True), *features.doctor_results(cfg)]):
+            code, out, _ = run("doctor", "--no-launch")
+        self.assertEqual((code, out.splitlines()), (1, ["ok   today", "FAIL ill: sick"]))
+
     def test_a_table_of_the_wrong_shape_names_its_file(self):
         for table, value in (("COMMANDS", '["a"]'), ("COMMANDS", '{"a": 1}'), ("COMMANDS", "None"), ("EVENTS", '{"a": 1}')):
             for command in ("help", "events", "status"):
@@ -195,7 +228,10 @@ class Added(unittest.TestCase):
                     del sys.modules[module]
                 self.assertEqual(run("update")[:2], (0, "updated"))
                 self.assertEqual(loaded, [])
-                self.assertEqual(run("status")[0], 1)
+                for command in ("tick", "board", "doctor", "status"):
+                    code, _, err = run(command)
+                    self.assertEqual(code, 1, command)
+                    self.assertIn("features/", err, command)
 
 
 def writes(name, *argv):
@@ -276,7 +312,7 @@ class Apart(unittest.TestCase):
         return subprocess.run([sys.executable, *args], input=stdin, capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(root)} | env, cwd=root)
 
     def test_the_store_and_the_events_import_no_feature_file(self):
-        done = self.python(PLUGIN, "-c", "import sys, workshop.store, workshop.events; print([m for m in sys.modules if m.startswith('workshop.features.')])")
+        done = self.python(PLUGIN, "-c", "import sys, workshop.store, workshop.events, workshop.launch, workshop.tick, workshop.doctor, workshop.tools; print([m for m in sys.modules if m.startswith('workshop.features.')])")
         self.assertEqual(done.stdout.strip(), "[]", done.stderr)
 
     def test_the_guard_loads_feature_files_only_for_a_call_that_names_workshop(self):

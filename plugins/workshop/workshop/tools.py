@@ -429,7 +429,7 @@ def _unmarked() -> dict[str, tuple[str, ...]]:
     try:
         added = features.gather("COMMANDS", {}, "")
     except ToolError:
-        return {}  # docs/reference/safety.md: no feature command runs then, and raising would refuse every Bash call
+        return {}  # docs/reference/safety.md: no feature command runs then, and raising would refuse every Bash call that names workshop
     return {name: ("", " *", "'*", '"*') for name, one in added.items() if not one.reads and name not in ACTING}
 
 
