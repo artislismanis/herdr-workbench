@@ -161,6 +161,7 @@ class Board:
         self.moved: tuple[str, str] | None = None  # a PR whose merge was refused, and its head now, to ask about again
         self.reasked: set[str] = set()  # asked about again since you last pressed M on it
         self.series = False  # several decisions, answered one card at a time
+        self.opener: tuple[Ask, tuple[str, int]] | None = None  # a second card, and the pick that opened it, logged once it sends
         self.queue: list[Ask] = []
         self.given: list[tuple[str, str]] = []
         self.paused: dict[str, tuple[Ask, list[Ask], list[str]]] = {}
@@ -702,9 +703,11 @@ class Board:
     def cards(self, run: Run) -> list[Ask]:
         """One card per decision, each with how it fits in. No brief from the agent means the reason, and the report stays above, because a wall of it here helps nobody."""
         options, typed, command = self.engine.choices(run)
+        merge, own = [], options
         if (self.store.files(run) / MERGES).exists():
             count = len(listed_prs(self.store.files(run)))
-            options = [(f"Approve and merge the {count} PR{'s' * (count != 1)} listed", "merge-listed", ""), *options]
+            merge = [(f"Approve and merge the {count} PR{'s' * (count != 1)} listed", "merge-listed", "")]
+            options = [*merge, *own]
         report = self.stop_report(run)[1]
         source = run.reason if shaped(run.reason) else report
         if shaped(source) and not (run.current or {}).get("proposals"):
@@ -713,14 +716,14 @@ class Board:
         if not said:
             overview, said = decisions(report)
         fits = [f"Overview: {overview}"] * bool(overview) + [*self.listed_heads(run)]
-        if not said and not (run.current or {}).get("proposals") and not question(run):
-            return [self.stop_card(run, fits, options, typed, command)]
+        if not (run.current or {}).get("proposals") and not question(run):
+            return [self.stop_card(run, fits, own, merge, typed, command)]
         if not said:
             return [Ask(named(run), run.reason.splitlines()[0], (*fits, *self.plain_lines(report)), tuple(options), typed, command)]
         added = [line for line in report.splitlines() if line.startswith(PROPOSAL_LINES)] if (run.current or {}).get("proposals") else []
         return [Ask(named(run), said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
 
-    def stop_card(self, run: Run, fits: list[str], options: list[tuple[str, str, str]], typed: str, command: str) -> Ask:
+    def stop_card(self, run: Run, fits: list[str], options: list[tuple[str, str, str]], merge: list[tuple[str, str, str]], typed: str, command: str) -> Ask:
         """A stop workshop makes itself, as a card. The recommendation is the first option `Engine.choices` gives, and drop it comes last, left off where there are no options so Enter never lands on it. A stop whose only option is to run it again also offers a send back."""
         step = (run.current or {}).get("id", "")
         reasons = [line for line in run.reason.splitlines() if line.strip()] or [f"{run.key} stopped at {step}."]
@@ -730,7 +733,8 @@ class Board:
         if options == [("Run it again", "retry", "")]:
             options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if self.engine.targets(run) else [])]
         mine = [(f"{label} (recommended)" if n == 0 else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
-        return Ask(named(run), reasons[0], (*fits, *why), (*mine, *([("Drop it", DROP_IT, "")] * bool(options))), typed, command, recommended=bool(options))
+        rows = (*mine[:1], *merge, *mine[1:])
+        return Ask(named(run), reasons[0], (*fits, *why), (*rows, *([("Drop it", DROP_IT, "")] * bool(rows))), typed, command, recommended=bool(options))
 
     def back_ask(self, run: Run) -> Ask:
         return Ask(named(run), "Send it back to which step?", ("Why now: It runs again from the step you pick.",), tuple((step, CHOOSE_BACK, step) for step in self.engine.targets(run)), "", CHOOSE_BACK)
@@ -913,8 +917,9 @@ class Board:
                 self.snooze(self.snoozing, words)
                 return
             if command in (SEND_BACK, DROP_IT) and (run := next((r for r in self.runs if named(r) == asking.key), None)):  # each opens a card of its own
-                self.log_answer(asking, typing, command)
-                self.begin_note(self.back_ask(run) if command == SEND_BACK else self.drop_ask(run))
+                opened = self.back_ask(run) if command == SEND_BACK else self.drop_ask(run)
+                self.opener = (opened, self.pick(asking, typing, command)) if asking.counted else None
+                self.begin_note(opened)
                 return
             if command == TALK:  # the run stays stopped, and its card is here when you come back
                 self.log_answer(asking, typing, command)
@@ -986,9 +991,13 @@ class Board:
         return next((r for r in self.runs if named(r) == asking.key), None) if asking.counted else None
 
     def log_answer(self, asking: Ask, typing: bool, command: str) -> None:
-        if run := self.counted(asking):
-            chose = "talk" if command == TALK else "own" if typing else ("recommended" if asking.recommended else "first") if self.choice == 0 else "other"
-            self.record.answered(run, self.events_of(run), chose, sum(found != TALK for _, found, _ in asking.options))
+        found = self.opener[1] if self.opener and self.opener[0] is asking else None
+        if run := next((r for r in self.runs if named(r) == asking.key), None) if found else self.counted(asking):
+            self.record.answered(run, self.events_of(run), *(found or self.pick(asking, typing, command)))
+
+    def pick(self, asking: Ask, typing: bool, command: str) -> tuple[str, int]:
+        chose = "talk" if command == TALK else "own" if typing else ("recommended" if asking.recommended else "first") if self.choice == 0 else "other"
+        return chose, sum(found != TALK for _, found, _ in asking.options)
 
     def paste(self, screen: Keys) -> int:
         """Reads what follows an escape. A paste goes in whole, and anything else is an escape, plus keys to handle next."""
@@ -1135,31 +1144,38 @@ class Board:
         common = [("g review" if run and self.engine.review_ready(run) else "g workspace", ord("g"))] * bool(run and run.pane) + [("o link", ord("o"))] * bool(self.link(lines)) + [("w wide" if self.phone else "w phone", PHONE), ("L lead", LEAD), ("r refresh", ord("r"))] + ([] if self.open else [("q quit", ord("q"))])
         return Line(busy + [part for label, key in (stopped or moves) + offers + common for part in (Span(f" {label} ", "button", f"key:{key}"), Span(" "))])
 
-    def note(self, width: int) -> list[Line]:
-        """Grows upward as you type, so what you're answering stays in view."""
+    def note(self, width: int, height: int | None = None) -> list[Line]:
+        """Grows upward as you type, so what you're answering stays in view. A card taller than `height` gives up rows in the order docs/reference/board.md lists."""
         if self.failed and self.message:
             return [*wrapped(self.message, width, "yellow"), plain(" any key clears this", "dim")]
         if self.asking is None:
             return fold(self.footer(width), width)
         asking, room = self.asking, max(width - 4, 20)
         typing = self.choice == len(asking.options)
-        context = [part.text for line in asking.context if not line.startswith(ANSWERS) for part in wrapped(line, room)[: None if asking.command == "keep" else BRIEF_ROWS]]
-        lines = [rule(cell(asking.key or "Answer", width - 6).rstrip(), width), *wrapped(asking.question, width - 1, "bold")]
-        lines += [plain(f" {text}") for text in context]
-        lines += [plain()]
+        keep = asking.command == "keep"
+        head = [rule(cell(asking.key or "Answer", width - 6).rstrip(), width), *wrapped(asking.question, width - 1, "bold")]
+        ranked = [(5, head[0]), *((5 if i else 0, line) for i, line in enumerate(head[1:]))]  # the higher a row's rank, the sooner it goes
+        for line in asking.context:
+            if not line.startswith(ANSWERS):
+                ranked += [((4 if i else 0) if keep else 6, plain(f" {part.text}")) for i, part in enumerate(wrapped(line, room)[: None if keep else BRIEF_ROWS])]
+        ranked.append((6, plain()))
         for i, (label, _, _) in enumerate(asking.options):
             parts = [part.text for part in wrapped(label, room)]
             if i != self.choice and len(parts) > OPTION_ROWS:
                 parts = [*parts[: OPTION_ROWS - 1], f"{parts[OPTION_ROWS - 1][: room - 1]}…"]
-            lines += [plain(f" {'›' if i == self.choice and not j else ' '} {part}", "bold" if i == self.choice else "") for j, part in enumerate(parts)]
-        lines += [plain(f" {part.text}") for line in asking.context if line.startswith(ANSWERS) for part in wrapped(line, room)]
-        lines += [plain(f" {'›' if typing else ' '} {asking.typed}:", "bold" if typing else "")] if asking.typed else []  # a plain yes or no has no words of your own
+            ranks = (0, 2) if i == self.choice else (3, 5)
+            ranked += [(ranks[bool(j)], plain(f" {'›' if i == self.choice and not j else ' '} {part}", "bold" if i == self.choice else "")) for j, part in enumerate(parts)]
+        ranked += [(5, plain(f" {part.text}")) for line in asking.context if line.startswith(ANSWERS) for part in wrapped(line, room)]
+        ranked += [(0, plain(f" {'›' if typing else ' '} {asking.typed}:", "bold" if typing else ""))] if asking.typed else []  # a plain yes or no has no words of your own
         marked = self.typed[: self.cursor] + (CURSOR if typing else "") + self.typed[self.cursor :]
         rows = [part for line in marked.split("\n") for part in textwrap.wrap(clean(line), room, drop_whitespace=False, replace_whitespace=False, break_on_hyphens=False) or [""]]
         here = next((i for i, row in enumerate(rows) if CURSOR in row), 0)
         first = max(0, min(here - NOTE_ROWS + 1, len(rows) - NOTE_ROWS))
-        lines += [plain(f"   {row}") for row in rows[first : first + NOTE_ROWS]]
-        return [*lines, *wrapped("up and down choose, enter confirms, esc keeps a draft" if asking.options else "enter sends, esc keeps a draft", width - 1, "dim")]
+        ranked += [(0 if CURSOR in row else 5, plain(f"   {row}")) for row in rows[first : first + NOTE_ROWS]]
+        ranked += [(5, line) for line in wrapped("up and down choose, enter confirms, esc keeps a draft" if asking.options else "enter sends, esc keeps a draft", width - 1, "dim")]
+        spare = len(ranked) - height if height is not None else 0
+        cut = set(sorted(range(len(ranked)), key=lambda i: (-ranked[i][0], -i))[: max(spare, 0)])
+        return [line for i, (_, line) in enumerate(ranked) if i not in cut]
 
     def full(self, width: int) -> bool:
         """A detail or report across the whole window, which scrolls like the panel rather than stepping through its links."""
@@ -1315,7 +1331,8 @@ class Board:
         screen.erase()
         self.put(screen, TOP, self.header(width - 1), styles, width)
         status = fold(self.status(), width - 1)
-        foot = self.note(width - 1)[-(rows - TOP - 4 - len(status)) :]
+        room = rows - TOP - 4 - len(status)
+        foot = self.note(width - 1, room)[-room:]
         height = rows - TOP - 3 - len(status) - len(foot)  # the status line takes the bottom rows, with a gap above it
         panelled = self.panelled(width - 1)
         edge = self.list_width(width - 1) + 1 if panelled else width
