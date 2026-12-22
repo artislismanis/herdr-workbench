@@ -108,6 +108,7 @@ then.CHANGES_NEEDED = { last = "independent-review" }
 stage = "Test"
 kind = "agent"
 prompt = "security.md"
+again = "security-re-review.md"
 fresh = true
 read_only = true
 tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
