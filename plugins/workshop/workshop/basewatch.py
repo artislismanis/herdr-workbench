@@ -1,9 +1,11 @@
 """CI on a base after workshop merges into it, and whether a PR behind its base can merge as it is: docs/how-to/deploy.md, "Checks against the base"."""
 
+from functools import cache
 from typing import Any
 
 from .engine import STOPS, Engine
 from .engine_base import BASES, CI_MINUTES, CI_SETTLE, FAILED_CHECKS, unfinished
+from .tools import owner_repo
 
 LAG = 600  # seconds a merge's files still count, as GitHub's compare can be late to show them
 BASE_RED = tuple(s for s in FAILED_CHECKS if s != "CANCELLED")  # a newer push cancels a run on the base
@@ -38,10 +40,13 @@ def look(engine: Engine, on: tuple[str, str] | None = None) -> None:
             continue
         try:
             look_at(engine, records, url, entry)
+            entry.pop("unread", None)
         except STOPS as failed:  # merge() passes on, so nothing merges on a read that failed
             if on:
                 raise
-            print(f"base: reading CI after {url}: {failed}")
+            if not entry.get("unread"):  # once, as each tick would log it again
+                engine.store.note(entry["repo"], "merge", "check_failed", reason=f"reading CI after {url}: {failed}")
+                entry["unread"] = True
     now = engine.clock()
     records = {url: e for url, e in records.items() if e["red"] or not e["done"] or now - e["at"] < LAG}
     if repr(records) != before:
@@ -104,37 +109,50 @@ def holds(engine: Engine, url: str, commit: str, head: str) -> bool:
     return bool(commit) and engine.tools.behind(url, commit, head) == 0
 
 
-def refusal(engine: Engine, url: str, pr: dict[str, Any], head: str, usual: str) -> str:
-    """Why a red base stops this merge, or nothing. A head that holds every red commit passed its checks on them, so it may."""
+def unread_before(engine: Engine, url: str, branch: str, at: float) -> bool:
+    """Whether a recent merge into the branch, made by then, still has no merge commit read."""
+    return any((e["slug"], e["branch"]) == (owner_repo(url), branch) and not e["commit"] and e["at"] <= at and engine.clock() - e["at"] < LAG for e in engine.store.read(BASES).values())
+
+
+def refusal(engine: Engine, url: str, pr: dict[str, Any], head: str, usual: str, checks: list[dict[str, str]] | None) -> str:
+    """Why a red base stops this merge, or nothing. checks are those of head, or None while they run, as holding the red commit is then enough to wait."""
     slug = "/".join(url.split("/")[-4:-2])
     if not any(e["slug"] == slug for e in engine.store.read(BASES).values()):
         return ""
     branch = base_of(engine, url, pr.get("baseRefName") or engine.tools.against_base(url, head)["branch"], usual)
     look(engine, (slug, branch))
     reds = [(u, e) for u, e in engine.store.read(BASES).items() if (e["slug"], e["branch"]) == (slug, branch) and e["red"]]
-    if not (lacked := [(u, e) for u, e in reds if not holds(engine, url, e["commit"], head)]):
+    if not (stops := [(u, e) for u, e in reds if not (holds(engine, url, e["commit"], head) and (checks is None or lifts(checks, e["red"])))]):
         return ""
-    first, entry = min(lacked, key=lambda found: found[1]["at"])
-    return f"{url} isn't merged: CI on {branch} is red after {first}, as {', '.join(entry['red'])} failed. Rerun it there, or merge a PR whose branch has that commit."
+    last, entry = max(stops, key=lambda found: found[1]["at"])
+    return f"{url} isn't merged: CI on {branch} is red after {last}, as {', '.join(entry['red'])} failed. Rerun it there, or merge a fix whose branch has that commit and passed the failed check. For a check that runs on {branch} alone, rerun it there or merge on GitHub."
 
 
 def catch_up(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str, str]], gap: dict[str, Any]) -> dict[str, Any] | None:
     """The gap to bring the PR up to date across, or None where it merges as it is. Anything unsure brings it up to date."""
     mine = gap.get("files")
+    required = cache(lambda: engine.tools.required_checks(url, gap["branch"]))
+    tested = cache(lambda: engine.tools.tested_base(url, head, checks, required()))
     try:
         if gap["behind"]:
             theirs = gap.get("theirs")
-            if mine is None or theirs is None or not checks or gap["mergeable"] == "CONFLICTING" or set(mine) & set(theirs):
+            if mine is None or theirs is None or not checks or gap["mergeable"] == "CONFLICTING":
                 return gap
+            if set(mine) & set(theirs):
+                since = engine.tools.files_between(url, tested(), gap["base"]) if tested() else None
+                if since is None or set(mine) & set(since):
+                    return gap
             if engine.tools.strict(url, gap["branch"]) or engine.tools.in_stack(url):
                 return gap
-            if set(engine.tools.required_checks(url, gap["branch"])) - {c["name"] for c in checks}:
+            if set(required()) - {c["name"] for c in checks}:
                 return gap
         slug = "/".join(url.split("/")[-4:-2])
         for entry in engine.store.read(BASES).values():
             recent = (entry["slug"], entry["branch"]) == (slug, gap["branch"]) and engine.clock() - entry["at"] < LAG
-            unknown = recent and entry["commit"] and (mine is None or entry["files"] is None)
+            unknown = recent and (mine is None or entry["files"] is None)
             if recent and (unknown or set(mine or []) & set(entry["files"] or [])) and not holds(engine, url, entry["commit"], head):
+                if gap["behind"] and tested() and holds(engine, url, entry["commit"], tested()):
+                    continue
                 return gap | {"base": entry["commit"] or gap["base"]}
     except STOPS as failed:
         engine.store.note(repo, "merge", "check_failed", reason=f"weighing whether {url} needs {gap['branch']}: {failed}")

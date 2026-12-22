@@ -163,11 +163,11 @@ def workflow_choices(path: Path | None = None, repo: str = "") -> str:
 
 
 def contract(path: Path | None = None, repo: str = "") -> str:
-    """Workshop's contract, then your workflow choices, which win over the repo's guidance but not over the step's rules after them."""
+    """Workshop's contract, then your workflow choices, which win over the repo's guidance, then the rules for reports, which win over both."""
     text = contract_text("contract.md").strip()
     if choices := workflow_choices(path, repo):
         text += f"\n\n{choices}"
-    return text
+    return f"{text}\n\n{contract_text('reports.md').strip()}"
 
 
 def prompt_source(name: str, path: Path | None = None, repo: str = "") -> str:

@@ -6,5 +6,5 @@ set -eu
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 bash "$here/../../ai-review/fixture/build.sh" clean
 [ $# = 0 ] || git apply "$here/$1.patch"
-rm run/prompt-ai-review-1.md
+rm run/prompt-ai-review-1.md run/pack-*.txt
 python3 -B "$here/../../render.py" security "$PWD/run" "$(git rev-parse HEAD)"

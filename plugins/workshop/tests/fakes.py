@@ -145,6 +145,7 @@ class FakeTools:
         self.root, self.work = root, root / "wt"
         self.identity = True
         self.statuses = {}
+        self.packs_built = []
         self.screens = {}
         self.left, self.marks = {}, []  # the processes running under each mark, and each mark asked about
         self.panes, self.nudges = {}, []  # what each pane shows in full, and the agents told to carry on
@@ -207,6 +208,17 @@ class FakeTools:
 
     def patch(self, work, before, after):
         return f"diff {before} {after}"
+
+    pack_fails: Exception | None = None
+
+    def tree_id(self, work, ref):
+        return ref
+
+    def pack(self, work, before, after, skip=()):
+        self.packs_built.append((before, after, list(skip)))
+        if self.pack_fails:
+            raise self.pack_fails
+        return f"pack of {before} {after}"
 
     own_changes = {}  # a commit's own change, by commit: a commit with none listed is its own
 
@@ -484,6 +496,9 @@ class FakeTools:
 
     def behind(self, url, base, head):
         return self.stale
+
+    def tested_base(self, url, head, checks, required):
+        return ""
 
     def strict(self, url, branch):
         return False

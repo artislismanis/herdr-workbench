@@ -17,17 +17,24 @@ A merge to preprod takes the run's worktree, moves the ticket to its `preprod` s
 
 **Drafts.** A merge you ask for on a draft, with `workshop merge` or by approving a card's listed PRs (`merge-listed`), is your go to leave draft. Workshop marks the PR ready, then merges it or brings it up to date like any other. Some checks start only when a PR leaves draft, so one with no need to catch up waits up to 90 seconds for them. The lock is free during that wait, and the merge looks again once it has its turn back: it refuses if the head moved or the base is red, brings the branch up to date if it now has to, and does nothing more for a PR another command merged meanwhile. Where one starts, the merge waits and the tick finishes it, as for an updated branch below, and it merges once the checks pass. Where none shows, it merges then. A draft that has to catch up doesn't get this wait, so such a check ran on the commit before the update. Where marking it ready fails, the merge stops there and says why, with no update and no wait for checks. A push since the commit you were shown is refused first, and the PR stays a draft. A refusal for any other reason, such as an open thread, comes after, so the PR has left draft by then.
 
-**Checks against the base.** A PR behind its base merges as it is when its checks pass and no file it changes has changed on the base. Both names of a renamed file are checked. Otherwise workshop has GitHub merge the base into its branch, never rebasing. The detail on the board then shows `Merging once checks pass`, and the tick finishes it, so this needs the tick timer: see Running it on a schedule. It also brings the branch up to date where it can't be sure:
+**Checks against the base.** A PR behind its base merges as it is when its checks pass and no file it changes has changed on the base since those checks ran. Both names of a renamed file are checked. Otherwise workshop has GitHub merge the base into its branch, never rebasing. The detail on the board then shows `Merging once checks pass`, and the tick finishes it, so this needs the tick timer: see Running it on a schedule. It also brings the branch up to date where it can't be sure:
 
 - a list of files failed to load, or holds the 300 files GitHub stops at
 - the head has no checks
 - the base asks for an up-to-date branch, even with `merge = "admin"`
 - a check the base requires is not on the head, or workshop can't read which are required
 - the PR is in a GitHub stack or conflicts
+- a merge into the base in the last 10 minutes has no list of files, as after a stack merge. Where its merge commit is unread too, the PR gets one update for it, even one that brings nothing. It then waits until workshop reads that commit or the 10 minutes pass
 
-**A red base.** Workshop watches CI on each merge commit it makes. A failed check there stops the next merge into that branch of that repo. A cancelled or running check stops nothing, and a commit with no checks after 60 minutes counts as not red. The board lists the first red merge under Needs you, `workshop needs-you` lists it too, and you're told once. A merge waiting for checks ends, and you're told why.
+**Where the check starts.** GitHub runs the checks of a PR on a merge of its head and the base. Workshop counts files changed on the base after the commit in that merge. It reads that commit from the merge that GitHub made for the PR. Where any of these fails, workshop counts from the commit where the branch left the base:
 
-A PR whose branch has the red commit can still merge, so a fix can land. The stop lifts by itself once a rerun on the red commit passes. It also lifts once a newer commit on the base runs the same checks and they pass. A skipped check does not count. Another check that fails on the red commit stops merges again, while workshop still reads it. That is for an hour, or longer while a check runs.
+- each check the base requires passed in a `pull_request` run of this PR
+- where the base requires none, at least one check passed that way. None came from a push, a manual run or outside CI. The checks of CodeQL are passed over
+- GitHub created each such run after the merge. A rerun keeps the time of the first run
+
+**A red base.** Workshop watches CI on each merge commit it makes. A failed check there stops the next merge into that branch of that repo. A cancelled or running check stops nothing, and a commit with no checks after 60 minutes counts as not red. The board lists the last red merge on each base under Needs you, `workshop needs-you` lists it too, and you're told once. A merge waiting for checks ends too, unless it can still merge as below, and you're told why.
+
+A PR can still merge where its branch has the red commit and passed the failed check on its own head. That way a fix can land. A skipped check does not count. While those checks run, a waiting merge waits. A check that runs on the base alone never runs on a PR, so rerun it there or merge on GitHub. Mark a draft ready yourself where the check starts only then. The stop lifts by itself once a rerun on the red commit passes. It also lifts once a newer commit on the base runs the same checks and they pass. A skipped check does not count. Another check that fails on the red commit stops merges again, while workshop still reads it. That is for an hour, or longer while a check runs.
 
 Workshop reads the checks of each merge for an hour, as GitHub lists some late. A renamed check needs a hand fix: remove the red merge from `base-merges.json` in the state folder of workshop.
 

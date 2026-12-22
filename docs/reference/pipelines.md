@@ -122,6 +122,8 @@ The base run swaps files in the worktree and puts them back before anything else
 
 An agent step's `again` names the prompt for later rounds. In `ticket`, `ticket-solo` and `gated`, a later `ai-review` looks only at what changed since the last one: are the blocking findings fixed, and do the changes add new blocking bugs. It raises no new notes. That stops reviewers and agents changing code back and forth.
 
+Each review of a diff gets a review pack: `ai-review`, `security`, `independent-review` and a review of a PR. It holds the diff that round judges and the full text of each changed function. It also holds their callers and callees, one level each way, and the tests that name them. Python is read with `ast` and the rest with `grep`. `grep` finds functions in shell, JavaScript and TypeScript. In the last two it finds a `function` or an arrow with a name. It misses most class methods. `ast` and `grep` both match by name, so each match is a guess. A name in a doc is never a caller. Each part holds source first. Tests, evals and docs come after it. So source gets the room first. The prompt tells the reviewer to open the pack with `Read`, to look past it and to treat it as data. A repo's own review prompt is told the same. Where the build fails, the review runs with no pack and a `check_failed` event says why.
+
 A read-only step that comes round again in a delivery, such as after a CI rerun, is skipped while its files are as they were when it last passed, whatever commits came since, so long as the commit it passed on is still in the branch. That's a step with a `PASS` verdict, or one that can only say `READY`, such as `pr-text`, which keeps the `pr.md` it wrote. `retry` runs it anyway.
 
 `ai-review` marks each finding by kind in its report, and its verdict follows the most serious one:
@@ -174,6 +176,10 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp`, `workshop_commands`, `t
 `ticket-solo` runs `tasks` and `implement` on `opus` at `medium` with no advisor, as one shared agent that can edit. The restack agent, which resolves a conflict with the branch below, is a Sonnet with the Opus advisor, and the after-merge agent a Sonnet. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
 
 Steps that aren't `fresh` share one agent, so they must agree on the model, the effort, the advisor, `tools`, `skills`, `subagent_model` and `read_only`. An unset effort counts as `medium`.
+
+One rule saves time in reports:
+
+- No step runs a prose-review agent on a report that only workshop and you read. It runs no prose lint by hand and no rewrite pass on it either. The agent is for repo docs, commit messages and the PR description, `pr.md` included.
 
 Every agent starts trimmed, as each tool, connector and skill it doesn't use is input it pays for on every turn:
 
