@@ -457,6 +457,7 @@ def cut_list(cut: list[Block]) -> str:
         counts.setdefault(block.label, []).append(block.path)
     said = "## Cut by the cap\n\n"
     # Fewer source names before any line loses all of its own.
+    kept: list[str] = []
     for named in range(NAMED, 2, -1):
         lines = []
         for label, paths in counts.items():
@@ -467,9 +468,10 @@ def cut_list(cut: list[Block]) -> str:
             lines.append(f"- {label}: {len(paths)} left out or cut short, in {where}")
         if len(said) + sum(len(line) + 1 for line in lines) <= CUT_ROOM:
             return said + "".join(f"{line}\n" for line in lines)
-        # Other lines can overflow at any count, so the source lines stop shrinking here.
-        if sum(len(line) for line in lines if line.startswith(("- diff of:", "- changed functions:"))) <= CUT_ROOM // 2:
-            break
+        # Other lines can overflow at any count, so keep the source lines from here.
+        if not kept and sum(len(line) for line in lines if line.startswith(("- diff of:", "- changed functions:"))) <= CUT_ROOM // 2:
+            kept = lines
+    lines = kept or lines
     # Totals first, so no kind of cut goes unsaid where the names don't all fit.
     totals = Counter(block.label.partition(" `")[0] for block in cut)
     said += "".join(f"- {kind}: {count} left out or cut short in all\n" for kind, count in totals.items())
