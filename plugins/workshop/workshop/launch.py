@@ -615,7 +615,7 @@ def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
     return f"{count} open PRs, at max_open_prs" if count >= limit else ""
 
 def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below: Run | None) -> str:
-    """Why a ticket waits, if a started delivery in its repo plans to change one of its files. The runs below it in its stack hold nothing, as it builds on them."""
+    """Why a ticket waits, if a started delivery in its repo plans to change a part it plans to change. The runs below it in its stack hold nothing, as it builds on them."""
     until = cfg["repos"][name].get("overlap_waits_for", "pr")
     if not (runs := holding(engine.store, name, until)) or not (ours := workstreams.talked(engine.store, name, key)):
         return ""
