@@ -269,6 +269,43 @@ class Unpushed(OnAPr):
         with mock.patch.object(self.tools, "unpushed", side_effect=ToolError("unknown revision")):
             self.assertIn("ended with 2 commits on their-branch", self.engine.unpushed_left(run))
 
+    def test_status_prints_them_in_text_and_json(self):
+        run = self.reply(2)
+        ref, line = f"r/{run.key}", "2 commits on their-branch aren't pushed."
+        for as_json in (True, False):
+            with self.subTest(as_json=as_json), mock.patch.object(self.engine.throttle, "hold_new", lambda active: "", create=True), mock.patch.object(cli, "your_pile", return_value=""), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)}), contextlib.redirect_stdout(io.StringIO()) as out:
+                cli.show_status(self.engine, {}, as_json)
+            if as_json:
+                self.assertEqual(json.loads(out.getvalue())["unpushed"], {ref: line})
+            else:
+                self.assertIn(f"unpushed {ref} {line}", out.getvalue())
+
+    def test_a_count_that_fails_at_the_end_is_never_read_as_none(self):
+        line = "Workshop can't count the unpushed commits on their-branch."
+        with mock.patch.object(self.tools, "unpushed", side_effect=ToolError("unknown revision")):
+            run = self.reply(2)
+            self.assertIn(line, self.tools.bodies[-1])
+            self.assertEqual(self.engine.unpushed_left(run), line)
+        with mock.patch.object(self.tools, "has_branch", side_effect=FileNotFoundError("moved")):
+            self.assertEqual(self.engine.unpushed_left(run), line)
+
+    def test_a_checkout_that_has_gone_is_counted_from_the_branch(self):
+        run = self.reply(2)
+        shutil.rmtree(run.worktree)
+        with mock.patch.object(self.tools, "unpushed", return_value=3) as unpushed:
+            self.assertEqual(self.engine._count_unpushed(run), "3 commits on their-branch aren't pushed.")
+        unpushed.assert_called_once_with(Path(run.repo_path), "their-branch", "their-branch")
+
+    def test_a_drop_takes_a_reply_or_ci_fix_that_committed_nothing(self):
+        for fields in ({"replying": True}, {"fixing": True}):
+            with self.subTest(**fields):
+                self.setUp()
+                run = self.engine.start("r", "pr-7", self.root, "main", self.REPLY, self.source, pr=self.URL, **fields)
+                self.tools.on_branch, run.status = run.branch, "parked"
+                self.tools.pr = {"headRefOid": self.tools.head(Path(run.worktree))}
+                run = self.engine.drop(run)
+                self.assertEqual((run.worktree, self.engine.kept_why(run)), ("", ""))
+
     def test_a_push_of_your_own_clears_it(self):
         run = self.reply(2)
         self.tools.behind = 0

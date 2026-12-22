@@ -21,6 +21,8 @@ def _commits(count: int) -> str:
 
 
 def unpushed_line(count: int, branch: str) -> str:
+    if count < 0:
+        return f"Workshop can't count the unpushed commits on {branch}."
     return f"{_commits(count)} on {branch} {'is' if count == 1 else 'are'}n't pushed." if count else ""
 
 
@@ -380,6 +382,8 @@ class Landing:
     def _check_holds_nothing(self, run: Run) -> None:
         """Raises where a dropped run's checkout holds anything that is only on this machine. A check that fails raises too, so it never counts as clean."""
         work = Path(run.worktree)
+        if run.proof_laid:  # it can look clean, with the change held only in a loose tree
+            raise ToolError("the proof's base files may still be in it, in place of the change")
         if self.tools.changes(work):
             raise ToolError("it has uncommitted or untracked files")
         if (on := self.tools.current_branch(work)) != run.branch:  # the checks below read HEAD, and the branch is what goes
@@ -421,22 +425,27 @@ class Landing:
 
     def _count_unpushed(self, run: Run) -> str:
         """What a reply or conflict run ends with that is only on this machine, as a line for you, or nothing."""
-        if not (run.replying or run.resolving) or not run.worktree or not Path(run.worktree).is_dir():
+        if not (run.replying or run.resolving) or not run.worktree:
             return ""
+        work, tip = (Path(run.worktree), "HEAD") if Path(run.worktree).is_dir() else (Path(run.repo_path), run.branch)
         try:
-            run.left_unpushed = self.tools.unpushed(Path(run.worktree), run.branch)
+            run.left_unpushed = self.tools.unpushed(work, run.branch, tip)
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"unpushed commits: {failed}")
-            return ""
+            run.left_unpushed = -1  # not known, which must not read as none
         return unpushed_line(run.left_unpushed, run.branch)
 
     def unpushed_left(self, run: Run) -> str:
         """The same line, counted again, as you may have pushed since. The count from the end stands where git can't say."""
-        if not run.left_unpushed or not self.tools.has_branch(Path(run.repo_path), run.branch):
+        if not run.left_unpushed:
             return ""
         try:
+            if not self.tools.has_branch(Path(run.repo_path), run.branch):
+                return ""
             return unpushed_line(self.tools.unpushed(Path(run.repo_path), run.branch, run.branch), run.branch)
         except STOPS:  # status only reads, so it logs nothing and says what the run ended with
+            if run.left_unpushed < 0:
+                return unpushed_line(run.left_unpushed, run.branch)
             return f"ended with {_commits(run.left_unpushed)} on {run.branch} unpushed, and workshop can't check now."
 
     def kept_why(self, run: Run) -> str:
