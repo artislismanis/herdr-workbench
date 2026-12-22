@@ -4,7 +4,7 @@ The list of open tickets is in `{run}/brief.md`, with what's been declined befor
 
 Write `{run}/proposals.json`, a JSON array, `[]` if there's nothing worth a person's time. Each item is one of:
 
-- `{"action": "create", "title": "...", "body": "...", "why": "...", "background": "...", "bottom_line": "..."}`: a new ticket. Write the body to stand alone.
+- `{"action": "create", "title": "...", "body": "...", "why": "...", "size": "S", "risk": "low", "background": "...", "bottom_line": "..."}`: a new ticket. Write the body to stand alone. `size` is `S`, `M` or `L`, and `risk` is `low`, `medium` or `high`.
 - `{"action": "close", "key": "...", "why": "...", "background": "...", "bottom_line": "..."}`: close a ticket listed in the brief.
 - `{"action": "comment", "key": "...", "text": "...", "why": "...", "background": "...", "bottom_line": "..."}`: comment on a ticket listed in the brief.
 
