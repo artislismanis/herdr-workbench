@@ -175,10 +175,11 @@ def _end(log: Path) -> int:
     return data.rfind(b"\n") + 1
 
 
-def _rejected(answer: bytes) -> int:
+def _rejected(answer: bytes, sent: int) -> int:
+    """The number of events the store says it rejected, at most the number sent."""
     try:
-        return int(json.loads(answer or b"{}").get("partialSuccess", {}).get("rejectedLogRecords", 0))
-    except (ValueError, AttributeError, TypeError):
+        return max(0, min(int(json.loads(answer or b"{}").get("partialSuccess", {}).get("rejectedLogRecords", 0)), sent))
+    except (ValueError, AttributeError, TypeError, OverflowError, RecursionError):
         return 0  # it took them, whatever it wrote back
 
 
@@ -211,7 +212,7 @@ def send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: in
                 raise
             if cursor in behind:
                 behind[cursor] = ""
-            if lost := _rejected(answer):  # not sent again, as that would double the ones it took
+            if lost := _rejected(answer, len(records)):  # not sent again, as that would double the ones it took
                 rejected += lost
                 state["rejected"] = state.get("rejected", 0) + lost
                 print(f"Telemetry: the store took a batch but rejected {lost} of its events")

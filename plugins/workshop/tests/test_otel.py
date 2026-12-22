@@ -37,7 +37,7 @@ class Handler(BaseHTTPRequestHandler):
         self.server.got.append((self.path, dict(self.headers), body, status))
         self.send_response(status)
         self.end_headers()
-        self.wfile.write(json.dumps(answer).encode())
+        self.wfile.write(answer if isinstance(answer, bytes) else json.dumps(answer).encode())
 
     def log_message(self, *args):
         pass
@@ -233,6 +233,20 @@ class Outage(Telemetry):
         self.note("ready")
         self.tick()
         self.assertIn("rejected 1", otel.doctor({})[0].note)
+
+    def test_an_odd_count_of_rejected_events_never_stops_a_tick(self):
+        self.on()
+        count = lambda found: {"partialSuccess": {"rejectedLogRecords": found}}
+        odd = {"infinite": count(float("inf")), "deep": b"[" * 65000, "negative": count(-5), "long": count("9" * 4300), "long again": count("9" * 4300)}
+        for name, answer in odd.items():
+            with self.subTest(name):
+                self.server.reply = lambda body: (200, answer)
+                self.note("resumed")
+                self.tick()
+                sent = len(self.server.got)
+                self.tick()
+                self.assertEqual(len(self.server.got), sent)
+        self.assertEqual(self.store.read(otel.STATE)["rejected"], 2)  # one for each long count, as each batch held one event
 
     def test_a_dead_store_costs_a_tick_no_more_than_the_limit(self):
         def drip(taken):
