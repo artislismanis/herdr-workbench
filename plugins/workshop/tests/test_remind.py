@@ -4,12 +4,19 @@ import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import tick  # noqa: E402
 from workshop.boardview import Waiting  # noqa: E402
+from workshop.engine import Engine  # noqa: E402
 from workshop.remind import remind  # noqa: E402
-from workshop.store import FOCUS, Store  # noqa: E402
+from workshop.settle import SNOOZED  # noqa: E402
+from workshop.store import FOCUS, Store, stamp  # noqa: E402
+from fakes import FakeThrottle, FakeTools  # noqa: E402
+from test_board_regression import make  # noqa: E402
 
 MONDAY_NINE = datetime(2026, 11, 9, 9).timestamp()
 
@@ -63,6 +70,72 @@ class Reminders(unittest.TestCase):
         self.at(MONDAY_NINE + 3600, item(MONDAY_NINE))
         self.at(MONDAY_NINE + 3700)
         self.at(MONDAY_NINE + 3800, item(MONDAY_NINE + 3750))
+        self.assertEqual(len(self.sent), 1)
+
+
+class Notices(unittest.TestCase):
+    ASK = "Ask: Which tax rate?\nWhy now: It matters.\nOption 1: Ten. Fine.\nRecommendation: 1, as it is fine.\n"
+
+    def setUp(self):
+        root = Path(tempfile.mkdtemp())
+        self.store, self.sent = Store(root / "state"), []
+        tools = FakeTools(root)
+        tools.notify = lambda title, body: self.sent.append((title, body))
+        self.engine = Engine(tools, self.store, lambda run: None, FakeThrottle())
+
+    def stop(self, status="parked", reason="It broke."):
+        run = make("7", status, reason=reason)
+        self.store.save(run)
+        self.store.event(run, status, reason=reason)
+        return run, stamp(self.store.history()[-1]["at"])
+
+    def look(self, now):
+        with mock.patch.object(tick.time, "time", return_value=now):
+            tick.look_after(self.engine, {"repos": {}})
+
+    def test_one_notice_after_half_an_hour(self):
+        for status, reason, said in (("parked", "It broke.", "It broke."), ("waiting", self.ASK, "Which tax rate?")):
+            with self.subTest(status=status):
+                self.setUp()
+                _, at = self.stop(status, reason)
+                self.look(at + 1799)
+                self.assertEqual(self.sent, [])
+                self.look(at + 1800)
+                self.look(at + 2100)
+                self.assertEqual(self.sent, [("7 is waiting on you", said)])
+
+    def test_a_later_event_does_not_put_it_off(self):
+        run, at = self.stop()
+        with mock.patch("workshop.store.now", return_value=datetime.fromtimestamp(at + 1200, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")):
+            self.store.event(run, "lead_left", suggest="")
+        self.look(at + 1800)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_a_snoozed_run_sends_none_and_waking_it_no_second(self):
+        _, at = self.stop()
+        snooze = {"r/7": {"until": at + 10**7, "change": ""}}
+        self.store.write(SNOOZED, snooze)
+        self.look(at + 1800)
+        self.assertEqual(self.sent, [])
+        self.store.write(SNOOZED, {})
+        self.look(at + 2100)
+        self.store.write(SNOOZED, snooze)
+        self.look(at + 2400)
+        self.store.write(SNOOZED, {})
+        self.look(at + 2700)
+        self.assertEqual(len([body for title, body in self.sent if title == "7 is waiting on you"]), 1)
+
+    def test_a_new_stop_gets_a_new_notice(self):
+        _, at = self.stop()
+        self.look(at + 1800)
+        _, at = self.stop()
+        self.look(at + 1800)
+        self.assertEqual([title for title, _ in self.sent].count("7 is waiting on you"), 2)
+
+    def test_the_hour_reminder_leaves_out_a_run_that_had_its_notice(self):
+        remind(self.store, [item(MONDAY_NINE)], MONDAY_NINE + 3600, lambda *said: self.sent.append(said), noticed={"r|1"})
+        self.assertEqual(self.sent, [])
+        remind(self.store, [item(MONDAY_NINE)], MONDAY_NINE + 86400, lambda *said: self.sent.append(said), noticed={"r|1"})
         self.assertEqual(len(self.sent), 1)
 
 

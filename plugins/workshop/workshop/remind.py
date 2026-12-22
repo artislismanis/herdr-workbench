@@ -3,22 +3,56 @@
 from collections.abc import Callable
 from datetime import datetime
 
-from .boardview import WORK, Waiting, Work, working
+from .boardview import WORK, Standing, Waiting, Work, working
+from .review import decisions
 from .store import FOCUS, Store, stamp
 from .throttle import in_hours
 
 REMINDED = "reminded.json"
 AFTER = 3600  # working seconds before the first reminder
+NOTICED = "noticed.json"
+NOTICE_AFTER = 1800  # seconds by the clock, as runs also stop out of working hours
 
 
-def remind(store: Store, found: list[Waiting], now: float, notify: Callable[[str, str], None], work: Work = WORK) -> None:
-    """Once when something has waited an hour, then once each working morning while it still waits. Everything due goes in one notification."""
+def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, str], None]) -> set[str]:
+    """One notification for each stop that has waited on you half an hour, at any hour. Gives the rows that had theirs, as `remind` keys them."""
+    stops = {}
+    for e in store.history():
+        if e["type"] in ("parked", "waiting"):
+            key = f"{e['repo']}/{e['key']}"
+            stops[key] = (stops.get(key, (0, ""))[0] + 1, e["at"])
+    seen = store.read(NOTICED)
+    kept, rows, due = {}, set(), []
+    for run in (r for r in store.all() if r.status in ("parked", "waiting")):
+        key = f"{run.repo}/{run.key}"
+        if key in stops and seen.get(key) == list(stops[key]):
+            kept[key] = seen[key]  # snoozed or not, so waking it sends no second one
+    for row in standing.asks():
+        run = row.run
+        if not run or run.status not in ("parked", "waiting") or (key := f"{run.repo}/{run.key}") not in stops:
+            continue
+        if key not in kept:
+            if now - stamp(stops[key][1]) < NOTICE_AFTER:
+                continue
+            kept[key] = list(stops[key])
+            due.append((row.ref, run))
+        rows.add("|".join(row.ref))
+    store.write(NOTICED, kept)  # first, so a notification that fails isn't sent every 5 minutes
+    for ref, run in due:
+        store.write(FOCUS, {"ref": list(ref), "at": now})
+        asks = " ".join(one["Ask"] for one in decisions(run.reason)[1] if "Ask" in one)
+        notify(f"{run.key} is waiting on you", asks or run.reason)
+    return rows
+
+
+def remind(store: Store, found: list[Waiting], now: float, notify: Callable[[str, str], None], work: Work = WORK, noticed: set[str] = frozenset()) -> None:
+    """Once when something has waited an hour, unless it had its notice, then once each working morning while it still waits. Everything due goes in one notification."""
     if not in_hours(datetime.fromtimestamp(now), work):
         return
     seen, today, due, kept = store.read(REMINDED), datetime.fromtimestamp(now).date().isoformat(), [], {}
     for item in found:
         key = "|".join(item.ref)
-        day = seen.get(key, "")
+        day = seen.get(key, "") or (today if key in noticed else "")
         if (not day and item.since and working(stamp(item.since), now, work) >= AFTER) or (day and day != today):
             due.append(item)
             day = today

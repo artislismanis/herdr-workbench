@@ -47,7 +47,7 @@ Four more stops clear themselves, with no rule count and an event in the log:
 
 Gates and talks with you are never taken, bar a frozen talk under the quiet rule. Nor is an agent that's gone or out of time with a question for you. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
 
-Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
+Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop at a round cap gets none either, bar `ai-review` with `fix` in `act`: see [the review cap](#the-review-cap). A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
 
 - It never answers a gate, but for one line of the `release` gate: a live check that passes closes its own line, and you still answer each other gate and line. It never answers anything that merges, posts, spends money, touches preprod or prod, or changes what a dealer sees.
 - One look per question, one for proposals when there are new answers, and nothing more once the day's spend reaches `daily_usd` under `[lead]`. A look costs about a quarter of a dollar.
@@ -56,13 +56,24 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 
 ### Chores the lead does alone
 
-`act` under `[lead]` lists the chores the tick does for you. It makes no model call for them. The words are `fix`, `merge`, `resume` and `tickets`. The list is empty by default. Any other word stops each command at startup. Each chore but `tickets` logs a `lead_acted` event with its PR or step.
+`act` under `[lead]` lists the chores the tick does for you. Only a fix at [the review cap](#the-review-cap) makes a model call. The words are `fix`, `merge`, `resume` and `tickets`. The list is empty by default. Any other word stops each command at startup. Each chore but `tickets` logs a `lead_acted` event with its PR or step.
 
+- `fix` also sends a run back to work at [the review cap](#the-review-cap).
 - `fix`: a conflict fix on an open PR pushes once `qa` passes. It skips "Push it". A fix that changes check config still waits for you. A fix on a stacked PR waits too. That is a stack workshop built or one GitHub lists. Where workshop can't read GitHub, it waits. Someone else's push and three spent pushes stop it as before.
 - `merge`: your go on a PR lasts through workshop's own conflict fix. The tick merges the PR at the head of the fix once it is green. Every rule of `M` holds. The go ends where the fix starts from a commit you didn't see. It also ends where someone else pushes while it waits. Take `merge` out of the list, and a go held for a fix ends.
 - `tickets`: the Lead tab may close and comment on tickets and PRs without asking, with `gh issue close`, `gh issue comment`, `gh pr comment` and `gh pr close`. Its brief says to start each comment with your `comment_prefix`. The tick does no work for it and nothing is logged. Merges, reviews and deletes stay refused, and so do `gh pr close -d` and `--delete-branch`, and `--delete-last` and `--edit-last` on a comment. Run agents and workstream leads keep all four rules. Close the Lead tab and open it again to pick it up.
 - `fix` and `merge` together: `M` on a PR that conflicts starts the conflict fix. Your go waits for it, with or without `watch`.
 - `resume`: a step that parked on the usage limit runs again a minute after the reset. The reset comes from the refusal in its transcript. Where the transcript ends on the notice of the limit alone, it comes from the week in `claude-usage.json` at 100%. A step parked for any other reason stays yours. It waits while the throttle holds steps, and runs once for each reset. The lead agent leaves such a stop alone.
+
+### The review cap
+
+A run stops once `ai-review` still says `CHANGES_NEEDED` after its last round. With `fix` in `act`, the lead agent looks at the open blocking findings. Where each one names a fix, it retries the run with a note that lists them all. It does so where the report allows a pass too, as it never passes a review. Each retry gives a fresh set of rounds, and the run budget still holds.
+
+- It does this twice for a run. Your own retries don't count.
+- A finding that asks for a call on scope or design leaves the stop with you. So does a report with no findings it can read. The board shows why.
+- Each retry logs `lead_retried` and `lead_acted` with `act` as `fix`.
+- A `security`, `proof`, `qa`, `ci` or `reply` stop at its cap stays yours.
+- `enabled = false`, `daily_usd` and the wait after a usage limit hold here too.
 
 ### Reconcile on merge
 
