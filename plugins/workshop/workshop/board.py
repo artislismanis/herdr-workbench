@@ -724,14 +724,14 @@ class Board:
         return [Ask(named(run), said[0].get("Ask", run.reason.splitlines()[0]), (*fits, *(f"{label}: {said[0][label]}" for label in BRIEF if label in said[0]), *added), tuple(options), typed, command)]
 
     def stop_card(self, run: Run, fits: list[str], options: list[tuple[str, str, str]], merge: list[tuple[str, str, str]], typed: str, command: str) -> Ask:
-        """A stop workshop makes itself, as a card. The recommendation is the first option `Engine.choices` gives, and drop it comes last, left off where there are no options so Enter never lands on it. A stop whose only option is to run it again also offers a send back."""
+        """A stop workshop makes itself, as a card. The recommendation is the first option `Engine.choices` gives, and drop it comes last, left off where there are no options so Enter never lands on it. A stop whose only option is to run it again also offers a send back, but not while hooks wait, as a send back would accept them."""
         step = (run.current or {}).get("id", "")
         reasons = [line for line in run.reason.splitlines() if line.strip()] or [f"{run.key} stopped at {step}."]
         why = [f"Why now: {line}" for line in reasons[1:3]] or [f"Why now: It waits for you at {step}."]
         if reading := suggestion(self.engine, run):
             why = [*why[:2], f"Why now: The lead agent: {reading}"]
         if options == [("Run it again", "retry", "")]:
-            options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if self.engine.targets(run) else [])]
+            options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if self.engine.targets(run) and not run.hooks_pending else [])]
         mine = [(f"{label} (recommended)" if n == 0 else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
         rows = (*mine[:1], *merge, *mine[1:])
         return Ask(named(run), reasons[0], (*fits, *why), (*rows, *([("Drop it", DROP_IT, "")] * bool(rows))), typed, command, recommended=bool(options))

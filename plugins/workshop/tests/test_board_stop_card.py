@@ -38,6 +38,11 @@ class Stops(Keys):
         self.board.press(ord("a"))
         self.assertEqual(self.labels(), ["Run it again (recommended)", "Drop it", "Talk it through with Claude first"])
 
+    def test_a_stop_for_changed_hooks_gets_no_send_back(self):
+        self.stopped_at(reason=".claude/settings.json adds or changes hooks, which run outside the deny list.", hooks_pending=["abc"])
+        self.board.press(ord("a"))
+        self.assertEqual(self.labels(), ["Run it again (recommended)", "Drop it", "Talk it through with Claude first"])
+
     def test_run_it_again_sends_retry_and_logs_the_recommendation(self):
         self.stopped_at()
         self.board.press(ord("a"))
