@@ -83,7 +83,7 @@ Each panel answers one question. A session without the tags shows as `untagged`.
 
 ## Workshop's events
 
-Each tick also sends workshop's events to the same place, under the service name `workshop`. [What is sent and what stays](../../plugins/workshop/workshop/features/otel.md) has the detail. To send the events from before, do these in order:
+Each tick also sends workshop's events to the same place, under the service name `workshop`. [What is sent and what stays](../../plugins/workshop/workshop/features/otel.md) has the detail. To send the events from before telemetry was on, do these in order:
 
 1. Copy `telemetry/loki-config.yaml` to the telemetry machine, and run `docker compose restart lgtm` there. Loki drops old records without this, and still answers that it took them.
 2. On each machine with a workshop, run `workshop send-past` once.

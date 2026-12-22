@@ -118,7 +118,7 @@ def post(to: Target, body: bytes, wait: float) -> tuple[int, bytes]:
             connection: HTTPConnection = HTTPSConnection(url.hostname, url.port, timeout=wait, context=context)
         else:
             connection = HTTPConnection(url.hostname, url.port, timeout=wait)
-    except (OSError, ValueError) as bad:
+    except (OSError, HTTPException, ValueError) as bad:
         raise Failed(_why(bad)) from None
     answer: list[tuple[int, bytes] | Exception] = []
     late = threading.Event()
@@ -182,9 +182,8 @@ def _refused(status: int, answer: bytes, count: int) -> int:
         return 0  # it took them, whatever it wrote back
 
 
-def deliver(to: Target, log: Path, start: int, end: int, stream: str, left: Callable[[], float], save: Callable[[int], None]) -> None:
-    """Sends oldest first and saves how far it got after each request. The past and the live events are apart in `service.namespace`, which Loki indexes, so neither is too old for the other's stream."""
-    resource = {"service.name": "workshop", "service.namespace": stream, **({"host": to.host} if to.host else {})}
+def deliver(to: Target, log: Path, start: int, end: int, stream: str, left: Callable[[], float], save: Callable[[int, int], None]) -> None:
+    """Sends oldest first, saving how far it got and how many were refused after each request. A backlog's requests each get a `service.namespace` of their own: the collector sends them on in any order, and Loki drops what comes late to a stream."""
     size = BATCH
     while (wait := left()) > 0:
         lines = _lines(log, start, end)
@@ -192,7 +191,9 @@ def deliver(to: Target, log: Path, start: int, end: int, stream: str, left: Call
         lines.close()
         if not batch:
             return
-        table = events.table()
+        table, refused = events.table(), 0
+        apart = stream if stream == "live" and batch[-1][0] >= end else f"{stream}-{start}"
+        resource = {"service.name": "workshop", "service.namespace": apart, **({"host": to.host} if to.host else {})}
         records = [record(line, table) for _, line in batch if line]
         if records:
             body = {"resourceLogs": [{"resource": {"attributes": _attributes(resource)}, "scopeLogs": [{"scope": {"name": "workshop"}, "logRecords": records}]}]}
@@ -200,10 +201,9 @@ def deliver(to: Target, log: Path, start: int, end: int, stream: str, left: Call
             if status in REFUSED and len(records) > 1:
                 size = len(batch) // 2  # down to the one it won't take
                 continue
-            if refused := _refused(status, answer, len(records)):
-                print(f"Telemetry: the store refused {refused} of the events, so they're skipped")
+            refused = _refused(status, answer, len(records))
         start, size = batch[-1][0], BATCH
-        save(start)
+        save(start, refused)
 
 
 @contextlib.contextmanager
@@ -228,6 +228,21 @@ def _started(engine: Engine, log: Path) -> dict[str, Any]:
     return state
 
 
+def _send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: int, left: Callable[[], float]) -> None:
+    """From the offset under `cursor` to `end`. What the store refused is said once, whether or not the rest landed."""
+    before = state.get("refused", 0)
+
+    def save(at: int, refused: int) -> None:
+        state[cursor], state["refused"] = at, state.get("refused", 0) + refused
+        engine.store.write(STATE, state)
+
+    try:
+        deliver(to, engine.store.root / "events.jsonl", state[cursor], end, cursor, left, save)
+    finally:
+        if lost := state.get("refused", 0) - before:
+            print(f"Telemetry: the store refused {lost} of the events, so they're skipped")
+
+
 def consult(engine: Engine, cfg: dict[str, Any]) -> None:
     """The tick's send of what was logged since the last one. It finds nothing for `settle`, and runs here as this is outside the lock."""
     if (to := target()) is None or to.grpc:
@@ -240,14 +255,9 @@ def consult(engine: Engine, cfg: dict[str, Any]) -> None:
         state = _started(engine, log)
         if first:
             return
-
-        def save(at: int) -> None:
-            state["live"] = at
-            engine.store.write(STATE, state)
-
         deadline, said = time.monotonic() + LIMIT, ""
         try:
-            deliver(to, log, state["live"], _end(log), "live", lambda: deadline - time.monotonic(), save)
+            _send(engine, to, state, "live", _end(log), lambda: deadline - time.monotonic())
         except Failed as bad:
             said = str(bad)
         if said != state.get("said", ""):
@@ -264,13 +274,8 @@ def send_past(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Call
         if not alone:
             raise ToolError("Another send of events is running, so try again in a moment.")
         state = _started(engine, log)
-
-        def save(at: int) -> None:
-            state["past"] = at
-            engine.store.write(STATE, state)
-
         try:
-            deliver(to, log, state["past"], state["start"], "past", lambda: PAST_LIMIT, save)
+            _send(engine, to, state, "past", state["start"], lambda: PAST_LIMIT)
         except Failed as bad:
             raise ToolError(f"The send stopped, as {bad}. Run it again to carry on from where it got to.") from None
     print("The past events are sent.")
@@ -280,8 +285,10 @@ def doctor(cfg: dict[str, Any]) -> list[Result]:
     if (to := target()) is None:
         return []
     path = state_root() / STATE  # not through a Store, which makes its folder
-    said = json.loads(path.read_text(encoding="utf-8")).get("said", "") if path.exists() else ""
-    note = GRPC if to.grpc else f"the last send failed, as {said}" if said else ""
+    state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    said = [f"the last send failed, as {state['said']}"] if state.get("said") else []
+    said += [f"the store has refused {state['refused']} events"] if state.get("refused") else []
+    note = GRPC if to.grpc else ". ".join(said)
     return [Result("events go to the telemetry store", True, note=note)]  # a store that is down must not fail an update
 
 

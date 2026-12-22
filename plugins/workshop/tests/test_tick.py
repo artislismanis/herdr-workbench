@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop.features import otel
 from workshop import __main__ as cli, tools, workstreams  # noqa: E402
 from fakes import FakeThrottle, FakeTools  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
@@ -1197,8 +1198,8 @@ class CheckOutcomes(unittest.TestCase):
         self.look(later=False)  # closed then too, but the later sighting is the one that counts
         self.assertEqual(self.reopened_between(14.5, 14.9), 0)
 
-    def tick(self):
-        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps", "sync_checkouts")
+    def tick(self, consulting=False):
+        quiet = ("read_limits", "warm_tickets", "warm_watched", *([] if consulting else ["consult_lead"]), "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps", "sync_checkouts")
         with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
             cli.timed_tick(self.engine, self.cfg, self.root)
 
@@ -1226,6 +1227,23 @@ class CheckOutcomes(unittest.TestCase):
             cli.timed_tick(self.engine, self.cfg, self.root)
         self.assertEqual(calls, ["poll", "sync"])
         self.assertEqual(free, [True])
+
+    def test_a_dead_telemetry_store_holds_no_lock_and_the_ticks_work_goes_on(self):
+        env = {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1"}
+        (self.root / "settings.json").write_text(json.dumps({"env": env}), encoding="utf-8")
+        free, out = [], io.StringIO()
+
+        def dead(*args):
+            free.append(cli.locked(self.root, lambda: None))
+            raise otel.Failed("it's dead")
+
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.root)}), mock.patch.object(otel, "post", dead), mock.patch("workshop.workstream_lead.collect") as collected, contextlib.redirect_stdout(out):
+            otel.consult(self.engine, self.cfg)  # the first only marks where live events start
+            self.engine.store.note("r", "7", "resumed")
+            self.tick(consulting=True)
+        self.assertEqual(free, [True])
+        collected.assert_called_once_with(self.engine)
+        self.assertIn("as it's dead", out.getvalue())
 
     def test_a_tick_logs_the_workstream_leads_turns(self):
         with mock.patch("workshop.workstream_lead.collect") as collected:

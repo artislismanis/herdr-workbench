@@ -134,6 +134,8 @@ class Fields(Telemetry):
             "finding": ({"step": "ai-review", "id": "F1", "kind": "note", "outcome": "fixed", "round": 1, "model": "m", "reason": "secret"}, {"step", "id", "kind", "outcome", "step_round", "model"}),
             "follow_up_filed": ({"ticket": "8"}, {"other_ticket"}),
             "parked": ({"reason": "secret", "yours": False}, {"yours"}),
+            "rejected": ({"note": "secret"}, set()),
+            "created": ({"ticket": "8", "title": "secret"}, {"other_ticket"}),
             "committed": ({"rules": ["secret"], "held": ["secret"], "secrets": ["secret"], "checks": ["secret"]}, set()),
             "worktree": ({"path": "secret"}, set()),
         }
@@ -186,6 +188,13 @@ class Where(Telemetry):
         self.assertEqual(self.types(), ["resumed"])
 
 
+class Addresses(Telemetry):
+    def test_a_host_that_cant_be_one_is_said_and_ends_nothing(self):
+        self.on("http://bad host:4318")
+        self.note("resumed")
+        self.assertIn("aren't going out", self.tick())
+
+
 class Outage(Telemetry):
     def test_what_failed_goes_out_once_in_order_when_the_store_is_back(self):
         self.on(OTEL_EXPORTER_OTLP_HEADERS=f"Authorization={TOKEN}")
@@ -218,6 +227,14 @@ class Outage(Telemetry):
         self.server.reply = lambda body: (400 if "ready" in json.dumps(body) else 200, {})
         self.assertIn("refused 1", self.tick())
         self.assertEqual(self.types(), ["resumed", "approved"])
+        self.assertIn("refused 1", otel.doctor({})[0].note)
+
+    def test_many_refused_events_are_said_in_one_line(self):
+        self.on()
+        for _ in range(5):
+            self.note("resumed")
+        self.server.reply = lambda body: (400, {})
+        self.assertEqual(self.tick().splitlines(), ["Telemetry: the store refused 5 of the events, so they're skipped"])
 
     def test_refused_records_counted_in_a_200_are_said(self):
         self.on()
@@ -269,7 +286,16 @@ class Past(Telemetry):
         self.past()
         self.assertEqual(self.types(), ["approved", "resumed", "ready"])
         streams = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, _ in self.server.got]
-        self.assertEqual(streams, ["live", "past"])
+        self.assertEqual(streams, ["live", "past-0"])
+
+    def test_each_request_of_a_backlog_has_a_stream_of_its_own(self):
+        self.on()
+        for kind in ("resumed", "ready", "approved"):
+            self.note(kind)
+        with mock.patch.object(otel, "BATCH", 1):
+            self.tick()
+        streams = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, _ in self.server.got]
+        self.assertEqual((len(set(streams)), streams[-1]), (3, "live"))
 
     def test_a_run_that_fails_carries_on_where_it_stopped(self):
         for kind in ("resumed", "ready", "approved"):
