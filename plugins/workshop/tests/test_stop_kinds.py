@@ -60,7 +60,7 @@ def reasons() -> list[tuple[str, str]]:
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         known = engine_base | constants(tree)
-        starts = {id(n) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name == "start" and path.name == "engine.py" for n in ast.walk(f)}
+        starts = {id(n) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name in ("refuse", "start") and path.name == "engine.py" for n in ast.walk(f)}
         for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and id(n) not in starts):
             name = call.func.id if isinstance(call.func, ast.Name) else call.func.attr if isinstance(call.func, ast.Attribute) else ""
             if name not in PLACE or len(call.args) <= PLACE[name]:

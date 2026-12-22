@@ -18,7 +18,6 @@ from workshop import findings as findings_ledger, lead, profiles  # noqa: E402
 from workshop.__main__ import finish_reply  # noqa: E402
 from workshop.boardview import home_step  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
-from workshop.launch import risk_of, size_of  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park, _sorts_findings  # noqa: E402
 from workshop.engine_base import MERGING, SETTINGS  # noqa: E402
 from workshop.cost import figures  # noqa: E402
@@ -1843,8 +1842,8 @@ class AutoApprove(unittest.TestCase):
             run = self.engine.start("r", key, self.root, "main", pipeline, self.source, restart=True)
         self.engine.store.note("r", f"prep-{key}", "sized", size="S", by=sized_by, suggested="")
         self.engine.store.note("r", f"prep-{key}", "rated", risk="low", by=rated_by, suggested="")
-        (size, by), (risk, rated) = size_of(self.engine, {}, "r", key), risk_of(self.engine, {}, "r", key)
-        self.engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated, decided="", floor="")
+        by, rated = ("prepare" if who == "you" else "label" for who in (sized_by, rated_by))  # as a start reads what was logged
+        self.engine.store.event(run, "profiled", cell=cell, size="S", sized_by=by, risk="low", rated_by=rated, decided="", floor="")
         (self.engine.store.files(run) / "ai-review.md").write_text(self.SAFE)
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)

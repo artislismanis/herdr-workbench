@@ -1367,7 +1367,7 @@ class Prepare(unittest.TestCase):
     def handing(self):
         handed, filed = [], []
         self.ticket.hand_on = lambda origin, target, what: handed.append((origin, target, what))
-        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append((origin, repo, title, what, drop)) or "12"
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop, **_: filed.append((origin, repo, title, what, drop)) or "12"
         return handed, filed
 
     def test_work_handed_on_lands_on_the_ticket_that_takes_it(self):
@@ -1395,7 +1395,7 @@ class Prepare(unittest.TestCase):
         self.ticket.hand_on_new = mock.Mock(side_effect=ToolError("Jira down"))
         run = self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: 9 | Do B.\nHANDOFF: new | C | Do C.\nVERDICT: READY\n")
         self.assertEqual(run.status, "parked")
-        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append(title) or "12"
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop, **_: filed.append(title) or "12"
         self.engine.resume(run)
         self.assertEqual((len(handed), filed), (1, ["C"]))
 

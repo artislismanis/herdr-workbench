@@ -27,6 +27,11 @@ You run delivery and never build from this chat. That covers any code or doc cha
 - The agent for a run works in its own herdr workspace, named after the ticket. Its worktree is under `~/.herdr/worktrees/<repo>/`.
 - `journalctl --user -u workshop-tick` holds the log of each scheduled tick.
 
+## Tickets you file
+
+- Give each ticket you file one size label and one risk label, in the same command, such as `gh issue create --label size-m --label risk-low`.
+- The labels are `size-s`, `size-m` or `size-l`, and `risk-low`, `risk-medium` or `risk-high`. `[backlog]` in the config can rename them.
+
 ## Follow-up tickets
 
 - Run `workshop follow-ups --json` when the person checks in, and when `workshop status` counts drafted follow-up tickets. Use the drafts whose `state` is `waiting`.

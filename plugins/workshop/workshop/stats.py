@@ -55,14 +55,22 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
     sizes: dict[tuple[str, str], str] = {}
     rounds: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     blocked, drafted = set(), _drafted(events)
+    read, talked_over = set(), set()  # tickets a read sized, and those with a round that is more than a read
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
         if e["type"] == "sized":
             sizes[ticket] = e["size"]  # the last one, as you can choose again
+            if e.get("by") == "ai":
+                read.add(ticket)
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
+            if e["step"] not in ("size", "risk"):
+                talked_over.add(ticket)
             rounds[ticket].append(e)
         elif e["type"] == "step" and e["step"] == "tasks" and e.get("verdict") == "BLOCKED":
             blocked.add(ticket)
+    for ticket in read - talked_over:  # a read with no talk prepared nothing, so it would pull the average down
+        sizes.pop(ticket, None)
+        rounds.pop(ticket, None)
     talked = {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") in TALKED}
     how = {t: ", drafted then talked" if t in talked else ", drafted" for t in drafted} | dict.fromkeys(_staged(events), ", staged")
     lines = []
@@ -480,18 +488,65 @@ def _analysis(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> dict
     return {"finished": len(runs), "cost_per_run": sum(e["usd"] or 0 for e in rows) / len(runs) if runs else None}
 
 
+def _done(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> set[tuple[str, str]]:
+    """The finished runs that have figures. A grade alone makes no ticket one to measure."""
+    return {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & {(e["repo"], e["key"]) for e in spent if not e.get("scorer")} - analysed(events)
+
+
+def _first_time(rounds: list[dict[str, Any]]) -> bool:
+    return max(Counter(e["step"] for e in rounds if not e.get("asked") and not e.get("check")).values(), default=0) == 1
+
+
+PR_RUN = re.compile(r"(?:pr|rev|reply|ci|conflict)-(\d+)")  # the key of a run on a PR, which ends in the PR's number
+
+
+def _by_rating(events: list[dict[str, Any]], spent: list[dict[str, Any]], kind: str) -> dict[str, dict[str, Any]]:
+    """Finished tickets by their `size` or `risk`. A run on a ticket's PR counts toward that ticket."""
+    opened = {(e["repo"], e["pr"].rstrip("/").rsplit("/", 1)[-1]): e["key"] for e in events if e["type"] == "finished" and e.get("pr") and not PR_RUN.fullmatch(e["key"])}
+
+    def ticket(e: dict[str, Any]) -> tuple[str, str]:
+        key = e["key"].removeprefix("prep-")
+        on_pr = PR_RUN.fullmatch(key)
+        return e["repo"], opened.get((e["repo"], on_pr[1]), key) if on_pr else key
+
+    rated = {(e["repo"], e["key"]): e[kind] for e in events if e["type"] == "profiled" and e.get(kind)}  # the last one a run got
+    rounds, own = defaultdict(list), defaultdict(list)
+    for e in spent:
+        rounds[ticket(e)].append(e)
+        own[(e["repo"], e["key"])].append(e)
+    rows: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for run in sorted(_done(events, spent)):
+        if not PR_RUN.fullmatch(run[1]):
+            rows[rated.get(run, "unrated")].append(run)
+    found = {}
+    for row in (*(SIZES if kind == "size" else RISKS), "unrated"):
+        if tickets := rows.get(row):
+            total = _totals([e for one in tickets for e in rounds[one]])
+            found[row] = {"tickets": len(tickets), "cost_per_ticket": round(total["usd"] / len(tickets), 4), "minutes_per_ticket": round(total["minutes"] / len(tickets), 1), "first_pass": sum(_first_time(own[one]) for one in tickets), "unpriced": bool(total["unpriced"])}
+    return found
+
+
+def _rating_tables(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> list[str]:
+    lines = []
+    for kind in ("size", "risk"):
+        if found := _by_rating(events, spent, kind):
+            lines.append(f"By {kind}:")
+            lines += [f"  {row}: {n['tickets']} tickets, ${n['cost_per_ticket']:.2f} each{' plus unpriced' if n['unpriced'] else ''}, {n['minutes_per_ticket']:.1f} agent min each, {n['first_pass']} first pass" for row, n in found.items()]
+    return lines
+
+
 def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     """The figures over finished tickets, the rounds those tickets spent, and how many finished."""
     by_run, by_ticket = defaultdict(list), defaultdict(list)
     for e in spent:
         by_run[(e["repo"], e["key"])].append(e)
         by_ticket[f"{e['repo']}/{e['key'].removeprefix('prep-')}"].append(e)  # preparing a ticket is part of what it cost
-    done = {(e["repo"], e["key"]) for e in events if e["type"] == "finished"} & {(e["repo"], e["key"]) for e in spent if not e.get("scorer")} - analysed(events)  # a grade alone makes no ticket one to measure
+    done = _done(events, spent)
     found: dict[str, Any] = {"finished": len(done), "first_pass": 0, "first_pass_machine": 0, "cost_per_ticket": None, "rounds_per_ticket": None}
     ticket_rounds = [e for repo, key in sorted(done) for e in by_ticket[f"{repo}/{key}"]]
     if done:
         # A step that ran twice in a ticket means something sent it back. Stopping to ask a question doesn't.
-        found["first_pass"] = sum(max(Counter(e["step"] for e in by_run[run] if not e.get("asked") and not e.get("check")).values()) == 1 for run in done)
+        found["first_pass"] = sum(_first_time(by_run[run]) for run in done)
         # A rejected gate logs sent_back too, so the verdict says whether it was you, whichever step it names.
         by_machine = {(e["repo"], e["key"]) for e in events if e["type"] == "sent_back" and e.get("verdict") != "REJECTED"}
         found["first_pass_machine"] = len(done - by_machine)
@@ -613,6 +668,8 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "retried_by_rule": _rules(events),
         "stops": _stops(events),
         **tables,
+        "by_size": _by_rating(events, spent, "size"),
+        "by_risk": _by_rating(events, spent, "risk"),
         "merged_without_approval": _unapproved(events),
         "watch_calls": _watch_calls(events),
         "findings": _finding_figures(events),
@@ -644,6 +701,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     if found := _causes(events):
         lines += ["Sent back, by cause:", *(f"  {source}: " + ", ".join(f"{cause} {n}" for cause, n in counts.items()) for source, counts in found.items())]
     lines += _interventions(events, work) + _board(events) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events)
+    lines += _rating_tables(events, spent)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]

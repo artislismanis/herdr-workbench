@@ -13,15 +13,16 @@ from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, overlap_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
+from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, forget_unrated, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, rate, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
+from .rating import Unrated
 from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
 from .sources import MultiSource, ReplySource, failures, for_key, make_source
-from .store import HERDR, Run
+from .store import HERDR, UNRATED, Run
 from .tools import owner_repo
 
 
@@ -577,6 +578,7 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
         lead.resume(engine, run)
     ask_lead(engine, cfg, consulted)
     check_tickets(engine)
+    clear_unrated(engine, cfg)
     before = Counter(engine.tools.reads)
     check_approvals(engine)
     approvals = Counter(engine.tools.reads) - before
@@ -591,6 +593,19 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     start_ready(engine, cfg)
     start_sweeps(engine, cfg)
     note_herdr(engine, whole=True)  # last, as watch_prs and the rest ask herdr too
+
+def clear_unrated(engine: Engine, cfg: dict[str, Any]) -> None:
+    """Drops the Needs you row of a ticket that has both labels, has started or has closed."""
+    for ref in engine.store.read(UNRATED):
+        name, _, key = ref.partition("/")
+        try:
+            if name in cfg["repos"] and not engine.store.exists(name, key):
+                source, prep = prepare_source(cfg, name), f"prep-{key}"
+                if not source.closed(prep) and not (len(source.sizes(prep)) == len(source.risks(prep)) == 1):
+                    continue
+        except STOPS:
+            continue
+        forget_unrated(engine, ref)
 
 def why_unstarted(pipeline: str, failed: Exception) -> str:
     """The error, after the pipeline's name where the fault is the pipeline's and its text doesn't name it or a profile cell."""
@@ -635,6 +650,22 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                 if checked[pipeline]:
                     skipped[ticket] = checked[pipeline]
                     continue
+                if held := overlap_held(engine, cfg, name, key, below):
+                    skipped[ticket] = held
+                    continue
+                try:  # after every other hold, so a ticket that waits costs no read
+                    found = rate(engine, cfg, name, key, patient=True)
+                except Unrated as unrated:
+                    skipped[ticket] = failing[ticket] = str(unrated)
+                    if said.get(ticket) != failing[ticket]:
+                        print(f"{name}: {key} didn't start, {failing[ticket]}")
+                    continue
+                if found.read:  # the lock was let go, so what was read before is read again
+                    if engine.store.exists(name, key) or being_prepared(engine, name, key) or key not in source.ready() or no_room(engine, cfg):
+                        continue
+                    if held := open_prs_held(engine, cfg, name) or overlap_held(engine, cfg, name, key, below):
+                        skipped[ticket] = held
+                        continue
                 try:  # here and not around begin, so one ticket's floor never stops the rest
                     floor = floor_of(engine, cfg, name, key)
                 except BadFloor as bad:
@@ -644,9 +675,6 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                 if not isinstance(source, MultiSource):
                     raise
                 skipped[ticket] = str(failed)  # its source can't be read, and the others still start
-                continue
-            if held := overlap_held(engine, cfg, name, key, below):
-                skipped[ticket] = held
                 continue
             if ticket not in said:  # one that failed last time is quiet until it starts or its reason changes
                 print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))

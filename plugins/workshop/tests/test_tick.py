@@ -538,6 +538,7 @@ class Filling(unittest.TestCase):
         source.guard.return_value = ""
         source.held.return_value = []
         source.body.return_value = ""
+        source.labels.return_value = ["size-m", "risk-low"]
         with (
             cli_patch("read_limits"),
             cli_patch("advance_all"),
@@ -573,7 +574,7 @@ class Filling(unittest.TestCase):
         source.ready.return_value = ["1", "2"]
         source.guard.return_value = ""
         source.held.return_value = []
-        source.body.return_value, source.labels.return_value = "", []
+        source.body.return_value, source.labels.return_value = "", ["size-m", "risk-low"]
         repos = {name: {"path": str(tmp / name)} for name in ("broken", "fine")}
         printed, skipped = io.StringIO(), {}
         with (
@@ -598,8 +599,7 @@ class Filling(unittest.TestCase):
         engine.store.all.return_value = []
         engine.store.read.return_value = {}
         engine.store.exists.return_value = False
-        engine.store.sized.return_value = "S"
-        engine.store.rated.return_value = "low"
+        engine.store.logged.side_effect = lambda _repo, _key, kind: {"by": "you", "size": "S", "risk": "low"}
         engine.in_order.side_effect = lambda repo, keys: keys
         engine.throttle.hold_new.return_value = ""
         source = mock.Mock()
@@ -607,7 +607,7 @@ class Filling(unittest.TestCase):
         source.guard.return_value = ""
         source.held.return_value = []
         # 2's floor reaches a cell the repo broke, which its size alone never would.
-        source.labels.return_value = []
+        source.labels.return_value = ["size-s", "risk-low"]
         source.body.side_effect = {"1": "profile-floor: XL-high", "2": "profile-floor: M-medium", "3": "Fine."}.get
         skipped, printed = {}, io.StringIO()
         with (
@@ -1236,7 +1236,7 @@ class FailedStarts(unittest.TestCase):
         def source(name, *_):
             made = mock.Mock()
             made.ready.return_value, made.guard.return_value, made.held.return_value = self.ready[name], "", []
-            made.body.return_value = "Fine."
+            made.body.return_value, made.labels.return_value = "Fine.", ["size-m", "risk-low"]
             return made
 
         def begin(_engine, _cfg, name, key, below=None, floor=""):
@@ -1268,12 +1268,13 @@ class FailedStarts(unittest.TestCase):
 
     def cells(self, cell):
         """Ticket 1 of r, sized S, gets this cell, and ticket 2, sized M, the shipped one. begin and choose are the real ones."""
-        self.engine.store.sized = lambda _repo, key: {"1": "S", "2": "M"}[key]
-        self.engine.store.rated = lambda _repo, _key: "low"
+        for key, size in (("1", "S"), ("2", "M")):
+            self.engine.store.note("r", f"prep-{key}", "sized", size=size, by="you", suggested="")
+            self.engine.store.note("r", f"prep-{key}", "rated", risk="low", by="you", suggested="")
         self.engine.store.event = mock.Mock()  # start is a stand-in, so there's no run to log
         source = mock.Mock()
         source.ready.return_value, source.guard.return_value, source.held.return_value = ["1", "2"], "", []
-        source.body.return_value, source.labels.return_value = "Fine.", []
+        source.body.return_value, source.labels.return_value = "Fine.", ["size-m", "risk-low"]
         cfg = {"repos": {"r": {"path": str(self.root), "profiles": {"S-low": cell}}}, "max_active": 9}
         with cli_patch_multiple(make_source=mock.Mock(return_value=source), save_skipped=mock.Mock(side_effect=self.skipped.update), running=mock.Mock(return_value=[])), contextlib.redirect_stdout(io.StringIO()):
             cli.start_ready(self.engine, cfg)
@@ -1388,7 +1389,7 @@ class SharedFiles(unittest.TestCase):
             self.store.save(Run(name, key, "/x", "main", {"name": "ticket", "steps": []}, below=below.key if below else ""))
 
         source = mock.Mock()
-        source.ready.return_value, source.held.return_value, source.body.return_value, source.labels.return_value = self.ready, [], "", []
+        source.ready.return_value, source.held.return_value, source.body.return_value, source.labels.return_value = self.ready, [], "", ["size-m", "risk-low"]
         source.guard.side_effect = lambda key: self.guards.get(key, "")
         with cli_patch_multiple(make_source=mock.Mock(return_value=source), begin=mock.Mock(side_effect=begin), save_skipped=mock.Mock(side_effect=skipped.update), running=mock.Mock(return_value=[])), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
             cli.start_ready(self.engine, {"repos": {"r": {"path": "/x", **table}}, "max_active": 9})

@@ -68,7 +68,7 @@ class FakeTickets(FakeSource):
 
     def __init__(self):
         super().__init__()
-        self.text, self.tags, self.labelled = "Body", [], []
+        self.text, self.tags, self.labelled = "Body", [], []  # a test of the start check empties labelled
         self.label, self.queue = "", []
         self.reads_text = False  # get() returns text, as a ticket that was signed off does
 
@@ -138,6 +138,11 @@ def to_draft(*kept):
     pipeline = load("ticket")
     return pipeline | {"steps": [s for s in pipeline["steps"] if (s["kind"] not in ("ci", "copilot") and s["id"] not in ("pr-text", "proof")) or s["id"] in kept]}
 
+def rates(prompt, model, tools, **how):
+    """A `claude` that rates a ticket, for a test with a mocked engine."""
+    said = {"size": "L | a fair size", "risk": "low | little to lose"}[how["tags"]["step"]]
+    return {"result": said, "model": "claude-haiku-5-5", "models": [], "turns": 1, "tokens_in": 10, "tokens_out": 5, "minutes": 0.1, "usd": 0.05}
+
 class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
 
@@ -201,7 +206,8 @@ class FakeTools:
     def claude(self, prompt, model, tools, **how):
         """With no reply set it says nothing, which keeps every finding."""
         self.asked.append({"prompt": prompt, "model": model, "tools": tools, **how})
-        reply = self.replies.pop(0) if self.replies else ""
+        rating = {"size": "M | a fair size", "risk": "low | little to lose"}.get(how.get("tags", {}).get("step", ""), "")
+        reply = self.replies.pop(0) if self.replies else rating
         if isinstance(reply, Exception):
             raise reply
         return {"result": reply, "model": "claude-sonnet-5-5", "models": ["claude-sonnet-5-5"], "turns": 2, "tokens_in": 500, "tokens_out": 20, "minutes": 0.5, "usd": 0.05}
@@ -227,6 +233,9 @@ class FakeTools:
 
     def refused(self, work, since):
         return list(self.denied)
+    def cool(self):
+        pass
+
     def unresolved(self, hosts):
         return [host for host in hosts if host in self.unresolved_hosts]
 

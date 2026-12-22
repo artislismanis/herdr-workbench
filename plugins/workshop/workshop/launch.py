@@ -11,9 +11,9 @@ import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
-from . import autoapprove, workstreams
+from . import autoapprove, rating, workstreams
 from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
@@ -21,10 +21,11 @@ from .engine import STOPS, SWEEPS, Engine, Park
 from .engine_base import holding, waits_for
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
-from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
+from .profiles import analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
+from .rating import Unrated
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source
-from .store import SIZING, Run, Store
+from .store import SIZING, UNRATED, Run, Store, now
 from .throttle import hours_of
 from .tools import Tools
 
@@ -100,7 +101,7 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
             return PrepareSource(make_source(run.repo, repo, cfg.get("jira", {})), cfg.get("backlog", {}))
         if run.sweeping:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
-            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""))
+            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""), cfg.get("backlog", {}))
         if run.independent:
             delivery = next((r for r in Store(state_root()).all() if r.repo == run.repo and r.reviewed_by == run.key), None)
             return IndependentSource(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key) if delivery else _gone(run))
@@ -125,7 +126,7 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
     if "labels" in fields:
         fields["labels"] = [label.strip() for label in fields["labels"].split(",") if label.strip()]
     source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
-    key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), **fields)
+    key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), rate=rating.for_filing(engine, run.repo, run.key), **fields)
     engine.store.event(run, "follow_up_filed", ticket=key)
     return key
 
@@ -280,7 +281,8 @@ def floor_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
     except PipelineError as bad:
         raise BadFloor(str(bad)) from bad
     if floor:
-        size, risk = size_of(engine, cfg, name, key)[0], risk_of(engine, cfg, name, key)[0]
+        found = rate(engine, cfg, name, key)
+        size, risk = found.size, found.risk
         # A floor can reach a cell the ticket's size and risk never would, so a broken one must hold this ticket alone.
         if raise_to(cell_for(size, risk), floor) != cell_for(size, risk):
             try:
@@ -294,15 +296,20 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     repo = for_key(cfg["repos"][name], key)
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
-    cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
+    cell, decided, budget = "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
     wants_review = False
     analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
+    if below is None and repo.get("stack") and not analysing and (reason := source.guard(key)):
+        below = stack_on(engine, repo, name, reason, key)
+    base = below.branch if below else repo.get("base", "main")
+    engine.refuse(name, key, path, source, override, restart, below.key if below else "")  # before the read, which costs money
+    rated = rate(engine, cfg, name, key)
+    size, risk = rated.size, rated.risk
     try:
         floor = "" if analysing else floor_of(engine, cfg, name, key) if floor is None else floor
     except BadFloor as bad:
         raise Park(f"{key}: {bad}") from bad
     if analysing:
-        size, by = size_of(engine, cfg, name, key)
         cell, settings, pipeline = analysis(size, path, name)
         decided, budget = "workshop", settings.get("max_usd", 0.0)
         for step in pipeline["steps"]:
@@ -316,16 +323,11 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     elif "pipeline" in repo:
         pipeline = ticket_pipeline(name, repo)
     else:
-        size, by = size_of(engine, cfg, name, key)
-        risk, rated_by = risk_of(engine, cfg, name, key)
         cell, settings, pipeline, replaced = choose(repo, size, risk, path, name, floor)
         decided, budget = "repo" if replaced else "workshop", settings.get("max_usd", 0.0)
         wants_review = settings.get("independent_review", False)
     if not review_settings(cfg, repo)["copilot"]:  # a repo without Copilot would wait for a review that never comes
         pipeline["steps"] = [step for step in pipeline["steps"] if step["kind"] != "copilot"]
-    if below is None and repo.get("stack") and not analysing and (reason := source.guard(key)):
-        below = stack_on(engine, repo, name, reason, key)
-    base = below.branch if below else repo.get("base", "main")
     try:
         run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget, cell=cell)
     except Park as parked:
@@ -335,22 +337,102 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     if wants_review:
         run.wants_review = True
         engine.save(run)
-    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided, floor=floor)
+    engine.store.event(run, "profiled", cell=cell, size=size, sized_by=rated.sized_by, risk=risk, rated_by=rated.rated_by, decided=decided, floor=floor)
     return run
 
+class Rating(NamedTuple):
+    size: str
+    sized_by: str  # `prepare` where you chose it, `ai` or `label`
+    risk: str
+    rated_by: str
+    read: bool  # whether it took a read, during which the lock was let go
+
+
+READ_AGAIN = 3600  # seconds before the tick pays for a failed read again
+
+
 def size_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[str, str]:
-    """A ticket's size and where it came from: the log from prepare, else its size label, else none."""
-    if found := engine.store.sized(name, key):
-        return found, "prepare"
-    held = prepare_source(cfg, name).size(f"prep-{key}")
-    return (held, "label") if held else ("", "default")
+    """A ticket's size and who gave it: your choice at prepare, else its label, else neither."""
+    return _rating_of(engine, cfg, name, key, "size", "sized")
+
 
 def risk_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[str, str]:
-    """A ticket's risk and where it came from: the log from prepare, else its risk label, else low."""
-    if found := engine.store.rated(name, key):
-        return found, "prepare"
-    held = prepare_source(cfg, name).risk(f"prep-{key}")
-    return (held, "label") if held else (RISK, "default")
+    """A ticket's risk and who gave it, as size_of."""
+    return _rating_of(engine, cfg, name, key, "risk", "rated")
+
+
+def _rating_of(engine: Engine, cfg: dict[str, Any], name: str, key: str, kind: str, event: str) -> tuple[str, str]:
+    last = engine.store.logged(name, key, event)
+    if last.get("by") == "you":  # your choice beats a label, which others can change
+        return last[kind], "prepare"
+    source, prep = prepare_source(cfg, name), f"prep-{key}"
+    if found := source.sizes(prep) if kind == "size" else source.risks(prep):
+        return found[0], "ai" if last.get("by") == "ai" and last[kind] == found[0] else "label"
+    if last.get("by") == "ai" and not source.holds_labels(prep):
+        return last[kind], "ai"
+    return "", ""
+
+
+def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[str, str] | None = None, patient: bool = False) -> Rating:
+    """The size and risk a ticket starts with, reading and labelling what it lacks. A failed read, or two labels of a kind, raises Unrated. `given` is what your flags chose, which the caller writes. With `patient`, a read that failed lately isn't tried again."""
+    source, prep, ref, given = prepare_source(cfg, name), f"prep-{key}", f"{name}/{key}", given or {}
+    kinds = {"size": (size_of, source.sizes, source.set_size), "risk": (risk_of, source.risks, source.set_risk)}
+    values, by = dict(given), dict.fromkeys(given, "prepare")
+    try:
+        for kind, (of, held, write) in kinds.items():
+            if kind not in given:
+                if len(found := held(prep)) > 1:
+                    raise Unrated(f"{key} has two {kind} labels, {' and '.join(found)}. Remove one.")
+                values[kind], by[kind] = of(engine, cfg, name, key)
+                if by[kind] == "prepare" and not found:
+                    write(prep, values[kind])
+        if missing := [kind for kind in kinds if not values[kind]]:
+            saved = engine.store.read(UNRATED).get(ref, {})
+            if patient and engine.clock() < saved.get("retry_at", 0):
+                raise Unrated(saved["why"])
+            try:
+                ticket = source.get(prep)
+                with unlocked():
+                    answers = {kind: rating.read(engine, name, key, prep, kind, ticket) for kind in missing}
+                engine.tools.cool()  # the ticket can change while the model reads
+                for kind in missing:
+                    of, _, write = kinds[kind]
+                    values[kind], by[kind] = of(engine, cfg, name, key)
+                    if values[kind]:
+                        continue
+                    write(prep, answers[kind])
+                    if kind == "size":
+                        engine.store.note(name, prep, "sized", size=answers[kind], by="ai", suggested="")
+                    else:
+                        engine.store.note(name, prep, "rated", risk=answers[kind], by="ai", suggested="")
+                    values[kind], by[kind] = answers[kind], "ai"
+            except STOPS as failed:
+                again = max(engine.clock() + READ_AGAIN, getattr(failed, "resets", 0))
+                raise Unrated(f"{key} has no {' or '.join(missing)}: {failed}", again) from failed
+    except Unrated as unrated:
+        saved = engine.store.read(UNRATED)
+        old = saved.get(ref, {})
+        entry = {"why": str(unrated), "since": old.get("since") or now(), "retry_at": unrated.retry_at or old.get("retry_at", 0)}
+        if entry != old:
+            engine.store.write(UNRATED, saved | {ref: entry})
+        raise
+    forget_unrated(engine, ref)
+    return Rating(values["size"], by["size"], values["risk"], by["risk"], bool(missing))
+
+
+def forget_unrated(engine: Engine, ref: str) -> None:
+    saved = engine.store.read(UNRATED)
+    if saved.pop(ref, None) is not None:
+        engine.store.write(UNRATED, saved)
+
+
+def carry_rating(engine: Engine, run: Run) -> None:
+    """Logs a run on a PR under the size and risk of the delivery that opened it, where there is one."""
+    delivery = next((r for r in engine.store.all() if r.repo == run.repo and r.pr == run.pr and not r.on_a_pr), None)
+    last = next((e for e in reversed(engine.store.events(delivery)) if e["type"] == "profiled"), {}) if delivery else {}
+    if last.get("size") and last.get("risk"):
+        engine.store.event(run, "profiled", cell="", size=last["size"], sized_by=last["sized_by"], risk=last["risk"], rated_by=last["rated_by"], decided="pipeline", floor="")
+
 
 def repo_of(cfg: dict[str, Any], url: str) -> tuple[str, str]:
     """The configured repo and number of a PR. Matched on origin, because a repo's table can have any name."""
@@ -372,7 +454,9 @@ def begin_review(engine: Engine, cfg: dict[str, Any], url: str, mode: str = "") 
     source = PullRequestSource(path, settings["claim"] if claimed else "none", chat_of(cfg))
     key = f"pr-{number}"
     again = engine.store.exists(name, key) and engine.review_ready(engine.store.load(name, key))
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("review_pipeline", "review"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), claimed=claimed)
+    run = engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("review_pipeline", "review"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), claimed=claimed)
+    carry_rating(engine, run)
+    return run
 
 def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run:
     """The one fresh review of a delivery's draft PR. Its ticket comes from the delivery's own source, and the run is the delivery's to name."""
@@ -385,6 +469,7 @@ def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run
     source = IndependentSource(path, lambda: make_source(name, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key))
     run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), independent=True)
     engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)
+    carry_rating(engine, run)
     return run
 
 def begin_reply(engine: Engine, cfg: dict[str, Any], url: str, found: str = "") -> Run:
@@ -395,7 +480,9 @@ def begin_reply(engine: Engine, cfg: dict[str, Any], url: str, found: str = "") 
     key = f"reply-{number}"
     old = engine.store.load(name, key) if engine.store.exists(name, key) else None
     again = old is not None and (engine.review_ready(old) or old.landed == "dropped")
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("reply_pipeline", "reply"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), replying=True)
+    run = engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("reply_pipeline", "reply"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), replying=True)
+    carry_rating(engine, run)
+    return run
 
 def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     name, number = repo_of(cfg, url)
@@ -404,7 +491,9 @@ def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     source = CiSource(path)
     key = f"ci-{number}"
     again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True)
+    run = engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True)
+    carry_rating(engine, run)
+    return run
 
 def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     name, number = repo_of(cfg, url)
@@ -413,7 +502,9 @@ def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     source = CiSource(path)
     key = f"conflict-{number}"
     again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("conflict_pipeline", "fix-conflict"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True, resolving=True)
+    run = engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("conflict_pipeline", "fix-conflict"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True, resolving=True)
+    carry_rating(engine, run)
+    return run
 
 def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, str]:
     """The repo and key. A ticket's key, or words, which you've just typed, so they become the ticket being prepared."""
@@ -467,7 +558,7 @@ def take_suggestion(engine: Engine, ticket: str) -> tuple[str, str]:
     return found[-1]["size"], found[-1].get("risk", "")  # one saved before risk was rated has none
 
 def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "", risk: str = "") -> Run | None:
-    """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. No size given is L, and no risk is low."""
+    """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. A size or risk you don't give comes from its label, else a read."""
     name, key = find_ticket(engine, cfg, ticket)
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
@@ -481,25 +572,27 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
         if queued:
             raise Park(f"{key} is already queued, so {flag} changes nothing. Take it out of the queue first, or start it with `workshop start`.")
         raise Park(f"{key} is already past new, so {flag} changes nothing. Prepare it with no size or risk to go on from its stage.")
-    chosen, by, rated, rated_by = "", "", "", ""
     talks = repo.get("prepare_pipeline", "prepare")  # past new, whatever its size
+    # All before the read and any label, so a refusal costs and writes nothing.
+    if being_prepared(engine, name, key):
+        raise Park(f"{key} is already being prepared.")
+    if reason := source.guard(prep):
+        raise Park(f"{key} can't be prepared: {reason}")
+    found = rate(engine, cfg, name, key, {kind: value for kind, value in (("size", size), ("risk", risk)) if value})
+    chosen, rated = found.size, found.risk
+    by, rated_by = ("you" if one == "prepare" else one for one in (found.sized_by, found.rated_by))
     if new:
-        # All before any label changes, so a refusal writes nothing.
-        if being_prepared(engine, name, key):
-            raise Park(f"{key} is already being prepared.")
-        if reason := source.guard(prep):
-            raise Park(f"{key} can't be prepared: {reason}")
-        held = "" if size else source.size(prep)
-        chosen, by = size or held or "L", "you" if size else "label" if held else "default"
-        held = "" if risk else source.risk(prep)
-        rated, rated_by = risk or held or RISK, "you" if risk else "label" if held else "default"
         talks = preparing(repo, chosen, rated)
     pipeline = None if talks == "none" else load(talks, path, name)  # before the label, as a broken file stops here
     if new:
-        source.set_size(prep, chosen)
-        source.set_risk(prep, rated)
-        engine.store.note(name, prep, "sized", size=chosen, by=by, suggested=suggested)
-        engine.store.note(name, prep, "rated", risk=rated, by=rated_by, suggested=suggested_risk)
+        if size:
+            source.set_size(prep, size)
+        if risk:
+            source.set_risk(prep, risk)
+        if by != "ai":  # a read is logged as it's made
+            engine.store.note(name, prep, "sized", size=chosen, by=by, suggested=suggested)
+        if rated_by != "ai":
+            engine.store.note(name, prep, "rated", risk=rated, by=rated_by, suggested=suggested_risk)
     if pipeline is None:
         try:
             if chosen == "S":
@@ -531,7 +624,7 @@ def begin_sweep(engine: Engine, cfg: dict[str, Any], name: str, sweep: str) -> R
         raise Park(f"The {sweep} sweep on {name} is still going, as {going.key}.")
     seen = engine.store.read(SWEEPS)
     entry = seen.setdefault(f"{name}/{sweep}", {})
-    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [], repo.get("sweep_into", ""))
+    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [], repo.get("sweep_into", ""), cfg.get("backlog", {}))
     entry["last"] = engine.clock()  # before it starts, so one that can't doesn't try again every tick
     engine.store.write(SWEEPS, seen)
     key = f"sweep-{sweep}-{time.strftime('%Y%m%d', time.gmtime(engine.clock()))}"
