@@ -137,6 +137,22 @@ class Lead(Case):
         self.assertTrue(self.workflow.read_text(encoding="utf-8").endswith(f"{DECIDED}\n- Which Databricks profile? Use `dev`.\n"))
 
 
+    def left_with_a_card(self):
+        self.reply = {"answer": "", "rule": "", "suggest": "", "card": "Ask: Which profile runs the checks?\nWhy now: Two exist.\nOption 1: Yes.\nRecommendation: 1, it is safe.\n"}
+        run = lead.look(self.engine, self.asking(), {})
+        self.assertEqual(lead.seen_of(self.engine.store.files(run))["card"], self.reply["card"].strip())
+        return run
+
+    def test_your_answer_after_a_lead_card_is_kept_under_the_agent_ask(self):
+        run = self.left_with_a_card()
+        self.assertTrue(lead.left(self.engine, run))
+        lead.remember(run, lead.unsettled(self.engine, run), "Use `dev`.")
+        self.assertTrue(self.workflow.read_text(encoding="utf-8").endswith("\n- Which Databricks profile? Use `dev`.\n"))
+
+    def test_a_lead_card_starts_no_second_look(self):
+        lead.look(self.engine, self.left_with_a_card(), {})
+        self.assertEqual(len(self.calls), 1)
+
     def test_keep_refuses_an_answer_that_holds_a_secret(self):
         self.reply = {"answer": "", "rule": "", "suggest": ""}
         run = lead.look(self.engine, self.asking(), {})
