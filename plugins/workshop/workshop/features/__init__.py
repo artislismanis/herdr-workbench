@@ -26,7 +26,7 @@ def modules() -> list[ModuleType]:
     for name in sorted(info.name for info in pkgutil.iter_modules(__path__)):
         try:
             found.append(importlib.import_module(f"{__name__}.{name}"))
-        except Exception as bad:
+        except (Exception, SystemExit) as bad:
             raise ToolError(f"features/{name}.py won't import: {type(bad).__name__}: {bad}") from bad
     return found
 
