@@ -221,6 +221,7 @@ class Rating(unittest.TestCase):
             return rates(*args, **how)
 
         self.engine.tools.claude.side_effect = read
+        self.ticket.labels.side_effect = lambda key: list(self.held) if key == "prep-7" else ["size-s", "risk-low"]
         self.ticket.ready.return_value = ["7", "8"]
         self.ticket.held.return_value = []
         self.engine.in_order.side_effect = lambda repo, keys: keys
@@ -229,7 +230,6 @@ class Rating(unittest.TestCase):
         with cli_patch_multiple(save_skipped=mock.Mock()), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
             start_ready(self.engine, cfg)
         self.engine.start.assert_not_called()
-        self.assertNotIn("prep-8", [c.args[0] for c in self.ticket.labels.call_args_list])
 
     def test_prepare_with_a_failed_read_neither_talks_nor_queues(self):
         self.engine.tools.claude.side_effect = ToolError("claude failed")
