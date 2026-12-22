@@ -17,9 +17,11 @@ from workshop import doctor as module  # noqa: E402
 from workshop.doctor import REPOS_AT_ONCE, Result, _repo, doctor  # noqa: E402
 
 # For a doctor in a process of its own: nothing here asks GitHub, herdr or your tools.
-STUBBED = """import sys
+STUBBED = """import signal
+import sys
 from workshop import doctor as module
 from workshop.__main__ import show_doctor
+signal.signal(signal.SIGINT, signal.default_int_handler)  # a shell's & job hands on an ignored Ctrl-C
 module.unresolved = lambda hosts: []
 module._tools = lambda: []
 module._try = lambda name, *argv: module.Result(name, True)
@@ -95,6 +97,26 @@ class Landing(unittest.TestCase):
             doctor({"github": {"lead_token_file": "/nowhere"}, "repos": {"r": {"path": checkout(), "commands": {"preflight": "echo s3cret; exit 1"}}}}, launch=False, lead="s3cret", say=lines.append)
         said = {r.name: r for r in lines}
         self.assertEqual(said["r preflight"].detail, "exit 1: <agent token>")
+
+    def test_launch_checks_run_once_a_checkout_after_every_repo_check(self):
+        done, launched = [], []
+
+        def checked(name, *rest):
+            done.append(name)
+            return Result(f"{name} source", True)
+
+        def launch(path, name, *rest):
+            launched.append((name, path, len(done), threading.current_thread()))
+            return Result(f"launch {name}", True)
+
+        repos = {name: {"path": checkout()} for name in "abc"}
+        cfg = {"repos": repos | {"gone": {"path": tempfile.mkdtemp()}}}
+        with mock.patch.object(module, "source_check", checked), mock.patch.object(module, "launch_test", launch), mock.patch.object(module, "models", return_value=[]):
+            doctor(cfg, launch=False)
+            self.assertEqual(launched, [])
+            done.clear()
+            doctor(cfg)
+        self.assertEqual(launched, [(name, Path(repo["path"]), len(repos), threading.main_thread()) for name, repo in repos.items()])
 
     def test_the_profile_table_is_said_once_and_a_repo_only_where_it_differs(self):
         repos = {"a": {"path": checkout()}, "b": {"path": checkout(), "profiles": {"S-low": {"max_usd": 7}}}, "c": {"path": checkout()}, "d": {"path": checkout(), "pipeline": "ticket"}}
