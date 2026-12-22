@@ -263,7 +263,7 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
     listed = findings(text) or []
     blocking = [f for f in listed if f["kind"] == "blocking"]
     seen: dict[str, Any] = {"question": run.reason, "answer": "", "rule": "", "suggest": "", "stop": stop}
-    retry, note = False, ""
+    retry, note, posted = False, "", None
     if earlier.get("capped", 0) >= CAP_RETRIES:
         seen["suggest"] = f"The lead agent has sent this run back {CAP_RETRIES} times, so this stop is yours."
     elif any(f["kind"] == "needs you" for f in listed):
@@ -277,7 +277,8 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
             return None
         retry, seen["suggest"] = found.get("retry") is True, str(found.get("why") or "").strip()
         note = "\n".join(["The builder must fix each of these blocking findings. They stay blocking until the code does:", *(f"- {f['id']}: {f['summary']}" for f in blocking)])
-    return {"seen": seen, "retry": retry, "note": note, "step": "ai-review"}
+        posted = f"The lead agent sent it back to fix {', '.join(f['id'] for f in blocking)}."
+    return {"seen": seen, "retry": retry, "note": note, "posted": posted, "step": "ai-review"}
 
 
 def resume_at(engine: Engine, run: Run) -> float:
@@ -335,7 +336,7 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
     else:
         said = " ".join(part for part in (f"The lead agent: {seen['suggest']}", note) if part)
     try:
-        return engine.retry(run, said, person=False)
+        return engine.retry(run, said, person=False, posted=found.get("posted"))
     except STOPS as failed:  # one run's retry never stops the tick for the rest
         engine.store.event(run, "check_failed", reason=f"lead agent retry: {failed}")
         return engine.store.load(run.repo, run.key)

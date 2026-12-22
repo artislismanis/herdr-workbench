@@ -67,7 +67,7 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 
 ### The review cap
 
-A run stops when `ai-review` says `CHANGES_NEEDED` after its last round. With `fix` in `act`, the lead agent reads the open blocking findings. Where each one names a fix, it retries the run with a note of them all.
+A run stops when `ai-review` says `CHANGES_NEEDED` after its last round. With `fix` in `act`, the lead agent reads the open blocking findings. Where each one names a fix, it retries the run with a note of them all. The ticket gets their ids alone, as anyone may read it.
 
 It retries where the report allows a pass too, as it never passes a review. Each retry gives a fresh set of rounds. The run budget still holds.
 

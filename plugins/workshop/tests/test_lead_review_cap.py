@@ -78,6 +78,17 @@ class Capped(Case):
         self.assertEqual([e["type"] for e in self.events("lead_retried", "lead_acted", "intervened")], ["lead_retried", "lead_acted"])
         self.assertEqual(self.events("lead_acted")[0]["act"], "fix")
 
+    def test_the_ticket_gets_the_ids_and_no_summary(self):
+        run = self.at_cap(BLOCKING.replace("The file stays open", "Key made-up-token is logged"))
+        before = len(self.source.sent)
+        tick.ask_lead(self.engine, {})
+        posted = "\n".join(self.source.sent[before:])
+        self.assertIn("Retrying ai-review. The lead agent sent it back to fix F1, F3.", posted)
+        for summary in ("The total is wrong", "made-up-token"):
+            self.assertNotIn(summary, posted)
+            self.assertIn(summary, self.events("retried")[-1]["note"])
+            self.assertIn(summary, (self.engine.store.files(run) / "answers.md").read_text(encoding="utf-8"))
+
     def test_the_second_stop_is_retried_and_the_third_is_yours(self):
         run = self.look(self.at_cap())
         run = self.look(self.to_cap(run))
