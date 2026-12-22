@@ -36,6 +36,24 @@ class LiftStates(Base):
         self.merge(TWO)
         self.assertEqual(self.merged, [ONE, TWO])
 
+    def test_a_newer_tip_lifts_the_stop_while_a_rerun_of_the_red_one_runs(self):
+        self.red(ci="FAILURE")
+        self.ci["merge1"] = checks(ci="QUEUED")
+        self.newer(ci="SUCCESS")
+        finish_merges(self.engine, CFG)
+        self.assertEqual(self.standing().waiting(), [])
+
+    def test_a_newer_merge_lifts_the_stop_while_a_rerun_of_the_red_one_runs(self):
+        self.red(ci="FAILURE")
+        self.ci["merge1"] = checks(ci="QUEUED")
+        self.engine.tools.behind.return_value = 0
+        self.now += 1
+        self.merge(TWO)
+        self.ci["merge2"] = checks(ci="SUCCESS")
+        self.now += CI_SETTLE
+        finish_merges(self.engine, CFG)
+        self.assertEqual(self.standing().waiting(), [])
+
     def test_a_check_that_fails_later_is_noted_again_and_told_once(self):
         self.red(lint="FAILURE", test="IN_PROGRESS")
         self.ci["merge1"] = checks(lint="FAILURE", test="FAILURE")

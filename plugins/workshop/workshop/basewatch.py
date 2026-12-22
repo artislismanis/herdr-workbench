@@ -58,18 +58,17 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
     checks = engine.tools.commit_checks(slug, entry["commit"]) if entry["commit"] else []
     red = sorted({*entry["red"], *(c["name"] for c in checks if c["state"] in BASE_RED)})
     if red:
-        running = entry["running"] = unfinished(checks) and not over  # docs/how-to/deploy.md: no newer commit lifts the stop meanwhile
+        running = entry["running"] = [] if over else [c["name"] for c in checks if unfinished([c])]  # docs/how-to/deploy.md: a newer commit must pass these too
         if lifts(checks, red):
             entry["red"], entry["done"] = [], over
             return
         if entry["red"] and red != entry["red"]:
             entry["red"] = red  # before the tip read, which can fail
             note_red(engine, url, entry, red)
-        if not running:
-            tip = engine.tools.commit_sha(slug, entry["branch"])
-            if tip != entry["commit"] and lifts(engine.tools.commit_checks(slug, tip), red):
-                entry["red"], entry["done"] = [], True
-                return
+        tip = engine.tools.commit_sha(slug, entry["branch"])
+        if tip != entry["commit"] and lifts(engine.tools.commit_checks(slug, tip), [*red, *running]):
+            entry["red"], entry["done"] = [], True
+            return
         if not entry["red"]:
             entry["red"], entry["done"], entry["red_at"] = red, True, engine.clock()
             note_red(engine, url, entry, red)
@@ -80,7 +79,7 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
     if age >= CI_SETTLE:
         for other in records.values():
             older = (other["slug"], other["branch"]) == (slug, entry["branch"]) and other["at"] < entry["at"]
-            if older and not other.get("running") and lifts(checks, other["red"]):
+            if older and lifts(checks, [*other["red"], *other.get("running", [])]):
                 other["red"] = []
 
 
