@@ -39,7 +39,7 @@ FIELDS = {
     *(f"findings.{table}[].{field}" for table, name in (("by_kind", "kind"), ("by_model", "model")) for field in (name, "total", *OUTCOMES, "fixed_share", "noise_share")),
     *(f"scores[].{table}[].{field}" for table, name in (("by_repo", "repo"), ("by_model", "model"), ("by_week", "week")) for field in (name, "scored", "passed", "pass_share", "mean_score")),
     "scores[].scorer",
-    *(f"arms[].{field}" for field in ("step", "arm", "model", "runs", "rounds", "verdicts", "passed", "pass_rate", "stops", "cost_usd", "minutes", "unpriced")),
+    *(f"arms[].{field}" for field in ("step", "arm", "model", "runs", "rounds", "verdicts", "passed", "pass_rate", "stops", "failed_starts", "cost_usd", "minutes", "unpriced")),
     "acceptance_tests.rounds", "acceptance_tests.cost_usd", "acceptance_tests.proof_hidden_test_failed", "acceptance_tests.proof_other", "acceptance_tests.proof_not_recorded",
 }  # the dotted path of each field, `[]` for a list of records. A figure that is a spread has no fields under it in this list
 PSEUDO = ("chat", "workshop")  # repos that are no repo of yours, so they get no number

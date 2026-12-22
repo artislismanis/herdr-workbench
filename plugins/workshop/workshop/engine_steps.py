@@ -25,6 +25,8 @@ from .tools import HUNG, PREFLIGHT_SECONDS, launch_profile
 
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
 
+NOT_THE_MODEL = re.compile(r"\b(agent_pane_busy|agent_name_taken)\b")  # a start refused for these would be refused on any model
+
 
 def _kept_verdict(step: dict[str, Any]) -> str:
     """The verdict a skip keeps: PASS, or READY for a step that can only say READY; else empty."""
@@ -69,6 +71,36 @@ class Steps:
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
+
+    def _new_agent(self, run: Run, step: dict[str, Any]) -> None:
+        """A fresh step's agent, under a new name and in a pane of its own."""
+        run.loops[f"{step['id']}#"] = attempt = run.loops.get(f"{step['id']}#", 0) + 1
+        self._let_go_of_step(run)  # the reviewer from last time
+        self._pane_kept(run)
+        suffix = f"-{step['id']}-{attempt}"
+        run.step_agent = run.agent[: AGENT_NAME - len(suffix)] + suffix
+        run.step_pane = "" if run.solo else self.tools.split(run.pane, Path(run.worktree))
+        self._start_agent(run, run.step_agent, run.step_pane or run.pane, step)
+
+    def _fresh_agent(self, run: Run, step: dict[str, Any]) -> None:
+        """A new agent for a fresh step. Where its trial model can't start, the run takes the main arm for this step. See features/trial.md."""
+        if "trial" in step and step["id"] not in run.arms:
+            from .features import trial  # here, as `workshop update` loads no feature file
+
+            run.arms[step["id"]] = trial.draw(step)
+        try:
+            self._new_agent(run, step)
+        except ToolError as failed:
+            drawn = run.arms.get(step["id"], {})
+            if drawn.get("arm") != "trial" or NOT_THE_MODEL.search(str(failed)):
+                raise
+            run.arms[step["id"]] = drawn | {"arm": "main", "model": step.get("model", "")}
+            try:
+                self._new_agent(run, step)
+            except (Park, *STOPS):  # its own model can't start either, so the trial's isn't at fault
+                run.arms[step["id"]] = drawn
+                raise
+            self.store.event(run, "trial_start_failed", step=step["id"], model=drawn["model"], reason=str(failed))
 
     def _prompt_failed(self, run: Run, step: dict[str, Any], stop: Exception) -> str:
         """The reason for a step that failed, with what the pane shows where herdr couldn't hand over a prompt."""
@@ -675,17 +707,7 @@ class Steps:
             run.unchecked = run.unchecked or self.tools.head(work)  # a step that stopped partway is checked from where it first began
         if step.get("fresh"):
             # A new agent each time: nothing checks its own work.
-            run.loops[f"{step['id']}#"] = attempt = run.loops.get(f"{step['id']}#", 0) + 1
-            self._let_go_of_step(run)  # the reviewer from last time
-            self._pane_kept(run)
-            suffix = f"-{step['id']}-{attempt}"
-            run.step_agent = run.agent[: AGENT_NAME - len(suffix)] + suffix
-            run.step_pane = "" if run.solo else self.tools.split(run.pane, work)
-            if "trial" in step and step["id"] not in run.arms:
-                from .features import trial  # here, as `workshop update` loads no feature file
-
-                run.arms[step["id"]] = trial.draw(step)
-            self._start_agent(run, run.step_agent, run.step_pane or run.pane, step)
+            self._fresh_agent(run, step)
             agent = run.step_agent
         else:
             agent = run.agent

@@ -6,13 +6,14 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from .. import scoring
-from ..events import Event
+from ..events import REASON, Event, Field
 from ..learn import BUDGET
 from ..shadow import claims
 from ..stats import _totals
 
 RUNS = 50  # runs of a step since the last read before the doctor warns, for a trial that sets no `runs`
-EVENTS = {"trial_read": Event("2026-12-22", "`workshop stats --by-arm` printed the result of the trials, which is logged under `workshop` and `trial`.")}
+EVENTS = {"trial_read": Event("2026-12-22", "`workshop stats --by-arm` printed the result of the trials, which is logged under `workshop` and `trial`."),
+          "trial_start_failed": Event("2026-12-22", "A trial model couldn't start, so the run took the main arm for that step.", {"step": Field("the step on trial"), "model": Field("the model that couldn't start"), "reason": REASON})}
 PASSED = ("PASS", "READY", "DONE", "FIXED", "REPLIED", "REWORK", "TALK", "TALK_LARGE", "RERUN")  # the round did its job
 UNGRADED = ("APPROVE", "COMMENT", "REQUEST_CHANGES", "SKIPPED", "", None)  # no pass or fail of the round, as a review verdict judges the PR
 STOPPING = ("BLOCKED", "CHANGES_NEEDED", "FAILED", "NOT_SHOWN", "COULD_NOT_RUN", "NEEDS_YOU", "RERUN", "REJECTED")  # a `done` the run can stop after
@@ -30,17 +31,29 @@ def draw(step: dict[str, Any]) -> dict[str, Any]:
 def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, str], tuple[str, str]] = lambda step, model: (step, model)) -> list[dict[str, Any]]:
     """Sums for each step, arm and model, over the runs that drew an arm. `named` renames a step and model, and rows that then match are added up."""
     found: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def row(step: str, arm: str, model: str) -> dict[str, Any]:
+        label, model = named(step, model)
+        return found.setdefault((label, arm, model), {"runs": 0, "verdicts": 0, "passed": 0, "stops": 0, "failed_starts": 0, "spent": []})
+
     for attempts in claims(events).values():
         for attempt in attempts:
-            arms = {e["step"]: (e["arm"], e["model"]) for e in attempt if e["type"] == "step" and "arm" in e}
-            mine: dict[str, list[dict[str, Any]]] = {}
+            arms: dict[str, tuple[str, str]] = {}  # the arm in force for each step, from its first one on
+            for e in attempt:
+                if e["type"] == "step" and "arm" in e:
+                    arms.setdefault(e["step"], (e["arm"], e["model"]))
+            mine: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
             skipped: set[str] = set()
             at = ""  # the step the run is at, for a stop that names none
             for e in attempt:
                 if e["type"] == "step":
                     at = e["step"] if e["state"] == "running" or e.get("verdict") in STOPPING else ""
+                    if "arm" in e:
+                        arms[e["step"]] = (e["arm"], e["model"])
                 elif e["type"] in ("sent_back", "passed"):
                     at = ""
+                elif e["type"] == "trial_start_failed" and e["at"][:10] >= since:
+                    row(e["step"], "trial", e["model"])["failed_starts"] += 1
                 step = at if e["type"] in ("parked", "waiting") and "step" not in e else e.get("step", "")
                 if step not in arms:
                     continue
@@ -49,18 +62,16 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                 elif e["type"] == "step" and e["state"] == "done" and step in skipped:
                     skipped.discard(step)
                 elif e["type"] in ("step", "spent", "parked", "waiting") and e["at"][:10] >= since:
-                    mine.setdefault(step, []).append(e)
-            for step, some in mine.items():
-                arm, model = arms[step]
-                label, model = named(step, model)
-                row = found.setdefault((label, arm, model), {"runs": 0, "verdicts": 0, "passed": 0, "stops": 0, "spent": []})
+                    mine.setdefault((step, *arms[step]), []).append(e)
+            for key, some in mine.items():
+                sums = row(*key)
                 ended = [e["verdict"] for e in some if e["type"] == "step" and e.get("verdict") not in UNGRADED]
-                row["runs"] += 1
-                row["verdicts"] += len(ended)
-                row["passed"] += sum(verdict in PASSED for verdict in ended)
-                row["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and not NOT_ASKING.match(e["reason"]) for e in some)
-                row["spent"] += [e for e in some if e["type"] == "spent"]
-    return [_row(*key, row) for key, row in sorted(found.items())]
+                sums["runs"] += 1
+                sums["verdicts"] += len(ended)
+                sums["passed"] += sum(verdict in PASSED for verdict in ended)
+                sums["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and not NOT_ASKING.match(e["reason"]) for e in some)
+                sums["spent"] += [e for e in some if e["type"] == "spent"]
+    return [_row(*key, sums) for key, sums in sorted(found.items())]
 
 
 def _row(step: str, arm: str, model: str, row: dict[str, Any]) -> dict[str, Any]:
@@ -79,7 +90,12 @@ def render(found: Iterable[dict[str, Any]]) -> str:
         runs = row["runs"]
         rate = "none" if row["pass_rate"] is None else f"{row['pass_rate']:.0%} of {row['verdicts']}"
         unpriced = " plus unpriced" if row["unpriced"] else ""
-        lines.append(f"  {row['arm']} {row['model'] or 'default'}: {runs} runs, pass rate {rate}, {row['stops']} stops for you, {row['rounds']} rounds, ${row['usd'] / runs:.2f}{unpriced} and {row['minutes'] / runs:.1f} min a run")
+        said = [f"{runs} runs"]
+        if runs:  # a model that never started has no figures to average
+            said += [f"pass rate {rate}", f"{row['stops']} stops for you", f"{row['rounds']} rounds", f"${row['usd'] / runs:.2f}{unpriced} and {row['minutes'] / runs:.1f} min a run"]
+        if row["failed_starts"]:
+            said.append(f"{row['failed_starts']} failed starts")
+        lines.append(f"  {row['arm']} {row['model'] or 'default'}: {', '.join(said)}")
     return "\n".join(lines) or NO_ARM
 
 

@@ -18,6 +18,7 @@ from workshop.doctor import models, trials  # noqa: E402
 from workshop.features import trial  # noqa: E402
 from workshop.pipeline import PipelineError, expand, validate  # noqa: E402
 from workshop.store import Store  # noqa: E402
+from workshop.tools import ToolError  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case  # noqa: E402
 
@@ -98,6 +99,52 @@ class Running(Case):
         self.assertEqual({row["arm"] for row in self.logged("ai-review")}, {"trial"})
 
 
+    def failing(self, *broken, error="agent_not_ready"):
+        real = self.tools.start_agent
+
+        def start(name, pane, files, model="", *args, **kwargs):
+            if model in broken and "ai-review" in name:
+                self.tools.statuses[name] = "blocked"  # herdr keeps it under its name
+                raise ToolError(f"herdr agent failed: {error}")
+            real(name, pane, files, model, *args, **kwargs)
+
+        self.tools.start_agent = start
+
+    def figures(self):
+        return {row["arm"]: (row["model"], row["runs"], row["failed_starts"]) for row in trial.rows(self.engine.store.history())}
+
+    def test_a_trial_model_that_cant_start_gives_way_to_the_steps_own(self):
+        self.failing("sonnet")
+        run = self.to_review("trial")
+        self.assertEqual((run.status, self.tools.models[run.step_agent], self.kept_model(run)), ("running", "opus", "opus"))
+        self.assertTrue(run.step_agent.endswith("-ai-review-2"))
+        run = self.engine.retry(self.park_gone(run))
+        self.assertEqual(self.tools.models[run.step_agent], "opus")
+        self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+        self.assertEqual({row["arm"] for row in self.logged("ai-review")}, {"main"})
+        self.assertEqual(self.figures(), {"main": ("opus", 1, 0), "trial": ("sonnet", 0, 1)})
+        history = self.engine.store.history()
+        self.assertIn("  trial sonnet: 0 runs, 1 failed starts", trial.render(trial.rows(history)))
+        self.assertEqual([row["failed_starts"] for row in share.build(history, "", "2026-12-22", None, None)["arms"]], [0, 1])
+
+    def test_a_trial_that_fails_at_a_later_round_keeps_the_rounds_it_ran(self):
+        run = self.to_review("trial")
+        run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: CHANGES_NEEDED\n")
+        self.failing("sonnet")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+        rows = {row["arm"]: (row["verdicts"], row["passed"], row["failed_starts"]) for row in trial.rows(self.engine.store.history())}
+        self.assertEqual(rows, {"trial": (1, 0, 1), "main": (1, 1, 0)})
+
+    def test_a_start_that_fails_for_another_reason_parks_on_the_trial_arm(self):
+        for broken, error in ((("sonnet", "opus"), "agent_not_ready"), (("sonnet",), "agent_name_taken")):
+            with self.subTest(error=error):
+                self.setUp()
+                self.failing(*broken, error=error)
+                run = self.to_review("trial")
+                self.assertEqual((run.status, run.arms["ai-review"]["arm"]), ("parked", "trial"))
+                self.assertNotIn("trial_start_failed", [e["type"] for e in self.engine.store.history()])
+
     def test_a_question_at_the_step_is_logged_against_it(self):
         run = self.to_review("trial")
         (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It shows.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
@@ -141,8 +188,8 @@ class Figures(unittest.TestCase):
     def test_each_arm_adds_up_its_own_attempts(self):
         both = {"step": "ai-review", "runs": 1}
         self.assertEqual(trial.rows(LOG), [
-            {**both, "arm": "main", "model": "opus", "verdicts": 2, "passed": 1, "stops": 0, "pass_rate": 0.5, "rounds": 2, "usd": 2.5, "minutes": 6.0, "unpriced": False},
-            {**both, "arm": "trial", "model": "sonnet", "verdicts": 1, "passed": 1, "stops": 2, "pass_rate": 1.0, "rounds": 2, "usd": 0.25, "minutes": 4.0, "unpriced": True},
+            {**both, "arm": "main", "model": "opus", "verdicts": 2, "passed": 1, "stops": 0, "failed_starts": 0, "pass_rate": 0.5, "rounds": 2, "usd": 2.5, "minutes": 6.0, "unpriced": False},
+            {**both, "arm": "trial", "model": "sonnet", "verdicts": 1, "passed": 1, "stops": 2, "failed_starts": 0, "pass_rate": 1.0, "rounds": 2, "usd": 0.25, "minutes": 4.0, "unpriced": True},
         ])
 
     def test_a_stop_that_names_no_step_counts_where_the_run_was(self):
