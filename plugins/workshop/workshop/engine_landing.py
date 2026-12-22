@@ -110,7 +110,7 @@ class Landing:
             self._tidy(run, landed_head)
 
     def prod_due(self, run: Run) -> bool:
-        return not (run.deployed == "preprod" and run.merged_by and not run.worktree and self.clock() - run.prod_checked < PROD_CHECK)
+        return not (run.deployed == "preprod" and run.merged_by and (not run.worktree or self.kept_why(run)) and self.clock() - run.prod_checked < PROD_CHECK)
 
     def prod_branches(self, run: Run) -> list[str]:
         return [branch for branch, kind in (run.environments or ENVIRONMENTS).items() if kind == "prod"]
