@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
-from .store import Store
+from .store import Store, read_state
 from .throttle import DAYS, Hours
 
 SETTLED = "settled.json"  # "repo/key" of a run, to when it settled
@@ -19,7 +19,7 @@ class Hold:
 
 
 def load(store: Store) -> Hold:
-    return Hold(store.read(SETTLED), store.read(SNOOZED))
+    return Hold(read_state(store, SETTLED), read_state(store, SNOOZED))
 
 
 def asleep(entry: dict[str, Any], change: str, now: float) -> bool:

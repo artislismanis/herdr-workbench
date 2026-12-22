@@ -39,7 +39,7 @@ from .share import parse as parse_share, write as write_share
 from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, failures, make_source, together
 from .stats import stats, stats_data
-from .store import SIZING, Run, Store, run_fields
+from .store import SIZING, Run, Store, read_state, run_fields
 from .system import Meter, agents_open
 from .throttle import Throttle, hours_of, usage_path
 from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
@@ -201,7 +201,7 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
 
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs = [run for row in standing.rows if row.group in ("Needs you", "Snoozed") for run in row.people if heading(run) == "Needs you"]
-    dropped, red = engine.store.read(DROPPED), red_merges(engine.store.read(BASES))
+    dropped, red = read_state(engine.store, DROPPED), red_merges(read_state(engine.store, BASES))
     if as_json:
         listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
         decisions = [one.entry() for one in asks.listing(engine, cfg)]

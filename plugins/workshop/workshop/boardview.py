@@ -19,7 +19,7 @@ from .pipeline import shipped
 from .prs import FAILING
 from .review import section
 from .settle import Hold, asleep
-from .store import Run, Store, stamp
+from .store import Run, Store, read_state, stamp
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
 from .usage import DAY, KEEP_DAYS, by_load, outlook, top, totals, week_cost
 
@@ -617,12 +617,12 @@ class Standing:
     @classmethod
     def of(cls, store: Store, reviewable: Callable[[Run], bool], now: float, hours: float = DONE_HOURS) -> "Standing":
         """From the files alone, as `needs-you`, the reminders and the sidebar read it."""
-        return cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=store.read(BASES))
+        return cls(store.all(), read_state(store, SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=read_state(store, BASES))
 
     @classmethod
     def settled_in(cls, store: Store, now: float, hours: float = DONE_HOURS) -> set[tuple[str, str]]:
         """Only which runs have settled, for the count of what waits on you."""
-        return set(cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), lambda run: False, store.history(), now, settle.load(store), hours, rows=False).settled)
+        return set(cls(store.all(), read_state(store, SNAPSHOT).get("prs", {}).get("items", []), lambda run: False, store.history(), now, settle.load(store), hours, rows=False).settled)
 
     def keep(self, store: Store) -> None:
         """What it found settled stays settled, and a snooze that has ended or a settle that has lapsed goes."""

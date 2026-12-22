@@ -1,7 +1,6 @@
 """What a person does to a stopped run: answer, retry, pass, drop, approve, reject or talk, and what each stop offers them."""
 
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -664,9 +663,8 @@ class Interventions:
             if step.get("proposals"):
                 try:
                     found = self._proposals(run)[run.sent]
-                except (OSError, ValueError, IndexError) as failed:  # nothing to offer, and `needs-you` still lists the run
-                    print(f"workshop: {run.key}'s proposals.json can't be read: {failed}", file=sys.stderr)
-                    return [], step.get("change", "Say what to change"), "reject"
+                except (OSError, ValueError, IndexError) as failed:  # said in the text, as a print would draw over the board
+                    return [], f"proposals.json can't be read, so drop the run: {failed}", "reject"
                 go = {"create": "Create it", "close": "Close it", "comment": "Post the comment", "decision": "Remove it" if found.get("remove") else "Write it", "skip": "Fine"}[found["action"]]
                 return [(go, "approve", ""), ("Skip it", "reject", "n")], step.get("change", "Say what to change"), "reject"
             data = [(DATA_WAIT, "answer", DATA_WAIT)] if step["id"] in DATA_GATES and not run.on_data else []

@@ -3,7 +3,6 @@
 import json
 import math
 import re
-import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -94,18 +93,6 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
 
 
 LANDED = "landed.json"  # by PR URL: the head workshop merged it at, as the PR snapshot lags behind
-
-
-def read_state(store: Store, file: str) -> dict[str, Any]:
-    """A state file that's broken or of the wrong shape reads as empty."""
-    try:
-        found = store.read(file)
-    except (OSError, ValueError) as failed:
-        found = failed
-    if isinstance(found, dict):
-        return found
-    print(f"workshop: {file} can't be read, so it counts as empty: {found}", file=sys.stderr)
-    return {}
 
 
 def drop_merge(store: Any, url: str, why: str, repo: str, key: str) -> None:

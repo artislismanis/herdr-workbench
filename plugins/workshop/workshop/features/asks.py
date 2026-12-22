@@ -16,14 +16,14 @@ from ..backlog import SNAPSHOT
 from ..boardview import DONE_HOURS, YOUR_MOVE, Standing, ago, doing, heading, moved_at, name, rank
 from ..card import parse
 from ..engine import Engine, Park
-from ..engine_base import DROPPED, LANDED, MERGES, MERGING, listed_prs, read_state
+from ..engine_base import DROPPED, LANDED, MERGES, MERGING, listed_prs
 from ..events import Event, Field
 from ..finishing import here
 from ..launch import repo_of
 from ..pipeline import PipelineError
 from ..shell import ToolError
 from ..stopcards import DROP_IT, SEND_BACK, TALK, Ask, cards, numbered
-from ..store import Run, Store, now, stamp
+from ..store import Run, Store, now, read_state, stamp
 from ..without_me import merge_refusal
 from . import Command
 
@@ -34,8 +34,9 @@ RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop"
 ANSWERING = (*RUN_ANSWERS, "merge", "follow-ups", "finish")  # every command besides `decide` that can answer a listed decision
 NAMED = re.compile(r"[\w.-]+/[\w.-]+")
 HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)
-UNREADABLE = (Park, PipelineError, ToolError, KeyError, IndexError, OSError, ValueError)
-YES_WORDS = frozenset("accept accepted agree agreed ahead approve approved as confirm confirmed correct do fine for go good great is it lgtm looks ok okay option please proceed recommendation right ship sounds sure that the this with works y yeah yep yes yup".split())
+UNREADABLE = (Park, PipelineError, ToolError, AttributeError, KeyError, IndexError, OSError, TypeError, ValueError)
+CLEAR_YES = frozenset("accept accepted agree agreed approve approved confirm confirmed lgtm ok okay y yeah yep yes yup".split())  # one of these first is a yes, whatever follows
+YES_WORDS = frozenset("all acceptaccepted agree agreed ahead approve approved as confirm confirmed correct do fine for go good great is it lgtm looks ok okay option please proceed recommendation right ship sounds sure that the this with works y yeah yep yes yup".split())
 
 
 @dataclass
@@ -152,7 +153,7 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
             one.why_now += [f"Your go on #{url.rsplit('/', 1)[-1]} was dropped: {dropped[url]['why']}" for url in sorted(names & set(dropped))]
             shown |= names
             found.append(one)
-    prs = {p["url"]: p for p in engine.store.read(SNAPSHOT).get("prs", {}).get("items", [])}
+    prs = {p["url"]: p for p in read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", [])}
     ready = {url for url, pr in prs.items() if pr["mine"] and pr["move"] != "done" and YOUR_MOVE.get(pr["state"]) == "merge"}
     for url in sorted(ready | set(dropped)):
         pr = prs.get(url, {})
@@ -346,8 +347,10 @@ def spelled(one: Found, choice: str) -> str:
             run_it = f"workshop drop {one.ref}" if command == DROP_IT else f"workshop retry {one.ref} --to <step>"
             raise ToolError(f"`decide` can't send that. Run `{run_it}`.")
         return str(number)
-    if one.cards and one.cards[0].command == "reject" and (hits or all(word in YES_WORDS or word.isdecimal() for word in re.findall(r"\w+", choice.casefold()))):
-        how = f"Say `yes`, the number of an option or your change in full. To accept it as it is, run `workshop approve {one.ref}`."
+    typed = [word for word in re.findall(r"\w+", choice.casefold()) if not word.isdecimal()]
+    first = next((word for word in typed if word != "i"), "")
+    if one.cards and one.cards[0].command == "reject" and (hits or first in CLEAR_YES or all(word in YES_WORDS for word in typed)):
+        how = f"Say `yes`, the number of an option or your change, the change first. To accept it as it is, run `workshop approve {one.ref}`."
         raise refuse(one, f"That would reject decision {one.number}. {how}")
     return choice
 
@@ -396,7 +399,8 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
     found = option(one, choice)
     if found is None:
         if not one.cards:
-            unread = f"Decision {number}'s card can't be read. Run `workshop retry {one.ref}` or `workshop drop {one.ref}`."
+            ways = f"`workshop drop {one.ref}`" if one.kind == "gate" else f"`workshop retry {one.ref}` or `workshop drop {one.ref}`"  # a gate takes no retry
+            unread = f"Decision {number}'s card can't be read. Run {ways}."
             raise refuse(one, unread if one.run and not one.options else f"Decision {number} takes one of its options.")
         return send(engine, cfg, one, one.cards[0].command, choice, choice)
     _, text, command, words = found

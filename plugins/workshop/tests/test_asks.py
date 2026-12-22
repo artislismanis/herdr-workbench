@@ -445,7 +445,7 @@ class Listed(unittest.TestCase):
     def test_words_of_yes_never_reject_a_gate(self):
         self.stop("1", status="waiting", step=1, reason="Accept the plan?")
         number = str(self.only()["number"])
-        for words in ("approve", "Agree", "Yes.", "1 yes", "Yes please", "looks good"):
+        for words in ("approve", "Agree", "Yes.", "1 yes", "Yes please", "looks good", "all good", "Accept the plan", "I agree", "approve the plan", "yes, thanks"):
             with self.subTest(words), mock.patch("workshop.engine.Engine.reject", autospec=True) as rejected:
                 code, _, err = self.run_main("decide", number, words)
                 self.assertEqual(code, 1)
@@ -482,7 +482,8 @@ class Listed(unittest.TestCase):
 
     def test_an_odd_state_file_counts_as_empty(self):
         self.stop("1")
-        for file, text in (("asks.json", "[]"), ("asks.json", '{"rows": [1], "next": "x"}'), ("landed.json", "{"), ("merging.json", "[]"), ("follow-ups.json", "[]")):
+        files = ("asks.json", "landed.json", "merging.json", "dropped-merges.json", "base-merges.json", "board.json", "snoozed.json", "settled.json", "follow-ups.json")
+        for file, text in [("asks.json", '{"rows": [1], "next": "x"}'), *((file, text) for file in files for text in ("{", "[]"))]:
             with self.subTest(file, text=text):
                 (cli.state_root() / file).write_text(text, encoding="utf-8")
                 self.assertEqual(self.only()["ref"], "r/1")
@@ -498,7 +499,8 @@ class Listed(unittest.TestCase):
         self.assertIn("can't be read", one["why_now"][0])
         code, _, err = self.run_main("decide", str(one["number"]), "do it")
         self.assertEqual(code, 1)
-        self.assertIn("workshop retry r/1", err)
+        self.assertIn("workshop drop r/1", err)
+        self.assertNotIn("workshop retry", err)
 
     def test_a_broken_landed_file_does_not_crash_a_merge(self):
         self.pr()

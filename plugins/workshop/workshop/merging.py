@@ -14,10 +14,10 @@ from typing import Any
 from . import basewatch, tools
 from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, LANDED, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, read_state, unfinished
+from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, LANDED, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError
-from .store import Run
+from .store import Run, read_state
 from .without_me import alone, merge_refusal, not_ready, skips_review
 
 
