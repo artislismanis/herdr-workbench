@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
+from workshop.features import plan_check  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop import shell, transcripts  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -714,6 +715,9 @@ class FakeTools:
 
     def scan(self, work, since):
         return getattr(self, "scans", "")
+
+    def changed_parts(self, work, base):
+        return plan_check.changed(work, base) if (work / ".git").exists() else []  # only a test that makes a repo has parts to read
 
     def changed_lines(self, work, base):
         if isinstance(self.diff, Exception):

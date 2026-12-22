@@ -2,9 +2,14 @@
 
 import isolation  # noqa: F401
 import re
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from workshop.features.plan_check import sections  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 FILES = [*sorted((ROOT / "docs").rglob("*.md")), *sorted((ROOT / "plugins/workshop/workshop/features").glob("*.md")), *(ROOT / name for name in ("README.md", "AGENTS.md", "REVIEW.md", "plugins/workshop/README.md", "plugins/workshop/evals/README.md"))]
@@ -22,12 +27,7 @@ def outside_fences(path):
 
 def anchors(path):
     """The anchors GitHub gives the headings of a file."""
-    found = set()
-    for line in outside_fences(path):
-        heading = re.match(r"#{1,6} (.*)", line)
-        if heading:
-            found.add(re.sub(r"[^\w\- ]", "", heading[1].lower()).replace(" ", "-"))
-    return found
+    return {name for *_, name in sections(path.read_text(encoding="utf-8").splitlines())}
 
 
 def broken(path):

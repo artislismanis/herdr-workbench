@@ -335,8 +335,9 @@ def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
 
 
 def _within(path: str, owner: str) -> bool:
-    """Whether a path is the file or folder `owner` names, or lies under it, a folder's name ending in `/`."""
-    return path == owner or (owner.endswith("/") and path.startswith(owner))
+    """Whether `path` is what `owner` names or lies under it. Either may be a file, a folder ending in `/` or a part such as `a.py#Store.event`."""
+    under = (owner,) if owner.endswith("/") else (f"{owner}.",) if "#" in owner else (f"{owner}#",)
+    return path == owner or path.startswith(under)
 
 
 def outside_plan(changed: list[str], owned: list[str]) -> int:
@@ -345,7 +346,7 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
 
 
 def shared(ours: list[str], theirs: list[str]) -> str:
-    """A path both lists hold: the file, or the folder inside the other one. Nothing where they share none."""
+    """What both lists hold: the narrower of the two entries, as a part, a file or a folder. Nothing where they share none."""
     return next((max(a, b, key=len) for a in ours for b in theirs if _within(a, b) or _within(b, a)), "")
 
 

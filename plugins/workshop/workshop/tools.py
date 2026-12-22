@@ -2022,6 +2022,12 @@ class Tools:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
         return _numstat(work, f"origin/{base}...HEAD")
 
+    def changed_parts(self, work: Path, base: str) -> list[str]:
+        """Each part of a file the branch changes, as `path#name` or a bare path."""
+        from .features.plan_check import changed  # a feature file imports the engine, which imports this
+
+        return changed(work, base)
+
     def changed_since(self, repo: Path, url: str, base: str, fork: str, handed: str, merge_commit: str, head: str) -> int | None:
         """Lines the merged head differs by from the commit handed over, once that's moved onto the base the head ended on. None where moving it conflicts.
 

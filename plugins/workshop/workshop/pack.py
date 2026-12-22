@@ -9,7 +9,7 @@ import subprocess
 import time
 import warnings
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -133,21 +133,33 @@ def statements(node: ast.AST) -> list[ast.AST]:
     return [child for child in ast.iter_child_nodes(node) if isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case))]
 
 
-def functions(path: str, module: ast.AST) -> list[Function]:
-    found: list[Function] = []
+def definitions(module: ast.AST) -> Iterator[tuple[ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef, str, str]]:
+    """Each class and function, with its dotted name and the class it sits straight in."""
     queue: list[tuple[ast.AST, str, str]] = [(module, "", "")]
     while queue:
         node, prefix, owner = queue.pop()
         for child in statements(node):
             if isinstance(child, ast.ClassDef):
+                yield child, f"{prefix}{child.name}", owner
                 queue.append((child, f"{prefix}{child.name}.", child.name))
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                start = min([child.lineno, *(d.lineno for d in child.decorator_list)])
-                name = owner if owner and child.name == "__init__" else child.name
-                found.append(Function(path, name, f"{prefix}{child.name}", start, child.end_lineno or child.lineno, child))
+                yield child, f"{prefix}{child.name}", owner
                 queue.append((child, f"{prefix}{child.name}.", ""))
             else:
                 queue.append((child, prefix, owner))
+
+
+def first_line(node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef) -> int:
+    """Decorators included."""
+    return min([node.lineno, *(d.lineno for d in node.decorator_list)])
+
+
+def functions(path: str, module: ast.AST) -> list[Function]:
+    found = [
+        Function(path, owner if owner and node.name == "__init__" else node.name, qualname, first_line(node), node.end_lineno or node.lineno, node)
+        for node, qualname, owner in definitions(module)
+        if not isinstance(node, ast.ClassDef)
+    ]
     return sorted(found, key=lambda f: f.start)
 
 
@@ -218,6 +230,16 @@ def wrapped_value(lines: list[str], start: int, end: int) -> bool:
         if not depth:
             return not block[at + 1 :].lstrip().startswith(("=>", ":"))
     return True
+
+
+def script_functions(lines: list[str], tree: Tree) -> Iterator[tuple[int, int, str]]:
+    """The first and last index of each function outside Python, and its name."""
+    for at, line in enumerate(lines):
+        tree.in_time()
+        if name := defined(line):
+            end = body_end(lines, at)
+            if not wrapped_value(lines, at, end):
+                yield at, end, name
 
 
 def changed_lines(diff: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
@@ -319,12 +341,8 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
         scripts[path] = None
         for text, spans, live in ((texts.get(now, ""), ranges[1], True), (earlier.get(was, ""), ranges[0], False)):
             lines = text.split("\n")
-            for at, line in enumerate(lines):
-                new.in_time()
-                if not (name := defined(line)):
-                    continue
-                end = body_end(lines, at)
-                if wrapped_value(lines, at, end) or not any(first <= end + 1 and first + max(count, 1) - 1 >= at + 1 for first, count in spans):
+            for at, end, name in script_functions(lines, new):
+                if not any(first <= end + 1 and first + max(count, 1) - 1 >= at + 1 for first, count in spans):
                     continue
                 if live:
                     body = "\n".join(lines[at : end + 1])
