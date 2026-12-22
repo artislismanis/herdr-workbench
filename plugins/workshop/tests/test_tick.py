@@ -1421,12 +1421,15 @@ class SharedFiles(unittest.TestCase):
     def test_with_pr_a_ticket_waits_until_the_pr_opens(self):
         self.ready = ["1"]
         self.queued("1", "src/a.py")
-        run = self.started("9", talk=["src/a.py"])
-        begun, skipped = self.tick()
-        self.assertEqual((begun, skipped), ([], {"r/1": "Waits for 9, which plans to change `src/a.py` too, until its PR opens."}))
-        run.pr = "https://x/pull/9"
-        self.store.save(run)
-        self.assertEqual(self.tick()[0], ["1"])
+        for table in ({}, {"overlap_waits_for": "pr"}):
+            with self.subTest(table=table):
+                run = self.started("9", talk=["src/a.py"])
+                begun, skipped = self.tick(**table)
+                self.assertEqual((begun, skipped), ([], {"r/1": "Waits for 9, which plans to change `src/a.py` too, until its PR opens."}))
+                run.pr = "https://x/pull/9"
+                self.store.save(run)
+                self.assertEqual(self.tick(**table)[0], ["1"])
+                self.store.path("r", "1").unlink()
 
     def test_a_dropped_or_closed_run_holds_nothing_and_a_parked_one_holds(self):
         self.ready = ["1"]
