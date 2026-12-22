@@ -13,7 +13,7 @@ from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, locked, no_room, open_prs_held, overlap_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
+from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .remind import notice, remind
@@ -21,7 +21,7 @@ from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
 from .sources import MultiSource, ReplySource, failures, for_key, make_source
-from .store import HERDR, Run
+from .store import HERDR, SNAPSHOT, Run
 from .tools import owner_repo
 
 
@@ -361,7 +361,7 @@ def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Fac
         rework=(engine.store.files(run) / "rework.md").exists(),
         # A checkout that isn't at the PR's head, say after someone else's push, would get a fix it can't push.
         unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch) or engine.tools.head(work) != head),
-        full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active))),  # not max_waiting, as a fix shrinks that pile
+        full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or load_held(cfg)),  # not max_waiting, as a fix shrinks that pile
         replying=any(r.replying and r.pr == run.pr and not r.landed and not r.replied for r in engine.store.all()),
     )
 
@@ -593,6 +593,8 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
         check_chat(engine, cfg)
     start_ready(engine, cfg)
     start_sweeps(engine, cfg)
+    for module in features.having("tick_ended").values():
+        module.tick_ended(engine, cfg)
     note_herdr(engine, whole=True)  # last, as watch_prs and the rest ask herdr too
 
 def why_unstarted(pipeline: str, failed: Exception) -> str:
@@ -602,19 +604,35 @@ def why_unstarted(pipeline: str, failed: Exception) -> str:
     named = said.startswith((f"{pipeline}:", f"{pipeline}.", "profiles.", "profiles ")) or f"{pipeline}.toml" in said or said.endswith(f" {pipeline}")
     return f"{pipeline} pipeline: {said}" if faulty and not named else said
 
+def in_turn(engine: Engine, cfg: dict[str, Any], skipped: dict[str, str]) -> tuple[list[tuple[str, Any, list[str]]], Exception | None]:
+    """The ready tickets of each repo in the order of its queue, with those labelled `priority` in any repo ahead of the rest. The label is as the last poll saw it, so it costs no call. Also what stopped a repo being read, to raise once the others have started."""
+    saved = engine.store.read(SNAPSHOT).get("repos", {})
+    first, rest, broken = [], [], None
+    for name, repo in cfg["repos"].items():
+        source = make_source(name, repo, cfg.get("jira", {}))
+        try:
+            keys = engine.in_order(name, source.ready())
+        except STOPS as failed:
+            broken = broken or failed
+            continue
+        # A repo with several sources notes each that failed, and starts from the rest.
+        skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}
+        ahead = {item["key"] for item in saved.get(name, {}).get("items", []) if item.get("priority")}
+        first.append((name, source, [key for key in keys if key in ahead]))
+        rest.append((name, source, [key for key in keys if key not in ahead]))
+    return first + rest, broken
+
 def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
     """A ticket or a repo that can't start says why in skipped.json, and the rest go on."""
     if no_room(engine, cfg):
         return
     skipped: dict[str, str] = queue_held(cfg)
     said, failing = engine.store.read(UNSTARTED), {}
-    for name, repo in cfg["repos"].items():
-        source = make_source(name, repo, cfg.get("jira", {}))
-        ready = source.ready()
-        # A repo with several sources notes each that failed, and starts from the rest.
-        skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}
-        checked: dict[str, str] = {}  # what's wrong with each pipeline looked at, or nothing
-        for key in engine.in_order(name, ready):
+    turns, broken = in_turn(engine, cfg, skipped)
+    looked: dict[str, dict[str, str]] = {name: {} for name in cfg["repos"]}  # what's wrong with each pipeline looked at, or nothing
+    for name, source, keys in turns:
+        repo, checked = cfg["repos"][name], looked[name]
+        for key in keys:
             if engine.store.exists(name, key) or being_prepared(engine, name, key):
                 continue
             if held := open_prs_held(engine, cfg, name):
@@ -665,6 +683,10 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
             if no_room(engine, cfg):
                 save_skipped(skipped)
                 engine.store.write(UNSTARTED, said | failing)  # those this tick didn't reach keep theirs
+                if broken:
+                    raise broken
                 return
     save_skipped(skipped)
     engine.store.write(UNSTARTED, failing)
+    if broken:
+        raise broken

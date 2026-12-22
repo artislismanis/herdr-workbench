@@ -23,11 +23,11 @@ A source that can't be read doesn't stop the others starting work or showing on 
 
 ## Putting a ticket first
 
-Give the ticket the label `priority` and its run waits for no files. On GitHub, make the label once with `gh label create priority`. A folder of Markdown files has no labels, so you can't put its tickets first.
+Give a queued ticket the label `priority`. It starts before the others in every repo, and its run waits for no files. The label does not queue a ticket. On GitHub, make the label once with `gh label create priority`. A folder of Markdown files has no labels, so you can't put its tickets first.
 
-A run that shares a file with it finishes the step it is on, then waits. That run goes on once the priority PR opens. Where the repo sets `overlap_waits_for = "merge"`, it waits for the merge. Workshop fixes conflicts in the PR that merges second, as usual. The label does not change the order of the queue or free a slot.
+A run that shares a file with it finishes the step it is on, then waits. That run goes on once the priority PR opens. Where the repo sets `overlap_waits_for = "merge"`, it waits for the merge. Workshop fixes conflicts in the PR that merges second, as usual. The label does not free a slot. Several tickets with it start in the order of the queue.
 
-Workshop reads the label again as it goes. Add it to a held ticket to free its run. Remove it from a priority ticket to free the runs waiting on it. `workshop pass <run>` lets a held run go ahead by hand. A follow-up ticket does not get the label.
+For the order of starts, a tick uses the labels the last tick saw. For waits on files, workshop reads the label again as it goes. Add it to a held ticket to free its run. Remove it from a priority ticket to free the runs waiting on it. `workshop pass <run>` lets a held run go ahead by hand. A follow-up ticket does not get the label.
 
 ## Backlog
 

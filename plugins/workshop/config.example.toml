@@ -16,6 +16,7 @@
 
 # max_active = 2              # agent runs at once. Runs stopped on you don't count. With no free slot, your answer waits unless its agent is alive
 # max_waiting = 0             # 0 is off. At this many items waiting on you, no new tickets or sweeps start
+# max_load = 0                # 0 is off. While the load on the machine over the last minute is above this, no new tickets or sweeps start. The number of cores is a fair start
 # done_hours = 24             # how long finished work stays on Delivery and Review
 # comment_prefix = "[ai]"     # starts everything workshop posts, so it never reads as your comment. Can't be empty
 # max_usd = 0                 # 0 is off. A run that has spent this stops for you, with a notice at 80%. docs/reference/cost-and-trust.md, Cost

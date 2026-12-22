@@ -93,6 +93,7 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 | `stack = true` per repo | A blocked ticket waits for its blocker to merge | Designs split into chains of PRs, and runs should overlap rather than queue |
 | `watch = true` per repo, with `watch_days` and `bots`, the bot logins whose PR comments start a reply | Off: conflicts, failing CI and comments wait for you. Days default to 7, bots to none | Delivered PRs go red or conflict, or gather comments, before they merge. Say that it starts a reply agent on a writer's comment, with nothing posted before your go, and merges the base and runs `qa` unattended, so code from anyone who can land on base runs on this machine, and offer it only with the tick timer on |
 | `max_waiting` | Off | The pile on you grows faster than you clear it |
+| `max_load` | Off | New work slows the machine down. Start from its number of cores, from `nproc` |
 | `max_open_prs` per repo | Off | Open PRs pile up faster than they're reviewed and merged, so new tickets in that repo should wait for a merge |
 | `update_checkouts`, top level | `true`: the tick fast-forwards each repo's main checkout when it is clean, on the default branch and level with GitHub | Want a checkout left alone. `false` still fetches, and moves nothing |
 | `quarantine_after` per repo | A ticket that fails 3 runs in a row is labelled `<label>-quarantined` and won't start until you remove it | Restarts of a failing ticket should stop sooner or later than that, or never (0) |
