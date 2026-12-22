@@ -385,6 +385,8 @@ def settings_check(title: str, found: Any, checkout: Path | None = None) -> Resu
         said.append(f"model is {found['model']}, which is Sonnet outside plan mode, so a step that names no model quietly runs on Sonnet")
     if isinstance(rules, dict) and rules.get("defaultMode") == "plan":
         said.append("permissions.defaultMode is plan, which stops an agent at \"Claude has written up a plan\"")
+    if not checkout and found.get("advisorModel"):
+        said.append(f"advisorModel is {found['advisorModel']}, which steps without an advisor of their own ignore")
     if checkout and (run_here := [key for key in COMMAND_SETTINGS if any(_in_checkout(command, checkout) for command in _commands(found.get(key)))]):
         said.append(f"{', '.join(run_here)} runs a file in the checkout, which an agent can edit to write workshop's config or state, past its deny list")
     return Result(title, True, note=f"warning: {'; '.join(said)}" if said else "")

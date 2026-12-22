@@ -776,6 +776,7 @@ class Prompts(unittest.TestCase):
 
 TOKEN = "agent-token-for-tests"
 BOTH = {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}
+OFF = {"CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"}  # what a step with no advisor adds
 
 
 def mode(path):
@@ -802,18 +803,18 @@ class AgentToken(unittest.TestCase):
         work, flag = self.repo(), flag_file()
         before = json.dumps({"env": {"MINE": "1", "GH_TOKEN": "yours"}})
         given_, kept = self.start(Tools(TOKEN), work, flag, before=before)
-        self.assertEqual(given_["env"], BOTH)
-        self.assertEqual(kept["env"], {"MINE": "1", **BOTH})
+        self.assertEqual(given_["env"], {**OFF, **BOTH})
+        self.assertEqual(kept["env"], {"MINE": "1", **OFF, **BOTH})
         # The file a later step rewrites, from the same start.
         with mock.patch("workshop.tools.permission_mode", return_value="auto"):
             again = json.loads(Tools(TOKEN).keep_settings(work, before=before))
-        self.assertEqual(again["env"], {"MINE": "1", **BOTH})
+        self.assertEqual(again["env"], {"MINE": "1", **OFF, **BOTH})
 
     def test_without_one_no_settings_name_it(self):
         work, flag = self.repo(), flag_file()
         given_, kept = self.start(Tools(), work, flag, before=json.dumps({"env": {"MINE": "1"}}))
-        self.assertNotIn("env", given_)
-        self.assertEqual(kept["env"], {"MINE": "1"})
+        self.assertEqual(given_["env"], OFF)
+        self.assertEqual(kept["env"], {"MINE": "1", **OFF})
 
     def test_only_you_can_read_the_files_that_hold_it_even_ones_already_there(self):
         work, flag = self.repo(), flag_file()
@@ -1268,6 +1269,14 @@ class ClaudeSettings(unittest.TestCase):
         for found in ({"model": "opus", "permissions": {"defaultMode": "auto"}}, {"permissions": []}, [], None):
             self.assertEqual(settings_check("yours", found).note, "")
 
+    def test_your_advisor_model_warns_that_steps_without_one_ignore_it(self):
+        result = settings_check("yours", {"advisorModel": "fable"})
+        self.assertTrue(result.ok)
+        self.assertEqual(result.note, "warning: advisorModel is fable, which steps without an advisor of their own ignore")
+        for found in ({}, {"advisorModel": ""}):
+            self.assertEqual(settings_check("yours", found).note, "")
+        self.assertEqual(settings_check("r", {"advisorModel": "fable"}, Path(tempfile.mkdtemp())).note, "")
+
     def test_a_repos_own_are_checked_and_a_bad_file_says_nothing(self):
         repo = Path(tempfile.mkdtemp())
         self.assertEqual(repo_settings("r", repo).note, "")
@@ -1491,7 +1500,7 @@ class KeptOnResume(unittest.TestCase):
         with mock.patch("workshop.tools.permission_mode", return_value="auto"):
             keep_on_resume(work, "opus", "fable", (work / ".claude" / "settings.local.json").read_text())
         kept = json.loads((work / ".claude" / "settings.local.json").read_text())
-        self.assertEqual(kept | {"permissions": kept["permissions"]["defaultMode"]}, {"model": "opus", "env": {"A": "1"}, "advisorModel": "fable", "permissions": "auto", "allowedMcpServers": []})
+        self.assertEqual(kept | {"permissions": kept["permissions"]["defaultMode"]}, {"model": "opus", "env": {"A": "1", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": ""}, "advisorModel": "fable", "permissions": "auto", "allowedMcpServers": []})
         status = subprocess.run(["git", "status", "--porcelain"], cwd=work, capture_output=True, text=True).stdout
         self.assertEqual(status, "")
 

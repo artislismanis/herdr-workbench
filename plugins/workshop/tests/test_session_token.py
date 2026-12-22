@@ -47,7 +47,7 @@ class Resume(unittest.TestCase):
         for read_only in (True, False):
             started(tools, work, read_only)
         local = json.loads((work / ".claude" / "settings.local.json").read_text())
-        self.assertEqual(local["env"], READS)  # the builder started last, and the file still holds the one that can't write
+        self.assertEqual(local["env"], {**READS, "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"})  # the builder started last, and the file still holds the one that can't write
         self.assertEqual(local["hooks"]["SessionStart"][0]["hooks"][0]["command"], SESSION_HOOK)
         self.start(BUILD, READ, "lead-1", "read")
         self.start(BUILD, READ, "builder-1", "build")

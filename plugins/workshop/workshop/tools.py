@@ -564,6 +564,14 @@ def otel_tags(tags: dict[str, str]) -> str:
     return f"{yours},{ours}" if yours else ours
 
 
+ADVISOR_OFF = "CLAUDE_CODE_DISABLE_ADVISOR_TOOL"
+
+
+def advisor_env(advisor: str) -> dict[str, str]:
+    """A blank advisorModel still attaches one (docs/reference/pipelines.md). A named one keeps your own off switch."""
+    return {ADVISOR_OFF: (claude_settings().get("env", {}).get(ADVISOR_OFF) or os.environ.get(ADVISOR_OFF, "")) if advisor else "1"}
+
+
 def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "", tags: dict[str, str] | None = None, env: dict[str, str] | None = None) -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
@@ -662,6 +670,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, acting=False)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_session_hook(with_token(with_launch(found, launch), env or {}), hook)
+    found["env"] = found.get("env", {}) | advisor_env(advisor)
     found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
     written = json.dumps(found, indent=2) + "\n"
     # Before the write, so the token is never in a file git would pick up.
@@ -1486,7 +1495,7 @@ class Tools:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
         # The cache TTL goes here too, as this beats the local file a later step rewrites.
-        settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else ()) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
+        settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else ()) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v} | {"env": advisor_env(advisor)}, launch)
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)

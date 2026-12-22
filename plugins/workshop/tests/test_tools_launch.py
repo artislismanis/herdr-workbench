@@ -128,6 +128,57 @@ class Saw(unittest.TestCase):
             self.assertFalse(Tools().saw(WORK, (below / "a.jsonl").stat().st_mtime + 1, "c4n4ry"))
 
 
+OFF = "CLAUDE_CODE_DISABLE_ADVISOR_TOOL"
+
+
+class Advisor(unittest.TestCase):
+    """A blank advisorModel still attaches one, so only the variable turns it off."""
+
+    def setUp(self):
+        self.config = Path(tempfile.mkdtemp())
+        self.yours({"advisorModel": "fable"})
+        patch = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.config)})
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop(OFF, None)
+
+    def yours(self, settings):
+        (self.config / "settings.json").write_text(json.dumps(settings))
+
+    def start(self, work=None, **kwargs):
+        work = work or repo()
+        launch = launch_profile(blocks()["tasks"], work, skills=False)
+        with mock.patch("workshop.tools.run", side_effect=lambda *a, **k: str(work / ".git") if a[0] == "git" else ""):
+            Tools("tok").start_agent("a", "p1", Path("/runs/x"), work=work, launch=launch, flag=(flag := flag_file()), **kwargs)
+        return json.loads(flag.read_text()), json.loads((work / ".claude" / "settings.local.json").read_text()), work
+
+    def test_a_step_without_one_starts_and_resumes_with_it_off(self):
+        for named in ({}, {"advisor": ""}):
+            for settings in self.start(**named)[:2]:
+                self.assertEqual(settings["env"][OFF], "1")
+                self.assertEqual(settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "sonnet")
+                self.assertEqual(settings["env"]["GH_TOKEN"], "tok")
+
+    def test_it_stays_off_once_handed_over(self):
+        self.assertEqual(self.start(handover=True)[1]["env"][OFF], "1")
+
+    def test_a_step_that_names_one_gets_it_even_after_a_step_without(self):
+        _, left, work = self.start()
+        flag, local, _ = self.start(work, advisor="opus", before=json.dumps(left))
+        for settings in (flag, local):
+            self.assertEqual(settings["advisorModel"], "opus")
+            self.assertEqual(settings["env"][OFF], "")
+
+    def test_your_own_off_switch_holds_for_a_step_that_names_one(self):
+        self.yours({"env": {OFF: "1"}})
+        for settings in self.start(advisor="opus")[:2]:
+            self.assertEqual(settings["env"][OFF], "1")
+        self.yours({})
+        with mock.patch.dict(os.environ, {OFF: "true"}):
+            for settings in self.start(advisor="opus")[:2]:
+                self.assertEqual(settings["env"][OFF], "true")
+
+
 class Started(unittest.TestCase):
     def start(self, step, mark="", **kwargs):
         work = repo()
@@ -145,7 +196,7 @@ class Started(unittest.TestCase):
         self.assertIn("--strict-mcp-config", argv)
         for settings in (flag, local):
             self.assertEqual(settings["autoMemoryEnabled"], False)
-            self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", **token_env("tok")})
+            self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", OFF: "1", **token_env("tok")})
             self.assertIn(f"Edit(/{work}/**)", settings["permissions"]["deny"])
 
     def test_the_step_mark_is_for_the_started_agent_and_never_kept(self):
@@ -165,7 +216,7 @@ class Started(unittest.TestCase):
         left = json.loads(keep_on_resume(work, "", "", launch=launch.handed_over()))
         self.assertNotIn(f"Edit(/{work}/**)", left["permissions"]["deny"])
         self.assertNotIn("autoMemoryEnabled", left)
-        self.assertEqual(left["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
+        self.assertEqual(left["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", OFF: "1"})
 
     def test_a_gone_lead_restarted_at_handover_runs_with_the_deny_but_leaves_none(self):
         _, flag, local, work = self.start(blocks()["tasks"], handover=True)
