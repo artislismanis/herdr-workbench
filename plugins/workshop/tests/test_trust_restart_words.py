@@ -1,3 +1,4 @@
+import isolation  # noqa: F401
 import unittest
 
 from workshop.shell import TRUST, on_screen
