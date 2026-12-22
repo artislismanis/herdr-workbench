@@ -23,7 +23,7 @@ def wait_of(run: Run, stops: dict[tuple[str, str, bool], tuple[int, str]]) -> tu
     if run.status == "running":
         return ([run.current["id"], run.turn_at], run.turn_at) if run.current and run.turn_at else None
     found = stops.get((run.repo, run.key, run.status == "done"))
-    return (list(found), stamp(found[1])) if found else None
+    return (list(found), max(stamp(found[1]), run.turn_at)) if found else None
 
 
 def asked(run: Run) -> str:
