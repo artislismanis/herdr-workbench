@@ -98,13 +98,40 @@ class Spend(Lead):
         workstream_lead.collect(self.engine)
         self.assertEqual([e["minutes"] for e in self.events()], [3.0, 0.5])
 
-    def test_an_unpriced_turn_leaves_the_priced_part_in_the_cap(self):
+    def test_an_unpriced_turn_counts_at_the_dearest_rate(self):
         self.on(1.0)
         self.line("a", "a1", 900)
         self.line("a", "a2", 901, model="claude-unknown")
-        with self.assertRaisesRegex(ToolError, r"spent \$4.00"):
+        with self.assertRaisesRegex(ToolError, r"spent \$14.00"):
             self.open()
         self.assertIsNone(self.events()[0]["usd"])
+
+    def test_unpriced_turns_alone_reach_the_cap(self):
+        self.on(1.0)
+        self.line("a", "a1", 900, model="claude-unknown")
+        with self.assertRaisesRegex(ToolError, r"spent \$10.00"):
+            self.open()
+
+    def test_minutes_are_the_same_whenever_the_passes_run(self):
+        self.on(1000)
+        self.engine.clock = lambda: 1_750_000_000.0
+        totals = []
+        for every in (30, 5, 1):
+            session, before = f"every{every}", len(self.events())
+            for n in range(30):
+                self.line(session, f"{session}-{n}", 100 + 60 * n)
+                if (n + 1) % every == 0:
+                    workstream_lead.collect(self.engine)
+            totals.append(round(sum(e["minutes"] for e in self.events()[before:]), 1))
+        self.assertEqual(totals, [29.0, 29.0, 29.0])
+
+    def test_an_idle_gap_is_left_out(self):
+        self.on(100)
+        self.engine.clock = lambda: 1_750_000_000.0
+        for session, ident, at in (("a", "a1", 100), ("a", "a2", 1000), ("b", "b1", 2000), ("b", "b2", 2901)):
+            self.line(session, ident, at)
+        workstream_lead.collect(self.engine)
+        self.assertEqual([e["minutes"] for e in self.events()], [15.0])
 
 
 if __name__ == "__main__":

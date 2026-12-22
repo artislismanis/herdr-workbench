@@ -23,7 +23,7 @@ class SubagentMinutes(unittest.TestCase):
             with path.open("a") as out:
                 out.write(json.dumps({"type": "assistant", "timestamp": datetime.fromtimestamp(at, UTC).isoformat(), "message": message}) + "\n")
         found = cost.spent(work, 0, 1000, skip={"m1"})
-        self.assertEqual((found["turns"], found["minutes"]), (2, 10.0))
+        self.assertEqual((found["turns"], found["minutes"]), (2, 10.2))
 
 
 if __name__ == "__main__":
