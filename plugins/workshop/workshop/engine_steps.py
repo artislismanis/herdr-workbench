@@ -943,7 +943,7 @@ class Steps:
     def _held_for_files(self, run: Run) -> bool:
         """A run with no talk learns its files at tasks, so it waits there for a run that is building one, or planned to first. A run with the `priority` label waits for none, and the others wait for it at their next step. A held run goes on by itself once the other lets go."""
         holder, reason = self._file_hold(run)
-        if not holder:
+        if not holder or run.pr and self._pr_merged(run):
             if run.waits_on or awaits_files(run):
                 run.reason = ""
             if awaits_files(run):
@@ -955,6 +955,14 @@ class Steps:
         run.waits_on, run.reason, run.wake_at = holder, reason, self.clock() + HELD_CHECK
         run.held_since = run.held_since or self.clock()
         return True
+
+    def _pr_merged(self, run: Run) -> bool:
+        """The tick records merges for finished runs only. A failed read keeps the hold, and the next look asks again."""
+        try:
+            return self.tools.pr_state(run.pr)["state"] == "MERGED"
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"file holds: {failed}")
+            return False
 
     def _file_hold(self, run: Run) -> tuple[str, str]:
         """The run this one waits for and why, or two blanks."""

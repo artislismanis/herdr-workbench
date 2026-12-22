@@ -1176,15 +1176,30 @@ class PriorityHolds(Case):
         self.assertEqual(self.held().phase, "prompted")
 
     def test_a_stack_never_holds_itself(self):
-        for labelled, fields in (("DE-0", {"below": "DE-1"}), ("DE-1", {})):
-            with self.subTest(labelled=labelled):
+        for above, below in (({"below": "DE-1"}, ""), ({}, "DE-0")):
+            with self.subTest(below=below):
                 self.setUp()
                 run = self.building()
-                other = self.other(**fields)
-                if not fields:
-                    run.below, other.key = "DE-0", "DE-0"
-                self.labelled.add(labelled)
+                self.other(**above)
+                run.below = below
+                self.labelled.add("DE-0")
                 self.assertEqual(self.built(run).waits_on, "")
+
+    def test_a_run_ending_tasks_held_by_two_runs_names_the_priority_one(self):
+        self.other(at=500.0)  # read first, so only the order of the two rules can pass it over
+        self.other("DE-2")
+        self.labelled.add("DE-2")
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.assertEqual(run.waits_on, "DE-2")
+
+    def test_a_failed_read_of_the_pr_keeps_the_hold(self):
+        def fail(url):
+            raise ToolError("no answer")
+
+        run = self.held()
+        run.pr, self.tools.pr_state = "https://x/pull/1", fail
+        self.assertEqual(self.look(run).waits_on, "DE-0")
+        self.assertIn("file holds: no answer", [e.get("reason") for e in self.engine.store.history()])
 
     def test_a_merged_run_is_not_held(self):
         run = self.building()

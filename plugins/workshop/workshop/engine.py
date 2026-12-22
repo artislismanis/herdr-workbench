@@ -175,7 +175,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 run.step += 1  # its move is done, and a rework round comes back past it
                 self.save(run)
                 continue
-            before, run.underway = (run.step, run.phase), run.step
+            before = (run.step, run.phase)
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
@@ -211,6 +211,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._stopped(run, step, f"{step['id']} failed: {stop}")
             except STOPS as stop:
                 self._stopped(run, step, self._prompt_failed(run, step, stop))
+            if before[1] or run.phase or run.step != before[0]:
+                run.underway = before[0]  # not for a start the usage limits held or that failed, so a priority run can still hold it
             if (run.step, run.phase) != before or run.status != "running":
                 run.open_checked = -1  # a step that starts again asks again
             self.save(run)
