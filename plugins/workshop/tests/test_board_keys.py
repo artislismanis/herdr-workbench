@@ -434,7 +434,7 @@ class Keys(unittest.TestCase):
             self.board.press(curses.KEY_DOWN)
         self.assertEqual(self.sent(), ("talk", "r/1"))
         self.assertIsNone(self.board.asking)
-        self.assertEqual(self.board.follow, "")
+        self.assertEqual(self.board.follow, {})
 
     def test_a_talk_is_never_the_default(self):
         self.board.begin_note(Ask("r/1", "Which API?", (), (("Talk it through with Claude first", "talk", ""),), "Answer", "answer"))
@@ -1414,7 +1414,7 @@ class Keys(unittest.TestCase):
         for part in ("Why now: Two APIs exist.", "Why now: Only v2 is kept.", "Use v1. Old, but it works."):
             self.assertIn(part, text)
         self.assertLess(text.index("Use v2"), text.index("Use v1"))
-        self.assertIn("› 2. Use v2. New, so it needs a port.\n", text)
+        self.assertIn("› 2. Use v2. New, so it needs a port. (recommended)\n", text)
         self.assertIn("Recommendation: as v1 is going.", text)
         self.assertTrue(self.board.asking.recommended)
         self.assertEqual(self.sent(), ("retry", "r/1", "Use v2. New, so it needs a port."))
@@ -1558,7 +1558,7 @@ class Keys(unittest.TestCase):
         self.board.refreshing = True
         self.board.carry_on()
         self.assertIsNone(self.board.asking)
-        self.assertEqual(self.board.follow, "r/1")
+        self.assertEqual(list(self.board.follow), ["r/1"])
 
     def test_a_run_thats_done_says_so_and_moves_to_what_needs_you(self):
         self.question()

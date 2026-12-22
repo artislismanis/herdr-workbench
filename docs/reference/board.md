@@ -35,6 +35,10 @@ Each run works in a linked worktree, grouped under its repo's workspace in herdr
 
 A stop's card numbers its rows. A number picks a row and `enter` sends it. With no draft, `enter` alone takes the recommendation. An agent's rows keep the numbers the agent gave them, as its report cites those. The recommended row stays first, so the numbers can be out of order. Once you're writing your own answer, a digit types. To start an answer with a digit, move down to the row for your own answer first. `tab` moves to the next stopped run's card, in the order of Needs you, and `shift+tab` goes back. Your draft and your place in a set of cards are kept. A new question drops the answers given to the old one.
 
+A card stays until you close it or answer it. The next question of a run you answered waits until then, and so does the offer to keep an answer. Where an agent's card has a recommendation, its row ends in `(recommended)`. The mark is never sent.
+
+A key on a stop's card sends only while the run is still at that stop. That goes for an answer waiting behind another command too. Otherwise nothing is sent and the board says the run has moved on. It draws the card of the new stop, with your words as a draft. A run that takes no answer gets no card. A resize keeps an unread failure message.
+
 A stop's card also has links, each only where it has something to open. Each takes a click or a key, and the card stays.
 
 - `ctrl+r` opens the step's report on the board. `page up` and `page down` scroll it.

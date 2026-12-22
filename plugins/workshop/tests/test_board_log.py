@@ -62,6 +62,7 @@ class Logged(unittest.TestCase):
             self.board.press(key)
         with mock.patch("workshop.board.threading.Thread"):
             self.board.press(10)
+        self.board.pending, self.board.refreshing = [], False  # the fake thread never runs it
         return self.logged("board_ask")[-1]
 
     def test_an_ask_is_shown_once_however_often_it_redraws(self):
