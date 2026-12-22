@@ -51,6 +51,10 @@ class Prompts(unittest.TestCase):
             text = contract_text(name)
             for part in ("Ask:", "Why now:", "Option 1:", "Option 3:", "Recommendation:", "15 words", "20 words"):
                 self.assertIn(part, text, f"{name} lacks {part}")
+        for name in ("decision.md", "asking.md", "reply-pr.md"):
+            text = contract_text(name)
+            for part in ("one issue", "its gain and its cost", "three real choices", "what you checked to back it"):
+                self.assertIn(part, text, f"{name} lacks {part}")
 
 
 class Parser(unittest.TestCase):

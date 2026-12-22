@@ -203,7 +203,14 @@ def settle(engine, found):
 
     def test_doctor_prints_its_results_and_fails_on_a_failed_one(self):
         ill = "from ..doctor import Result\n\ndef doctor(cfg):\n    return [Result('ill', False, 'sick')]\n"
-        with added(health=ill), mock.patch("workshop.__main__.doctor", side_effect=lambda cfg, *_: [workshop.doctor.Result("today", True), *features.doctor_results(cfg)]):
+
+        def checked(cfg, *rest):
+            found = [workshop.doctor.Result("today", True), *features.doctor_results(cfg)]
+            for result in found:
+                rest[-1](result)
+            return found
+
+        with added(health=ill), mock.patch("workshop.__main__.doctor", side_effect=checked):
             code, out, _ = run("doctor", "--no-launch")
         self.assertEqual((code, out.splitlines()), (1, ["ok   today", "FAIL ill: sick"]))
 

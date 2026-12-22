@@ -28,10 +28,10 @@ class MergeMark(unittest.TestCase):
         with self.subTest("a failed step"):
             found = run("1", "parked", step=1, reason="The verify step failed.")
             self.store.save(found)
-            self.assertEqual(self.opened(found)[0], "Run it again (recommended)")
+            self.assertEqual(self.opened(found)[0].split(": ")[0], "Run it again (recommended)")
             self.board.press(27)
         with self.subTest("a gate"):
-            self.assertEqual(self.opened(test_board_keys.Keys.at_gate(self))[0], "Start building (recommended)")
+            self.assertEqual(self.opened(test_board_keys.Keys.at_gate(self))[0].split(": ")[0], "Start building (recommended)")
 
 if __name__ == "__main__":
     unittest.main()

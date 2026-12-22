@@ -16,7 +16,7 @@ class ReportLines(unittest.TestCase):
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
-        labels = [label for label, _, _ in self.board.asking.options]
+        labels = [label.split(": ")[0] for label, _, _ in self.board.asking.options]
         self.assertIn("Drop it", labels)
         self.assertTrue(self.board.asking.recommended)
         self.assertTrue(any(line.startswith("Why now:") for line in self.board.asking.context), self.board.asking.context)

@@ -1570,6 +1570,13 @@ class Review(Case):
         with self.assertRaises(KeyError):
             self.engine.review(self.start())
 
+    def test_a_stopped_run_with_no_pr_opens_in_hunk_and_it_isnt_your_look(self):
+        run = replace(self.start(), status="parked")
+        self.engine.review(run)
+        self.engine.self_review(run)
+        self.assertFalse(run.self_reviewed)
+        self.assertEqual(len(self.tools.reviews), 1)
+
 class Rework(Case):
     def test_changes_needed_goes_back_with_the_fix_prompt_and_a_new_verifier(self):
         run = self.to_verify()

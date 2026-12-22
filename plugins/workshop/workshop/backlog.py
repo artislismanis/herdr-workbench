@@ -8,8 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .chat import CHAT
-from .engine import STOPS
-from .engine_base import PRIORITY
+from .engine_base import PRIORITY, STOPS
 from .prs import fetch
 from .shell import ToolError, run
 from .sources import Item, failures, make_source, together

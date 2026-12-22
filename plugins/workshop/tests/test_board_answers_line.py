@@ -43,7 +43,7 @@ class AnswersLine(unittest.TestCase):
         self.board.paint(screen, collections.defaultdict(int))
         text = " ".join(screen.rows[y].strip() for y in sorted(screen.rows))
         self.assertIn(f"Your answer goes to: {ASK}", text)
-        self.assertIn("› Use the existing table.", text)
+        self.assertIn("› 1. Use the existing table.", text)
 
 
 if __name__ == "__main__":
