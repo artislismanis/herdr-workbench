@@ -151,7 +151,7 @@ On a `fix` or an agent's question, a plain comment of your own on the ticket cou
 | Key | Terminal | On the ticket |
 |---|---|---|
 | Enter on `a` | `workshop retry <key>`, or `workshop approve <key>` at a gate | `/ai retry` |
-| Words on `a` | `workshop retry <key> <note>`, or `workshop reject <key> <note>` at a gate, which can name an earlier step with `--to`. A stopped run takes `--to` on `retry` in the terminal, or from the board. The board offers it where the one way on is to run the step again, there is an earlier step and no changed hooks wait for a yes. A stop for a secret an agent committed offers no send back. A stop whose reason or report holds a card [never does](../how-to/send-work-back.md#sending-work-back), and nor does a ticket comment | Any comment |
+| Words on `a` | `workshop retry <key> <note>`, or `workshop reject <key> <note>` at a gate, which can name an earlier step with `--to`. A stopped run takes `--to` on `retry` in the terminal, or from the board. The board needs an earlier step to send back to. The one way on must be to run the step again. The board offers no send back while changed hooks wait for a yes. A stop for a committed secret has none either. A stop whose reason or report holds a card [never gets one](../how-to/send-work-back.md#sending-work-back), and nor does a ticket comment | Any comment |
 | Not on the board, unless a fix stopped on someone else's push | `workshop pass <key>` | `/ai pass` |
 | `d` | `workshop drop <key> [reason]` | `/ai drop`, or close the ticket |
 
