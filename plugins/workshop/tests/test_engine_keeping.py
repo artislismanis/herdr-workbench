@@ -1317,15 +1317,20 @@ class TicketCi(Case):
                     run = self.engine.retry(run)
                     self.assertEqual((run.current["id"], run.phase, self.tools.pushes), ("ci", "pushed", pushes + 1))
 
-    def test_the_merges_qa_routes_are_its_own_and_qa_is_offered_once(self):
+    def test_the_merges_qa_routes_are_its_own(self):
         run = self.resolved(self.later(self.clashing()))
         told = (self.kept() / "where.md").read_text(encoding="utf-8")
         self.assertIn("- PASS: goes on to ci", told)
         self.assertIn("- FAILED: goes back to fix-conflict (0 of 2 used)", told)
-        self.assertEqual(self.engine.targets(run).count("qa"), 1)
         (self.kept() / "qa.exit").write_text("1\n", encoding="utf-8")
         self.engine.advance(run)
         self.assertIn("Sent back by qa, round 1 of 2.", (self.kept() / "where.md").read_text(encoding="utf-8"))
+
+    def test_the_send_back_list_offers_qa_once_at_the_waiting_merge(self):
+        run = self.resolved(self.later(self.clashing()))
+        self.tools.behind, self.tools.pr = 1, {"isDraft": False}
+        run = self.qa_passes(run)
+        self.assertEqual((run.status, self.engine.targets(run).count("qa")), ("waiting", 1))
 
     def test_a_skip_the_merge_adds_to_a_test_is_sent_back(self):
         run = self.later(self.clashing())
