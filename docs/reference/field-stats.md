@@ -85,7 +85,7 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `arms[].passed` | of those, `PASS`, `READY`, `DONE`, `FIXED`, `REPLIED`, `REWORK`, `TALK`, `TALK_LARGE` or `RERUN` |
 | `arms[].pass_rate` | `passed` over `verdicts`, null with none |
 | `arms[].stops` | questions, parks and round caps that waited for you |
-| `arms[].failed_starts` | times the trial model couldn't start |
+| `arms[].failed_starts` | times the trial model couldn't start and the step's own model took over |
 | `arms[].cost_usd` | what the runs cost in all |
 | `arms[].minutes` | the agent minutes of the runs |
 | `arms[].unpriced` | true where a round has no price |

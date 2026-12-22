@@ -25,7 +25,7 @@ from .tools import HUNG, PREFLIGHT_SECONDS, launch_profile
 
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
 
-NOT_THE_MODEL = re.compile(r"\b(agent_pane_busy|agent_name_taken)\b")  # a start refused for these would be refused on any model
+NOT_THE_MODEL = re.compile(r"\b(agent_pane_\w+|agent_name_taken)\b")  # an agent start refused for these says nothing about its model
 
 
 def _kept_verdict(step: dict[str, Any]) -> str:
@@ -73,7 +73,7 @@ class Steps:
                 self.wait(wait)
 
     def _new_agent(self, run: Run, step: dict[str, Any]) -> None:
-        """A fresh step's agent, under a new name and in a pane of its own."""
+        """A new agent for a fresh step, under a new name."""
         run.loops[f"{step['id']}#"] = attempt = run.loops.get(f"{step['id']}#", 0) + 1
         self._let_go_of_step(run)  # the reviewer from last time
         self._pane_kept(run)
@@ -92,7 +92,7 @@ class Steps:
             self._new_agent(run, step)
         except ToolError as failed:
             drawn = run.arms.get(step["id"], {})
-            if drawn.get("arm") != "trial" or NOT_THE_MODEL.search(str(failed)):
+            if drawn.get("arm") != "trial" or not str(failed).startswith("herdr agent failed") or NOT_THE_MODEL.search(str(failed)):
                 raise
             run.arms[step["id"]] = drawn | {"arm": "main", "model": step.get("model", "")}
             try:

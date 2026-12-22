@@ -137,13 +137,26 @@ class Running(Case):
         self.assertEqual(rows, {"trial": (1, 0, 1), "main": (1, 1, 0)})
 
     def test_a_start_that_fails_for_another_reason_parks_on_the_trial_arm(self):
-        for broken, error in ((("sonnet", "opus"), "agent_not_ready"), (("sonnet",), "agent_name_taken")):
+        for broken, error in ((("sonnet", "opus"), "agent_not_ready"), (("sonnet",), "agent_name_taken"), (("sonnet",), "agent_pane_not_found")):
             with self.subTest(error=error):
                 self.setUp()
                 self.failing(*broken, error=error)
                 run = self.to_review("trial")
                 self.assertEqual((run.status, run.arms["ai-review"]["arm"]), ("parked", "trial"))
                 self.assertNotIn("trial_start_failed", [e["type"] for e in self.engine.store.history()])
+
+    def test_a_pane_that_cant_be_made_is_not_the_models_fault(self):
+        real = self.tools.split
+
+        def split(pane, path):
+            self.tools.split = real
+            raise ToolError("herdr pane failed: no room")
+
+        run = self.engine.start("repo", "DE-1", self.root, "main", reviewed(), self.source)
+        self.tools.split = split
+        with drawing("trial"):
+            run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual((run.status, run.arms["ai-review"]["arm"]), ("parked", "trial"))
 
     def test_a_question_at_the_step_is_logged_against_it(self):
         run = self.to_review("trial")
