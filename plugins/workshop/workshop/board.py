@@ -937,7 +937,7 @@ class Board:
                 self.begin_note(self.merge_ask(url, head, again=True))
         if self.refreshing:
             return
-        if self.asking:  # its new card is already up
+        if self.asking and self.asking.key in self.refused and self.asking.stop == self.stop_now(self.asking.key):  # its new card is already up
             self.refused = [key for key in self.refused if key != self.asking.key]
         while self.refused and not self.asking:
             self.draw_current(self.refused.pop(0))
@@ -1252,14 +1252,14 @@ class Board:
                     return
                 args = self.pending[0]
                 stop, log, wrote, then = self.checks.get(args, ((), None, (), None))
-            if stop and self.stop_now(args[1]) != stop:  # nothing is drawn here, as that would race your keys
-                self.say_moved(args[1], wrote)
-                self.refused.append(args[1])
-                self.finished(args)
-                continue
-            if log:
-                log()
             try:
+                if stop and self.stop_now(args[1]) != stop:  # nothing is drawn here, as that would race your keys
+                    self.say_moved(args[1], wrote)
+                    self.refused.append(args[1])
+                    self.finished(args)
+                    continue
+                if log:
+                    log()
                 said = self.engine.tools.workshop(*args)
                 if then:
                     key, offer = then
