@@ -103,6 +103,7 @@ class Steps:
         drawn = run.arms[step["id"]]
         run.arms[step["id"]] = drawn | {"arm": "main", "model": step.get("model", "")}
         self.store.event(run, "trial_start_failed", step=step["id"], model=drawn["model"], reason=reason)
+        self.save(run)
 
     def _prompt_failed(self, run: Run, step: dict[str, Any], stop: Exception) -> str:
         """The reason for a step that failed, with what the pane shows where herdr couldn't hand over a prompt."""
