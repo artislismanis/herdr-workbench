@@ -2,7 +2,7 @@
 # Standard library only, so it needs no venv or mise activation.
 root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 # Ahead of the exports below, so a test suite gets the caller's own environment.
-[ "${1-}" != suite ] || exec /usr/bin/python3 -P -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import cli; sys.exit(cli(sys.argv[1:]))' "$root" "${@:2}"
+[ "${1-}" != suite ] || exec /usr/bin/python3 -B -P -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import cli; sys.exit(cli(sys.argv[1:]))' "$root" "${@:2}"
 # Cron and herdr events start with a bare PATH, and our tools live in these two.
 export PYTHONDONTWRITEBYTECODE=1
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"

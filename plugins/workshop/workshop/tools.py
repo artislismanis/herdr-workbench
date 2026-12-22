@@ -515,7 +515,6 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
     resets = [
         *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
-        *(f"Bash({wrap}workshop.suite*)" for wrap in WORKSHOP_WRAPS),  # the unscreened way into the line for test suites, which is workshop's own
         *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a script or python3 -c still gets past
     ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.

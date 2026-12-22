@@ -48,7 +48,7 @@ class Line(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         (self.tmp / "home").mkdir()
-        self.env = {name: value for name, value in os.environ.items() if name not in (suite.HELD, "LINT_IN_LINE")} | {"HOME": str(self.tmp / "home")}
+        self.env = {name: value for name, value in os.environ.items() if name not in (suite.HELD, "LINT_IN_LINE")} | {"HOME": str(self.tmp / "home"), "XDG_STATE_HOME": str(self.tmp / "home" / ".local" / "state")}
         (self.tmp / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
         self.started: list[subprocess.Popen] = []
         self.addCleanup(self.stop)
@@ -139,12 +139,15 @@ class Line(unittest.TestCase):
                 got = self.wrap(*argv)
                 self.assertIn("run that command on its own", got.communicate(timeout=PATIENCE)[1].lower())
                 self.assertEqual(got.returncode, 2)
-        for argv in (["pytest", "-n", "auto", "plugins/workshop"], ["bats", "tests/git"], ["bash", "lint.sh"], ["./lint.sh"]):
+        for argv in (["pytest", "-n", "auto", "plugins/workshop"], ["bats", "tests/git"], ["bash", "lint.sh"], ["./lint.sh"], ["npm", "run", "install"]):
             with self.subTest(argv=argv):
                 self.assertEqual(suite.refused(argv), "")
 
-    def test_an_agent_is_denied_the_unscreened_way_in(self):
-        self.assertIn("Bash(python* -m workshop.suite*)", agent_settings()["permissions"]["deny"])
+    def test_no_command_an_agent_is_denied_goes_through_it(self):
+        # A rule that starts with * still matches behind the wrapper.
+        rules = [rule[5:-1] for rule in agent_settings(Path("/w"), base="main", changes_nothing=True)["permissions"]["deny"] if rule.startswith("Bash(") and not rule.startswith("Bash(*")]
+        self.assertGreater(len(rules), 100)
+        self.assertEqual([rule for rule in rules if not suite.refused(rule.replace("/*/", "/x/").replace("*", " ").split())], [])
 
     def test_a_deny_rule_of_a_step_holds_behind_the_wrapper(self):
         step = {"deny": ["Bash(aws s3 rm:*)", "mcp__x__write"]}
@@ -199,9 +202,10 @@ class Line(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HOME": self.env["HOME"]}):
             board = Board(fake_engine(Store(state)), {"repos": {}}, lambda: 1.8e9)
             usage.samples(state)
-            began = time.monotonic()
+            began = time.process_time()  # CPU, as a loaded machine stretches the clock
             board.draw(Screen(160), collections.defaultdict(int))
-        self.assertLess(time.monotonic() - began, 2)
+        self.assertLess(time.process_time() - began, 2)
+        self.assertFalse((self.tmp / "home" / ".local" / "state" / "workshop").exists())  # none of the three took workshop's own lock
         self.assertEqual(self.order(), ["start a"])
         for name in ("a", "b", "c"):
             self.release(name)

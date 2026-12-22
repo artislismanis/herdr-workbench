@@ -9,11 +9,12 @@ import sys
 import time
 from pathlib import Path
 
-from .launch import Turn, busy, holder
+from .launch import Turn, holder
 
 HELD = "WORKSHOP_SUITE_HELD"  # set for what runs inside the line, as <folder>:<pid of the holder>
 # A deny rule matches the command's text, which starts with the wrapper here, so the wrapper refuses these itself.
 REFUSED = {"git", "gh", "herdr", "workshop", "kill", "pkill", "killall", "xargs", "rm", "mv", "tee", "sed", "dd", "truncate"}
+FIRST = {"cp", "ln", "rsync", "install"}  # refused only as the command itself, as `npm install` runs no such program
 SHELLS = {"sh", "bash", "zsh", "dash"}
 
 
@@ -26,9 +27,9 @@ def refused(argv: list[str]) -> str:
     """The word that stops `argv` going through the wrapper, or an empty string."""
     paths = [word for arg in argv for word in re.split(r"[\s;&|()'\"`$<>=]+", arg)]
     # A folder can share a command's name, such as plugins/workshop, so a path counts only where it starts `argv` or sits in a bin folder.
-    words = [path.rsplit("/", 1)[-1] if at == 0 or path.rsplit("/", 2)[-2:-1] in ([], ["bin"]) else "" for at, path in enumerate(paths)]
+    words = [path.rsplit("/", 1)[-1].split(".")[0] if at == 0 or path.rsplit("/", 2)[-2:-1] in ([], ["bin"]) else "" for at, path in enumerate(paths)]
     for at, word in enumerate(words):
-        if word in REFUSED:
+        if word in REFUSED or at == 0 and word in FIRST:
             return word
         if word in SHELLS and any(re.fullmatch(r"-\w*c\w*", flag) for flag in words[at + 1:]):
             return f"{word} -c"

@@ -4,7 +4,9 @@ Config and glue for a terminal workbench, installed into `$HOME` by `install.sh`
 
 ## Checks
 
-Run from the repo root. CI (`.github/workflows/ci.yml`) runs all of these, and none needs a model or credentials. Run a full suite as `plugins/workshop/bin/workshop suite -- <command>`, so one runs at a time on the machine. A full `./lint.sh` does that itself.
+Run from the repo root. CI (`.github/workflows/ci.yml`) runs all of these, and none needs a model or credentials.
+
+Run a full suite as `plugins/workshop/bin/workshop suite -- <command>`, so one runs at a time on the machine. A full `./lint.sh` does that itself.
 
 ```bash
 ./lint.sh

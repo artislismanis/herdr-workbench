@@ -10,7 +10,9 @@ Be sceptical. Send it back only for what's blocking: a bug, a security problem, 
 
 Do not edit any file except your report. Files in your scratchpad are fine.
 
-Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result. Run a full test suite or a full lint as `workshop suite -- <command>`, so one runs at a time on this machine. Put `cd` and variables before `workshop`. It can wait in line past the time limit of one Bash call, so run it in the background and wait for it to end. A run of named test files needs no wrapper.
+Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
+
+Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper.
 
 The ticket is in `{run}/brief.md`. The change is `git diff {from}`, which takes in what's committed and what isn't, and the new files `git status` lists. Review both. If `{run}/qa.md` exists, the repo's checks ran and passed, so read it rather than running them again. Otherwise run them.
 
