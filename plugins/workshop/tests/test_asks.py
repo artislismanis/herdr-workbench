@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cli_patch import cli_patch  # noqa: E402
+from fakes import FakeTools  # noqa: E402
 from workshop import __main__ as cli  # noqa: E402
 from workshop import stopcards  # noqa: E402
 from workshop.boardview import moved_at  # noqa: E402
@@ -207,6 +208,41 @@ class Listed(unittest.TestCase):
         self.pr()
         self.store.write("landed.json", {PR: "def5678"})
         self.assertEqual(self.listed(), [])
+
+    def test_the_merge_you_make_after_a_refusal_takes_the_row_off(self):
+        self.pr()
+        number = str(self.only()["number"])
+        github = FakeTools(self.tmp)
+        with cli_patch("Tools", return_value=github), mock.patch.object(github, "pr_state", return_value={"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}), mock.patch.object(github, "checks", return_value=("abc1234", [{"name": "build", "state": "SUCCESS", "link": ""}])), mock.patch.object(github, "open_threads", create=True, return_value=0), mock.patch.object(github, "stale_below", create=True, return_value=None), mock.patch.object(github, "against_base", create=True, return_value={"branch": "main", "base": "b1", "behind": 0, "files": []}), mock.patch.object(github, "merge", create=True) as merged, mock.patch.object(asks, "repo_of", return_value=("r", "9")), cli_patch("repo_of", return_value=("r", "9")):
+            self.run_main("decide", number, "yes")
+            merged.assert_not_called()
+            self.assertEqual(self.only()["your_key"], "M")
+            code, _, err = self.run_main("decide", number, "yes", via="board")
+        self.assertEqual(code, 0, err)
+        merged.assert_called_once()
+        self.assertEqual(self.listed(), [])
+        self.assertEqual([e["via"] for e in self.decided()], ["card"])
+
+    def test_your_merge_of_listed_prs_takes_the_row_off(self):
+        for argv in (("decide", "NUMBER", "OPTION"), ("merge-listed", "r/1")):
+            with self.subTest(argv[0]):
+                run = self.stop("1", status="waiting", step=2, reason="Merge these?")
+                (self.store.files(run) / "merges.md").write_text(f"{PR}\n", encoding="utf-8")
+                one = self.only()
+                words = {"NUMBER": str(one["number"]), "OPTION": str(next(o["number"] for o in one["options"] if o["text"].startswith("Approve and merge")))}
+                before = len(self.decided())
+
+                def carried_on(engine, found, *args, **kwargs):
+                    found.status = "running"
+                    engine.store.save(found)
+                    return found
+
+                github = FakeTools(self.tmp)
+                with cli_patch("Tools", return_value=github), mock.patch.object(github, "pr_state", return_value={"state": "MERGED"}), mock.patch("workshop.engine.Engine.answer", autospec=True, side_effect=carried_on):
+                    code, _, err = self.run_main(*(words.get(word, word) for word in argv), via="board")
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.listed(), [])
+                self.assertEqual([e["via"] for e in self.decided()[before:]], ["card"])
 
     def test_a_lead_question_is_recorded_or_dropped(self):
         (self.tmp / "card.md").write_text(LEAD, encoding="utf-8")
