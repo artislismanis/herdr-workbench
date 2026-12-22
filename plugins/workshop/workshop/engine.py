@@ -302,7 +302,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _follow(self, run: Run, step: dict[str, Any], rule: dict[str, Any], verdict: str, where: str) -> None:
         if "park" in rule:
             raise Park(f"{rule['park']} {where}")
-        if "hand" in rule:  # no agent can do what is left, so it waits on your list and holds no checkout
+        if "hand" in rule:  # no agent can do what is left, so it waits on your list
             run.pipeline["steps"].append({"id": f"{step['id']}-by-hand", "stage": step["stage"], "kind": "gate", "report": step["id"], "go": "They hold", "change": "Say what failed", "ask": rule["hand"]})
             run.step, run.phase = len(run.pipeline["steps"]) - 1, ""
             self._tidy(run)
@@ -313,7 +313,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 raise Park(f"{step['id']} still says {verdict} after {rule['max']} tries. {where}")
             run.wake_at, run.phase = self.clock() + rule["wait"], ""
             self.store.event(run, "later", step=step["id"], until=run.wake_at)
-            self._tidy(run)  # the wait can last until a release to prod, and the next try makes a fresh checkout
+            self._tidy(run)  # the wait can last until a release to prod
             return
         if "last" in rule:  # this route ends there, and the steps after it don't run
             run.until = run.index_of(rule["last"]) + 1
