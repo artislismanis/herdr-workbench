@@ -219,15 +219,67 @@ class MovedStop(unittest.TestCase):
         self.assertEqual(self.drain(), [])
         self.assertNotIn("You typed", self.board.message)
 
-    def test_a_printed_message_stays_until_a_key_on_the_card(self):
+    def card(self, height=None):
+        return "\n".join(line.text for line in self.board.note(120, height))
+
+    def go_stale(self, words="mind the gap"):
         self.gate()
-        self.type_in("mind the gap")
+        self.type_in(words)
         self.saved(step=1)
         self.enter()
-        self.board.said -= 3600
-        self.assertIn("mind the gap", "".join(span.text for line in self.board.note(120) for span in line.spans))
+
+    def test_typed_words_stay_on_the_new_card_while_it_is_open(self):
+        self.go_stale()
+        for key in (curses.KEY_DOWN, ord("x"), curses.KEY_RESIZE):
+            self.board.press(key)
+            self.board.said -= 3600
+            self.assertEqual(self.card().count("You typed: mind the gap"), 1)
+        self.board.press(27)
+        self.opened()
+        self.assertNotIn("You typed", self.card())
+
+    def test_typed_words_go_once_the_new_card_is_answered(self):
+        self.go_stale()
+        self.queued()
+        self.enter()
+        self.opened()
+        self.assertNotIn("You typed", self.card())
+
+    def test_typed_words_stay_when_the_new_card_goes_stale_too(self):
+        self.go_stale()
+        self.saved()
+        self.enter()
         self.board.press(curses.KEY_DOWN)
-        self.assertEqual((self.board.message, self.board.failed), ("", False))
+        self.assertIn("You typed: mind the gap", self.card())
+
+    def test_queued_words_are_on_the_new_card_after_a_key(self):
+        self.gate()
+        self.queued()
+        self.type_in("mind the gap")
+        self.enter()
+        self.saved(step=1)
+        self.drain()
+        self.board.press(curses.KEY_DOWN)
+        self.assertIn("You typed: mind the gap", self.card())
+
+    def test_long_typed_words_give_up_rows_before_the_one_you_type_on(self):
+        self.go_stale("mind the gap " * 80)
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(curses.KEY_DOWN)
+        self.board.press(curses.KEY_DOWN)
+        self.type_in("still here")
+        self.assertIn("still here", self.card(height=6))
+
+    def test_a_held_question_does_not_speed_up_the_redraw_under_a_card(self):
+        for card, wait in ((True, 1000), (False, 100)):
+            self.board.asking = None
+            if card:
+                self.gate()
+            self.board.follow = {"r/2": None}
+            screen = mock.Mock(**{"getch.return_value": ord("q"), "getmaxyx.return_value": (40, 120)})
+            with mock.patch("workshop.board.curses"), mock.patch("workshop.board.sys"), mock.patch.object(self.board, "carry_on"), mock.patch.object(self.board, "draw"), mock.patch.object(self.board, "colours"), mock.patch.object(self.board, "press", return_value=False):
+                self.board.loop(screen)
+            self.assertEqual(screen.timeout.call_args, mock.call(wait))
 
     def test_a_failed_command_is_shown_before_a_moved_on_note(self):
         self.gate("2")

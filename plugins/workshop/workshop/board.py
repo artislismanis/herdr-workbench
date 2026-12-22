@@ -163,6 +163,10 @@ class Ask(NamedTuple):
     wrote: tuple[str, ...] = ()  # your typed words on the cards before this one
 
 
+def you_typed(words: tuple[str, ...]) -> str:
+    return f"You typed: {' / '.join(words)}" if words else ""
+
+
 def numbered(asking: Ask) -> list[int]:
     """The number each row of a card shows and is picked by."""
     top = max(asking.numbers, default=0)
@@ -218,6 +222,8 @@ class Board:
         self.given: list[tuple[str, str]] = []
         self.paused: dict[str, tuple[Ask, list[Ask], list[tuple[str, str]], tuple[str, ...]]] = {}  # the last is the stop it was asked at
         self.failed = False  # a failure stays until a key, so it can be read
+        self.unread: list[str] = []  # the messages joined in one that stays
+        self.printed: dict[str, tuple[str, ...]] = {}  # typed words a run's card shows until it closes
         self.drafts: dict[tuple[str, str], str] = {}  # what esc left, for when you come back
         self.regions: list[tuple[int, int, int, Action]] = []
         self.finding, self.filter = False, ""  # typing a filter, and what the list is narrowed to
@@ -546,13 +552,15 @@ class Board:
         if key in (curses.ERR, curses.KEY_RESIZE):
             return True  # a redraw or a resize, so a message stays until a real key
         self.record.acted()
-        if self.asking:
+        if card := self.asking:
             if self.failed:  # the card holds the message, so a key has been read past it
                 self.message, self.failed = "", False
             if key in (curses.KEY_NPAGE, curses.KEY_PPAGE):
                 self.scroll(PAGE if key == curses.KEY_NPAGE else -PAGE, width)
             else:
                 self.type_key(key)
+            if not self.asking or self.asking.key != card.key:
+                self.printed.pop(card.key, None)
             return True
         if self.finding:
             self.find_key(key)
@@ -894,8 +902,9 @@ class Board:
 
     def say_moved(self, key: str, wrote: tuple[str, ...]) -> None:
         """Stays until a key, as a failure does, so your words can be copied."""
-        typed = " / ".join(filter(None, wrote))
-        self.say(f"{key} has moved on, so nothing was sent." + f" You typed: {typed}" * bool(typed))
+        if words := tuple(dict.fromkeys(filter(None, (*self.printed.get(key, ()), *wrote)))):
+            self.printed[key] = words
+        self.say(" ".join(filter(None, (f"{key} has moved on, so nothing was sent.", you_typed(words)))))
         self.failed = True
 
     def begin_series(self, run: Run) -> None:
@@ -949,6 +958,8 @@ class Board:
                 if waiting := next((r for r in self.runs if self.run_actions(r).get(ANSWER)), None):
                     self.picked = (waiting.repo, waiting.key)
             if stale:
+                if not (self.asking and self.asking.key == key):  # no card to show them on
+                    self.printed.pop(key, None)
                 return
 
     def step_ask(self, run: Run, note: str) -> Ask | None:
@@ -1275,9 +1286,10 @@ class Board:
         return bool(self.engine.store.read(UPDATE).get("missing"))
 
     def say(self, text: str, first: bool = False) -> None:
-        if self.failed and self.message:  # an unread failure is never replaced
-            text = self.message if text in self.message else " ".join((text, self.message) if first else (self.message, text))
-        self.message, self.said = text, self.clock()
+        kept = self.unread if self.failed and self.message else []  # an unread failure is never replaced
+        if text not in kept:
+            kept = [text, *kept] if first else [*kept, text]
+        self.unread, self.message, self.said = kept, " ".join(map(str, kept)), self.clock()
 
     def jump(self, target: tuple[str, str] | None, diff: bool = False) -> None:
         run = self.run_of(target)
@@ -1374,8 +1386,10 @@ class Board:
         if asking.links:
             buttons = [part for kind, _ in asking.links for part in (Span(f" {LINK_KEYS[kind][1]} {kind} ", "button", f"key:{LINK_KEYS[kind][0]}"), Span(" "))]
             ranked += [(5.5, line) for line in fold(Line([Span(" "), *buttons]), width - 1)]
-        if self.message and (self.failed or self.clock() - self.said < MESSAGE_SECONDS):
-            ranked += [(0, line) for line in wrapped(self.message, width - 1, "yellow")]
+        shown = self.message if self.failed or self.clock() - self.said < MESSAGE_SECONDS else ""
+        ranked += [(0, line) for line in wrapped(shown, width - 1, "yellow") if shown]
+        if (typed := you_typed(self.printed.get(asking.key, ()))) not in shown:
+            ranked += [(0.1, line) for line in wrapped(typed, width - 1, "yellow")]  # goes before the row you're typing on
         ranked += [(0.5, plain(f" {part.text}")) for line in asking.context if line.startswith(ANSWERS) for part in wrapped(line, room)]
         ranked += [(0, plain(f" {'›' if typing else ' '} {asking.typed}:", "bold" if typing else ""))] if asking.typed else []  # a plain yes or no has no words of your own
         marked = self.typed[: self.cursor] + (CURSOR if typing else "") + self.typed[self.cursor :]
@@ -1603,7 +1617,7 @@ class Board:
         while True:
             self.reload()
             self.carry_on()
-            screen.timeout(100 if self.follow or self.sizing and not self.asking else 1000)  # the next question shouldn't wait for the redraw
+            screen.timeout(100 if (self.follow or self.sizing) and not self.asking else 1000)  # the next question shouldn't wait for the redraw
             self.draw(screen, styles)
             key, width = screen.getch(), self.size(screen)[1]
             if key == ESCAPE:
