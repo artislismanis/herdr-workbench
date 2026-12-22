@@ -627,7 +627,7 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
         skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}
         checked: dict[str, str] = {}  # what's wrong with each pipeline looked at, or nothing
         for key in engine.in_order(name, ready):
-            if engine.store.exists(name, key) or being_prepared(engine, name, key):
+            if key not in ready or engine.store.exists(name, key) or being_prepared(engine, name, key):
                 continue
             if held := open_prs_held(engine, cfg, name):
                 skipped[f"{name}/{key}"] = held  # by ticket, which status and the board's Backlog both look up
@@ -659,13 +659,20 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                     skipped[ticket] = failing[ticket] = str(unrated)
                     if said.get(ticket) != failing[ticket]:
                         print(f"{name}: {key} didn't start, {failing[ticket]}")
+                    if unrated.after_read:
+                        if no_room(engine, cfg):
+                            save_skipped(skipped)
+                            engine.store.write(UNSTARTED, said | failing)
+                            return
+                        ready = source.ready()
                     continue
                 if found.read:  # the lock was let go, so what was read before is read again
                     if no_room(engine, cfg):
                         save_skipped(skipped)
                         engine.store.write(UNSTARTED, said | failing)
                         return
-                    if engine.store.exists(name, key) or being_prepared(engine, name, key) or key not in source.ready():
+                    ready = source.ready()
+                    if engine.store.exists(name, key) or being_prepared(engine, name, key) or key not in ready:
                         continue
                     below = None  # the blocker can have merged
                     if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason, key)):

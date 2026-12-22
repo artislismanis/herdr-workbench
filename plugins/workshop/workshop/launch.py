@@ -384,6 +384,7 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
     source, prep, ref, given = prepare_source(cfg, name), f"prep-{key}", f"{name}/{key}", given or {}
     kinds = {"size": (size_of, source.sizes, source.set_size), "risk": (risk_of, source.risks, source.set_risk)}
     values, by = dict(given), dict.fromkeys(given, "prepare")
+    asked = False
 
     def held_once(kind: str) -> list[str]:
         if len(found := kinds[kind][1](prep)) > 1:
@@ -403,9 +404,12 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
                 raise Unrated(f"{key} has no {' or '.join(missing)}: {saved['failed']}")
             try:
                 ticket = source.get(prep)
-                with unlocked(f"Workshop stayed busy for {PATIENCE // 60} minutes after reading {key}, so it didn't start."):
-                    answers = {kind: rating.read(engine, name, key, prep, kind, ticket) for kind in missing}
-                engine.tools.cool()  # the ticket can change while the model reads
+                asked = True
+                try:
+                    with unlocked(f"Workshop stayed busy for {PATIENCE // 60} minutes after reading {key}, so it didn't start."):
+                        answers = {kind: rating.read(engine, name, key, prep, kind, ticket) for kind in missing}
+                finally:
+                    engine.tools.cool()  # what was read before the model ran is old, whether or not it answered
                 for kind in missing:
                     of, _, write = kinds[kind]
                     held_once(kind)
@@ -424,6 +428,7 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
                 again = max(engine.clock() + READ_AGAIN, getattr(failed, "resets", 0))
                 raise Unrated(f"{key} has no {' or '.join(missing)}: {failed}", again, str(failed)) from failed
     except Unrated as unrated:
+        unrated.after_read = asked
         saved = engine.store.read(UNRATED)
         old = saved.get(ref, {})
         entry = {"why": str(unrated), "since": old.get("since") or now(), "retry_at": unrated.retry_at or old.get("retry_at", 0), "failed": unrated.failed or old.get("failed", "")}

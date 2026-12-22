@@ -208,6 +208,29 @@ class Rating(unittest.TestCase):
             cli.begin_prepare(self.engine, self.CFG, "r/7")
         self.assertEqual(self.calls, ["read size", "read risk", "label size-l", "label risk-low", "talk"])
 
+    def test_a_failed_read_drops_the_reads_saved_before_it(self):
+        self.engine.tools.claude.side_effect = ToolError("the model is down")
+        with self.assertRaises(Park):
+            self.begin()
+        self.engine.tools.cool.assert_called_once_with()
+
+    def test_a_clash_found_after_a_read_sees_the_slot_filled_during_it(self):
+        def read(*args, **how):
+            self.held += ["size-s", "size-l"]
+            self.engine.store.save(Run("r", "9", "/x", "main", {"name": "ticket", "steps": []}))
+            return rates(*args, **how)
+
+        self.engine.tools.claude.side_effect = read
+        self.ticket.ready.return_value = ["7", "8"]
+        self.ticket.held.return_value = []
+        self.engine.in_order.side_effect = lambda repo, keys: keys
+        self.engine.throttle.hold_new.return_value = ""
+        cfg = {"repos": {"r": {"path": "/x"}}, "max_active": 1}
+        with cli_patch_multiple(save_skipped=mock.Mock()), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
+            start_ready(self.engine, cfg)
+        self.engine.start.assert_not_called()
+        self.assertNotIn("prep-8", [c.args[0] for c in self.ticket.labels.call_args_list])
+
     def test_prepare_with_a_failed_read_neither_talks_nor_queues(self):
         self.engine.tools.claude.side_effect = ToolError("claude failed")
         with self.assertRaises(Park):

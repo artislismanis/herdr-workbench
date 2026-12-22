@@ -17,6 +17,7 @@ class Unrated(Park):
     def __init__(self, why: str, retry_at: float = 0.0, failed: str = "") -> None:
         super().__init__(why)
         self.retry_at, self.failed = retry_at, failed
+        self.after_read = False  # the lock was let go before this was raised
 
 
 def ask(engine: Any, name: str, key: str, logged_as: str, kind: str, ticket: Ticket, check: bool = False) -> tuple[str, str]:
