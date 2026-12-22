@@ -33,7 +33,7 @@ Each run works in a linked worktree, grouped under its repo's workspace in herdr
 
 `prefix+shift+u` finishes a review, and offers only what applies. On a draft from delivery, `r` pushes the agent's fixes and marks the PR ready in one go, and you're back on the board. Once it's ready, `p` pushes later fixes. With nothing to push, `c` posts the notes as a PR comment. GitHub won't let you approve your own PR, so ready is the end of it. One key picks, the result shows for a second, and the popup only stays if something failed. Anywhere else it's a plain PR review, with approve and request changes. Nothing is pushed until you choose it there.
 
-A stop's card numbers its rows. A number picks a row and `enter` sends it, so `enter` alone takes the recommendation. Once you're writing your own answer, a digit types. To start an answer with a digit, move down to that row first. `tab` moves to the next stopped run's card, in the order of Needs you, and `shift+tab` goes back. Your draft and your place in a set of cards are kept. A new question drops the answers given to the old one.
+A stop's card numbers its rows. A number picks a row and `enter` sends it, so `enter` alone takes the recommendation. An agent's rows keep the numbers the agent gave them, as its report cites those. The recommended one is still first. Once you're writing your own answer, a digit types. To start an answer with a digit, move down to that row first. `tab` moves to the next stopped run's card, in the order of Needs you, and `shift+tab` goes back. Your draft and your place in a set of cards are kept. A new question drops the answers given to the old one.
 
 A stop's card also has links, each only where it has something to open. Each takes a click or a key, and the card stays.
 

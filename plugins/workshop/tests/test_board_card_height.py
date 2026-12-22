@@ -77,6 +77,17 @@ class CardHeight(unittest.TestCase):
             self.assertIn("Should we move the widgets", text)
             self.assertIn("Keep it", text)
 
+    def test_the_links_and_numbers_give_way_to_the_ask_and_the_picked_option(self):
+        self.opened("Dev asks: " + CARD)
+        (self.store.files(self.board.runs[0]) / "plan.md").write_text("line\n" * 100, encoding="utf-8")
+        self.board.press(27)
+        self.board.press(ord("a"))
+        self.board.press(18)
+        text = self.drawn_at_57()
+        self.assertIn("line line", text)
+        self.assertIn("Should widgets go into the", text)
+        self.assertIn("› 1. Use the existing table", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import REVIEW_CALL  # noqa: E402
+from workshop.board import ACCEPTS_HOOKS, KEEPS_SECRET  # noqa: E402
+from workshop.engine_base import DATA_WAIT  # noqa: E402
 from test_board_keys import Keys  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from board_fakes import joined, run  # noqa: E402
@@ -375,17 +377,76 @@ class Card(unittest.TestCase):
         self.opened()
         self.assertEqual((self.board.given, self.board.asking.question[:6]), ([], "1 of 2"))
 
-    def test_the_recommendation_cites_the_row_that_the_option_moved_to(self):
-        swapped = GOOD.replace("Recommendation: 1, as nothing else", "Recommendation: 2, as option 2 needs less and nothing else")
+    def test_the_rows_keep_the_agent_numbers_when_the_recommendation_moves(self):
+        swapped = GOOD.replace("Recommendation: 1,", "Recommendation: 2,")
         self.stopped(status="waiting", reason="Dev asks: " + swapped)
         self.opened()
-        self.assertTrue(self.board.asking.options[0][0].startswith("Add a new table."))
-        self.assertIn("Recommendation: as option 1 needs less and nothing else reads that table yet.", self.board.asking.context)
+        rows = [line.strip() for line in joined(self.board.note(160)).splitlines()]
+        self.assertTrue(rows[rows.index(next(r for r in rows if r.startswith("› 2. Add a new table."))) + 1].startswith("1. Use the existing"))
+        self.assertIn("3. Talk it through with Claude first", rows)
+        self.board.press(ord("1"))
+        self.board.press(ord("2"))
+        self.assertTrue(self.sent()[2].startswith("Add a new table."))
+
+    def test_a_gate_that_came_round_again_drops_the_old_answers(self):
+        two = "## Decision\n\n" + GOOD + GOOD.replace("Store widgets in the existing table?", "Ship it now?")
+        gate = {"name": "x", "steps": [{"id": "verify", "kind": "agent"}, {"id": "ok", "kind": "gate", "report": "verify", "ask": "Right?"}]}
+        for at in ("2026-10-31T12:30:00Z", "2026-10-31T12:40:00Z"):
+            self.stopped(status="waiting", reason="Right?", report=two, pipeline=gate)
+            with mock.patch("workshop.store.now", return_value=at):
+                self.store.note("r", "1", "waiting", reason="Right?")
+            self.opened()
+            self.assertEqual(self.board.asking.question[:6], "1 of 2")
+            self.board.press(10)
+            self.board.press(27)
+
+    def test_tab_follows_the_order_of_needs_you_on_the_tab_you_are_on(self):
+        for key in ("1", "2", "3"):
+            self.stopped(key)
+        self.board.seen = None
+        self.board.reload()
+        listed = self.board.choices(self.board.lines(160))
+        self.board.picked = listed[0]
+        self.board.press(ord("a"))
+        for wanted in [*listed[1:], listed[0]]:
+            self.board.press(TAB)
+            self.assertEqual(self.board.picked, wanted)
+
+    def test_page_down_scrolls_the_report_under_the_card(self):
+        self.stopped(report="line\n" * 100)
+        self.opened()
+        self.board.press(CTRL_R)
+        self.board.press(curses.KEY_NPAGE, 100)
+        self.assertEqual((self.board.offset, self.board.asking is None), (10, False))
+
+    def test_each_row_of_a_workshop_stop_gives_its_gain_and_cost(self):
+        self.board.engine._proposals = lambda found: [{"action": "create"}]
+        self.board.engine.proposal = lambda found: "Why: it recurs."
+        sweep = {"name": "x", "steps": [{"id": "verify", "kind": "agent"}, {"id": "ok", "kind": "gate", "report": "verify", "proposals": True}]}
+        release = {"name": "x", "steps": [{"id": "verify", "kind": "agent"}, {"id": "release", "kind": "gate", "report": "verify", "ask": "Released?"}]}
+        offer = "Ask: Merge it?\nWhy now: Clean.\nOption 1: Merge.\nRecommendation: 1, it is clean.\n"
+        for name, fields, wanted in (
+            ("failed step", {}, ["Run it again (recommended): may clear a passing fault, costs another run", "Send it back to an earlier step: can fix the cause, repeats later steps", "Drop it: frees the slot, ends the work"]),
+            ("hooks", {"hooks_pending": ["abc"]}, [f"Run it again (recommended): {ACCEPTS_HOOKS}", "Drop it: frees the slot, ends the work"]),
+            ("secret", {"reason": "It committed what looks like a secret: .env"}, [f"Run it again (recommended): {KEEPS_SECRET}", "Drop it: frees the slot, ends the work"]),
+            ("merge", {"status": "waiting", "reason": offer, "offered": True}, ["Approve and merge the 1 PR listed: lands the work, hard to undo"]),
+            ("proposal", {"status": "waiting", "pipeline": sweep}, ["Create it: files the ticket, adds to the pile", "Skip it: moves on, without this one"]),
+            ("data wait", {"status": "waiting", "pipeline": release}, ["Accept it (recommended): the run moves on, later changes cost more", f"{DATA_WAIT}: leaves your list, the run stays open", "Drop it: frees the slot, ends the work"]),
+        ):
+            with self.subTest(name):
+                found = self.stopped(**fields)
+                (self.store.files(found) / "proposals.json").write_text("[]", encoding="utf-8")
+                (self.store.files(found) / "merges.md").write_text("https://github.com/o/r/pull/1\n", encoding="utf-8")
+                if name != "merge":
+                    (self.store.files(found) / "merges.md").unlink()
+                self.opened()
+                self.assertEqual([label for label, _, _ in self.board.asking.options[:-1]], wanted)
+                self.board.press(27)
 
     def test_a_merge_offer_shows_one_set_of_numbers(self):
         offer = "Ask: Approve and merge it?\nWhy now: The review is clean.\nOption 1: Approve and merge it.\nOption 2: Leave it, and say what to change.\nRecommendation: 1, as the review is clean.\n"
         found = self.stopped(status="waiting", reason=offer, offered=True)
-        (self.store.files(found) / "merges").write_text("https://github.com/o/r/pull/1\n", encoding="utf-8")
+        (self.store.files(found) / "merges.md").write_text("https://github.com/o/r/pull/1\n", encoding="utf-8")
         self.opened()
         text = joined(self.board.note(120))
         self.assertNotIn("Option 2", text)

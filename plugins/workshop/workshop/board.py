@@ -15,12 +15,12 @@ from typing import Any, NamedTuple, Protocol
 
 from . import hidden
 from .backlog import SNAPSHOT
-from .boardlog import Record
+from .boardlog import Record, stopped_at
 from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .lead import asked_of, left, question, seen_of, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .engine_base import BASES, COMMITTED_SECRET, MERGES, MERGING, listed_prs, merge_heads
+from .engine_base import BASES, COMMITTED_SECRET, DATA_WAIT, MERGES, MERGING, listed_prs, merge_heads
 from .pipeline import RISKS
 from .where import WHERE
 from .prs import FAILING
@@ -98,19 +98,34 @@ WEIGHED = {
     "Go on from the PR's head": "keeps the new commits, they get read again",
     "Push it": "the fix reaches the PR, with no more edits",
     "Skip it": "moves on, without this one",
+    "Create it": "files the ticket, adds to the pile",
+    "Close it": "tidies the list, drops that ticket",
+    "Post the comment": "tells them, under your name",
+    "Write it": "agents follow the line from now",
+    "Remove it": "drops a stale line, agents lose it",
+    "Fine": "moves on, nothing changes",
+    DATA_WAIT: "leaves your list, the run stays open",
     "Drop it": "frees the slot, ends the work",
 }
 CARRY_ON = "keeps the work, spends more"
+MERGE_ROW = "lands the work, hard to undo"
 GO_ON = "the run moves on, later changes cost more"
+ACCEPTS_HOOKS = "accepts the new hooks, which skip the deny list"
+KEEPS_SECRET = "keeps the secret if it's still committed"
 USUAL = "Recommendation: the first row, as the usual one here. Nothing was checked."
 ENTERS = (10, 13, curses.KEY_ENTER)
 BACKSPACES = (8, 127, curses.KEY_BACKSPACE)
 Action = str | tuple[str, str]
 
 
-def weighed(options: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
-    """Each row with its gain and its cost. A gate names its own go, so that falls to the last."""
-    return [(f"{label}: {WEIGHED.get(label.removesuffix(' (recommended)')) or (CARRY_ON if label.startswith('Carry on') else GO_ON)}", command, words) for label, command, words in options]
+def weighed(options: list[tuple[str, str, str]], risk: str = "") -> list[tuple[str, str, str]]:
+    """Each row with its gain and its cost. `risk` is what going on would accept, which outweighs the usual words."""
+    found = []
+    for label, command, words in options:
+        name = label.removesuffix(" (recommended)")
+        gain = risk if risk and command in ("retry", "pass") else WEIGHED.get(name) or (CARRY_ON if name.startswith("Carry on") else MERGE_ROW if command == "merge-listed" else GO_ON if command == "approve" else "")
+        found.append((f"{label}: {gain}" if gain else label, command, words))
+    return found
 
 
 class Keys(Protocol):
@@ -142,6 +157,13 @@ class Ask(NamedTuple):
     recommended: bool = False  # the first option is the one the card recommends
     asked: str = ""  # the agent's ask, which a series sends
     links: tuple[tuple[str, str], ...] = ()  # what lies behind a stop's card, as kind and target
+    numbers: tuple[int, ...] = ()  # the agent's own numbers for its rows, which its report cites
+
+
+def numbered(asking: Ask) -> list[int]:
+    """The number each row of a card shows and is picked by."""
+    top = max(asking.numbers, default=0)
+    return [*asking.numbers, *range(top + 1, top + 1 + len(asking.options) - len(asking.numbers))]
 
 
 # What each size means, and the flag that prepares a ticket that way.
@@ -178,6 +200,7 @@ class Board:
         self.asking: Ask | None = None
         self.typed = ""
         self.cursor = 0
+        self.looking = False  # something was opened from the card, so it makes room
         self.choice = 0  # which option the card has selected. Past the last is your own words
         self.follow = ""  # the run just answered, to carry on with once its command is done
         self.sizing: list[str] = []  # what you've asked to prepare, until each one's size is asked
@@ -189,7 +212,7 @@ class Board:
         self.opener: tuple[Ask, tuple[str, int]] | None = None  # a second card, and the pick that opened it, logged once it sends
         self.queue: list[Ask] = []
         self.given: list[tuple[str, str]] = []
-        self.paused: dict[str, tuple[Ask, list[Ask], list[tuple[str, str]], str]] = {}  # the last is the stop it was asked at
+        self.paused: dict[str, tuple[Ask, list[Ask], list[tuple[str, str]], tuple[str, str]]] = {}  # the last is the stop it was asked at
         self.failed = False  # a failure stays until a key, so it can be read
         self.drafts: dict[tuple[str, str], str] = {}  # what esc left, for when you come back
         self.regions: list[tuple[int, int, int, Action]] = []
@@ -799,7 +822,7 @@ class Board:
         mine = [(f"{label} (recommended)" if n == 0 else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
         rows = [*mine[:1], *merge, *mine[1:]]
         rows += [("Drop it", DROP_IT, "")] * bool(rows)
-        return Ask(named(run), reasons[0], (*fits, *why, *[USUAL] * bool(options)), tuple(weighed(rows)), typed, command, recommended=bool(options))
+        return Ask(named(run), reasons[0], (*fits, *why, *[USUAL] * bool(options)), tuple(weighed(rows, ACCEPTS_HOOKS if run.hooks_pending else KEEPS_SECRET if COMMITTED_SECRET in run.reason else "")), typed, command, recommended=bool(options))
 
     def back_ask(self, run: Run) -> Ask:
         return Ask(named(run), "Send it back to which step?", ("Why now: It runs again from the step you pick.",), tuple((step, CHOOSE_BACK, step) for step in self.engine.targets(run)), "", CHOOSE_BACK)
@@ -830,19 +853,15 @@ class Board:
             lines = [f"Why now: {line}" for line in shown.why_now]
             lines += [] if agent else [f"- {words}" for _, words in ordered]
             lines += [f"Recommendation: {reason}"] if (reason := shown.reason()) else []
-            if agent:  # the rows are numbered, so a number the card cites has to be a row's
-                rows = {str(number): str(row) for row, (number, _) in enumerate(ordered, 1)}
-                lines = [re.sub(r"(?i)\b(option )(\d+)\b", lambda cited: cited[1] + rows.get(cited[2], cited[2]), line) for line in lines]
-                mine = tuple((words, command, words) for _, words in ordered)
-            else:
-                mine = ()
+            mine = tuple((words, command, words) for _, words in ordered) if agent else ()
+            numbers = tuple(number for number, _ in ordered) if agent else ()
             lines += [f"{ANSWERS}{card.ask}"] * (shown.ask != card.ask)
             title = shown.ask if len(found) == 1 else f"{n} of {len(found)}: {shown.ask}"
             if len(found) == 1:
-                asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *options), typed, command, recommended=bool(mine and first)))
+                asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *options), typed, command, recommended=bool(mine and first), numbers=numbers))
             else:
                 agree = (("Agree", *options[0][1:]),) if options else ()
-                asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *agree), "Say what to do instead", command, recommended=bool(mine and first), asked=card.ask))
+                asks.append(Ask(named(run), title, (*fits, *lines), (*mine, *agree), "Say what to do instead", command, recommended=bool(mine and first), asked=card.ask, numbers=numbers))
         return asks
 
     def plain_lines(self, report: str) -> tuple[str, ...]:
@@ -850,9 +869,13 @@ class Board:
         lines = tuple(line for line in report.splitlines() if line.startswith(("Why:", "Background:", "Bottom line:", "Overview:", *PROPOSAL_LINES)))
         return lines or (("The full report is above.",) if report else ())
 
+    def stop_of(self, run: Run) -> tuple[str, str]:
+        """A gate asks the same words each round, so when it stopped counts too."""
+        return stopped_at(self.events_of(run))[0], run.reason
+
     def begin_series(self, run: Run) -> None:
         """Answers are collected, and sent as one, so several decisions are one go. Esc leaves your place."""
-        if (kept := self.paused.pop(named(run), None)) and kept[3] == run.reason:
+        if (kept := self.paused.pop(named(run), None)) and kept[3] == self.stop_of(run):
             first, self.queue, self.given = kept[:3]
             self.series = True
             self.begin_note(first)
@@ -949,7 +972,7 @@ class Board:
         self.begin_note(Ask("", f"What should be prepared in {repo}?" if repo else "What should be prepared?", (), (), "A ticket number, or an idea to make into a ticket", SIZE, repo))
 
     def begin_note(self, asking: Ask) -> None:
-        self.record.card = self.clock()
+        self.record.card, self.looking = self.clock(), False
         self.asking, self.typed = asking, self.drafts.get(asking.key + asking.command, "")
         self.cursor = len(self.typed)
         self.choice = len(asking.options) if self.typed or all(command == TALK for _, command, _ in asking.options) else 0  # a talk is offered, never the default
@@ -977,8 +1000,8 @@ class Board:
         elif kind := next((kind for kind, (code, _) in LINK_KEYS.items() if key == code), ""):
             self.follow_link(asking, kind)
         elif asking.counted and self.choice < len(asking.options) and ord("0") <= key <= ord("9"):
-            if 0 < key - ord("0") <= len(asking.options):
-                self.choice = key - ord("1")
+            if key - ord("0") in (numbers := numbered(asking)):
+                self.choice = numbers.index(key - ord("0"))
         elif key in ENTERS:
             typing = self.choice == len(asking.options)
             command, words = (asking.command, self.typed.strip()) if typing else asking.options[self.choice][1:]
@@ -1069,18 +1092,19 @@ class Board:
         else:
             self.drafts[asking.key + asking.command] = self.typed
         if self.series and run:
-            self.paused[asking.key] = (asking, self.queue, self.given, run.reason)
+            self.paused[asking.key] = (asking, self.queue, self.given, self.stop_of(run))
         self.asking, self.series = None, False
 
     def next_stop(self, asking: Ask, by: int) -> None:
         """The card of the next stopped run, in the order of Needs you. The selected row follows."""
-        stops = [(found.ref, run) for found in self.waiting() if (run := self.run_of(found.ref)) and ANSWER in self.run_actions(run)]
+        rows = self.standing().on(None if self.tab == NOW else TABS[self.tab])["Needs you"]
+        stops = [(row.ref, run) for row in rows if (run := self.run_of(row.ref)) and ANSWER in self.run_actions(run)]
         here = next((n for n, (_, run) in enumerate(stops) if named(run) == asking.key), None)
         if here is None or len(stops) < 2:
             return
         ref, run = stops[(here + by) % len(stops)]
         self.put_down(asking)
-        self.picked, self.open, self.viewing, self.offset, self.side, self.earlier = ref, ref if self.open else None, "", 0, 0, False
+        self.picked, self.open, self.viewing, self.offset, self.side, self.earlier, self.filter = ref, ref if self.open else None, "", 0, 0, False, ""
         self.begin_series(run)
 
     def follow_link(self, asking: Ask, kind: str) -> None:
@@ -1091,6 +1115,7 @@ class Board:
         if kind == "diff":
             self.jump((run.repo, run.key), diff=True)
             return
+        self.looking = True
         if kind == "report":
             self.record.opened(run, "reports")
         else:
@@ -1269,8 +1294,8 @@ class Board:
             if not line.startswith(ANSWERS):
                 ranked += [((2 if i else 0) if keep else 6, plain(f" {part.text}")) for i, part in enumerate(wrapped(line, room)[: None if keep else BRIEF_ROWS])]
         ranked.append((6, plain()))
-        for i, (label, _, _) in enumerate(asking.options):
-            parts = [part.text for part in wrapped(f"{i + 1}. {label}" if asking.counted else label, room)]
+        for i, (number, (label, _, _)) in enumerate(zip(numbered(asking), asking.options)):
+            parts = [part.text for part in wrapped(f"{number}. {label}" if asking.counted else label, room)]
             if i != self.choice and len(parts) > OPTION_ROWS:
                 parts = [*parts[: OPTION_ROWS - 1], f"{parts[OPTION_ROWS - 1][: room - 1]}…"]
             ranks = (0, 4) if i == self.choice else (3, 5)
@@ -1448,7 +1473,7 @@ class Board:
         self.put(screen, TOP, self.header(width - 1), styles, width)
         status = fold(self.status(), width - 1)
         room = rows - TOP - 4 - len(status)
-        if self.asking and (self.viewing or self.open):
+        if self.asking and self.looking and (self.viewing or self.open):
             room //= 2  # what you opened from the card has to be readable above it
         foot = self.note(width - 1, room)[-room:]
         height = rows - TOP - 3 - len(status) - len(foot)  # the status line takes the bottom rows, with a gap above it
