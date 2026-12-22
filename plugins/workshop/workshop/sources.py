@@ -590,10 +590,11 @@ class JiraSource:
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], parent: str | None = None, size: str = "", labels: Sequence[str] = ()) -> str:
         """A ticket for work no ticket held yet, filed like its origin but not prepared or queued, in the repo named. A parent of none files it with no parent, and a size sets the estimate as it's created, for a project that requires one."""
         f = self._call("GET", f"issue/{origin}?fields=labels,parent,assignee,priority,issuetype")["fields"]
-        kept = [name for name in f["labels"] if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
+        dropped = (self.label, f"{self.label}-claimed", label_for(self.label), *drop)
+        kept = [name for name in f["labels"] if name not in dropped]
         if repo:
             kept = [name for name in kept if name != self.repo_name] + [repo]
-        kept += [name for name in labels if name not in kept]
+        kept += [name for name in labels if name not in (*kept, *dropped)]
         fields: dict[str, Any] = {"project": {"key": origin.rsplit("-", 1)[0]}, "summary": title, "description": wiki(f"Taken over from {origin}.\n\n{what}"), "issuetype": {"id": f["issuetype"]["id"]}, "labels": kept}
         if f.get("priority"):
             fields["priority"] = {"id": f["priority"]["id"]}
