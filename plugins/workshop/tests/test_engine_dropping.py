@@ -286,6 +286,14 @@ class Dropping(Case):
             self.engine._tidy(run)
         self.assertEqual(self.tools.notes, ["Workshop: 7 kept its worktree"])
 
+    def test_a_notice_that_failed_to_send_goes_out_on_the_next_tidy(self):
+        run = self.stopped(status="done", landed="merged", merged_by="ann")
+        with mock.patch.object(self.tools, "unseen_work", return_value="mine"):
+            with mock.patch.object(self.tools, "notify", side_effect=ToolError("no notifier")):
+                self.engine._tidy(run)
+            self.engine._tidy(run)
+        self.assertEqual(self.tools.notes, ["Workshop: 7 kept its worktree"])
+
     def test_a_merged_run_that_waits_keeps_a_worktree_with_unseen_work(self):
         run = self.stopped(status="running", merged_by="ann")
         with mock.patch.object(self.tools, "unseen_work", return_value="mine"):

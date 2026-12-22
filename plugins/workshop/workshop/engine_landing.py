@@ -418,9 +418,11 @@ class Landing:
                 why = f"workshop couldn't check for work git status can't see: {failed}"
         if not why:
             return
-        if why != next((e["reason"] for e in reversed(self.store.events(run)) if e["type"] == "kept_worktree"), ""):  # a merged run that waits for prod is tidied on each tick
+        told = next((e for e in reversed(self.store.events(run)) if e["type"] in ("kept_notice", "claimed")), {})
+        if why != told.get("reason"):  # a merged run that waits for prod is tidied on each tick
             try:
                 self.tools.notify(f"Workshop: {run.key} kept its worktree", f"{run.worktree} stays: {why}")
+                self.store.event(run, "kept_notice", reason=why)
             except STOPS as unsent:
                 self.store.event(run, "check_failed", reason=f"notice: {unsent}")
         raise ToolError(why)
