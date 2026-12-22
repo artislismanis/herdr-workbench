@@ -7,7 +7,7 @@ from typing import Any
 
 from .. import scoring
 from ..events import Event
-from ..learn import ASKED
+from ..learn import BUDGET
 from ..shadow import claims
 from ..stats import _totals
 
@@ -15,7 +15,7 @@ RUNS = 50  # runs of a step since the last read before the doctor warns, for a t
 EVENTS = {"trial_read": Event("2026-12-22", "`workshop stats --by-arm` printed the result of the trials, which is logged under `workshop` and `trial`.")}
 PASSED = ("PASS", "READY")
 ENDED = (*PASSED, "SKIPPED", "", None)  # a `done` that leaves no round cap to stop at
-ASKED_HERE = re.compile(ASKED)  # a wait that asks you something, not one at a gate or for the budget
+NOT_ASKING = re.compile(BUDGET + r"|.* needs your (approval|go)\b")  # a wait for the budget or at a gate
 NO_ARM = "No run has an arm yet. Set `trial` on a step: see docs/reference/pipelines.md."
 
 
@@ -57,7 +57,7 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                 row["runs"] += 1
                 row["verdicts"] += len(ended)
                 row["passed"] += sum(verdict in PASSED for verdict in ended)
-                row["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and bool(ASKED_HERE.match(e["reason"])) for e in some)
+                row["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and not NOT_ASKING.match(e["reason"]) for e in some)
                 row["spent"] += [e for e in some if e["type"] == "spent"]
     return [_row(*key, row) for key, row in sorted(found.items())]
 

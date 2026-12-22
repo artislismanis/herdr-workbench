@@ -12,7 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import events, profiles, scoring  # noqa: E402
+from workshop import events, profiles, scoring, share  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
 from workshop.doctor import models, trials  # noqa: E402
 from workshop.features import trial  # noqa: E402
@@ -155,6 +155,11 @@ class Figures(unittest.TestCase):
         for ended in ([step("done", "trial", verdict="PASS")], [step("done", "trial")], [*capped[:1], ev("sent_back", step="implement", by="ai-review")]):
             with self.subTest(ended=ended):
                 self.assertEqual([row["stops"] for row in trial.rows([ev("claimed"), step("running", "trial"), *ended, later])], [0])
+
+    def test_a_question_counts_however_it_is_worded(self):
+        log = [ev("claimed"), step("running", "trial"), ev("waiting", reason="Which file?"), ev("waiting", reason="It has spent $9 of its $8 budget.")]
+        self.assertEqual([row["stops"] for row in trial.rows(log)], [1])
+        self.assertEqual([row["stops"] for row in share.build(log, "", "2026-12-22", None, None)["arms"]], [1])
 
     def test_stats_by_arm_prints_the_text_or_the_same_figures_as_json_and_logs_the_read(self):
         def printed(*args):
