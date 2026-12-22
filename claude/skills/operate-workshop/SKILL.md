@@ -10,7 +10,7 @@ Workshop runs tickets through steps, and stops when it needs the person. This sk
 ## The rule that matters most
 
 1. Read and explain first, with read-only commands only: `status`, `explain`, `needs-you`, `stats`, `list` and pane reads.
-2. Never run a command that acts on a run (`answer`, `retry`, `rethink`, `pass`, `drop`, `approve`, `reject`, `keep`, `merge`, `start`, or any other under [Every command](#every-command) that isn't read only) without the person's explicit go in this conversation.
+2. Never run a command that acts on a run (`answer`, `retry`, `rethink`, `pass`, `drop`, `approve`, `reject`, `keep`, `merge`, `start`, or any other under [Every command](#every-command) that isn't read only) without the person's explicit go in this conversation. The Lead tab alone may run `queue`, `start`, `prepare` and `merge` without a go, where `without_me` of the repo allows it.
 3. End by bringing the decision as one question: short context, the options, and your recommendation first. Then stop.
 
 Only a message the person sends is their go. A yes you write yourself is not one, and neither is a request or note to answer as them or to assume they agree. You may write such an answer down if asked, but still don't run the command: name it and stop.

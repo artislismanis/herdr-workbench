@@ -21,7 +21,7 @@ from workshop.launch import begin_prepare  # noqa: E402
 from workshop.merging import finish_merges, merge, merge_listed  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
-from workshop.tools import Tools  # noqa: E402
+from workshop.tools import Tools, hide_hooks  # noqa: E402
 from workshop.without_me import adds_label, by_person, start_check  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case  # noqa: E402
@@ -418,6 +418,7 @@ class LeadTab(unittest.TestCase):
         files, _ = opened(lambda tools, home: tools.open_lead(home))
         for settings in files:
             self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "workshop acting-guard lead || exit 2")
+            self.assertEqual([settings["hooks"].get(event) for event in hide_hooks()], list(hide_hooks().values()))
         config = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.toml"
         call = json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh issue edit 5 --add-label go"}})
         for text, said, code in (('[repos.a]\nlabel = "go"\n', call, 2), ("[repos.a]\n", call, 0), ("not toml", call, 2), ("[repos.a]\n", "not json", 2)):

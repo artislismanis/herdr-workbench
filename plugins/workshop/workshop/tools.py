@@ -544,7 +544,12 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
     deny = [rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
-    return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
+    return {"permissions": {"deny": deny}, "hooks": hide_hooks(), "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
+
+
+def hide_hooks() -> dict[str, Any]:
+    """The hook that hides tokens in every tool's output. On a failed call it can only say that one got through."""
+    return {event: [{"hooks": [{"type": "command", "command": leaks.HIDE_HOOK, "timeout": HIDE_TIMEOUT}]}] for event in ("PostToolUse", "PostToolUseFailure")}
 
 
 def lead_brief(tickets: str = "") -> str:
@@ -634,15 +639,18 @@ def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
 SESSION_HOOK = "workshop session-token"
 GUARD_HOOK = "workshop acting-guard"
 LEAD_HOOK = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "workshop acting-guard lead || exit 2"}]}]}
+HIDE_TIMEOUT = 30  # seconds, far over what a large output takes, as one that times out goes through unhidden
 
 
 def with_session_hook(settings: dict[str, Any], on: bool) -> dict[str, Any]:
-    """Settings with the hooks that give a resumed agent the token of its own kind and refuse it the acting commands, or without them. A hook of someone else's stays."""
+    """Settings with the hooks that give a resumed agent the token of its own kind and refuse it the acting commands, and the one that hides tokens, or without them. A hook of someone else's stays."""
     hooks = dict(settings.get("hooks", {}))
-    for event, command, matcher in (("SessionStart", SESSION_HOOK, {}), ("PreToolUse", GUARD_HOOK, {"matcher": "Bash"})):
-        kept = [group for group in hooks.get(event, []) if all(h.get("command") != command for h in group.get("hooks", []))]
+    session = {"SessionStart": [{"hooks": [{"type": "command", "command": SESSION_HOOK}]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD_HOOK}]}]}
+    for event, (group,) in (session | hide_hooks()).items():
+        command = group["hooks"][0]["command"]
+        kept = [other for other in hooks.get(event, []) if all(h.get("command") != command for h in other.get("hooks", []))]
         if on:
-            kept.append({**matcher, "hooks": [{"type": "command", "command": command}]})
+            kept.append(group)
         hooks[event] = kept
     return {**{k: v for k, v in settings.items() if k != "hooks"}, **({"hooks": {k: v for k, v in hooks.items() if v}} if any(hooks.values()) else {})}
 
@@ -975,7 +983,7 @@ class Tools:
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = [*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep]
-        settings |= {"hooks": LEAD_HOOK} if resume else {}
+        settings["hooks"] |= LEAD_HOOK if resume else {}
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
@@ -1883,7 +1891,7 @@ class Tools:
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
         settings = agent_settings()
         if any(t.startswith("mcp__") for t in tools):
-            settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}}
+            settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}, "hooks": settings["hooks"]}
         # Through the environment, as settings given here go on the command line, where ps shows them.
         env = token_env(self.agent_token) if writes else self.env_for(True)  # a publisher writes, so it keeps the builder's
         env = clean_env(env)

@@ -105,7 +105,7 @@ The Lead merges, marks drafts ready, updates branches, pushes, replies, files ti
 | File and label tickets on GitHub | Issues write | Works |
 | Push under `.github/workflows` | Workflows | Works |
 
-`workshop doctor` checks that the Lead token reads each repo, that git pushes with it and that a push dry run is allowed. It warns 14 days before the token expires, where `origin` is an SSH URL and where others can read its file. It names the actions it leaves unchecked: a merge, a mark ready, a branch update, a rerun, a filed ticket, a push under `.github/workflows`, a new PR, a reply, a review, and reads of issues, check runs and alerts. It writes nothing to a repo with the token. A doctor run from the Lead uses the Lead token, and says so. The token is in the environment of the Lead, so a typed `env` there puts it in the transcript. A Lead that goes looking in `~/.config/workshop` finds your login, as this is not a sandbox.
+`workshop doctor` checks that the Lead token reads each repo, that git pushes with it and that a push dry run is allowed. It warns 14 days before the token expires, where `origin` is an SSH URL and where others can read its file. It names the actions it leaves unchecked: a merge, a mark ready, a branch update, a rerun, a filed ticket, a push under `.github/workflows`, a new PR, a reply, a review, and reads of issues, check runs and alerts. It writes nothing to a repo with the token. A doctor run from the Lead uses the Lead token, and says so. The token is in the environment of the Lead, so a typed `env` there prints it, and only [a hook](#tokens-in-what-a-tool-prints) hides it. A Lead that goes looking in `~/.config/workshop` finds your login, as this is not a sandbox.
 
 An agent's push uses the token only where `origin` is an https URL and git asks `gh` for the login (`gh auth setup-git`). Protect each base branch with a ruleset that requires a pull request and blocks force pushes, with nobody allowed to bypass it, as the token acts as you. Require no approvals if you work alone, as you can't approve your own PR. It stops your own direct pushes to that branch too.
 
@@ -128,6 +128,18 @@ The limits:
 **Connectors and MCP servers.** Agents start with none, so Claude may warn that they're blocked by policy. A `fresh` step that needs some names them, by URL for a claude.ai connector (`claude mcp list` shows it) or by name: `mcp = ["https://mcp.atlassian.com/v2/mcp"]`. So can the step that starts the run's own agent, such as `tasks`. That agent keeps them for the later steps it runs and for your self-review. It gets all of that server's tools, writes included. Such a step has a weaker guard, as it can widen its own list. A resumed agent loses them.
 
 A step that names no server also starts with `--strict-mcp-config`, so Claude Code doesn't read the connectors you set up elsewhere before the allowlist turns them away.
+
+### Tokens in what a tool prints
+
+A hook replaces each token in the output of a tool with `<hidden secret>` before Claude reads it. Every agent, talk and Lead tab starts with it. It runs for every tool, those of MCP servers and subagents too. [Hide tokens](../../plugins/workshop/workshop/features/hide_tokens.md) lists the shapes it knows and the secrets it misses. It can't clean these at all:
+
+- **A call that fails.** Claude Code lets no hook change the output of a command or an MCP tool that ends in an error. Where that output holds a token the hook knows, the run says so, if there is one.
+- **A hook that breaks or runs out of time.** The output goes through as it was. The run says so, if there is one.
+- **Another `PostToolUse` hook that rewrites output.** Where two hooks return `updatedToolOutput`, Claude reads the one that ends last. A slower hook of yours can bring a token back, and the run doesn't say so. `workshop doctor` warns where your settings or those of a repo hold one. It doesn't read the hooks of plugins.
+- **A token in another form.** The hook misses one that a line break or a colour code splits, and one in base64.
+- **`Monitor` events.** No hook sees that text, and nothing reports it. The hook does cover a `Read` of the output file of a background command.
+- **Files on disk.** The raw text stays in the output file of a background command. It stays too in the file Claude Code saves for a large output.
+- **Telemetry.** By default it gets the size of each result and no text. With tracing on and `OTEL_LOG_TOOL_CONTENT=1` it gets the raw output, token and all. Leave that off.
 
 ## Limits
 
