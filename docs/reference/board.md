@@ -33,14 +33,14 @@ Each run works in a linked worktree, grouped under its repo's workspace in herdr
 
 `prefix+shift+u` finishes a review, and offers only what applies. On a draft from delivery, `r` pushes the agent's fixes and marks the PR ready in one go, and you're back on the board. Once it's ready, `p` pushes later fixes. With nothing to push, `c` posts the notes as a PR comment. GitHub won't let you approve your own PR, so ready is the end of it. One key picks, the result shows for a second, and the popup only stays if something failed. Anywhere else it's a plain PR review, with approve and request changes. Nothing is pushed until you choose it there.
 
-A stop's card numbers its rows. A number picks a row and `enter` sends it, so `enter` alone takes the recommendation. An agent's rows keep the numbers the agent gave them, as its report cites those. The recommended one is still first. Once you're writing your own answer, a digit types. To start an answer with a digit, move down to that row first. `tab` moves to the next stopped run's card, in the order of Needs you, and `shift+tab` goes back. Your draft and your place in a set of cards are kept. A new question drops the answers given to the old one.
+A stop's card numbers its rows. A number picks a row and `enter` sends it. With no draft, `enter` alone takes the recommendation. An agent's rows keep the numbers the agent gave them, as its report cites those. The recommended row stays first, so the numbers can be out of order. Once you're writing your own answer, a digit types. To start an answer with a digit, move down to the row for your own answer first. `tab` moves to the next stopped run's card, in the order of Needs you, and `shift+tab` goes back. Your draft and your place in a set of cards are kept. A new question drops the answers given to the old one.
 
 A stop's card also has links, each only where it has something to open. Each takes a click or a key, and the card stays.
 
-- `ctrl+r` opens the report of the step on the board. `page up` and `page down` scroll it.
+- `ctrl+r` opens the step's report on the board. `page up` and `page down` scroll it.
 - `ctrl+d` goes to the workspace and opens the diff in hunk, with or without a PR. It never counts as your self-review.
 - `ctrl+g` opens the run's detail.
 
-A card from workshop itself gives each row's gain and cost, and says nothing was checked. Other cards, such as for size, risk, merge or snooze, take digits as text and ignore `tab`.
+Where workshop writes the card for a stop, its own options give their gain and cost. The card says nothing was checked. Other cards, such as for size, risk, merge or snooze, take digits as text and ignore `tab`.
 
 The board logs what you do on it, to the event log on this machine and nowhere else. It writes `board_ask` events for a run's question (shown, peeked at, snoozed, answered) and `board_session` events for a session (opened, first action, each tab visited). They hold kinds, times, counts and choices, never the text of a card, an option or your words. Each is written once, as it happens, so a board closed by killing its pane keeps what it wrote. `workshop stats` adds them up, and `workshop events` lists the fields.

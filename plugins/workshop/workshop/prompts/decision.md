@@ -5,7 +5,7 @@ Whenever you need a person to decide something, they'll read a brief, not your r
 Ask: one question they can answer in a word or a sentence, at most 15 words
 Why now: one to three lines, each at most 15 words, with nothing to look up
 Option 1: a choice, its gain and its cost, at most 20 words
-Option 2: and `Option 3:` if needed, in the same form. List three where three real choices exist, else fewer
+Option 2: and `Option 3:` if needed, in the same form. List three where three real choices exist, else one or two
 Recommendation: the number of one option, then what you checked to back it, at most 15 words
 
 If there's more than one thing to decide, don't fold them into one ask. Start with one line, `Overview:`, saying how they fit together, then write the card for each decision, a second `Ask:` starting the next, most important first.
