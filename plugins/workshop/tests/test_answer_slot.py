@@ -57,6 +57,23 @@ class AnswerWaitsForASlot(Case):
         before = len(self.tools.prompts)
         self.assert_sent(self.engine.answer(run, "Use v2"), before, "Use v2")
 
+    def test_an_answer_to_a_fresh_steps_agent_goes_at_once(self):
+        run = self.start()
+        run.pipeline["steps"][0]["fresh"] = True
+        run.phase = ""
+        self.engine.save(run)
+        self.engine._prompt_agent(run, run.current)
+        run.phase = "prompted"
+        (self.kept() / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tools.statuses[run.step_agent] = "idle"
+        self.tools.statuses[run.agent] = "gone"
+        run = self.engine.advance(run)
+        self.engine.full = lambda: True
+        before = len(self.tools.prompts)
+        run = self.engine.answer(run, "Use v2")
+        self.assertEqual(run.queued_at, 0.0)
+        self.assertEqual([name for name, _ in self.tools.prompts[before:]], [run.step_agent])
+
     def test_a_retry_note_on_a_question_goes_at_once_with_every_slot_full(self):
         run = self.asked()
         self.full = True

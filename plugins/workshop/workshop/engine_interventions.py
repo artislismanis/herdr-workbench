@@ -551,12 +551,13 @@ class Interventions:
         """Whether the agent `_send_answer` would reach is alive now. A step that starts again in a new agent has none."""
         if run.phase == "prompted":
             agent = run.step_agent or run.agent
-        elif step.get("fresh") or run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
+        elif step.get("fresh"):
             return False
         else:
             agent = run.agent
         try:
-            return self.tools.agent_status(agent) != "gone"
+            status = self.tools.agent_status(agent)
+            return status != "gone" and (run.phase == "prompted" or not self._replaces(run, step, status))
         except Unanswered:  # no answer isn't a yes
             return False
 
