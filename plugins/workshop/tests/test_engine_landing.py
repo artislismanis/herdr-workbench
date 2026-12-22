@@ -348,7 +348,17 @@ class Deploy(unittest.TestCase):
         self.assertIn("tidied", [e["type"] for e in self.engine.store.history()])
         self.assertEqual(self.engine.tidy(kept), "7 has no worktree left to tidy.")
 
+    def test_tidy_takes_a_clean_dropped_run_and_says_why_it_keeps_another(self):
+        run = replace(self.delivered(landed="dropped"), pr="")
+        with self.assertRaisesRegex(ToolError, "Kept .*: .*1 commit that isn't on dev or in a merged PR"):
+            self.engine.tidy(run)
+        self.assertEqual(self.tools.removed, [])
+        self.tools.ahead_count = 0
+        self.assertIn("Tidied 7", self.engine.tidy(run))
+        self.assertEqual((run.worktree, self.tools.removed), ("", [self.tools.work]))
+
     def test_tidy_retries_a_dropped_prepare_or_sweep(self):
+        self.tools.ahead_count = 0
         for fields in ({"preparing": True}, {"sweeping": "deps"}):
             with self.subTest(**fields):
                 self.assertIn("Tidied 7", self.engine.tidy(replace(self.delivered(landed="dropped"), pr="", **fields)))
@@ -360,7 +370,6 @@ class Deploy(unittest.TestCase):
             ({"status": "parked"}, "not done"),
             ({"opened": False}, "waiting for you"),
             ({}, "still in review"),
-            ({"landed": "dropped"}, "was dropped"),
         ):
             run = replace(self.delivered(), **fields)
             with self.subTest(why), self.assertRaisesRegex(ToolError, why):

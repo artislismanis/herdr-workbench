@@ -93,7 +93,7 @@ A build whose ticket is in a workstream (a split design, or a stack) is asked to
 
 ### Follow-up tickets
 
-When a run merges, the next `tick` makes one model call about its findings, and drafts a ticket for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. It reads the findings, the review reports and the open tickets of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test` and `size` (`S`, `M` or `L`), and the key of an open ticket it repeats.
+When a run merges, the next `tick` makes one model call about its findings, and drafts a ticket for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. It reads the findings, the review reports and the open tickets of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test`, `size` (`S`, `M` or `L`) and `risk` (`low`, `medium` or `high`), and the key of an open ticket it repeats.
 
 - A draft that repeats an open ticket is left out. A key that names no open ticket changes nothing, so the draft stays.
 - Nothing is drafted for a repo while any of its ticket sources can't be read. A finding gets one draft.

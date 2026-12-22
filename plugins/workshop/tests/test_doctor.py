@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import transcripts  # noqa: E402
 from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, branch_cleanup, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import KILLS, ToolError, Tools, acting_rules, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
@@ -895,6 +895,32 @@ def done(code=0, out="", err=""):
     return subprocess.CompletedProcess([], code, out, err)
 
 
+class MergedBranches(unittest.TestCase):
+    def test_each_repo_on_github_is_asked_or_said_to_be_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            for missing, skipped in (([], False), (["api.github.com"], True)):
+                with self.subTest(missing=missing), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.red_blocks", return_value=Result("x", True)), mock.patch("workshop.doctor.branch_cleanup", return_value=Result("r merged branches", True)) as asked:
+                    found = {r.name: r for r in _repo("r", {"path": tmp}, {}, False, [], missing=missing)}
+                    self.assertEqual((found["r merged branches"].skipped, asked.called), (skipped, not skipped))
+
+    def found(self, answer):
+        with mock.patch("workshop.doctor.subprocess.run", side_effect=[answer]):
+            return branch_cleanup("r", "o/r")
+
+    def test_it_warns_with_the_command_only_where_the_setting_is_off(self):
+        off = self.found(done(out=json.dumps({"deleteBranchOnMerge": False})))
+        self.assertEqual((off.ok, off.note.startswith("warning:")), (True, True))
+        self.assertIn("gh repo edit o/r --delete-branch-on-merge", off.note)
+        self.assertEqual(self.found(done(out=json.dumps({"deleteBranchOnMerge": True}))).note, "")
+
+    def test_no_answer_or_no_setting_is_cant_tell_and_never_fails(self):
+        for answer in (done(1, err="no network"), done(out="{}"), done(out=json.dumps({"deleteBranchOnMerge": None})), done(out="not json"), done(out="[]")):
+            with self.subTest(answer=answer.stdout or answer.stderr):
+                found = self.found(answer)
+                self.assertEqual((found.ok, "can't tell" in found.note, "gh repo edit" in found.note), (True, True, False))
+
+
 class TokenChecks(unittest.TestCase):
     def asked(self, check, *answers):
         with mock.patch("workshop.doctor.subprocess.run", side_effect=list(answers)) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}):
@@ -1403,7 +1429,7 @@ class Order(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             stubs = {"unresolved": mock.Mock(return_value=[]), "_tools": result_list("tools"), "_scanners": result_list("scanners"), "settings_check": result("claude settings"), "temp_space": result("temp"), "temp_folder": mock.Mock(return_value=""),
                      "_try": lambda name, *_: Result(name, True), "other_server": result("other server"), "up_to_date": result("workshop version"), "pending_writes": result("ticket writes"), "quarantined": result("quarantined"), "run_folder": result("run folder"),
-                     "prose_skill_check": result("prose skill"), "_repo": lambda name, *_: [Result(f"{name} repo", True)], "models": result_list("models"), "probe_run": result("probe")}
+                     "prose_skill_check": result("prose skill"), "_repo": lambda name, *_, **__: [Result(f"{name} repo", True)], "models": result_list("models"), "probe_run": result("probe")}
             with mock.patch.multiple("workshop.doctor", **stubs):
                 found = doctor({"repos": {"a": {"path": "/a", "auto_approve": []}, "b": {"path": "/b"}}}, launch=False, runs=Path(tmp), probe=True)
         self.assertEqual([r.name for r in found], ["tools", "scanners", "claude settings", "temp", "run folder", "name resolution", "gh login", "herdr server", "other server", "workshop version", "ticket writes", "quarantined", "prose skill", "a auto_approve", "a repo", "b repo", "models", "probe"])

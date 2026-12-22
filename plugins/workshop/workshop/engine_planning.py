@@ -10,7 +10,7 @@ from typing import Any
 from . import adr, leaks, learn, workstreams
 from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, OUTLINE, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
-from .pipeline import blocks, workflow_source
+from .pipeline import RISKS, SIZES, blocks, workflow_source
 from .review import decisions
 from .sources import MultiSource, Source
 from .store import SNAPSHOT, Run
@@ -291,6 +291,8 @@ class Planning:
                 raise ValueError(f"proposal {number} isn't create, close, comment, decision or skip")
             if missing := [name for name in needs if not found.get(name)]:
                 raise ValueError(f"proposal {number} has no {', '.join(missing)}")
+            if found["action"] == "create" and (found["size"] not in SIZES or found["risk"] not in RISKS):
+                raise ValueError(f"proposal {number}'s size isn't S, M or L, or its risk isn't low, medium or high")
             if found["action"] == "decision":
                 # It goes into a file as one line, and a second could add anything unseen.
                 if not isinstance(found["line"], str) or found["line"].splitlines() != [found["line"]] or not learn.bare(found["line"]):
@@ -370,7 +372,7 @@ class Planning:
                     f"- The guard ({found['guard']}): {found['check']}\n\nCorrection: {one['key']}, seen on {len(one['prs'])} PRs"
                 )
             seen = learn.cited(self.store, run, found)
-            ticket = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""))
+            ticket = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""), found.get("size", ""), found.get("risk", ""))
             self.store.event(run, "created", ticket=ticket, title=found["title"])
             if one:
                 self.store.event(run, "correction", correction=one["key"], state="approved", ticket=ticket, guard=found["guard"])
@@ -537,6 +539,8 @@ class Planning:
             self.store.event(run, "worktree", path=run.worktree)
         if run.resolving and not run.start:
             self._checked_out(run, Path(run.worktree))
+        elif run.on_a_pr and not run.start:  # what a drop counts this run's commits from
+            run.start = self.tools.head(Path(run.worktree))
         if not run.pane:
             # A fix in the delivery's checkout opens the delivery's workspace, and herdr would relabel it after the fix.
             owner = next((r.key for r in self.store.all() if r.repo == run.repo and r.key != run.key and r.worktree == run.worktree), run.key)

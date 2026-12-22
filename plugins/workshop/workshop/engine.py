@@ -311,7 +311,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _follow(self, run: Run, step: dict[str, Any], rule: dict[str, Any], verdict: str, where: str) -> None:
         if "park" in rule:
             raise Park(f"{rule['park']} {where}")
-        if "hand" in rule:  # no agent can do what is left, so it waits on your list and holds no checkout
+        if "hand" in rule:  # no agent can do what is left, so it waits on your list
             run.pipeline["steps"].append({"id": f"{step['id']}-by-hand", "stage": step["stage"], "kind": "gate", "report": step["id"], "go": "They hold", "change": "Say what failed", "ask": rule["hand"]})
             run.step, run.phase = len(run.pipeline["steps"]) - 1, ""
             self._tidy(run)
@@ -322,7 +322,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 raise Park(f"{step['id']} still says {verdict} after {rule['max']} tries. {where}")
             run.wake_at, run.phase = self.clock() + rule["wait"], ""
             self.store.event(run, "later", step=step["id"], until=run.wake_at)
-            self._tidy(run)  # the wait can last until a release to prod, and the next try makes a fresh checkout
+            self._tidy(run)  # the wait can last until a release to prod
             return
         if "last" in rule:  # this route ends there, and the steps after it don't run
             run.until = run.index_of(rule["last"]) + 1
@@ -450,7 +450,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.status, run.landed = "done", "green"
             self.store.event(run, "green")
             self.save(run)
-            self.tools.notify(f"Workshop: {run.key} green", f"{run.pr} passes its checks.")
+            left = self._count_unpushed(run)
+            self.save(run)
+            self.tools.notify(f"Workshop: {run.key} green", f"{run.pr} passes its checks. {left}".strip())
             self._release(run)
             return
         if run.sweeping:
@@ -480,6 +482,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._post(run, "\n\n".join(part for part in (f"Draft PR ready: {run.pr}", self.handover(run), summary(self.store.events(run))) if part))
         self.source_for(run).finish(run.key)
         run.status, run.self_reviewed = "done", False
+        left = self._count_unpushed(run)
         auto = self._auto_approves(run, verdict)
         run.handed_at = 0.0 if run.on_a_pr else self.clock()
         head = fork = ""
@@ -500,10 +503,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self.review(run, run.on_a_pr or bool(run.loops.get("rework#")))
             if not run.on_a_pr:
                 self._brief_lead(run)
-            self._notify(run, "ready", f"{run.pr} It's open in hunk: g on the board goes there, and prefix+shift+u there {'posts' if run.on_a_pr else 'finishes'} it.")
+            self._notify(run, "ready", f"{run.pr} It's open in hunk: g on the board goes there, and prefix+shift+u there {'posts' if run.on_a_pr else 'finishes'} it. {left}".strip())
         except (Park, *STOPS) as failed:  # the PR is delivered either way, and g tries again
             self.store.event(run, "review_failed", reason=str(failed))
-            self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again.")
+            self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again. {left}".strip())
 
     def _report_gate(self, run: Run) -> None:
         """Your go on an analysis report: the ticket hears only that it waits, and the board shows the summary and the places it proposes."""

@@ -204,6 +204,7 @@ class Reviews:
         if self.tools.unpushed(work, run.branch):
             self.tools.push(work, run.branch)
             self.store.event(run, "pushed")
+        run.left_unpushed = 0
         if (body := self.store.files(run) / PR_BODY).exists():
             self.tools.edit_pr_body(work, run.pr, body.read_text(encoding="utf-8"))
             self.store.event(run, "pr_body_updated")

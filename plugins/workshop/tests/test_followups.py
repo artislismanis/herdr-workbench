@@ -23,7 +23,7 @@ CFG = {"repos": {"repo": {"source": "github", "path": "."}}}
 
 
 def draft(finding, **more):
-    return {"finding": finding, "title": f"Fix {finding}", "problem": "It breaks.", "where": "a.py:3", "fix": "Change it.", "test": "test_it", "size": "S", "duplicate": ""} | more
+    return {"finding": finding, "title": f"Fix {finding}", "problem": "It breaks.", "where": "a.py:3", "fix": "Change it.", "test": "test_it", "size": "S", "risk": "low", "duplicate": ""} | more
 
 
 TWO = {"drafts": [draft("1"), draft("2")]}
@@ -97,7 +97,7 @@ class Followups(Case):
 
     def test_a_finding_gets_one_draft_whatever_the_reply_says(self):
         self.merged()
-        self.tick({"drafts": [draft("1"), draft("1", title="Again"), draft("9")]})
+        self.tick({"drafts": [draft("1"), draft("1", title="Again"), draft("9"), draft("2", risk="")]})
         self.assertEqual([d["title"] for d in self.listing()[0]["drafts"]], ["Fix 1"])
 
     def test_only_accepted_notes_and_open_pre_existing_findings_count(self):

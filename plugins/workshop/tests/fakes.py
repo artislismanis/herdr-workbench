@@ -350,8 +350,11 @@ class FakeTools:
     def close_workspace(self, pane):
         self.closed_workspaces.append(pane)
 
-    def unpushed(self, work, branch):
+    def unpushed(self, work, branch, tip="HEAD"):
         return self.behind
+
+    def delete_branch(self, repo, branch, at):
+        self.deleted = [*getattr(self, "deleted", []), branch]
 
     def snapshot(self, work):
         self.snapshots += 1
@@ -435,7 +438,7 @@ class FakeTools:
         return list(self.tracked)
 
     def worktree(self, repo, branch, base):
-        self.worktrees += 1
+        self.worktrees, self.made_branch = self.worktrees + 1, branch
         self.work.mkdir(exist_ok=True)
         return self.work
 
@@ -736,12 +739,15 @@ class FakeTools:
         self.pushes += 1
 
     def current_branch(self, work):
-        return getattr(self, "on_branch", "")
+        return getattr(self, "on_branch", getattr(self, "made_branch", ""))
 
     branch_kept = True
 
     def has_branch(self, repo, branch):
         return self.branch_kept
+
+    def unseen_work(self, work, main):
+        return ""
 
     def discard(self, work, paths):
         self.discarded = [*getattr(self, "discarded", []), *paths]
