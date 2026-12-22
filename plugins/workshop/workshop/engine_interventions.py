@@ -227,6 +227,7 @@ class Interventions:
         if step["kind"] == "proof" or step["id"] == "qa" and run.on_a_pr and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
         if step["kind"] == "proof":
+            run.passed_lines, run.hidden_red = run.passed_lines + [line | {"note": note} for line in run.hidden_red], []
             try:
                 self._take_out_hidden(run)
             except STOPS as failed:
@@ -491,7 +492,7 @@ class Interventions:
         # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
-        run.sent_back, run.heed_note = "", True
+        run.sent_back, run.heed_note, run.hidden_red = "", True, []
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         self.save(run)
@@ -548,11 +549,25 @@ class Interventions:
         run.status, run.reason, run.blocked_at = "running", "", 0.0
         self.store.event(run, "answered")
         prompt = f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step."
-        if self.full():  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
+        if self.full() and not self._open_to_a_note(run, step):  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
             run.queued_at, run.queued_prompt = self.clock(), prompt
             self.save(run)
             return run
         return self._send_answer(run, prompt)
+
+    def _open_to_a_note(self, run: Run, step: dict[str, Any]) -> bool:
+        """Whether the agent `_send_answer` would reach is alive now. A step that starts again in a new agent has none."""
+        if run.phase == "prompted":
+            agent = run.step_agent or run.agent
+        elif step.get("fresh"):
+            return False
+        else:
+            agent = run.agent
+        try:
+            status = self.tools.agent_status(agent)
+            return status != "gone" and (run.phase == "prompted" or not self._replaces(run, step, status))
+        except Unanswered:  # no answer isn't a yes
+            return False
 
     def resume_answer(self, run: Run) -> Run:
         """An answer that waited for a slot goes to the agent now."""
@@ -693,6 +708,7 @@ class Interventions:
             "report": str(self._report(run, steps[run.index_of(run.current["report"])])) if at_gate else "",
             "choices": self.choices_data(run),
             "left_alone": list(run.left_alone),
+            "passed_lines": [{"line": line["line"], "note": line["note"]} for line in run.passed_lines],
             "pane": run.pane,
             "agent": run.agent,
             "step_pane": run.step_pane,
@@ -723,6 +739,7 @@ class Interventions:
         elif run.phase == "prompted":
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
+        lines += [f"Passed by hand: {line['line']} Note: {line['note'] or 'none'}" for line in facts["passed_lines"]]
         if run.pr:
             lines.append(f"PR: {run.pr}")
         lines += [f"  {e['at']} {e['type']} {e['step']}".rstrip() for e in facts["events"]]

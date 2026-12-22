@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import digest, followups, lead, outcomes, reconcile, workstream_lead
+from . import followups, lead, outcomes, reconcile, workstream_lead
 from .backlog import poll
 from .boardview import DONE_HOURS, Standing
 from .chat import CHAT
@@ -499,6 +499,8 @@ def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, st
             found.append((run.repo, run.key, "stop", stop))
     if proposed := lead.consult_proposals(engine, settings):
         found.append(("", "", "decisions", proposed))
+    from .features import digest  # not at the top: a broken feature file must not stop the acting guard
+
     if weekly := digest.consult(engine, work_of(cfg)):
         found.append(("", "", "digest", weekly))
     found += [("", "", "reconcile", landing) for landing in reconcile.consult(engine, cfg)]
@@ -512,6 +514,8 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
             lead.settle_proposals(engine, found)
             continue
         if kind == "digest":
+            from .features import digest
+
             digest.settle(engine, found)
             continue
         if kind == "reconcile":

@@ -1,12 +1,12 @@
 """A patch on the command line's code, wherever that code lives.
 
-Tests patch names on `workshop.__main__`. When code moves out of it into other modules, a function there looks a name up in its own module, so one patch on `__main__` would no longer reach it. These patch the same object into every module of the command line that holds the name, so a test patches what it patched before, wherever the code now is.
+Tests patch names on `workshop.__main__`. When code moves out of it into other modules, a function there looks a name up in its own module, so one patch on `__main__` would no longer reach it. These patch the same object into every module of the command line that holds the name, feature files included, so a test patches what it patched before, wherever the code now is.
 """
 
 from unittest import mock
 
 from workshop import __main__ as cli
-from workshop import finishing, launch, merging, tick
+from workshop import features, finishing, launch, merging, tick
 
 MODULES = [cli, launch, tick, finishing, merging]
 
@@ -18,15 +18,16 @@ class Everywhere:
         self.name, self.args, self.kwargs, self.patchers = name, args, kwargs, []
 
     def start(self):
-        first = mock.patch.object(cli, self.name, *self.args, **self.kwargs)
+        # Every feature file is imported first: one imported under a patch would keep the mock for good.
+        holders = [module for module in [*MODULES, *features.modules()] if self.name in vars(module)] or [cli]
+        first = mock.patch.object(holders[0], self.name, *self.args, **self.kwargs)
         made = first.start()
         self.patchers = [first]
-        patched = getattr(cli, self.name)
-        for module in MODULES[1:]:
-            if self.name in vars(module):
-                also = mock.patch.object(module, self.name, patched)
-                also.start()
-                self.patchers.append(also)
+        patched = getattr(holders[0], self.name)
+        for module in holders[1:]:
+            also = mock.patch.object(module, self.name, patched)
+            also.start()
+            self.patchers.append(also)
         return made
 
     def stop(self) -> None:

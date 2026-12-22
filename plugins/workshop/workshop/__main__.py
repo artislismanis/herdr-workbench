@@ -1,4 +1,5 @@
-"""Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | digest [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | workstream on|off|open <[repo/]key> [<usd>]"""
+# Keep the assignment, as `python -OO` strips a docstring. See `test_usage_without_docstrings.py`.
+__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
 
 import fcntl
 import json
@@ -15,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, causes, digest, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
+from . import answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, where, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
@@ -51,7 +52,7 @@ JSON_COMMANDS = {"status", "needs-you", "explain", "list", "stats", "follow-ups"
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
-COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "digest": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "rethink": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "acting-guard": 0, "workstream": 2}
+COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "rethink": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "acting-guard": 0, "workstream": 2, "help": 0, "events": 0}
 
 
 def merge_asks(words: list[str]) -> list[tuple[str, str]]:
@@ -167,7 +168,8 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
-        print(f"{run.label:9} {run.repo}/{run.key} {step} {run.held or run.reason or run.pr}")
+        queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
+        print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
     for ref, why in kept.items():
         print(f"kept     {ref} {why}")
     for ref, line in unpushed.items():
@@ -257,15 +259,6 @@ def main(argv: list[str]) -> int:
     if command in ("reject", "retry") and "--to" in argv[:-1]:
         at = argv.index("--to")
         to, argv = argv[at + 1], [*argv[:at], *argv[at + 2 :]]
-    if command not in COMMANDS or len(argv) <= COMMANDS[command] or command in ("reject", "retry") and "--to" in argv:
-        print(__doc__, file=sys.stderr)
-        return 2
-    sharing, since = False, ""
-    if command == "stats" and any(word == "--share" or word.startswith("--since") for word in argv[1:]):
-        sharing, since, bad = parse_share(argv[1:], as_json)
-        if bad:
-            print(f"workshop: {bad}", file=sys.stderr)
-            return 2
     if command == "acting-guard":
         try:
             allow = config().get("agents", {}).get("allow", [])
@@ -280,6 +273,29 @@ def main(argv: list[str]) -> int:
         except (OSError, ValueError, AttributeError):
             token = read = ""  # the record of a run agent is written even where the config is broken, as the guard needs it
         return session_token.main(state_root(), token, read)
+    try:
+        added = features.gather("COMMANDS", COMMANDS, "__main__.py")
+        features.gather("EVENTS", events.EVENTS, "events.py")
+    except ToolError as broken:
+        print(f"workshop: {broken}", file=sys.stderr)
+        return 1
+    needs = COMMANDS | {name: one.needs for name, one in added.items()}
+    usage = " | ".join([__doc__, *(one.usage for one in added.values())])
+    if command not in needs or len(argv) <= needs[command] or command in ("reject", "retry") and "--to" in argv:
+        print(usage, file=sys.stderr)
+        return 2
+    if command == "help":
+        print(usage)
+        return 0
+    if command == "events":
+        print(events.render(), end="")
+        return 0
+    sharing, since = False, ""
+    if command == "stats" and any(word == "--share" or word.startswith("--since") for word in argv[1:]):
+        sharing, since, bad = parse_share(argv[1:], as_json)
+        if bad:
+            print(f"workshop: {bad}", file=sys.stderr)
+            return 2
     if command in ("advance", "sample") and not config_path().exists():
         return 0  # herdr fires this for everyone who has the plugin, configured or not
     if "TMPDIR" not in os.environ and (folder := temp_folder()):
@@ -438,11 +454,6 @@ def main(argv: list[str]) -> int:
                     print(lead.cards(engine))
                 else:
                     waited(root, lambda: print(lead.decide(engine, argv[1], argv[2] if len(argv) > 2 else "")))
-            case "digest":
-                if len(argv) == 1:
-                    print(digest.cards(engine))
-                else:
-                    waited(root, lambda: print(digest.decide(engine, argv[1], argv[2] if len(argv) > 2 else "")))
             case "reconcile":
                 if len(argv) == 1:
                     print(reconcile.cards(engine))
@@ -490,7 +501,7 @@ def main(argv: list[str]) -> int:
                 engine.tools.open_board()
             case "workstream":
                 if argv[1] not in ("on", "off", "open") or len(argv) > 4:
-                    print(__doc__, file=sys.stderr)
+                    print(usage, file=sys.stderr)
                     return 2
                 try:
                     cap = float(argv[3]) if len(argv) > 3 else None
@@ -499,6 +510,8 @@ def main(argv: list[str]) -> int:
                 waited(root, lambda: print(workstream_lead.open_session(engine, cfg, argv[2]) if argv[1] == "open" else workstream_lead.switch(engine, cfg, argv[2], argv[1] == "on", cap)))
             case "lead":
                 engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []), cfg.get("lead", {}).get("name", tools.LEAD_TAB), prefix if "tickets" in acts_of(cfg) else "")
+            case _:
+                return added[command].run(engine, cfg, argv, partial(waited, root)) or 0
         return 0
     except (Park, PipelineError, ToolError, KeyError) as stop:
         print(f"workshop: {stop.args[0] if isinstance(stop, KeyError) and stop.args else stop}", file=sys.stderr)  # a KeyError quotes its message
