@@ -455,7 +455,7 @@ def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
     parts = [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
     patterns = [rule[len("Bash("):-1] for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW)]
-    assigned = [part for part in parts if re.match(r"[\s({]*[A-Za-z_]\w*\+?=", part)]  # keeps `A=1 nohup ...` refused: docs/reference/safety.md
+    assigned = [part for part in parts if re.match(r"""(?:[^"']*["']\s+)?[\s({]*[A-Za-z_]\w*\+?=""", part)]  # keeps `A=1 nohup ...` refused: docs/reference/safety.md
     return any(_glob(pattern, part) for pattern in patterns for part in parts) or any(_glob(f"*=* *{pattern}", part) for pattern in patterns for part in assigned)
 
 

@@ -70,7 +70,7 @@ class Wordings(unittest.TestCase):
             self.assertTrue(refused(deny(), "Bash", command), command)
             self.assertTrue(tools.refuses_acting(command), command)
         # The guard alone: Claude Code takes `nohup` off and splits a subshell, which `refused` doesn't model.
-        for command in ("FOO=1 nohup workshop approve r/5", "(PYTHONPATH=. python3 -m workshop approve r/5)"):
+        for command in ("FOO=1 nohup workshop approve r/5", "(PYTHONPATH=. python3 -m workshop approve r/5)", 'A="x;y" B=2 workshop approve r/5'):
             self.assertTrue(tools.refuses_acting(command), command)
 
     def test_a_run_agent_cannot_type_into_a_pane(self):
