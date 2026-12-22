@@ -467,6 +467,9 @@ def cut_list(cut: list[Block]) -> str:
             lines.append(f"- {label}: {len(paths)} left out or cut short, in {where}")
         if len(said) + sum(len(line) + 1 for line in lines) <= CUT_ROOM:
             return said + "".join(f"{line}\n" for line in lines)
+        # Other lines can overflow at any count, so the source lines stop shrinking here.
+        if sum(len(line) for line in lines if line.startswith(("- diff of:", "- changed functions:"))) <= CUT_ROOM // 2:
+            break
     # Totals first, so no kind of cut goes unsaid where the names don't all fit.
     totals = Counter(block.label.partition(" `")[0] for block in cut)
     said += "".join(f"- {kind}: {count} left out or cut short in all\n" for kind, count in totals.items())
