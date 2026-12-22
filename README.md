@@ -119,7 +119,7 @@ The install leaves this to you, because it would break on an existing `[theme.cu
 ./lint.sh               # bash -n + shellcheck, and the docs check, which needs uv
 uv run --script lib/docs_tool.py lint --root docs   # the docs check alone
 bats tests/             # every test uses a throwaway HOME and temp git repos
-uvx --with pytest-xdist pytest -n auto plugins/workshop/tests
+uvx --with pytest-xdist==3.9.0 pytest@9.2.0 -n auto plugins/workshop/tests
 (cd plugins/workshop && PYTHONPATH=. python3 evals/free/replay.py)   # free replayed evals
 uvx ruff@0.17.6 check --select F821 plugins/workshop  # undefined names
 ```

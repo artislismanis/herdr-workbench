@@ -32,7 +32,7 @@ jobs:
         run: bats --print-output-on-failure tests/
 
       - name: workshop
-        run: uvx --with pytest-xdist pytest -n auto --dist worksteal --durations=30 plugins/workshop/tests
+        run: uvx --with pytest-xdist==3.9.0 pytest@9.2.0 -n auto --dist worksteal --durations=30 plugins/workshop/tests
 
       # No secrets and no network: stand-in agents and recorded gh answers. See plugins/workshop/evals/README.md.
       - name: free evals
