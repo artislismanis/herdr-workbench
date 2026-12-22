@@ -522,6 +522,10 @@ class Listed(unittest.TestCase):
         self.assertIn("widgets? 2. Add a new table. it keeps them apart.", out)
         self.assertIn("gadgets? 2. Add a new table. it keeps them apart.", out)
 
+    def test_plain_needs_you_leaves_the_mark_off_a_recommendation(self):
+        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}")
+        self.assertIn("Recommendation: 2. Add a new table.. it keeps them apart.", self.run_main("needs-you")[1])
+
     def test_a_list_that_cannot_be_read_does_not_stop_an_answer(self):
         self.stop("1")
         with mock.patch.object(asks, "listing", side_effect=ValueError("broken file")), mock.patch("workshop.engine.Engine.drop", autospec=True, side_effect=lambda engine, run, *a: run) as dropped, mock.patch("workshop.engine.Engine.explain", return_value=""):
