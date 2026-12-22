@@ -25,7 +25,7 @@ from ..shell import ToolError
 from ..tools import OTEL_TAGS, claude_settings
 from . import Command
 
-STATE = "otel.json"  # the byte offsets in events.jsonl sent so far, the id of this state folder, the last failure said, what waits behind a failed send and the count of rejected events
+STATE = "otel.json"  # how far the send has got: otel.md
 LIMIT = 5  # seconds a tick gives the whole send
 WAIT = 30  # seconds the command gives each request
 BATCH = 200
@@ -151,7 +151,10 @@ def post(to: Target, body: bytes, wait: float) -> tuple[int, bytes]:
 
 
 def _batch(log: Path, start: int, end: int, size: int) -> tuple[int, list[dict[str, Any]], dict[str, Any]]:
-    """Up to `size` lines from `start` as records, the offset after them and the last event read. A line that isn't an event is passed over."""
+    """Reads up to `size` lines from `start`.
+
+    Gives the offset after them, their records and the last event read. A line that isn't an event is passed over.
+    """
     table, records, last = events.table(), [], {}
     with log.open("rb") as lines:
         lines.seek(start)
@@ -180,9 +183,12 @@ def _rejected(answer: bytes) -> int:
 
 
 def send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: int, deadline: float = math.inf) -> int:
-    """Sends oldest first and moves the offset under `cursor` past what the store took. A backlog gets a `service.namespace` for each batch: the collector sends them on in any order, and Loki drops what comes late to a stream. After a failed send, events go one at a time until none wait, taking turns at 100 names, as Loki limits how many streams it holds."""
+    """Sends oldest first and moves the offset under `cursor` past what the store took.
+
+    The `service.namespace` of each request keeps Loki from dropping events: otel.md.
+    """
     rejected, sent = 0, 0
-    behind = state.setdefault("behind", {})  # the cursors sending one at a time, each with why its last send failed
+    behind = state.setdefault("behind", {})
     while state[cursor] < end and (left := deadline - time.monotonic()) >= LIMIT / 2:
         at, records, last = _batch(engine.store.root / "events.jsonl", state[cursor], end, 1 if cursor in behind else BATCH)
         if at == state[cursor]:  # the log is shorter than it was
