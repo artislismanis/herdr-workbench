@@ -1,6 +1,6 @@
 ## The list of open decisions
 
-`workshop needs-you` lists every decision that waits for you, each with a number. `--json` gives them under `decisions`, so a session or a page reads the whole card.
+`workshop needs-you` lists each decision that waits for you, each with a number. `--json` gives them under `decisions`, so a session or a page reads the whole card.
 
 The list holds these:
 
@@ -15,7 +15,7 @@ A number stays while its decision waits. A new stop gets a new number. Numbers r
 
 ## Answering by number
 
-`workshop decide <number> <choice>` takes `yes` for the recommendation, the number of an option, `talk` or your own words. It sends what the board would send for that row of the card. A stop with several questions takes one answer, so give it in words.
+`workshop decide <number> <choice>` takes `yes` for the recommendation, the number of an option, `talk` or your own words. It sends what the board sends for that row of the card. A stop with several questions takes one answer, so give it in words.
 
 Some choices wait for your own key, and the entry then names it. A draft waits for `prefix+shift+u`. A merge that [`without_me`](without_me.md) keeps from the Lead waits for `M` on the board, or `a` for the PRs a run listed.
 

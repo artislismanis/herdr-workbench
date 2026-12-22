@@ -3,6 +3,7 @@
 import fcntl
 import json
 import re
+import sys
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -14,11 +15,12 @@ from .. import followups
 from ..backlog import SNAPSHOT
 from ..boardview import DONE_HOURS, YOUR_MOVE, Standing, ago, doing, heading, moved_at, name, rank
 from ..card import parse
-from ..engine import Engine
+from ..engine import Engine, Park
 from ..engine_base import DROPPED, LANDED, MERGES, MERGING, listed_prs
 from ..events import Event, Field
 from ..finishing import here
 from ..launch import repo_of
+from ..pipeline import PipelineError
 from ..shell import ToolError
 from ..stopcards import DROP_IT, SEND_BACK, TALK, Ask, cards, numbered
 from ..store import Run, Store, now, stamp
@@ -101,7 +103,7 @@ def listing(engine: Engine, cfg: dict[str, Any]) -> list[Found]:
 
 def lead_row(ident: str, row: dict[str, Any]) -> Found:
     card = row["card"]
-    behind = len(set(NAMED.findall(card["holds_up"])))
+    behind = len({ref.rstrip(".") for ref in NAMED.findall(card["holds_up"])})
     return Found(ident, "lead", card["ask"], why_now=card["why_now"], options=[(n, text, "", "") for n, text in card["options"]], picked=card["picked"], why=card["why"], holds_up=card["holds_up"], since=row["since"], order=(False, behind, rank("decide")))
 
 
@@ -136,8 +138,8 @@ def gather(engine: Engine, cfg: dict[str, Any]) -> list[Found]:
                 continue
             covered.add(run.pr)
             folder = engine.store.files(run)
-            if (folder / MERGES).exists() and (urls := listed_prs(folder)) and all(url in merging for url in urls):
-                continue  # your go is given, and it waits for checks
+            if (folder / MERGES).exists() and (urls := listed_prs(folder)) and any(merging.get(url, {}).get("run") == name(run) for url in urls):
+                continue  # your go is given, and one of them still waits for checks
             found.append(run_row(engine, run, events, runs, row.group == "Snoozed"))
     dropped = engine.store.read(DROPPED)
     prs = {p["url"]: p for p in engine.store.read(SNAPSHOT).get("prs", {}).get("items", [])}
@@ -178,7 +180,7 @@ def run_row(engine: Engine, run: Run, events: list[dict[str, Any]], runs: list[R
         one.why_now = [engine.next_action(run)]
     else:
         gate = run.status == "waiting" and bool(run.current) and run.current["kind"] == "gate"
-        one.ident, one.kind = f"run|{one.ref}|{len(stops)}|{run.status}|{step}|{run.reason}", "gate" if gate else "stop"
+        one.ident, one.kind = f"run|{one.ref}|{len(stops)}|{run.status}|{step}|{run.sent}|{run.reason}", "gate" if gate else "stop"
         one.since = stops[-1]["at"] if stops else one.since
         fill(one, cards(engine, run))
     return one
@@ -218,6 +220,15 @@ def record(engine: Engine, one: Found, choice: str, via: str) -> None:
     engine.store.note(one.repo, one.key, "decided", decision=one.number, ask=one.ask, choice=choice, via=channel)
 
 
+@contextmanager
+def unlogged_on_failure() -> Iterator[None]:
+    """The record never stops an answer, as `drop` is how you clear a run with a broken file."""
+    try:
+        yield
+    except (Park, PipelineError, ToolError, KeyError, IndexError, OSError, ValueError) as failed:
+        print(f"workshop: this answer isn't logged: {failed}", file=sys.stderr)
+
+
 def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], via: str) -> Callable[[], None] | None:
     """For a command that answers without `decide`: what to call once it ends, which logs each decision it answered."""
     command, words = argv[0], argv[1:]
@@ -242,13 +253,19 @@ def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], vi
     def open_now() -> dict[str, Found]:
         return {one.ident: one for one in listing(engine, cfg) if any(one.ident == t or t.endswith("|") and one.ident.startswith(t) for t in targets)}
 
-    before = open_now()
+    before: dict[str, Found] = {}
+    with unlogged_on_failure():
+        before = open_now()
+    landed = store.read(LANDED)
 
     def after() -> None:
-        left = open_now() if before else {}
-        for ident, one in before.items():
-            if ident not in left:
-                record(engine, one, choice, via)
+        with unlogged_on_failure():
+            left = open_now() if before else {}
+            for ident, one in before.items():
+                # A merge that fails also forgets a dropped go, so only a go that took counts.
+                took = not one.url or one.url in store.read(MERGING) or store.read(LANDED).get(one.url) != landed.get(one.url)
+                if ident not in left and took:
+                    record(engine, one, choice, via)
 
     return after
 

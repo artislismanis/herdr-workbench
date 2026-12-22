@@ -60,6 +60,7 @@ class Merge(unittest.TestCase):
             self.merge({}, "")
         engine, said = self.merge({"merge": "admin"}, "")
         engine.tools.merge.assert_called_once_with(self.URL, True, "head")
+        self.assertIn("landed.json", [call.args[0] for call in engine.store.write.call_args_list])
         engine.wait.assert_not_called()
         self.assertIn("admin override", said)
 
