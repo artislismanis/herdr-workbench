@@ -6,14 +6,15 @@ import time
 import unicodedata
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from itertools import groupby, zip_longest
+from pathlib import Path
 from typing import Any, NamedTuple
 
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
 from .engine import FAILED_CHECKS
-from .engine_base import SELF_REVIEW_FILES, hidden_notes
+from .engine_base import BASES, CHECKED, MERGE_HEADS, MERGES, PLACES, PR_BODY, SELF_REVIEW_FILES, hidden_notes
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
@@ -573,12 +574,30 @@ class Row:
     at: float = float("-inf")  # when it settled
     people: list[Run] = field(default_factory=list)  # the runs in it that haven't settled
     owner: Run | None = None
+    red: dict[str, Any] | None = None  # the merge whose CI on its base failed
+
+
+def red_merges(records: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """By PR URL, the first red merge on each base, which is the one to name."""
+    firsts: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
+    for url, entry in sorted(records.items(), key=lambda found: found[1]["at"]):
+        if entry["red"]:
+            firsts.setdefault((entry["slug"], entry["branch"]), (url, entry))
+    return dict(firsts.values())
+
+
+def red_name(url: str, entry: dict[str, Any]) -> str:
+    return f"{entry['repo']}#{url.rsplit('/', 1)[-1]}"
+
+
+def red_advice(entry: dict[str, Any]) -> str:
+    return f"CI on {entry['branch']} failed after this merge: {', '.join(entry['red'])}. No more PRs merge into {entry['branch']}. Rerun the check, or merge a fix whose branch has this commit. A skipped check lifts nothing. A renamed check needs a hand fix: remove this merge from base-merges.json."
 
 
 class Standing:
     """Everything the board says about what waits on you, worked out once from the run files, the log and the PR snapshot, so the tabs, the counts, the reminders and the sidebar can't disagree."""
 
-    def __init__(self, runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None, hours: float = DONE_HOURS, operate: float = OPERATE_HOURS, whole: bool = False, rows: bool = True, last: dict[tuple[str, str], str] | None = None) -> None:
+    def __init__(self, runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None, hours: float = DONE_HOURS, operate: float = OPERATE_HOURS, whole: bool = False, rows: bool = True, last: dict[tuple[str, str], str] | None = None, bases: dict[str, Any] | None = None) -> None:
         """`whole` takes `items` as the PRs to list, as a caller has already chosen them. Without `rows` it only works out what has settled. `last` is `moved_at(events)`, for a caller that has it already."""
         self.now, self.hold, self.last, self.whole = now, hold or Hold(), moved_at(events) if last is None else last, whole
         self.window = {"Operate": operate} | {tab: hours for tab in ("Backlog", "Delivery", "Review")}
@@ -590,12 +609,12 @@ class Standing:
         for run in runs:
             self.settle(run, hours)
         listed = {p["url"] for p in (items if whole else pr_rows(runs, items, reviewable))} if rows else set()
-        self.rows = self.build(runs, items, listed) if rows else []
+        self.rows = [self.red_row(url, entry) for url, entry in red_merges(bases or {}).items()] + self.build(runs, items, listed) if rows else []  # first, as row_of takes the first of a ref
 
     @classmethod
     def of(cls, store: Store, reviewable: Callable[[Run], bool], now: float, hours: float = DONE_HOURS) -> "Standing":
         """From the files alone, as `needs-you`, the reminders and the sidebar read it."""
-        return cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours)
+        return cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=store.read(BASES))
 
     @classmethod
     def settled_in(cls, store: Store, now: float, hours: float = DONE_HOURS) -> set[tuple[str, str]]:
@@ -682,6 +701,16 @@ class Standing:
                 self.woke.add(key)
         return Row(("#pr", key) if pr else ((focus or owner).repo, (focus or owner).key), key, tab, named, focus if pr else focus or owner, pr, word, since, order, change, at, live, owner)
 
+    def red_row(self, url: str, entry: dict[str, Any]) -> Row:
+        group = "Needs you"
+        if url in self.hold.snoozed:
+            if asleep(self.hold.snoozed[url], entry["commit"], self.now):
+                group = "Snoozed"
+            else:
+                self.woke.add(url)
+        since = datetime.fromtimestamp(entry["red_at"], UTC).isoformat()
+        return Row(("#pr", url), url, "Operate", group, None, None, "fix", since, since, entry["commit"], red=entry)
+
     def asking(self, run: Run) -> bool:
         return heading(run) == "Needs you" and any(row.group == "Needs you" and any((p.repo, p.key) == (run.repo, run.key) for p in row.people) for row in self.rows)
 
@@ -705,7 +734,8 @@ class Standing:
         return found
 
     def waiting(self) -> list["Waiting"]:
-        return [Waiting(row.ref, pr_name(row.pr) if row.pr else name(row.run), row.word, row.since, row.tab, row.pr["repo"] if row.pr else row.run.repo) for row in self.asks() if row.pr or row.run]
+        red = [Waiting(row.ref, red_name(row.key, row.red), row.word, row.since, row.tab, row.red["repo"]) for row in self.asks() if row.red]
+        return red + [Waiting(row.ref, pr_name(row.pr) if row.pr else name(row.run), row.word, row.since, row.tab, row.pr["repo"] if row.pr else row.run.repo) for row in self.asks() if row.pr or row.run]
 
     def sidebar(self, run: Run) -> str:
         """The word herdr's sidebar gets: today's, while the run waits on you. A run put aside or settled says so, and no other says `fix` or `decide`."""
@@ -856,6 +886,9 @@ def run_item(run: Run, title: str, stamp: str, checks: str = "", kind: str = "",
 
 def row_item(row: Row, title: Callable[[Run], str], ci: Callable[[str], str]) -> Item:
     """A row as the one row shape. A ticket with runs folded under it says which, by their names, and shows the ticket's own title."""
+    if row.red:
+        said = f"{row.red['branch']} is red: {', '.join(row.red['red'])} failed"
+        return Item((rank(row.word), row.since), OWNER[True], (row.word, "red"), red_name(row.key, row.red), said, "you", row.since, Span("●", "red"), row.tab, pr={"url": row.key}, waiting=True)
     folded = [helper_name(r) for r in row.people if row.owner and r is not row.owner and r.on_a_pr and not row.owner.on_a_pr]
     prefix = f"[{', '.join(folded)}] " if folded else ""
     if row.pr:
@@ -1056,7 +1089,15 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
     return " " + ("  " if not in_stage else "└ " if last else "├ ")
 
 
-STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security"}  # written by or for that step, beside its report
+STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security", "evidence.md": "proof"}  # written by or for that step, beside its report
+TICKET_FILES = ("brief.md", "answers.md", "context.md")  # all that sits with the ticket: the start and what people added
+RUN_FILES = (  # written mid-run: they sit with the step running at their last write
+    "feedback.md", "ask.md", "lead.json", MERGES, MERGE_HEADS, "findings.json", "finding-tests.md", "finding-tests.json", "release.md", "sweep.md",
+    "acceptance-tests.md", "fix-conflict.md", "proposals-answered.json", CHECKED, "published.md", PLACES, "links.json", "parts.json", "handoffs.json", "settings.local.changed.json",
+    "copilot-replies.json", PR_BODY, "fix-pr.json", "follow-up.md",
+    "draft.md", "annotations.md", "talk-settings.json",
+)
+NEXT_FILES = ("standards.md", "rubric.md", "glossary.md", "rounds.md", "rounds-earlier.md", "rounds.json", "departures.md", "disputed.md")  # written as a prompt is built, before its step logs `running`
 EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened
 
 
@@ -1073,7 +1114,28 @@ def home_step(path: str, run: Run, events: list[dict[str, Any]]) -> int | None:
         running = next((e["step"] for e in reversed(events[:at]) if e["type"] == "step" and e.get("state") == "running"), None) if at >= 0 else None
         found = [i for i, step in enumerate(steps) if step["id"] == running]
         return found[-1] if found else min(run.step, len(steps) - 1) if steps else None
+    early = name in NEXT_FILES or name.startswith("held-")
+    if steps and (early or name in RUN_FILES or name.startswith("premise") or name.endswith("-draft.md")):
+        return running_at(Path(path).parent, name, run, events, early)
     return None
+
+
+def running_at(folder: Path, name: str, run: Run, events: list[dict[str, Any]], early: bool) -> int:
+    """The step running when any round of a file was last written, or the next to start for one written `early`. The current step where that's unknown."""
+    try:
+        written = max((path.stat().st_mtime for path in folder.glob("*") if latest_name(path.name) == name), default=None)
+    except OSError:
+        written = None
+    steps = run.pipeline["steps"]
+    starts = [(stamp(e["at"]), e["step"]) for e in events if e["type"] == "step" and e.get("state") == "running"]
+    if written is None:
+        running = None
+    elif early:
+        running = next((step for at, step in starts if at >= int(written)), None)  # events hold whole seconds
+    else:
+        running = next((step for at, step in reversed(starts) if at <= written), None)
+    found = [i for i, step in enumerate(steps) if step["id"] == running]
+    return found[-1] if found else min(run.step, len(steps) - 1)
 
 
 def ticket_rows(run: Run, files: list[str], staged: bool, room: int) -> list[Line]:
@@ -1099,7 +1161,9 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
         if (home := home_step(path, run, events)) is not None:
             placed.setdefault(home, []).append(path)
     homed = {path for paths in placed.values() for path in paths}
-    lines = ticket_rows(run, sorted((path for path in reports if path not in owned and path not in homed), key=lambda path: not path.endswith("/brief.md")), staged, room)
+    loose = [path for path in reports if path not in owned and path not in homed]
+    ticket = [path for path in loose if path.rsplit("/", 1)[-1] in TICKET_FILES]
+    lines = ticket_rows(run, sorted(ticket, key=lambda path: not path.endswith("/brief.md")), staged, room)
     # Only workshop's own prompts and proposing steps are asked for these, so a step of your own after them doesn't take them.
     # security runs after the review and writes none, so it doesn't take the review's either.
     writes_notes = max((index for index, step in enumerate(steps) if step["kind"] == "agent" and (shipped(step.get("prompt", "")) and step["prompt"] != "security.md" or step.get("proposes"))), default=-1)
@@ -1142,6 +1206,9 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
             lines += findings(stopped[1], stopped[0], width - 4, under)
         if staged and index in ends and index < len(steps) - 1:
             lines.append(plain())
+    other = [path for path in loose if path not in ticket]
+    if other:
+        lines += [plain(), Line([Span(" Other ", "bold")]), *(file_row([Span("  ", "dim")], path, room, FILE_NOTES.get(latest_name(path.rsplit("/", 1)[-1]), "")) for path in other)]
     return lines
 
 

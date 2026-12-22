@@ -18,15 +18,15 @@ from typing import Any
 from . import answers, autoapprove, causes, digest, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
-from .boardview import DONE_HOURS, Standing, Work, heading
+from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor
-from .engine_base import DATA_WAIT, DROPPED
+from .engine_base import BASES, DATA_WAIT, DROPPED
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STALL_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
-from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, auto_approve_for, bad_budget, bad_budget_stop, bad_commands, bad_prose_skill, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, flaky_for, follow_up, lead_token, locked, no_room, prepare_source, prose_skills, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile, set_room
+from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, auto_approve_for, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, flaky_for, follow_up, overlap_waits_for, lead_token, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile, bad_prose_skill, prose_skills, set_room
 from .launch import waited as take_turn
 from .merging import cancel, merge, merge_listed
 from .pipeline import PROSE_SKILLS, RISKS, PipelineError, load
@@ -182,16 +182,18 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
     """The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs = [run for row in standing.rows if row.group in ("Needs you", "Snoozed") for run in row.people if heading(run) == "Needs you"]
-    dropped = engine.store.read(DROPPED)
+    dropped, red = engine.store.read(DROPPED), red_merges(engine.store.read(BASES))
     if as_json:
         listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
-        print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()]}, indent=2))
+        print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()], "red_bases": [{"pr": url, "why": red_advice(entry)} for url, entry in red.items()]}, indent=2))
         return
     for run in runs:
         why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else run.reason
         print(f"{run.label:9} {run.repo}/{run.key} {why}\n          {engine.next_action(run)}")
     for url, notice in dropped.items():
         print(f"{'dropped':9} {url} {notice['why']}")
+    for url, entry in red.items():
+        print(f"{'red':9} {url} {red_advice(entry)}")
 
 
 def show_list(cfg: dict[str, Any], as_json: bool) -> None:
@@ -322,7 +324,7 @@ def main(argv: list[str]) -> int:
     root.mkdir(parents=True, exist_ok=True)
     waited = partial(take_turn, what=f"{command} {argv[1]}" if command in NAMES_A_RUN else command)
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
-    engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg))
+    engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg))
     engine.acts = acts_of(cfg)
     set_room(engine, cfg)
     try:

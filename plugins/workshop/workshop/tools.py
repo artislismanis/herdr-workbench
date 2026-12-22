@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, livecheck, pack, prs, system, transcripts, workstreams
+from . import cost, hidden, leaks, livecheck, pack, prs, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -141,6 +141,12 @@ def last_pane(layout: dict[str, Any], pane: str) -> str:
     rect = next(p["rect"] for p in layout["panes"] if p["pane_id"] == pane)
     row = [p for p in layout["panes"] if p["rect"]["y"] < rect["y"] + rect["height"] and rect["y"] < p["rect"]["y"] + p["rect"]["height"]]
     return max(row, key=lambda p: p["rect"]["x"] + p["rect"]["width"])["pane_id"]
+
+def _paths(compared: dict[str, Any]) -> list[str] | None:
+    """The files a compare lists, a rename as both its names. None where it lists none, or as many as GitHub ever gives, so may be cut short."""
+    files = compared.get("files")
+    return None if files is None or len(files) >= 300 else [path for f in files for path in (f["filename"], f.get("previous_filename")) if path]
+
 
 def _checks(pr: dict[str, Any]) -> list[dict[str, str]]:
     return [{"name": c.get("name") or c.get("context", ""), "state": (c.get("conclusion") or c.get("status") or "") if c.get("__typename") == "CheckRun" else c.get("state", ""), "link": c.get("detailsUrl") or c.get("targetUrl") or ""} for c in pr["statusCheckRollup"] or []]
@@ -1026,7 +1032,32 @@ class Tools:
         """How far head is behind its base branch, and the base's head. GitHub's mergeStateStatus says BEHIND only where branch protection asks for it, so the two are compared."""
         pr = run_json("gh", "pr", "view", url, "--json", "baseRefName,mergeable")
         found = self._compare(url, pr["baseRefName"], head)
-        return {"behind": found["behind_by"], "base": found["base_commit"]["sha"], "branch": pr["baseRefName"], "mergeable": pr.get("mergeable") or "UNKNOWN"}
+        theirs = None
+        if found["behind_by"]:
+            try:
+                theirs = _paths(self._compare(url, head, found["base_commit"]["sha"]))
+            except (ToolError, ValueError) as failed:  # not knowing brings the PR up to date
+                print(f"reading what {pr['baseRefName']} changed since {url}: {failed}")
+        return {"behind": found["behind_by"], "base": found["base_commit"]["sha"], "branch": pr["baseRefName"], "mergeable": pr.get("mergeable") or "UNKNOWN", "files": _paths(found), "theirs": theirs}
+
+    def behind(self, url: str, base: str, head: str) -> int:
+        return self._compare(url, base, head)["behind_by"]
+
+    def strict(self, url: str, branch: str) -> bool:
+        """Whether the base asks for an up-to-date branch. Classic protection hides that from read access, so GitHub's state for the PR stands in."""
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
+        rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        if any(rule["type"] == "required_status_checks" and rule["parameters"].get("strict_required_status_checks_policy") for rule in rules):
+            return True
+        state = run_json("gh", "pr", "view", url, "--json", "mergeStateStatus")["mergeStateStatus"]
+        if state == "BEHIND":
+            return True
+        found = run_json("gh", "api", f"{path}/branches/{name}")
+        return state in ("BLOCKED", "UNKNOWN") and found["protected"] and bool(found["protection"]["required_status_checks"]["contexts"])
+
+    def commit_sha(self, repo: str, ref: str) -> str:
+        return run_json("gh", "api", f"repos/{repo}/commits/{quote(ref)}")["sha"]
 
     def required_checks(self, url: str, branch: str) -> list[str]:
         """The names of the checks the base requires, by its rulesets and its classic protection. Raises where it can't tell, so that never reads as none.
@@ -1055,6 +1086,11 @@ class Tools:
 
     def in_stack(self, url: str) -> bool:
         return self._stack(url) is not None
+
+    def stack_base(self, url: str) -> str:
+        """The branch under the bottom layer of the PR's stack."""
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        return run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{self._stack(url)['number']}")["pull_requests"][0]["base"]["ref"]
 
     def stale_below(self, url: str) -> dict[str, Any] | None:
         """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
@@ -1768,6 +1804,14 @@ class Tools:
         """The commands that revert what's been committed since old, newest first. One can't cover both kinds, as a merge needs its first parent named."""
         found = run("git", "log", "--first-parent", "--format=%H %P", f"{old}..HEAD", cwd=work).splitlines()
         return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found) if old not in parents[1:]]  # a merge of old itself brought in nothing that wasn't pushed already
+
+    def scan(self, work: Path, since: str) -> str:
+        """What the scanners find in the files changed since, uncommitted and new ones included."""
+        try:
+            changed = _names(work, "diff", "--name-only", "--no-renames", "--diff-filter=d", since, self.proof_snapshot(work), "--")
+        except (ToolError, OSError):
+            return "- Every scanner skipped, so nothing is known: git couldn't list the changed files"
+        return scanners.scan(work, changed)
 
     def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
         """Files that look like secrets, and lines that do as path:line, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""

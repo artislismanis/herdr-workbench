@@ -6,12 +6,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import app_evidence, learn
+from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text
 from .proof import criteria
 from .review import section
 from .shell import ToolError
-from .store import Run
+from .store import Run, Store
 
 
 STEP_TIMEOUT = 45 * 60
@@ -52,6 +52,7 @@ MOVED = "someone else has pushed"  # in a stop's reason: the PR has a head works
 UNMERGED = "into the fix failed"  # in a stop's reason: the PR's head couldn't be merged in, which a retry would only repeat
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
 DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again
+BASES = "base-merges.json"  # by PR URL: each merge workshop made, while its CI on the base is unfinished or red, and for a while after
 MERGE_ROUNDS = 3  # updates of one branch for one go, before a base that keeps moving is yours to deal with
 
 
@@ -161,10 +162,10 @@ def estimating(choices: list[str]) -> str:
     parts = (
         "\n\nOne ticket builds one PR. Where the design needs more than one, agree the split with them, and write each PR in build order "
         "as a line that is exactly `PR:` and its title" + ", then ` | ` and its size" + (" from the choices below" if choices else ", S, M or L") + ", just before the `QUEUE:` line. "
-        "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` or `OWNS:` lines. "
+        "This ticket builds the first, and workshop files a ticket for each of the rest, each blocked by the one before. A design of one PR needs no `PR:` line. "
         "Where a PR needs none of the code of the PRs before it, end its line with ` | alone`: its ticket has no blocker, so it starts at once, beside the rest."
-        "\n\nAlso agree which files each PR owns, and write one line per PR with the `PR:` lines, before the `QUEUE:` line: exactly `OWNS:`, the PR's number, "
-        "then its files, or folders ending in `/`, separated by spaces, such as `OWNS: 2 src/board.py tests/board/`. No globs. "
+        "\n\nAlso agree which files each PR owns, and write one line per PR before the `QUEUE:` line, a design of one PR too: exactly `OWNS:`, the PR's number, "
+        "then its files, or folders ending in `/`, separated by spaces, such as `OWNS: 2 src/board.py tests/board/`, or `OWNS: 1 src/board.py` for one PR. No globs. "
         "Two PRs that need the same file can't run at the same time, so a PR after the first that's marked ` | alone` shares no file with another."
     )
     if not choices:
@@ -298,21 +299,28 @@ def blocked_by(parts: list[tuple[str, str, bool]], n: int) -> int:
     return next(m for m in range(n - 1, 0, -1) if m == 1 or not parts[m - 1][2])
 
 
+def listed(words: list[str]) -> list[str]:
+    """The files and folders on an `OWNS:` or `FILES:` line, split by spaces or commas. A remark in brackets, such as `(high confidence)`, is no path. Raises ValueError where the line can't be used."""
+    text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " ", " ".join(words).replace(",", " "))
+    paths = [path for word in text.split() if (path := word.strip("`").removeprefix("./"))]
+    if not paths:
+        raise ValueError("names no path")
+    if any(mark in path for path in paths for mark in "*?["):
+        raise ValueError("has a glob, so name each file, or a folder ending in `/`")
+    return paths
+
+
 def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
-    """What follows `OWNS:` on each such line of a split into `count` PRs: a PR's number, then the files and folders it owns."""
+    """What follows `OWNS:` on each such line of a design of `count` PRs: a PR's number, then the files and folders it owns."""
     owned: dict[int, list[str]] = {}
     for line in lines:
         number, *words = line.replace(",", " ").split() or [""]
-        paths = [path for word in words if (path := word.strip("`").removeprefix("./"))]
-        wrong = (
-            f"gives no PR number from 1 to {count}" if not (number.isdecimal() and 1 <= int(number) <= count)
-            else "names no path" if not paths
-            else "has a glob, so name each file, or a folder ending in `/`" if any(mark in path for path in paths for mark in "*?[")
-            else ""
-        )
-        if wrong:
-            raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.")
-        owned.setdefault(int(number), []).extend(paths)
+        try:
+            if not (number.isdecimal() and 1 <= int(number) <= count):
+                raise ValueError(f"gives no PR number from 1 to {count}")
+            owned.setdefault(int(number), []).extend(listed(words))
+        except ValueError as wrong:
+            raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.") from wrong
     return owned
 
 
@@ -326,6 +334,34 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
     return sum(not any(_within(path, owner) for owner in owned) for path in set(changed))
 
 
+def shared(ours: list[str], theirs: list[str]) -> str:
+    """A path both lists hold: the file, or the folder inside the other one. Nothing where they share none."""
+    return next((max(a, b, key=len) for a in ours for b in theirs if _within(a, b) or _within(b, a)), "")
+
+
+def delivers(run: Run) -> bool:
+    """A run that builds a ticket into a PR, the one kind whose files others wait for."""
+    return not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent)
+
+
+def holding(store: Store, repo: str, until: str) -> list[Run]:
+    """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet."""
+    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr))]
+
+
+def awaits_files(run: Run) -> bool:
+    """Whether a run still has its check of shared files to pass. One back at tasks plans again first."""
+    return run.files_due and run.step > run.index_of("tasks")
+
+
+def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
+    """Why a delivery with these files waits: one of `runs`, not in `skip`, that shares a path and is past its own wait or got its list before `before`. Nothing where none does."""
+    for run in runs:
+        if run.key not in skip and (not run.files_due or run.files_at < before) and (both := shared(ours, workstreams.talked(store, run.repo, run.key) or run.files_planned)):
+            return f"Waits for {run.key}, which plans to change `{both}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+    return ""
+
+
 def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]]) -> None:
     """Parks where two PRs that can run at the same time own one path."""
     waits_on: dict[int, set[int]] = {}
@@ -335,11 +371,8 @@ def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]
         for m in range(1, n):
             if m in waits_on[n]:
                 continue
-            for ours in owned.get(m, []):
-                for theirs in owned.get(n, []):
-                    if _within(theirs, ours) or _within(ours, theirs):
-                        both = max(ours, theirs, key=len)  # the file, or the folder inside the other one
-                        raise Park(f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.")
+            if both := shared(owned.get(m, []), owned.get(n, [])):
+                raise Park(f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.")
 
 
 def size_named(choice: str) -> str:

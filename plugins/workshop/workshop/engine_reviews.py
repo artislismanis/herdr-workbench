@@ -81,6 +81,22 @@ class Reviews:
         mine = {f["id"] for f in findings(text) or [] if f["kind"] in ("blocking", "needs you")}
         return {id: block for id, block in finding_blocks(text).items() if id in mine}
 
+    def _suite(self, run: Run) -> str:
+        """What an independent review is told to run: less where CI passed on the very files it reads."""
+        full = "Run the repo's own checks yourself."
+        if not run.pr or run.baseline:
+            return full
+        try:
+            head, checks = self.tools.checks(run.pr)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"CI before the independent review: {failed}")
+            return full
+        tests = [c for c in checks if c["name"] == "test"]
+        if head != run.read_head or not tests or not all(c["state"] == "SUCCESS" and c["link"] for c in tests):
+            return full
+        links = " and ".join(c["link"] for c in tests)
+        return f"CI passed on `{head}`, the commit you're reading: {links}. Don't run the repo's checks or its full test suite. Name that CI run under \"What you checked\". Still run the tests the diff touches, and whatever a suspected fault needs."
+
     def _finish_independent(self, run: Run) -> None:
         """A clean verdict is offered for merge at the commit the reviewer read. A blocking one waits for the tick to start a reply run. Nothing here approves or merges."""
         report = self.store.files(run) / "independent-review.md"

@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import curses
 import json
+import os
 import re
 import shlex
 import sys
@@ -12,8 +13,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import workshop.engine  # noqa: E402,F401  # first, or the next imports form a cycle when run alone
 from workshop.board import Board  # noqa: E402
 from workshop.boardview import FILE_NOTES, home_step, pulse, timeline, Line, Span, ago, backlog, waiting, block, cell, clean, columns, deliveries, drill, first_line, full_pile, now_view, operations, limit_style, doing, WORDS, pull, pull_status, pull_story, pulls, recent, refs, run_item, run_style, stage_groups, stage_state, stale, timeline, to_go, usage_line, usage_view, working  # noqa: E402
+from workshop.engine_base import MERGE_HEADS, MERGES, SELF_REVIEW_FILES, SIDE_FILES  # noqa: E402
 from workshop.store import HERDR, Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 from board_fakes import PIPELINE, WIDE, event, joined, pr, run, texts  # noqa: E402
@@ -798,6 +801,46 @@ class PRs(unittest.TestCase):
         done.pipeline = {"name": "x", "steps": [{"id": "ai-review", "kind": "agent", "prompt": "ai-review.md"}, {"id": "security", "kind": "agent", "prompt": "security.md"}]}
         lines = [line.text for line in timeline(done, [], ("/x/ai-review.md", "/x/notes.json", "/x/security.md"), WIDE)]
         self.assertLess(next(i for i, text in enumerate(lines) if "notes.json" in text), next(i for i, text in enumerate(lines) if "security.md" in text))
+
+    def delivered(self, *names, staged=True):
+        done = run("7", "done")
+        steps = [{"id": step, "kind": "agent"} for step in ("tasks", "implement", "proof", "pr-text", "open-pr", "ci", "security", "restack", "copilot")]
+        done.pipeline = {"name": "ticket", "steps": steps, **({"ticket_stage": "Plan and Design"} if staged else {})}
+        done.step = len(steps)
+        return [line.text for line in timeline(done, [], tuple(f"/x/{name}" for name in ("brief.md", *names)), WIDE, earlier=True)]
+
+    def test_files_written_while_delivering_stay_out_of_the_ticket_group(self):
+        for staged in (True, False):
+            lines = self.delivered("feedback.md", "stale-1.review.md", "lead.json", "evidence.md", "tasks.md", "implement.md", staged=staged)
+            ticket = lines[:next(i for i, text in enumerate(lines) if "● tasks" in text)]
+            self.assertEqual([text for text in ticket if ".md" in text or ".json" in text and "brief" not in text], [text for text in ticket if "brief.md" in text])
+            self.assertTrue(any("evidence.md" in text for text in lines))
+
+    def test_the_write_time_picks_the_step(self):
+        ran = run("7", "done")
+        ran.pipeline = {"name": "ticket", "steps": [{"id": step, "kind": "agent"} for step in ("tasks", "implement", "ci")]}
+        ran.step = 2
+        events = [event("step", step=step, state="running", at=f"2026-10-31T12:3{n}:00Z") for n, step in enumerate(("tasks", "implement", "ci"))]
+        start = datetime(2026, 10, 31, 12, 30, tzinfo=UTC).timestamp()
+        with tempfile.TemporaryDirectory() as folder:
+            for name, after, step in (("findings.json", 30, 0), ("findings.json", 90, 1), ("departures.md", 30, 1), ("disputed.md", 90, 2), ("standards.md", 30, 1), ("rubric.md", 60.5, 1), ("rounds.json", 30, 1), ("held-ci.md", 500, 2)):
+                path = Path(folder) / name
+                path.write_text("x")
+                os.utime(path, (start + after, start + after))
+                self.assertEqual(step, home_step(str(path), ran, events), name)
+
+    def test_a_file_nothing_can_place_goes_under_other_last(self):
+        lines = self.delivered("invented.md")
+        self.assertIn("Other", lines[-2])
+        self.assertIn("invented.md", lines[-1])
+        self.assertNotIn("Other", " ".join(lines[:-2]))
+
+    def test_every_known_run_file_has_a_home(self):
+        known = {*FILE_NOTES, MERGES, MERGE_HEADS, *SELF_REVIEW_FILES, *(name for names in SIDE_FILES.values() for name in names)} - {"brief.md", "answers.md", "context.md"}
+        lines = self.delivered(*sorted(known))
+        self.assertNotIn("Other", " ".join(lines))
+        ticket = lines[:next(i for i, text in enumerate(lines) if "● tasks" in text)]
+        self.assertFalse([name for name in known if any(name in text for text in ticket)])
 
     def test_replies_show_before_they_go(self):
         draft = run("reply-7", "done", pr="u", replying=True)

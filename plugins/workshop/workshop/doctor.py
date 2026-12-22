@@ -19,7 +19,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .engine_base import PENDING, STOPS
-from . import autoapprove, hidden, updates
+from . import autoapprove, hidden, scanners, updates
 from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
@@ -101,6 +101,11 @@ def _tools() -> list[Result]:
         *[Result(f"tool {t}", shutil.which(t) is not None, "not on PATH") for t in TOOLS],
         *[_versioned(t, pinned[t]) for t in MINIMUMS],
     ]
+
+
+def _scanners() -> list[Result]:
+    """Which of security's scanners can run. None is needed, as security notes a skipped one and goes on."""
+    return [Result(f"scanner {s.name}", True, note="" if shutil.which(s.tool) else f"{s.tool} is not on PATH, so security skips it") for s in scanners.SCANNERS]
 
 
 def _skip(name: str, host: str) -> Result:
@@ -903,7 +908,7 @@ def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str, read:
 
 
 def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, token: str = "", probe: bool = False, read: str = "", lead: str = "") -> list[Result]:
-    results = [*_tools(), settings_check("your Claude settings", claude_settings())]
+    results = [*_tools(), *_scanners(), settings_check("your Claude settings", claude_settings())]
     results += [temp_space(Path(folder)) for folder in dict.fromkeys(["/tmp", temp_folder()]) if folder]
     if token:
         results.append(token_file(Path(cfg["github"]["agent_token_file"]).expanduser()))

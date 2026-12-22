@@ -13,13 +13,15 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, commit_rules, listed_prs, pack_note, refused_note, step_prompt
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, holding, listed, listed_prs, pack_note, refused_note, step_prompt, waits_for
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
+
+HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 
 
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
@@ -691,10 +693,15 @@ class Steps:
         asked = draft + tests
         start = lambda: f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)  # noqa: E731
         since = start() if "{from}" in asked else ""
+        if _is_security(step):
+            run.scanned = self.tools.scan(work, since or self.tools.fork_point(work, run.base))
+            (self.store.files(run) / "scanners.md").write_text(f"## Scanners\n\n{run.scanned}\n", encoding="utf-8")
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": self._last_seen(run, step), "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
             command = run.commands.get("test")
             fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
+        if "{suite}" in asked:
+            fills["{suite}"] = self._suite(run)
         if "{standards}" in asked:
             fills["{standards}"] = str(self._standards(run))
         if "{rubric}" in asked:
@@ -755,6 +762,10 @@ class Steps:
             if app_evidence.nothing_shown(said) and not run.no_visible_part:
                 listed = "; ".join(f"{number}. {line}" for number, line in enumerate(self._criteria(run), 1))
                 raise Park(f"{step['id']} showed nothing: every criterion is listed as not visible in the app, and the plan doesn't say the change has no visible part. {listed} See {report}. Pass it if that's right, or retry saying what to look at.")
+        if _is_security(step) and run.scanned:  # whatever the agent made of them
+            said, block = report.read_text(encoding="utf-8", errors="replace"), f"## Scanners\n\n{run.scanned}\n"
+            if block not in said:
+                report.write_text(f"{said.rstrip()}\n\n{block}", encoding="utf-8")
         if self._over_budget(run, step, verdict):
             return
         if verdict in TALKS:  # the talk signs off in the draft's place, so nothing reaches the ticket yet
@@ -955,6 +966,29 @@ class Steps:
             tasks = report.read_text(encoding="utf-8", errors="replace")
             run.bug = run.bug or bug_flag(tasks)
             run.no_visible_part = app_evidence.no_visible_part(tasks)  # a revised plan can take it back
+            run.files_planned = []
+            if found := re.findall(r"^FILES:(.*)$", tasks, re.MULTILINE):
+                try:
+                    run.files_planned = listed([found[-1]])
+                except ValueError as wrong:  # only a guess, so it never stops the run
+                    self.store.event(run, "check_failed", reason=f"files planned: the `FILES:` line {wrong}")
+            run.files_due = delivers(run) and not workstreams.talked(self.store, run.repo, run.key)
+            run.files_at = run.files_at or (self.clock() if run.files_due else 0.0)  # a run with a talk list had it from its start
+
+    def _held_for_files(self, run: Run) -> bool:
+        """A run with no talk learns its files at tasks, so it waits there for a run that is building one, or planned to first. It goes on by itself once that one lets go."""
+        if not awaits_files(run):
+            return False
+        until = self.overlap_waits_for(run)
+        others = holding(self.store, run.repo, until)
+        stack = {run.key, *(layer.key for layer in self.store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in self.store.stacked_on(r)})}
+        if reason := waits_for(self.store, others, run.files_planned, until, stack, run.files_at):
+            if reason != run.reason:
+                self.store.event(run, "files_held", reason=reason)
+            run.reason, run.wake_at = reason, self.clock() + HELD_CHECK
+            return True
+        run.files_due, run.reason = False, ""
+        return False
 
     def _brief_missing(self, run: Run, step: dict[str, Any]) -> str:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do. Says what to put right, or nothing."""

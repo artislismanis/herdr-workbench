@@ -138,10 +138,14 @@ class Run:
     ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule
     prompted_with: list[str] = field(default_factory=list)  # the last agent prompt's own prompt name, sender and earlier report, for a rule's restart
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
+    scanned: str = ""  # what the scanners found this round, held here as an agent can write in the run folder
     rerun_red: str = ""  # the head whose failed Actions checks the ci step is to rerun, as an agent asked
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
+    files_planned: list[str] = field(default_factory=list)  # the `FILES:` line of the last tasks report, which a design talk's list outranks
+    files_at: float = 0.0  # when its first tasks step ended, which orders two runs that wait on a file they share
+    files_due: bool = False  # its tasks step ended with no talk list, and it has yet to pass its check of shared files
     no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
     proof_tree: str = ""  # the worktree's files as the proof found them
     proof_base: str = ""  # the base's files with the regression test laid over them
