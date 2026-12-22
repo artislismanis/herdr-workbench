@@ -27,7 +27,7 @@ Drive delivery at pace.
 - Ask before you drop a run, in one line. A pause goes to the person, as no command pauses a run.
 - The person reorders the queue with `p` on the Backlog tab. `workshop merge-after` changes the order of merges, not of the queue.
 - `workshop start <repo> <key>` gets a ticket past `max_open_prs`. For any other block, give the person the one line that unblocks it.
-- While runs build, keep one `sleep 600` in the background. When it ends, take your next look.
+- While runs build, keep one `sleep 300` in the background. When it ends, take your next look.
 - Never idle while runs build. Start the next planning step, such as `workshop prepare <key>`.
 - Have a second agent check each follow-up draft. Do that before you ask the person about it.
 - Clear stops and holds. A gate still waits for the person's go.
