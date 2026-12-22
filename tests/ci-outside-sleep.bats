@@ -16,7 +16,7 @@ teardown() {
 
 # The `run: |` block of the ci.yml step named $1.
 step_script() {
-  awk -v name="      - name: $1" '
+  awk -v name="        name: $1" '
     $0 == name { found = 1; next }
     found && /^        run: \|$/ { run = 1; next }
     run && !/^          / { exit }
