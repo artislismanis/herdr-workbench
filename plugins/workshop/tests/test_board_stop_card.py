@@ -463,6 +463,12 @@ class Card(unittest.TestCase):
         self.assertIn("- Leave it, and say what to change.", text)
         self.assertIn("Recommendation: Approve and merge it, as the review is clean.", text)
 
+    def test_the_next_command_forgets_an_old_failure(self):
+        self.board.failed = True
+        with mock.patch("workshop.board.threading.Thread"):
+            self.board.send("review", "r/1")
+        self.assertFalse(self.board.failed)
+
     def test_opening_from_a_card_counts_for_its_run(self):
         self.stopped("1")
         self.stopped("2")

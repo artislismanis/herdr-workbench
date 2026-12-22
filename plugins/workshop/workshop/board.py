@@ -546,7 +546,7 @@ class Board:
             self.record.acted()
         if self.asking:
             if self.failed:  # the card holds the message, so a key has been read past it
-                self.message, self.failed = "", False
+                self.message = ""
             if key in (curses.KEY_NPAGE, curses.KEY_PPAGE):
                 self.scroll(PAGE if key == curses.KEY_NPAGE else -PAGE, width)
             else:
@@ -1178,7 +1178,7 @@ class Board:
             self.pending.append(args)
             if self.refreshing:
                 return
-            self.refreshing = True
+            self.refreshing, self.failed = True, False
         threading.Thread(target=self.work_through, daemon=True).start()
 
     def work_through(self) -> None:
