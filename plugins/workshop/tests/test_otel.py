@@ -182,6 +182,7 @@ class Where(Telemetry):
         key, cert = self.folder / "key.pem", self.folder / "ca.pem"
         subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", str(key), "-out", str(cert)], check=True, capture_output=True)
         context = otel.ssl.SSLContext(otel.ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = otel.ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(cert, key)
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.on(self.url.replace("http:", "https:"), NODE_EXTRA_CA_CERTS=str(cert))
