@@ -15,7 +15,7 @@ class LeadTab(unittest.TestCase):
     def test_the_brief_tells_the_lead_to_drive_delivery(self):
         for tickets in ("", "[ai]"):
             job = section(lead_brief(tickets), "Drive delivery", "##")
-            for wanted in ("Drive delivery at pace", "most valuable change goes first", "faster or harder to break", "At each look", "top run is building", "over 10 minutes", "Ask before you drop", "A pause goes to the person", "one line that unblocks", "`sleep 300` in the background", "Never idle while runs build", "next planning step", "a second agent check", "stops and holds", "no progress for 15 minutes", "A report alone does not count", "Never report the same blocker twice", "bring a decision"):
+            for wanted in ("Drive delivery at pace", "most valuable change goes first", "faster or harder to break", "At each look", "top run is building", "within 10 minutes", "Ask before you drop", "A pause goes to the person", "one line that unblocks", "`sleep 300` in the background", "Never idle while runs build", "next planning step", "a second agent check", "stops and holds", "no progress for 15 minutes", "A report alone does not count", "Never report the same blocker twice", "bring a decision", "`p` on the Backlog tab", "`workshop merge-after`", "past `max_open_prs`", "conflict fix waiting to push, still waits for the person's go", "size and risk before you prepare", "even when nothing is building", "Never type a yes", "spare slot", "what changed", "worst first", "Measure again"):
                 with self.subTest(tickets=tickets, wanted=wanted):
                     self.assertIn(wanted, job)
 
