@@ -58,6 +58,12 @@ class Merges(Case):
         self.engine.person = person
         return merge(self.engine, self.cfg(table, act), URL)
 
+    def stack(self, *below):
+        """Puts the PR over others, on a branch that requires no check."""
+        self.tools.below, self.tools.stacked = below, True
+        self.tools.against_base = lambda url, head: {"behind": 0, "base": "base1", "branch": "layer1", "mergeable": "MERGEABLE"}
+        self.tools.required_checks = lambda url, branch: ["ci"] if branch == "main" else []
+
     def refuses(self, why, table=BOTH, **how):
         with self.assertRaisesRegex(ToolError, why):
             self.go(table, **how)
@@ -74,7 +80,7 @@ class Merges(Case):
 
     def test_a_cell_in_merge_alone_waits_for_a_review_though_the_repo_has_admin(self):
         self.labels("size-m", "risk-low")
-        for decision, asks in (("REVIEW_REQUIRED", False), ("CHANGES_REQUESTED", False), ("", True)):
+        for decision, asks in (("REVIEW_REQUIRED", False), ("", True)):
             self.tools.pr["reviewDecision"], self.tools.asks_review = decision, asks
             self.refuses("isn't approved")
         self.tools.pr["reviewDecision"] = "APPROVED"
@@ -133,7 +139,7 @@ class Merges(Case):
 
     def test_every_layer_of_a_stack_counts(self):
         lower = "https://github.com/o/r/pull/8"
-        self.tools.below = (lower,)
+        self.stack(lower)
         self.tools.closes = lambda url: {"8": ["size-s", "risk-high"]}
         self.refuses("pull/8 closes 8, which is S-high")
         self.tools.closes = lambda url: {"8": ["size-m", "risk-low"]}  # in merge, and not in admin
@@ -141,16 +147,46 @@ class Merges(Case):
         self.tools.pr["reviewDecision"] = "APPROVED"
         real = self.tools.checks
         self.tools.checks = lambda url: ("b1", [{"name": "ci", "state": "FAILURE", "link": ""}]) if url == lower else real(url)
-        self.refuses("the checks of .*pull/8 haven't all passed")
+        self.refuses("pull/8 has checks failed")
         self.tools.checks = lambda url: ("b1", [{"name": "lint", "state": "SUCCESS", "link": ""}]) if url == lower else real(url)
-        self.refuses("the checks of .*pull/8 haven't all passed")
+        self.refuses("ci hasn't passed on .*pull/8")
         self.tools.checks = real
+        self.tools.pr["isDraft"] = True
+        self.refuses("pull/8 is a draft")
+        self.tools.pr["isDraft"] = False
+        self.tools.open_threads = lambda url: url == lower
+        self.refuses("pull/8 has an open thread")
+        self.tools.open_threads = lambda url: 0
         self.go()
         self.assertEqual(self.merged, [False])
 
     def test_a_stack_whose_layers_are_all_in_admin_skips_the_review(self):
-        self.tools.below, self.tools.closes = ("https://github.com/o/r/pull/8",), lambda url: {"8": ["size-s", "risk-low"]}
+        self.stack("https://github.com/o/r/pull/8")
+        self.tools.closes = lambda url: {"8": ["size-s", "risk-low"]}
         self.go()
+        self.assertEqual(self.merged, [True])
+
+    def test_the_top_of_a_stack_needs_the_checks_its_foot_requires(self):
+        self.stack("https://github.com/o/r/pull/8")
+        self.tools.closes = lambda url: {"8": ["size-s", "risk-low"]}
+        for found in ([], [{"name": "lint", "state": "SUCCESS", "link": ""}]):
+            self.tools.checks = lambda url: ("a1", found if url == URL else [{"name": "ci", "state": "SUCCESS", "link": ""}])
+            self.refuses("main requires ci, not started yet")
+
+    def test_required_checks_that_cant_be_read_stop_a_merge_without_you(self):
+        self.tools.required_checks = mock.Mock(side_effect=ToolError("HTTP 403"))
+        self.refuses("can't read which checks main requires")
+        self.go(person=True)
+        self.assertEqual(self.merged, [True])
+
+    def test_admin_never_skips_changes_requested(self):
+        self.tools.pr["reviewDecision"] = "CHANGES_REQUESTED"
+        self.refuses("has changes requested")
+        self.tools.pr["reviewDecision"], self.tools.blocked = "", ["ann"]  # the rules ask for no review
+        for labels in (("size-s", "risk-low"), ("size-m", "risk-low")):
+            self.labels(*labels)
+            self.refuses("has changes requested")
+        self.go(person=True)
         self.assertEqual(self.merged, [True])
 
     def test_a_merge_that_waited_is_weighed_again_and_a_persons_is_not(self):
@@ -167,6 +203,19 @@ class Merges(Case):
         self.engine.store.write(MERGING, {URL: WAITS | {"fixing": "conflict-9", "fixed": "a1"}})
         finish_merges(self.engine, self.cfg(None))
         self.assertIn("code you haven't seen", self.engine.store.read(DROPPED)[URL]["why"])
+        self.assertEqual(self.merged, [])
+
+    def test_a_base_update_after_a_conflict_fix_leaves_the_merge_the_leads(self):
+        self.tools.stale = 1
+        self.engine.store.write(MERGING, {URL: WAITS | {"fixing": "conflict-9", "fixed": "a1"}})
+        finish_merges(self.engine, self.cfg(BOTH))
+        entry = self.engine.store.read(MERGING)[URL]
+        self.assertEqual((entry["rounds"], entry.get("lead")), (1, True))
+        self.tools.stale = 0
+        self.labels("size-l", "risk-high")
+        self.engine.store.write(MERGING, {URL: entry | {"ready": True, "since": 0.0, "rounds": 0}})
+        finish_merges(self.engine, self.cfg(BOTH))
+        self.assertIn("DE-1 is L-high", self.engine.store.read(DROPPED)[URL]["why"])
         self.assertEqual(self.merged, [])
 
     def test_a_draft_the_lead_merges_is_saved_as_the_leads_until_you_press_m(self):
@@ -216,10 +265,6 @@ class Reads(unittest.TestCase):
             with self.assertRaisesRegex(ToolError, "waits for you"):
                 self.ask("closes", graphql=bad)
 
-    def test_the_layers_that_land_with_a_pr(self):
-        parts = [{"number": number, "state": state, "html_url": f"https://github.com/o/r/pull/{number}"} for number, state in ((6, "closed"), (8, "open"), (9, "open"), (10, "open"))]
-        self.assertEqual(self.ask("layers", stacks_3={"pull_requests": parts}, stacks=[[{"open": True, "number": 3, "pull_requests": parts}]]), ["https://github.com/o/r/pull/8", URL])
-        self.assertEqual(self.ask("layers", stacks=[[]]), [URL])
 
 
 class WhoAsked(unittest.TestCase):

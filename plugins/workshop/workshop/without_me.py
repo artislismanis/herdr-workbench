@@ -5,7 +5,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from .engine import STOPS, Engine, ci_state
-from .engine_base import unfinished
 from .launch import acts_of, prepare_source
 from .pipeline import RISKS, SIZES
 from .shell import Offline, ToolError
@@ -45,6 +44,11 @@ def pr_cell(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[s
     return f"{url} closes {' and '.join(tickets) or 'no ticket'}, which", cell_now(engine, cfg, name, tickets)
 
 
+def landing(engine: Engine, url: str) -> list[str]:
+    """The open PRs a merge of this one lands, the foot of its stack first."""
+    return [*(layer["html_url"] for layer in engine.tools.open_below(url)), url]
+
+
 def merge_check(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, list[str]]:
     """Why this PR can't merge without a person, or nothing where the repo allows it, and the cell of each PR that would land with it."""
     if not (listed := allowed(cfg, name, "merge")):
@@ -52,7 +56,7 @@ def merge_check(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tup
     if "merge" not in acts_of(cfg):
         return "`[lead] act` leaves out merge", []
     cells = []
-    for layer in engine.tools.layers(url):
+    for layer in landing(engine, url):
         what, cell = pr_cell(engine, cfg, name, layer)
         if not cell:
             return f"{what} has no size or no risk", []
@@ -67,33 +71,30 @@ def merge_refusal(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> s
 
 
 def not_ready(engine: Engine, url: str, admin: bool) -> str:
-    """What a merge with no person still waits for: a review the branch rules ask for, unless `admin` skips it, and the checks, draft state and threads of each layer below it."""
-    layers = engine.tools.layers(url)
-    base = engine.tools.stack_base(url) if len(layers) > 1 else engine.tools.pr_state(url, fresh=True)["baseRefName"]
-    decisions = {layer: "" if admin else engine.tools.pr_state(layer, fresh=True)["reviewDecision"] for layer in layers}
-    if waits := [layer for layer, decision in decisions.items() if decision not in ("", "APPROVED")]:
-        return f"{waits[0]} isn't approved"
-    if not admin and "" in decisions.values():
-        try:
-            asked = engine.tools.review_asked(url, base)
-        except Offline:
-            raise
-        except STOPS as failed:
-            return f"workshop can't read whether {base} asks for a review: {failed}"
-        if asked:
-            return f"{next(layer for layer, decision in decisions.items() if not decision)} isn't approved"
-    if len(layers) == 1:
-        return ""
-    needed = set(engine.tools.required_checks(url, base))
-    for layer in layers[:-1]:
-        checks = engine.tools.checks(layer)[1]
-        if ci_state(checks) == "failed" or unfinished(checks) or not checks or needed - {check["name"] for check in checks}:
-            return f"the checks of {layer} haven't all passed"
-        if engine.tools.pr_state(layer, fresh=True)["isDraft"]:
+    """What a merge with no person still waits for: a review that asks for changes, one the branch rules ask for unless `admin` skips it, and whatever would stop a layer below it."""
+    states = {layer: engine.tools.pr_state(layer, fresh=True) for layer in landing(engine, url)}
+    for layer, pr in states.items():
+        if pr["reviewDecision"] == "CHANGES_REQUESTED" or engine.tools.blockers(layer):
+            return f"{layer} has changes requested"
+        if layer == url:
+            continue
+        if pr["isDraft"]:
             return f"{layer} is a draft"
+        if ci_state(engine.tools.checks(layer)[1]) == "failed":
+            return f"{layer} has checks failed"
         if engine.tools.open_threads(layer):
             return f"{layer} has an open thread"
-    return ""
+    if admin or not (missing := [layer for layer, pr in states.items() if pr["reviewDecision"] != "APPROVED"]):
+        return ""
+    if any(states[layer]["reviewDecision"] for layer in missing):
+        return f"{missing[0]} isn't approved"
+    base = engine.tools.stack_base(url) if len(states) > 1 else states[url]["baseRefName"]
+    try:
+        return f"{missing[0]} isn't approved" if engine.tools.review_asked(url, base) else ""
+    except Offline:
+        raise
+    except STOPS as failed:
+        return f"workshop can't read whether {base} asks for a review: {failed}"
 
 
 def alone(engine: Engine, pending: dict[str, Any] | None) -> bool:

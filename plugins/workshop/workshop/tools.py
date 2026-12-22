@@ -1025,14 +1025,20 @@ class Tools:
         return cost.spent(work, since, until)
 
     def approvers(self, url: str) -> list[str]:
-        """Whose approval stands on the PR. Read by GraphQL, as gh pr view doesn't say which reviewers are bots."""
-        if (hit := self._warmed("approvers", url)) is not None:
-            return hit
+        """Whose approval stands on the PR."""
+        return hit if (hit := self._warmed("approvers", url)) is not None else _approved(self._reviewed(url))
+
+    def blockers(self, url: str) -> list[str]:
+        """Who asked for changes and still does. GitHub's own decision is blank where the rules ask for no review."""
+        return [who for who, review in prs.latest_reviews(self._reviewed(url)).items() if review["state"] == "CHANGES_REQUESTED"]
+
+    def _reviewed(self, url: str) -> dict[str, Any]:
+        """The PR's reviews. Read by GraphQL, as gh pr view doesn't say which reviewers are bots."""
         self.reads[owner_repo(url)] += 1
         pr = run_json("gh", "api", "graphql", "-f", f"url={url}", "-f", f"query={APPROVALS_QUERY}")["data"]["resource"]
         if not pr:
             raise ToolError(f"GitHub has no PR at {url}")
-        return _approved(pr)
+        return pr
 
     def rerequest(self, repo: Path, number: str, also: Sequence[str] = ()) -> None:
         """Those who asked for changes, as nobody else is holding the PR, and also those a push cost an approval."""
@@ -1190,6 +1196,14 @@ class Tools:
     def commit_sha(self, repo: str, ref: str) -> str:
         return run_json("gh", "api", f"repos/{repo}/commits/{quote(ref)}")["sha"]
 
+    def _rules(self, path: str, name: str) -> list[dict[str, Any]]:
+        try:
+            return run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        except ToolError as refused:
+            if "to enable this feature" not in str(refused):  # a private repo on a plan with no rules has none to enforce
+                raise
+            return []
+
     def required_checks(self, url: str, branch: str) -> list[str]:
         """The names of the checks the base requires, by its rulesets and its classic protection. Raises where it can't tell, so that never reads as none.
 
@@ -1197,12 +1211,7 @@ class Tools:
         """
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
-        try:
-            rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
-        except ToolError as refused:
-            if "to enable this feature" not in str(refused):  # a private repo on a plan with no rules has none to enforce
-                raise
-            rules = []
+        rules = self._rules(path, name)
         if any(rule["type"] == "workflows" for rule in rules):
             raise ToolError(f"{branch} requires whole workflows, whose checks can't be named before they start")
         scans = [scan["tool"] for rule in rules if rule["type"] == "code_scanning" for scan in rule["parameters"]["code_scanning_tools"]]  # GitHub names the check of each after its tool
@@ -1214,12 +1223,7 @@ class Tools:
         """Whether the base's rules ask for a review. Raises where it can't tell, as required_checks does. Classic protection says so only to an admin."""
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
-        try:
-            rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
-        except ToolError as refused:
-            if "to enable this feature" not in str(refused):
-                raise
-            rules = []
+        rules = self._rules(path, name)
         asks = [rule["parameters"] for rule in rules if rule["type"] == "pull_request"]
         if any(ask["required_approving_review_count"] or ask.get("require_code_owner_review") or ask.get("require_last_push_approval") or ask.get("required_reviewers") for ask in asks):
             return True
@@ -1236,18 +1240,6 @@ class Tools:
         if issues["totalCount"] > len(issues["nodes"]) or any(issue["repository"] != pr["baseRepository"] for issue in issues["nodes"]):
             raise ToolError(f"{url} waits for you: workshop can't read every ticket it closes.")
         return {str(issue["number"]): [label["name"] for label in issue["labels"]["nodes"]] for issue in issues["nodes"]}
-
-    def layers(self, url: str) -> list[str]:
-        """The open PRs that merge with this one, the bottom of its stack first and itself last."""
-        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
-        if (stack := self._stack(url)) is None:
-            return [url]
-        below = []
-        for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:
-            if layer["number"] == int(number):
-                break
-            below += [layer["html_url"]] if layer["state"] == "open" else []
-        return [*below, url]
 
     def _compare(self, url: str, base: str, head: str) -> dict[str, Any]:
         owner, repo = url.rstrip("/").split("/")[-4:-2]

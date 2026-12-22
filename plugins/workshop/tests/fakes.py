@@ -490,7 +490,7 @@ class FakeTools:
         self.bodies = [*getattr(self, "bodies", []), body]
 
     def pr_state(self, url, fresh=False):
-        return {"state": "OPEN", "isDraft": True, "baseRefName": "main"} | (self.pr if isinstance(self.pr, dict) else {})
+        return {"state": "OPEN", "isDraft": True, "baseRefName": "main", "reviewDecision": ""} | (self.pr if isinstance(self.pr, dict) else {})
 
     in_merge = False
 
@@ -531,8 +531,10 @@ class FakeTools:
     def stale_below(self, url):
         return None
 
+    below = ()  # the open layers under the PR
+
     def open_below(self, url):
-        return []
+        return [{"html_url": layer} for layer in self.below]
 
     def stack_base(self, url):
         return "main"
@@ -546,10 +548,10 @@ class FakeTools:
             raise self.asks_review
         return self.asks_review
 
-    below = ()  # the open layers under the PR
+    blocked = ()  # who asked for changes
 
-    def layers(self, url):
-        return [*self.below, url]
+    def blockers(self, url):
+        return list(self.blocked)
 
     def in_stack(self, url):
         if isinstance(self.stacked, Exception):
