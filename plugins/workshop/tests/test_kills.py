@@ -21,7 +21,7 @@ WIDE = (
 )
 SINGLE = ("kill 123", "kill -9 123", "kill -TERM 123", "kill -s TERM 123", "kill -0 123", 'kill "$pid"', "kill $!", "kill %1", "pgrep -f x", "pidof python3")
 
-NAMED = ('git commit -m "stop pkill -f x"', "grep -rn killall docs", "echo pkill")
+NAMED = ('git commit -m "stop pkill -f x"', "grep -rn killall docs", "echo pkill", "rg a=b pkill", "git commit -m 'a=b killall x'")
 
 
 class Kills(unittest.TestCase):
@@ -47,6 +47,10 @@ class Kills(unittest.TestCase):
     def test_a_command_that_only_names_pkill_or_killall_still_runs(self):
         for command in NAMED:
             self.assertEqual(refused(self.deny(), "Bash", command), [], command)
+
+    def test_a_leading_assignment_refuses_them_still(self):
+        for command in ("FOO=1 pkill -f x", "FOO=1 killall python3"):
+            self.assertTrue(refused(self.deny(), "Bash", command), command)
 
     def test_the_lead_tab_is_spared_them(self):
         self.assertFalse(refused(agent_settings(Path("/w"), kills=False)["permissions"]["deny"], "Bash", "pkill -f x"))
