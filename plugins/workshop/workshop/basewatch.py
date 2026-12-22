@@ -56,9 +56,10 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
     over = age >= CI_MINUTES * 60
     entry["commit"] = entry["commit"] or merge_commit(engine, url)
     checks = engine.tools.commit_checks(slug, entry["commit"]) if entry["commit"] else []
-    red = sorted({*entry["red"], *(c["name"] for c in checks if c["state"] in BASE_RED)} - set(entry.get("lifted", [])))
+    own = [c for c in checks if c["name"] not in entry.get("lifted", [])]
+    red = sorted({*entry["red"], *(c["name"] for c in own if c["state"] in BASE_RED)})
     if red:
-        if lifts(checks, red):
+        if lifts(own, red):
             entry["red"], entry["done"] = [], over
             return
         if entry["red"] and red != entry["red"]:
@@ -74,7 +75,7 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
             engine.store.write(BASES, records)  # first, so you're told once
             engine.tools.notify(f"Workshop: {entry['branch']} is red after #{url.rsplit('/', 1)[-1]}", f"{', '.join(red)} failed on the merge commit: {url}")
         return
-    entry["done"] = over and not unfinished(checks)  # GitHub lists some checks late, so a short list is not all of them
+    entry["done"] = over and not unfinished(own)  # GitHub lists some checks late, so a short list is not all of them
     if age >= CI_SETTLE:
         for other in records.values():
             older = (other["slug"], other["branch"]) == (slug, entry["branch"]) and other["at"] < entry["at"]

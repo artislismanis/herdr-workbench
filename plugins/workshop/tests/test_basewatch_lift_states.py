@@ -68,6 +68,16 @@ class LiftStates(Base):
         self.assertEqual([e["checks"] for e in self.engine.store.history() if e["type"] == "base_red"], [["lint"], ["lint", "test"]])
         self.engine.tools.notify.assert_called_once()
 
+    def test_a_rerun_of_a_later_failure_lifts_the_stop_though_the_lifted_one_still_shows_failed(self):
+        self.red(lint="FAILURE", test="IN_PROGRESS")
+        self.newer(lint="SUCCESS")
+        finish_merges(self.engine, CFG)
+        self.ci["merge1"] = checks(lint="FAILURE", test="FAILURE")
+        finish_merges(self.engine, CFG)
+        self.ci["merge1"] = checks(lint="FAILURE", test="SUCCESS")
+        self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+
     def test_a_newer_merge_lifts_the_stop_while_another_check_on_the_red_one_runs(self):
         self.red(lint="FAILURE", test="IN_PROGRESS")
         self.engine.tools.behind.return_value = 0
