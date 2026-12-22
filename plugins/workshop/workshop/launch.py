@@ -298,13 +298,19 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     path = Path(repo["path"]).expanduser()
     cell, decided, budget = "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
     wants_review = False
-    analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
-    if below is None and repo.get("stack") and not analysing and (reason := source.guard(key)):
-        below = stack_on(engine, repo, name, reason, key)
-    base = below.branch if below else repo.get("base", "main")
+
+    def placed(below: Run | None) -> tuple[bool, Run | None, str]:
+        analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
+        if below is None and repo.get("stack") and not analysing and (reason := source.guard(key)):
+            below = stack_on(engine, repo, name, reason, key)
+        return analysing, below, below.branch if below else repo.get("base", "main")
+
+    analysing, below, base = placed(below)
     engine.refuse(name, key, path, source, override, restart, below.key if below else "")  # before the read, which costs money
     rated = rate(engine, cfg, name, key)
     size, risk = rated.size, rated.risk
+    if rated.read:  # the lock was let go, so a blocker can have merged
+        analysing, below, base = placed(None)
     try:
         floor = "" if analysing else floor_of(engine, cfg, name, key) if floor is None else floor
     except BadFloor as bad:
@@ -394,10 +400,10 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
         if missing := [kind for kind in kinds if not values[kind]]:
             saved = engine.store.read(UNRATED).get(ref, {})
             if patient and engine.clock() < saved.get("retry_at", 0):
-                raise Unrated(saved["why"])
+                raise Unrated(f"{key} has no {' or '.join(missing)}: {saved['failed']}")
             try:
                 ticket = source.get(prep)
-                with unlocked():
+                with unlocked(f"Workshop stayed busy for {PATIENCE // 60} minutes after reading {key}, so it didn't start."):
                     answers = {kind: rating.read(engine, name, key, prep, kind, ticket) for kind in missing}
                 engine.tools.cool()  # the ticket can change while the model reads
                 for kind in missing:
@@ -412,13 +418,15 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
                     else:
                         engine.store.note(name, prep, "rated", risk=answers[kind], by="ai", suggested="")
                     values[kind], by[kind] = answers[kind], "ai"
+            except LockLost:
+                raise  # not a failed read, and unrated.json is not ours to write
             except STOPS as failed:
                 again = max(engine.clock() + READ_AGAIN, getattr(failed, "resets", 0))
-                raise Unrated(f"{key} has no {' or '.join(missing)}: {failed}", again) from failed
+                raise Unrated(f"{key} has no {' or '.join(missing)}: {failed}", again, str(failed)) from failed
     except Unrated as unrated:
         saved = engine.store.read(UNRATED)
         old = saved.get(ref, {})
-        entry = {"why": str(unrated), "since": old.get("since") or now(), "retry_at": unrated.retry_at or old.get("retry_at", 0)}
+        entry = {"why": str(unrated), "since": old.get("since") or now(), "retry_at": unrated.retry_at or old.get("retry_at", 0), "failed": unrated.failed or old.get("failed", "")}
         if entry != old:
             engine.store.write(UNRATED, saved | {ref: entry})
         raise
@@ -530,9 +538,12 @@ def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, 
         elif not (isinstance(tickets, MarkdownSource) and tickets.has(key)):
             title = re.split(r"(?<=[.!?])\s|\n", key, maxsplit=1)[0].rstrip(".!?")[:TITLE]
             key = tickets.create(title, key)
+    not_in_delivery(engine, name, key)
+    return name, key
+
+def not_in_delivery(engine: Engine, name: str, key: str) -> None:
     if engine.store.exists(name, key):
         raise KeyError(f"{key} is already in delivery, so preparing it would change what's being built")
-    return name, key
 
 def listed_key(tickets: MultiSource, typed: str) -> str:
     """The key that what you typed stands for in a repo with several sources, or nothing where it's words for a new ticket."""
@@ -570,21 +581,27 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
     path = Path(repo["path"]).expanduser()
     source, prep = prepare_source(cfg, name), f"prep-{key}"
     suggested, suggested_risk = take_suggestion(engine, f"{name}/{key}")
-    stages = source.stages(prep)
-    queued = source.in_queue(prep)
-    new = not stages and not queued
-    if (size or risk) and not new:
-        flag = {"S": "--small", "M": "--medium", "L": "--large"}[size] if size else f"--{risk}-risk"
-        if queued:
-            raise Park(f"{key} is already queued, so {flag} changes nothing. Take it out of the queue first, or start it with `workshop start`.")
-        raise Park(f"{key} is already past new, so {flag} changes nothing. Prepare it with no size or risk to go on from its stage.")
     talks = repo.get("prepare_pipeline", "prepare")  # past new, whatever its size
-    # All before the read and any label, so a refusal costs and writes nothing.
-    if being_prepared(engine, name, key):
-        raise Park(f"{key} is already being prepared.")
-    if reason := source.guard(prep):
-        raise Park(f"{key} can't be prepared: {reason}")
+
+    def checked() -> tuple[list[str], bool]:
+        stages, queued = source.stages(prep), source.in_queue(prep)
+        new = not stages and not queued
+        if (size or risk) and not new:
+            flag = {"S": "--small", "M": "--medium", "L": "--large"}[size] if size else f"--{risk}-risk"
+            if queued:
+                raise Park(f"{key} is already queued, so {flag} changes nothing. Take it out of the queue first, or start it with `workshop start`.")
+            raise Park(f"{key} is already past new, so {flag} changes nothing. Prepare it with no size or risk to go on from its stage.")
+        not_in_delivery(engine, name, key)
+        if being_prepared(engine, name, key):
+            raise Park(f"{key} is already being prepared.")
+        if reason := source.guard(prep):
+            raise Park(f"{key} can't be prepared: {reason}")
+        return stages, new
+
+    stages, new = checked()  # before the read and any label, so a refusal costs and writes nothing
     found = rate(engine, cfg, name, key, {kind: value for kind, value in (("size", size), ("risk", risk)) if value})
+    if found.read:  # the lock was let go, so the ticket can have closed, queued or started
+        stages, new = checked()
     chosen, rated = found.size, found.risk
     by, rated_by = ("you" if one == "prepare" else one for one in (found.sized_by, found.rated_by))
     if new:
@@ -839,8 +856,12 @@ def locked(root: Path, work: Callable[[], None], patience: float = 0, what: str 
         turn.release()
     return True
 
+class LockLost(ToolError):
+    """The lock couldn't be taken back after a wait, so nothing more may be done."""
+
+
 @contextmanager
-def unlocked() -> Iterator[None]:
+def unlocked(lost: str = "") -> Iterator[None]:
     """Lets go of the lock for a wait, and takes its turn for it again after. What was read before the wait is read again after it."""
     if not HOLDING:
         yield
@@ -851,7 +872,7 @@ def unlocked() -> Iterator[None]:
         yield
     finally:
         if not turn.take(PATIENCE, saving=True):
-            raise ToolError(f"{done()} {busy(turn.root)}")
+            raise LockLost(f"{lost or done()} {busy(turn.root)}")
 
 def waited(root: Path, work: Callable[[], None], what: str = "", saving: bool = False) -> None:
     """For what a person asks for, which no later tick would pick up, so it waits its turn rather than give up. `saving` is for the record of an act already done, which must run whatever the code."""

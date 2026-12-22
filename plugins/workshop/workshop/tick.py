@@ -13,7 +13,7 @@ from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, forget_unrated, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, rate, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
+from .launch import PATIENCE, TICK_WAIT, BadFloor, LockLost, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, forget_unrated, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, rate, read_limits, repo_of, running, save_skipped, set_room, stack_on, ticket_pipeline, work_of
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .rating import Unrated
@@ -667,6 +667,10 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                         return
                     if engine.store.exists(name, key) or being_prepared(engine, name, key) or key not in source.ready():
                         continue
+                    below = None  # the blocker can have merged
+                    if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason, key)):
+                        skipped[ticket] = reason
+                        continue
                     if held := open_prs_held(engine, cfg, name) or overlap_held(engine, cfg, name, key, below):
                         skipped[ticket] = held
                         continue
@@ -675,6 +679,8 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                 except (BadFloor, Unrated) as bad:  # the floor reads the labels again, which others can change
                     skipped[ticket] = str(bad)
                     continue
+            except LockLost:
+                raise  # nothing more starts without the lock
             except STOPS as failed:
                 if not isinstance(source, MultiSource):
                     raise

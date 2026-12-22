@@ -14,9 +14,9 @@ READERS = {"size": sizing, "risk": risk}
 class Unrated(Park):
     """The ticket has no single size and risk, so it doesn't start."""
 
-    def __init__(self, why: str, retry_at: float = 0.0) -> None:
+    def __init__(self, why: str, retry_at: float = 0.0, failed: str = "") -> None:
         super().__init__(why)
-        self.retry_at = retry_at
+        self.retry_at, self.failed = retry_at, failed
 
 
 def ask(engine: Any, name: str, key: str, logged_as: str, kind: str, ticket: Ticket, check: bool = False) -> tuple[str, str]:
@@ -29,7 +29,7 @@ def ask(engine: Any, name: str, key: str, logged_as: str, kind: str, ticket: Tic
 
 def read(engine: Any, name: str, key: str, logged_as: str, kind: str, ticket: Ticket, check: bool = False) -> str:
     if not (value := ask(engine, name, key, logged_as, kind, ticket, check)[0]):
-        raise ToolError(f"the {kind} read gave no answer in the shape asked for")
+        raise ToolError("the read gave no answer in the shape asked for")
     return value
 
 

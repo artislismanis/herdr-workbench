@@ -17,14 +17,14 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
 from workshop.doctor import rating_labels_made  # noqa: E402
 from workshop.engine import Park  # noqa: E402
-from workshop.launch import begin, carry_rating, rate  # noqa: E402
+from workshop.launch import LockLost, begin, begin_prepare, carry_rating, rate  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import MarkdownSource, PrepareSource, SweepSource, rating_labels  # noqa: E402
+from workshop.sources import MarkdownSource, MultiSource, PrepareSource, SweepSource, rating_labels  # noqa: E402
 from workshop.stats import stats, stats_data  # noqa: E402
 from workshop.store import UNRATED, Run, Store  # noqa: E402
-from workshop.tick import clear_unrated  # noqa: E402
+from workshop.tick import clear_unrated, start_ready  # noqa: E402
 from workshop.tools import UsageLimit  # noqa: E402
-from cli_patch import cli_patch  # noqa: E402
+from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
 from fakes import rates  # noqa: E402
 
 
@@ -78,6 +78,27 @@ class Rating(unittest.TestCase):
         self.held = ["size-s"]
         self.begin()
         self.assertEqual(self.calls, ["read risk", "label risk-low", "claim"])
+
+    def test_a_lost_lock_stops_a_tick_on_a_repo_with_several_sources(self):
+        source = mock.Mock(spec=MultiSource)
+        source.failed, source.held.return_value, source.ready.return_value = {}, [], ["gh:7", "gh:8"]
+        source.guard.return_value = ""
+        self.engine.in_order.side_effect = lambda repo, keys: keys
+        self.engine.throttle.hold_new.return_value = ""
+        lost = mock.Mock(side_effect=LockLost("busy"))
+        with cli_patch("make_source", return_value=source), cli_patch_multiple(save_skipped=mock.Mock(), running=mock.Mock(return_value=[])), mock.patch("workshop.tick.ticket_pipeline"), mock.patch("workshop.tick.rate", lost), self.assertRaises(LockLost):
+            start_ready(self.engine, self.CFG | {"max_active": 9})
+        self.assertEqual((lost.call_count, self.calls), (1, []))
+
+    def test_prepare_stops_where_the_ticket_started_during_the_read(self):
+        def read(*args, **how):
+            self.engine.store.save(Run("r", "7", "/x", "main", {"name": "ticket", "steps": []}))
+            return rates(*args, **how)
+
+        self.engine.tools.claude.side_effect = read
+        with self.assertRaisesRegex(KeyError, "already in delivery"):
+            begin_prepare(self.engine, self.CFG, "r/7")
+        self.ticket.move.assert_not_called()
 
     def test_labels_set_by_hand_are_left_alone(self):
         self.held = ["size-s", "risk-high"]
