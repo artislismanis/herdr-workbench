@@ -461,7 +461,7 @@ class Card(unittest.TestCase):
         text = joined(self.board.note(120))
         self.assertNotIn("Option 2", text)
         self.assertIn("- Leave it, and say what to change.", text)
-        self.assertIn("Recommendation: as the review is clean.", text)
+        self.assertIn("Recommendation: Approve and merge it, as the review is clean.", text)
 
     def test_opening_from_a_card_counts_for_its_run(self):
         self.stopped("1")

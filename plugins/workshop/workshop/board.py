@@ -853,7 +853,8 @@ class Board:
             ordered = sorted(card.options, key=lambda one: one[0] != first)
             lines = [f"Why now: {line}" for line in shown.why_now]
             lines += [] if agent else [f"- {words}" for _, words in ordered]
-            lines += [f"Recommendation: {reason}"] if (reason := shown.reason()) else []
+            if reason := shown.reason():
+                lines.append(f"Recommendation: {reason}" if agent else f"Recommendation: {dict(ordered)[first].rstrip('.')}, {reason}")
             mine = tuple((words, command, words) for _, words in ordered) if agent else ()
             numbers = tuple(number for number, _ in ordered) if agent else ()
             lines += [f"{ANSWERS}{card.ask}"] * (shown.ask != card.ask)
