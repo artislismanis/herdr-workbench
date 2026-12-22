@@ -1196,6 +1196,21 @@ class PrepareSource:
     def set_risk(self, key: str, risk: str) -> None:
         self._set(key, risk, RISKS, self._risk_label)
 
+    def lacks(self, key: str, size: str = "", risk: str = "") -> str:
+        """Why work can't start on the ticket, or nothing. A size or risk you chose counts as its label."""
+        if isinstance(owner(self.ticket, self._key(key))[0], (MarkdownSource, CommandSource)):  # workshop can't label these
+            return ""
+        return self.unrated(self.ticket.labels(self._key(key)), size, risk)
+
+    def unrated(self, labels: Sequence[str], size: str = "", risk: str = "") -> str:
+        kinds = (("size", size, SIZES, self._size_label), ("risk", risk, RISKS, self._risk_label))
+        wrong = [kind for kind, chosen, choices, label in kinds if not chosen and sum(label(choice) in labels for choice in choices) != 1]
+        return f"needs one size label and one risk label, and has no single {' or '.join(wrong)} label." if wrong else ""
+
+    def rating(self, size: str, risk: str) -> list[str]:
+        """The labels for a size and a risk, leaving out one that isn't a choice."""
+        return [*([self._size_label(size)] if size in SIZES else []), *([self._risk_label(risk)] if risk in RISKS else [])]
+
     def _held(self, key: str, choices: tuple[str, ...], label: Callable[[str], str]) -> str:
         found = self.ticket.labels(self._key(key))
         held = [choice for choice in choices if label(choice) in found]
@@ -1276,7 +1291,7 @@ class PrepareSource:
     def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")
-        drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES), *(self._risk_label(risk) for risk in RISKS)]
+        drop = [*(self._label(stage) for stage in STAGES), *(name for name in (*map(self._size_label, SIZES), *map(self._risk_label, RISKS)) if name not in fields.get("labels", ()))]
         return hand_on_new(self._key(key), repo, title, what, drop, **fields)
 
     def upstream(self, key: str) -> list[tuple[str, str]]:
@@ -1332,8 +1347,8 @@ class PrepareSource:
 class SweepSource:
     """A scheduled look at a repo. It has no ticket of its own, so its brief is the backlog, and what it proposes goes through act, on your go."""
 
-    def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "") -> None:
-        self.tickets, self.name, self.declined, self.into = tickets, name, declined, into  # into: the prefix of the source a proposal is filed in
+    def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "", labels: dict[str, str] | None = None) -> None:
+        self.tickets, self.name, self.declined, self.into, self.names = tickets, name, declined, into, labels or {}  # into: the prefix of the source a proposal is filed in
 
     def _all(self) -> list[Item]:
         items = self.tickets.backlog()
@@ -1359,7 +1374,13 @@ class SweepSource:
         declined = [f"- {title}" for title in self.declined] or ["None."]
         return Ticket(key, f"{self.name} sweep", "\n".join(["Open tickets:", *tickets, "", "Declined before:", *declined]))
 
-    def create(self, title: str, body: str) -> str:
+    def create(self, title: str, body: str, size: str = "", risk: str = "") -> str:
+        key = self._create(title, body)
+        for label in PrepareSource(self.tickets, self.names).rating(size, risk):
+            self.tickets.tag(key, label)
+        return key
+
+    def _create(self, title: str, body: str) -> str:
         text = f"{body}\n\nProposed by workshop's {self.name} sweep."
         if isinstance(self.tickets, MultiSource):
             return self.tickets.create(title, text, into=self.into, hold=True)

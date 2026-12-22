@@ -35,7 +35,7 @@ class Several(unittest.TestCase):
         (self.intents / "dark-mode.md").write_text("# Dark mode\n\nAdd it.\n")
         self.repo = {"path": str(self.root), "sources": [{"provider": "github"}, {"provider": "markdown", "intents": str(self.intents)}]}
         self.cfg = {"repos": {"r": self.repo}, "max_active": 9}
-        returns = {"ready": ["7"], "held": [], "guard": "", "labels": [], "body": "Fine.", "claim": None, "report": None, "move": None, "queued_at": None, "backlog": [Item("7", "Seven", ["ai"], True)]}
+        returns = {"ready": ["7"], "held": [], "guard": "", "labels": ["size-m", "risk-low"], "body": "Fine.", "claim": None, "report": None, "move": None, "queued_at": None, "backlog": [Item("7", "Seven", ["ai"], True)]}
         self.github = {name: mock.patch.object(GitHubSource, name, return_value=value, create=True).start() for name, value in returns.items()}
         self.github["get"] = mock.patch.object(GitHubSource, "get", side_effect=lambda key: Ticket(key, "Seven", "Body")).start()
         self.addCleanup(mock.patch.stopall)

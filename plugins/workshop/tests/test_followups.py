@@ -23,7 +23,7 @@ CFG = {"repos": {"repo": {"source": "github", "path": "."}}}
 
 
 def draft(finding, **more):
-    return {"finding": finding, "title": f"Fix {finding}", "problem": "It breaks.", "where": "a.py:3", "fix": "Change it.", "test": "test_it", "size": "S", "duplicate": ""} | more
+    return {"finding": finding, "title": f"Fix {finding}", "problem": "It breaks.", "where": "a.py:3", "fix": "Change it.", "test": "test_it", "size": "S", "risk": "low", "duplicate": ""} | more
 
 
 TWO = {"drafts": [draft("1"), draft("2")]}

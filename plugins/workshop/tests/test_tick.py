@@ -573,7 +573,7 @@ class Filling(unittest.TestCase):
         source.ready.return_value = ["1", "2"]
         source.guard.return_value = ""
         source.held.return_value = []
-        source.body.return_value, source.labels.return_value = "", []
+        source.body.return_value, source.labels.return_value = "", ["size-m", "risk-low"]
         repos = {name: {"path": str(tmp / name)} for name in ("broken", "fine")}
         printed, skipped = io.StringIO(), {}
         with (
@@ -607,7 +607,7 @@ class Filling(unittest.TestCase):
         source.guard.return_value = ""
         source.held.return_value = []
         # 2's floor reaches a cell the repo broke, which its size alone never would.
-        source.labels.return_value = []
+        source.labels.return_value = ["size-s", "risk-low"]
         source.body.side_effect = {"1": "profile-floor: XL-high", "2": "profile-floor: M-medium", "3": "Fine."}.get
         skipped, printed = {}, io.StringIO()
         with (
@@ -1273,7 +1273,7 @@ class FailedStarts(unittest.TestCase):
         self.engine.store.event = mock.Mock()  # start is a stand-in, so there's no run to log
         source = mock.Mock()
         source.ready.return_value, source.guard.return_value, source.held.return_value = ["1", "2"], "", []
-        source.body.return_value, source.labels.return_value = "Fine.", []
+        source.body.return_value, source.labels.return_value = "Fine.", ["size-s", "risk-low"]
         cfg = {"repos": {"r": {"path": str(self.root), "profiles": {"S-low": cell}}}, "max_active": 9}
         with cli_patch_multiple(make_source=mock.Mock(return_value=source), save_skipped=mock.Mock(side_effect=self.skipped.update), running=mock.Mock(return_value=[])), contextlib.redirect_stdout(io.StringIO()):
             cli.start_ready(self.engine, cfg)

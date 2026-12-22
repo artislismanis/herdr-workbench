@@ -18,7 +18,7 @@ from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
-from .engine_base import holding, waits_for
+from .engine_base import holding, size_named, waits_for
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
@@ -100,7 +100,7 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
             return PrepareSource(make_source(run.repo, repo, cfg.get("jira", {})), cfg.get("backlog", {}))
         if run.sweeping:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
-            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""))
+            return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""), cfg.get("backlog", {}))
         if run.independent:
             delivery = next((r for r in Store(state_root()).all() if r.repo == run.repo and r.reviewed_by == run.key), None)
             return IndependentSource(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key) if delivery else _gone(run))
@@ -112,7 +112,7 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
 
     return find
 
-FOLLOW_UP_FIELDS = ("parent", "size", "labels")
+FOLLOW_UP_FIELDS = ("parent", "size", "risk", "labels")
 
 def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
     """Work the person leaves out of this run, filed like its ticket but not prepared or queued. Workshop holds the Jira token, so an agent files it without seeing the token."""
@@ -125,6 +125,10 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
     if "labels" in fields:
         fields["labels"] = [label.strip() for label in fields["labels"].split(",") if label.strip()]
     source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
+    rating = source.rating(size_named(fields.get("size", "")), fields.pop("risk", "").lower())
+    fields["labels"] = list(dict.fromkeys([*fields.get("labels", []), *rating]))
+    if why := source.unrated(fields["labels"]):
+        raise KeyError(f"{path} {why} Add a `size:` line of S, M or L and a `risk:` line of low, medium or high.")
     key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), **fields)
     engine.store.event(run, "follow_up_filed", ticket=key)
     return key
@@ -296,6 +300,8 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     path = Path(repo["path"]).expanduser()
     cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
     wants_review = False
+    if why := prepare_source(cfg, name).lacks(f"prep-{key}"):  # before anything is made, and `override` doesn't skip it
+        raise Park(f"{key} {why}")
     analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
     try:
         floor = "" if analysing else floor_of(engine, cfg, name, key) if floor is None else floor
@@ -415,7 +421,7 @@ def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("conflict_pipeline", "fix-conflict"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True, resolving=True)
 
-def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, str]:
+def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str, create: bool = True) -> tuple[str, str]:
     """The repo and key. A ticket's key, or words, which you've just typed, so they become the ticket being prepared."""
     first, slash, rest = ticket.partition("/")
     name, key = (first, rest.strip()) if slash and first in cfg["repos"] else ("", ticket.strip())
@@ -431,6 +437,8 @@ def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str) -> tuple[str, 
         if found:
             key = found
         elif not (isinstance(tickets, MarkdownSource) and tickets.has(key)):
+            if not create and not isinstance(tickets, MarkdownSource):  # or each try would file another ticket, only to hold it
+                raise Park("A new ticket needs a size and a risk, such as --small --low-risk.")
             title = re.split(r"(?<=[.!?])\s|\n", key, maxsplit=1)[0].rstrip(".!?")[:TITLE]
             key = tickets.create(title, key)
     if engine.store.exists(name, key):
@@ -468,7 +476,7 @@ def take_suggestion(engine: Engine, ticket: str) -> tuple[str, str]:
 
 def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "", risk: str = "") -> Run | None:
     """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. No size given is L, and no risk is low."""
-    name, key = find_ticket(engine, cfg, ticket)
+    name, key = find_ticket(engine, cfg, ticket, create=bool(size and risk))
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
     source, prep = prepare_source(cfg, name), f"prep-{key}"
@@ -481,6 +489,8 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
         if queued:
             raise Park(f"{key} is already queued, so {flag} changes nothing. Take it out of the queue first, or start it with `workshop start`.")
         raise Park(f"{key} is already past new, so {flag} changes nothing. Prepare it with no size or risk to go on from its stage.")
+    if why := source.lacks(prep, size, risk):
+        raise Park(f"{key} {why}" + (" Give it a size and a risk, such as --small --low-risk." if new else ""))
     chosen, by, rated, rated_by = "", "", "", ""
     talks = repo.get("prepare_pipeline", "prepare")  # past new, whatever its size
     if new:
@@ -531,7 +541,7 @@ def begin_sweep(engine: Engine, cfg: dict[str, Any], name: str, sweep: str) -> R
         raise Park(f"The {sweep} sweep on {name} is still going, as {going.key}.")
     seen = engine.store.read(SWEEPS)
     entry = seen.setdefault(f"{name}/{sweep}", {})
-    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [], repo.get("sweep_into", ""))
+    source = SweepSource(make_source(name, repo, cfg.get("jira", {})), sweep, [], repo.get("sweep_into", ""), cfg.get("backlog", {}))
     entry["last"] = engine.clock()  # before it starts, so one that can't doesn't try again every tick
     engine.store.write(SWEEPS, seen)
     key = f"sweep-{sweep}-{time.strftime('%Y%m%d', time.gmtime(engine.clock()))}"
