@@ -281,7 +281,12 @@ unit_port() { sed -n 's/^Environment=WIN_BRIDGE_PORT=//p' "$HOME/.config/systemd
   [[ "$output" == *"-TaskName win-bridge-TestEnv"* ]]
   [[ "$output" == *"http://127.0.0.1:$port/listener.ps1"* ]]
   [[ "$output" == *"Classes\win-bridge-$port"* ]]
+  # Linux can lend any port in its outgoing range to a connection, setup's own included, so the re-run keeps one below it.
+  read -r port _ </proc/sys/net/ipv4/ip_local_port_range
+  until free "$((port -= 1))" 1; do :; done
+  sed -i "s/^Environment=WIN_BRIDGE_PORT=.*/Environment=WIN_BRIDGE_PORT=$port/" "$HOME/.config/systemd/user/win-bridge.service"
   run env -u WIN_BRIDGE_PORT WSL_DISTRO_NAME=TestEnv "$REPO_ROOT/bin/win-bridge" setup github.com
+  [ "$status" -eq 0 ]
   [ "$(unit_port)" = "$port" ]
 }
 
