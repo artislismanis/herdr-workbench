@@ -136,12 +136,12 @@ class Fields(Telemetry):
             self.on()
             self.note("noted", arm="arm-b", words="my own words", extra="more words")
             self.tick()
-        self.assertEqual(attributes(self.sent()[0]), {"type": "noted", "repo": "r", "ticket": "7", "arm": "arm-b", "offset": "0"})
+        self.assertEqual(attributes(self.sent()[0]), {"type": "noted", "repo": "r", "ticket": "7", "arm": "arm-b"})
         self.assertNotIn("words", json.dumps(self.server.got[0][2]))
 
     def test_what_goes_out_for_events_that_mix_both(self):
         self.on()
-        common = {"type", "repo", "ticket", "offset"}
+        common = {"type", "repo", "ticket"}
         cases = {
             "spent": ({"step": "qa", "turns": 1, "model": "m", "tokens_in": 1, "tokens_out": 1, "minutes": 1.5, "usd": None, "round": 2, "session_id": "s"}, {"step", "turns", "model", "tokens_in", "tokens_out", "minutes", "round", "session_id"}),
             "finding": ({"step": "ai-review", "id": "F1", "kind": "note", "outcome": "fixed", "round": 1, "model": "m", "reason": "secret"}, {"step", "id", "kind", "outcome", "step_round", "model"}),
@@ -342,6 +342,8 @@ class Streams(Telemetry):
         self.log(*["2026-12-22T10:00:00Z"] * 5)
         self.tick()
         self.assertEqual(len(set(self.placed())), 5)
+        line = len(self.lines().splitlines(keepends=True)[0])
+        self.assertEqual([int(r["timeUnixNano"]) % 10**9 for r in self.sent()], [line * n for n in range(5)])
 
 
 class TooOld(Telemetry):
@@ -357,7 +359,7 @@ class TooOld(Telemetry):
         with redirect_stdout(io.StringIO()) as out:
             otel.send_past(self.engine, {}, ["send-past"], None)
         self.assertIn("refused 2 events as too old", out.getvalue())
-        self.assertEqual([r["timeUnixNano"] for r in self.sent()], [str(at * 10**9) for at in (1_797_933_600, 1_797_933_601)])
+        self.assertEqual([r["timeUnixNano"] for r in self.sent()], [str(at * 10**9 + n * len(self.lines()) // 4) for at, n in ((1_797_933_600, 1), (1_797_933_601, 3))])
         self.assertIn("refused 2 events as too old", otel.doctor({})[0].note)
         self.past()
         self.assertEqual(len(self.sent()), 2)

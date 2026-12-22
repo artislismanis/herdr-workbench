@@ -89,13 +89,13 @@ def _attributes(found: dict[str, Any]) -> list[dict[str, Any]]:
 def record(line: dict[str, Any], table: dict[str, events.Event], offset: int) -> dict[str, Any]:
     """Only the fields the table marks, so one with no mark, or not in the table, stays here.
 
-    The `offset` of its line keeps apart events that are otherwise alike, which Loki keeps once.
+    The nanoseconds hold the `offset` of its line, as Loki keeps events that are alike once: otel.md.
     """
     event = table.get(line["type"])
     known = events.COMMON | (event.required | event.optional | event.retired if event else {})
     sent = {known[name].sent_as or name: value for name, value in line.items() if name in known and known[name].mark}
     at = int(datetime.fromisoformat(line["at"]).timestamp())
-    return {"timeUnixNano": str(at * 1_000_000_000), "body": {"stringValue": line["type"]}, "attributes": _attributes(sent | {"offset": offset})}
+    return {"timeUnixNano": str(at * 1_000_000_000 + offset % 1_000_000_000), "body": {"stringValue": line["type"]}, "attributes": _attributes(sent)}
 
 
 def _why(bad: Exception) -> str:
