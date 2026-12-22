@@ -81,8 +81,8 @@ class Hides(unittest.TestCase):
                     self.assertEqual(replaced(shape(f"before {secret}{tail}")), shape(f"before <hidden secret>{tail}"))
 
     def test_a_secret_behind_other_text_goes_and_so_does_a_value_set_on_a_secret_name(self):
-        for before in ("\x1b[32m", "\\n", "x_"):
-            for kind in ("GitHub", "Google", "Stripe"):
+        for before in ("\x1b[32m", "\\n", "x_", "+", "a\n+", "a\\n+", "https://a.test/"):
+            for kind in ("GitHub", "Google", "Stripe", "OpenAI", "old OpenAI"):
                 self.assertEqual(hide_tokens.hide(before + SECRETS[kind]), before + "<hidden secret>")
         self.assertEqual(hide_tokens.hide(f'A=1\nDB_PASSWORD={VALUE}\n"api_key": "{VALUE}",\n'), 'A=1\nDB_PASSWORD=<hidden secret>\n"api_key": "<hidden secret>",\n')
         self.assertEqual(hide_tokens.hide(f"DB_PASSWORD={VALUE * 5000} x"), "DB_PASSWORD=<hidden secret> x")
@@ -100,13 +100,14 @@ class Known(unittest.TestCase):
             (f"{hook}%s ok", "services/T0000000A/B0000000A/" + BODY[:24]),
             ('-H "Authorization: Bearer %s" x', VALUE),
             ("postgres://me:%s@db.test:5432/app", "hunter2"),
+            ("postgres://me:%s@db.test", "12345"),
             ("https://:%s@host/x", VALUE),
         ):
             with self.subTest(text=text):
                 self.assertEqual(hide_tokens.hide(text % secret), text % "<hidden secret>")
 
     def test_what_only_resembles_one_stays(self):
-        for text in ("Bearer authentication_is_needed", "Bearer ${TOKEN}", "postgres://me:${PASS}@db", "http://h:80/a@b", "git@github.com:a/b", "https://a.test/x:y", "task-admin-" + "panel" * 6, "risk_test_" + "a" * 24, "x" + SECRETS["Google"], "npm_config_cache"):
+        for text in ("Bearer authentication_is_needed", "Bearer ${TOKEN}", "postgres://me:${PASS}@db", "http://h:80/a@b", "git@github.com:a/b", "https://a.test/x:y", "docker://alpine:3.19@sha256:" + "9f86d081884c7d65" * 4, "http://localhost:3000?email=a@b", "http://localhost:3000#a@b", "src/sk-admin-dashboard-components/a.js", "tests/sk_test_internationalisation", "YWJj+" + SECRETS["Google"], "task-admin-" + "panel" * 6, "risk_test_" + "a" * 24, "x" + SECRETS["Google"], "npm_config_cache"):
             with self.subTest(text=text):
                 self.assertEqual(hide_tokens.hide(text), text)
 

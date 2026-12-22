@@ -16,7 +16,7 @@ SEEN = "hide-tokens.json"  # how far each transcript was read
 WHY = {"failed call": FAILED_CALL, "broke": "the hook that hides tokens broke", "stopped": "a hook after a tool call was stopped before it ended"}
 
 HEADER = dict(SHAPES)["a private key"].pattern
-START = r"(?:(?<![A-Za-z0-9+/])|(?<=\\[nrt])|(?<=\dm))"  # so that no picture in base64 loses a piece
+START = r"(?:(?<![A-Za-z0-9+])|(?<=\\[nrt])|(?<=\dm)|(?m:(?<=^\+))|(?<=\\n\+))"  # so that no picture in base64 loses a piece
 # Looser than the commit scan: no word boundary, and the whole of the token.
 SECRET = re.compile("|".join([
     *(rf"(?:{shape.pattern})[\w-]*".replace(r"\b", "") for kind, shape in SHAPES if kind != "a private key"),
@@ -25,8 +25,8 @@ SECRET = re.compile("|".join([
     r"(?<=hooks\.slack\.com/)(?:services|workflows|triggers)/[\w/+]{20,}",
     r"ATCTT3[\w=+/-]{20,}",  # Bitbucket
     rf"{START}AIza[\w-]{{35}}",  # Google
-    rf"{START}sk-(?:(?:proj|svcacct|admin)-[\w-]{{20,}}|[A-Za-z0-9]{{20}}T3BlbkFJ[A-Za-z0-9]{{20}})",  # OpenAI
-    rf"{START}(?:[rs]k_(?:live|test)|whsec)_[A-Za-z0-9+/=]{{16,}}",  # Stripe
+    rf"{START}sk-(?:(?:proj|svcacct|admin)-(?=[a-z_-]{{0,99}}[A-Z0-9])[\w-]{{20,}}|[A-Za-z0-9]{{20}}T3BlbkFJ[A-Za-z0-9]{{20}})",  # OpenAI
+    rf"{START}(?:[rs]k_(?:live|test)|whsec)_(?=[A-Za-z]{{0,99}}\d)[A-Za-z0-9+/=]{{16,}}",  # Stripe
     r"npm_[A-Za-z0-9]{36}",
     r"pypi-[\w-]{85,}",
 ]))
@@ -35,7 +35,7 @@ JWT = re.compile(r"eyJ[\w-]{15,}+(\.[\w-]{10,}+\.[\w-]++)?")
 KEY = re.compile(rf"{HEADER}((?:[^-]|-(?!----))*+)({HEADER.replace('BEGIN', 'END')})?")
 KEY_LINE = re.compile(r"(?=[a-z0-9+/]{0,47}[A-Z])(?=[A-Z0-9+/]{0,47}[a-z])(?=[A-Za-z+/]{0,47}\d)[A-Za-z0-9+/]{48}")  # and not a hash or a path
 BEARER = re.compile(r"(?i)(bearer\s+)([\w.~+/=-]{16,}+)")
-URL_PASSWORD = re.compile(r"(://[^\s:/@\"'<>]{0,64}:)[^\s/@\"'<>${}]{1,256}(?=@)")
+URL_PASSWORD = re.compile(r"(://[^\s:/@\"'<>]{0,64}:)(?!\d{1,5}[?#,;])[^\s/@\"'<>${}]{1,256}(?=@(?!sha\d+:))")
 LONGEST_KEY = 16_000
 NOT_SECRET = re.compile(r"(?i)[_-](?:id|hash)[\"'\]]*\s*[:=]")  # the name of an id or a hash
 UUID = re.compile(r"(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
