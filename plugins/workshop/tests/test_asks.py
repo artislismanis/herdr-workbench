@@ -425,6 +425,43 @@ class Listed(unittest.TestCase):
         self.store.write("merging.json", {other: {"run": "r/1"}})
         self.assertEqual(self.listed(), [])
 
+    def test_a_push_to_a_dropped_go_gets_a_new_number(self):
+        self.store.write("dropped-merges.json", {PR: {"why": "checks failed", "run": "", "told": True}})
+        self.pr()
+        first = self.only()["number"]
+        self.pr(head="fff9999")
+        self.assertNotEqual(self.only()["number"], first)
+
+    def test_your_own_merge_that_drops_the_go_keeps_the_row(self):
+        self.pr()
+
+        def ends(engine, cfg, url, sha):
+            engine.store.write("dropped-merges.json", {url: {"why": "a fix started", "run": "", "told": True}})
+            return "Your go ended."
+
+        with mock.patch.object(asks, "repo_of", return_value=("r", "9")), cli_patch("merge", side_effect=ends):
+            self.assertEqual(self.run_main("merge", PR, "abc1234", via="board")[0], 0)
+        self.assertEqual(self.only()["kind"], "merge")
+
+    def test_talk_in_capitals_opens_the_talk(self):
+        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+        number = str(self.only()["number"])
+        with mock.patch("workshop.engine.Engine.talk") as talked:
+            self.run_main("decide", number, "Talk")
+        talked.assert_called_once()
+
+    def test_a_bold_or_blank_holds_up_line_adds_nothing(self):
+        for line in ("**Holds up:**", "Holds up:   "):
+            with self.subTest(line):
+                (self.tmp / "card.md").write_text(CARD + line + "\n", encoding="utf-8")
+                self.assertEqual(self.run_main("ask", str(self.tmp / "card.md"))[0], 1)
+
+    def test_plain_needs_you_gives_each_recommendation_of_a_series(self):
+        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}{CARD.replace('widgets', 'gadgets')}")
+        out = self.run_main("needs-you")[1]
+        self.assertIn("widgets? 2. Add a new table. it keeps them apart.", out)
+        self.assertIn("gadgets? 2. Add a new table. it keeps them apart.", out)
+
     def test_a_list_that_cannot_be_read_does_not_stop_an_answer(self):
         self.stop("1")
         with mock.patch.object(asks, "listing", side_effect=ValueError("broken file")), mock.patch("workshop.engine.Engine.drop", autospec=True, side_effect=lambda engine, run, *a: run) as dropped, mock.patch("workshop.engine.Engine.explain", return_value=""):

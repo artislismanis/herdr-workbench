@@ -11,7 +11,7 @@ The list holds these:
 
 The ones that most runs wait on come first. A run waits on another through a file hold or from above it in a stack. A snoozed one comes last.
 
-A number stays while its decision waits. A new stop gets a new number. Numbers run to 999, then start at 1 again.
+A number stays while its decision waits. A new stop gets a new number, and so does a push to a listed PR. Numbers run to 999, then start at 1 again.
 
 ## Answering by number
 
@@ -20,7 +20,7 @@ A number stays while its decision waits. A new stop gets a new number. Numbers r
 | Entry | Choices |
 |---|---|
 | A stopped run or a gate | `yes` for the recommendation, the number of an option, `talk` or your own words |
-| A stop with several questions | `talk`, your own words, or `yes` if each question has a recommendation |
+| A stop with several questions | `talk`, your own words, or `yes` if each question has a recommendation. The entry gives each one |
 | A run that waits for a talk | `talk` or `yes` |
 | A merge | `yes` or `1` |
 | A follow-up ticket | `1` files it and `2` skips it |

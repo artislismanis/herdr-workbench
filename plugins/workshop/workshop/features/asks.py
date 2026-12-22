@@ -33,7 +33,7 @@ SELF_REVIEW_KEY, MERGE_KEY, ANSWER_KEY = "prefix+shift+u", "M", "a"
 RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop", "merge-listed")
 ANSWERING = (*RUN_ANSWERS, "merge", "follow-ups", "finish")  # every command besides `decide` that can answer a listed decision
 NAMED = re.compile(r"[\w.-]+/[\w.-]+")
-HOLDS = re.compile(r"^[-*\s]*\**Holds up:\**\s*(.+)$", re.MULTILINE)
+HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)
 
 
 @dataclass
@@ -91,12 +91,14 @@ def listing(engine: Engine, cfg: dict[str, Any]) -> list[Found]:
     with locked_state(engine) as state:
         lead = [lead_row(ident, row) for ident, row in state["rows"].items() if "card" in row]
         found = [*gather(engine, cfg, set(state.get("merged", []))), *lead]
-        found.sort(key=lambda one: (one.order[0], -one.order[1], one.order[2], one.since))
         rows = state["rows"]
+        for one in found:
+            one.since = one.since or rows.get(one.ident, {}).get("since") or now()
+        found.sort(key=lambda one: (one.order[0], -one.order[1], one.order[2], one.since))
         state["rows"] = {one.ident: rows[one.ident] for one in found if one.ident in rows}
         for one in found:
-            row = state["rows"].get(one.ident) or state["rows"].setdefault(one.ident, {"number": give_number(state), "since": one.since or now()})
-            one.number, one.since = row["number"], one.since or row["since"]
+            row = state["rows"].get(one.ident) or state["rows"].setdefault(one.ident, {"number": give_number(state), "since": one.since})
+            one.number = row["number"]
             one.choice, one.your_key = row.get("choice", ""), row.get("your_key", "")
     return found
 
@@ -155,7 +157,7 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
         repo = pr.get("repo") or url.split("/pull/")[0].rsplit("/", 1)[-1]
         ask = f"Your go on #{number} was dropped. Merge it?" if url in dropped else f"Merge #{number}, {pr['title']}?"
         snoozed = any(row.key == url and row.group == "Snoozed" for row in standing.rows)
-        ident = f"pr|{url}|dropped|{why}" if url in dropped else f"pr|{url}|merge"
+        ident = f"pr|{url}|dropped|{pr.get('head', '')}|{why}" if url in dropped else f"pr|{url}|merge|{pr.get('head', '')}"
         found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=[(1, "Merge it", "merge", pr.get("head", ""))], picked=1, why=why, holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, len(waiting), rank("merge")), repo=repo, key="merge", url=url, head=pr.get("head", "")))
     for draft in followups.waiting(engine):
         ref = f"{draft['repo']}/{draft['key']}"
@@ -195,15 +197,20 @@ def choices_of(card: Ask) -> list[tuple[int, str, str, str]]:
     return [(n, label, command, words) for n, (label, command, words) in zip(numbered(card), card.options) if command not in (TALK, SEND_BACK, DROP_IT)]
 
 
+def why_of(card: Ask) -> str:
+    return next((line.removeprefix("Recommendation: ") for line in card.context if line.startswith("Recommendation: ")), "")
+
+
 def fill(one: Found, asked: list[Ask]) -> None:
     one.cards = asked
     if len(asked) == 1:
         card = asked[0]
         one.ask, one.why_now, one.options = card.question, reasons(card), choices_of(card)
         one.picked = numbered(card)[0] if card.recommended and one.options else None
-        one.why = next((line.removeprefix("Recommendation: ") for line in card.context if line.startswith("Recommendation: ")), "")
+        one.why = why_of(card)
         return
     one.ask = "; ".join(card.question for card in asked)
+    one.why = " ".join(f"{card.question} {numbered(card)[0]}. {card.options[0][0]} {why_of(card)}" for card in asked if card.recommended)
     for card in asked:
         one.why_now += [card.question, *reasons(card), *(f"{n}. {text}" for n, text, _, _ in choices_of(card))]
 
@@ -230,8 +237,8 @@ def unlogged_on_failure() -> Iterator[None]:
 
 
 def went_in(engine: Engine, urls: list[str]) -> None:
-    """A merge command that passed takes its PR off the list at once, unless it waits for checks."""
-    waiting = engine.store.read(MERGING)
+    """A merge command that passed takes its PR off the list at once, unless it waits for checks or its go was dropped."""
+    waiting = engine.store.read(MERGING) | engine.store.read(DROPPED)
     with locked_state(engine) as state:
         state["merged"] = sorted({*state.get("merged", []), *(url for url in urls if url not in waiting)})
 
@@ -309,6 +316,7 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
     if one is None:
         raise ToolError(f"Decision {number} is gone. `workshop needs-you` lists what waits now.")
     choice = choice.strip()
+    choice = choice.lower() if choice.lower() in ("yes", "talk") else choice
     if not choice:
         raise ToolError("Say `yes`, the number of an option, `talk` or your own words.")
     if one.kind == "lead":
