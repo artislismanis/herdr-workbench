@@ -1367,7 +1367,8 @@ class SharedFiles(unittest.TestCase):
         self.engine = mock.Mock(store=self.store)
         self.engine.in_order.side_effect = lambda repo, keys: keys
         self.engine.throttle.hold_new.return_value = ""
-        self.ready, self.guards = ["1", "2"], {}
+        self.ready, self.guards, self.labelled = ["1", "2"], {}, set()
+        self.engine.clock.return_value = 1000.0
 
     def queued(self, key, *files):
         workstreams.keep_one(self.store, "r", key, list(files))
@@ -1388,7 +1389,8 @@ class SharedFiles(unittest.TestCase):
             self.store.save(Run(name, key, "/x", "main", {"name": "ticket", "steps": []}, below=below.key if below else ""))
 
         source = mock.Mock()
-        source.ready.return_value, source.held.return_value, source.body.return_value, source.labels.return_value = self.ready, [], "", []
+        source.ready.return_value, source.held.return_value, source.body.return_value = self.ready, [], ""
+        source.labels.side_effect = lambda key: ["priority"] if key in self.labelled else []
         source.guard.side_effect = lambda key: self.guards.get(key, "")
         with cli_patch_multiple(make_source=mock.Mock(return_value=source), begin=mock.Mock(side_effect=begin), save_skipped=mock.Mock(side_effect=skipped.update), running=mock.Mock(return_value=[])), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
             cli.start_ready(self.engine, {"repos": {"r": {"path": "/x", **table}}, "max_active": 9})
@@ -1401,6 +1403,22 @@ class SharedFiles(unittest.TestCase):
         self.assertEqual(begun, ["1"])
         self.assertEqual(skipped, {"r/2": "Waits for 1, which plans to change `src/a.py` too, until its PR merges."})
         self.assertEqual(self.tick(overlap_waits_for="merge"), ([], skipped))
+
+    def test_a_queued_priority_ticket_starts_past_a_run_that_shares_a_file(self):
+        self.started("9", tasks=["src/a.py"])
+        self.queued("1", "src/a.py")
+        self.queued("2", "src/a.py")
+        self.labelled = {"2"}
+        begun, skipped = self.tick()
+        self.assertEqual(begun, ["2"])
+        self.assertIn("r/1", skipped)
+
+    def test_a_ticket_held_by_two_runs_names_the_priority_one(self):
+        self.ready, self.labelled = ["1"], {"8"}
+        self.started("7", tasks=["src/a.py"])
+        self.started("8", tasks=["src/a.py"])
+        self.queued("1", "src/a.py")
+        self.assertIn("Waits for 8,", self.tick()[1]["r/1"])
 
     def test_tickets_that_share_no_path_start_together(self):
         self.ready = ["1", "2", "3"]
