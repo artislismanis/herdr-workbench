@@ -37,9 +37,9 @@ A stop's card numbers its rows. A number picks a row and `enter` sends it. With 
 
 A card stays until you close it or answer it. The next question of a run you answered waits for that. So does the offer to keep an answer. The recommended row ends in `(recommended)`, where there is one. The mark is never sent.
 
-A key on a stop's card sends only while the run is still at that stop. Your answer waits its turn while another command runs. The board checks the stop again before it sends. If the run has moved on, the board sends nothing and says so. Where the run has stopped again, you get the new card, with your words as a draft.
+A key on a stop's card sends only while the run is still at that stop. Your answer waits its turn while another command runs. The board checks the stop again before it sends. If the run has moved on, the board sends nothing and says so. The message holds the words you typed, so you can copy them. Where the run has stopped again, the new card opens empty.
 
-When you resize the window, a failure message stays until you press a key.
+That message and a failure message stay until you press a key. Resizing the window leaves them up. A later message joins an unread one of these.
 
 A stop's card also has links, each only where it has something to open. Each takes a click or a key, and the card stays.
 

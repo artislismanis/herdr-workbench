@@ -150,13 +150,115 @@ class MovedStop(unittest.TestCase):
         self.assert_moved()
         self.assertEqual(self.board.given, [])
 
-    def test_words_from_a_stale_card_are_a_draft_on_the_new_one(self):
+    def assert_printed(self, words):
+        self.assertIn(f"You typed: {words}", self.board.message)
+        self.assertEqual(self.board.typed, "")
+
+    def test_words_from_a_stale_card_are_printed_and_the_new_card_is_empty(self):
+        for stale in (lambda: self.stopped("1"), lambda: self.saved(step=1)):
+            self.gate()
+            self.type_in("mind the gap")
+            stale()
+            self.enter()
+            self.assert_moved()
+            self.assert_printed("mind the gap")
+            self.board.press(27)
+            self.board.drafts.clear()
+
+    def test_every_card_of_a_stale_set_has_its_typed_words_printed(self):
+        for queued in (False, True):
+            self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
+            if queued:
+                self.queued()
+            self.type_in("first words")
+            self.enter()
+            self.type_in("second words")
+            if queued:
+                self.enter()
+                self.saved(step=1)
+                self.assertEqual(self.drain(), [])
+            else:
+                self.saved(step=1)
+                self.enter()
+            self.assert_printed("first words / second words")
+            self.board.press(27)
+            self.board.drafts.clear()
+
+    def test_a_note_typed_before_the_step_card_is_printed(self):
+        steps = [{"id": "a", "kind": "agent"}, {"id": "b", "kind": "agent"}, {"id": "g", "kind": "gate", "report": "a", "ask": "Right?", "then": {"REJECTED": {"goto": "b"}}}]
+        for reason, cards in (("Right?", 1), (f"Dev asks: {GOOD}{GOOD}", 2)):
+            found = run("1", "waiting", step=2, reason=reason, pane="w1:p1", worktree="/tmp/w")
+            found.pipeline = {"name": "x", "steps": steps}
+            self.store.save(found)
+            self.opened("1")
+            for n in range(cards):
+                self.type_in(f"note {n}")
+                self.enter()
+            self.assertEqual(self.board.asking.command, "choose-step")
+            self.saved(step=1)
+            self.enter()
+            self.assertIn("You typed: " + " / ".join(f"note {n}" for n in range(cards)), self.board.message)
+            self.board.press(27)
+            self.board.drafts.clear()
+
+    def test_a_draft_left_with_esc_is_not_in_the_new_card(self):
         self.gate()
         self.type_in("mind the gap")
-        self.stopped("1")  # another command than the gate's
+        self.board.press(27)
+        self.opened()
+        self.saved(step=1)
         self.enter()
-        self.assert_moved()
-        self.assertEqual((self.board.asking.command, self.board.typed), ("retry", "mind the gap"))
+        self.assert_printed("mind the gap")
+
+    def test_picks_of_a_stale_queued_set_are_not_printed(self):
+        self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
+        self.queued()
+        self.enter()
+        self.enter()
+        self.saved(step=1)
+        self.assertEqual(self.drain(), [])
+        self.assertNotIn("You typed", self.board.message)
+
+    def test_a_printed_message_stays_until_a_key_on_the_card(self):
+        self.gate()
+        self.type_in("mind the gap")
+        self.saved(step=1)
+        self.enter()
+        self.board.said -= 3600
+        self.assertIn("mind the gap", "".join(span.text for line in self.board.note(120) for span in line.spans))
+        self.board.press(curses.KEY_DOWN)
+        self.assertEqual((self.board.message, self.board.failed), ("", False))
+
+    def test_a_failed_command_is_shown_before_a_moved_on_note(self):
+        self.gate("2")
+        self.board.press(27)
+        self.gate("1")
+        self.board.press(27)
+        self.queued()
+        for key in ("1", "2"):
+            self.opened(key)
+            self.enter()
+        self.saved("1", step=1)
+        self.tools.workshop.side_effect = ToolError("approve r/2 broke")
+        self.drain()
+        self.assertTrue(self.board.message.startswith("approve r/2 broke r/1 has moved on"), self.board.message)
+
+    def test_a_size_card_waits_for_an_unread_message(self):
+        self.board.say_moved("r/1", ())
+        self.board.sizing = ["r/7"]
+        self.board.carry_on()
+        self.assertEqual(self.board.sizing, ["r/7"])
+
+    def test_opening_a_held_run_yourself_drops_its_follow_up(self):
+        self.stopped("2")
+        self.gate()
+        self.enter()
+        self.opened("2")
+        self.saved(step=1)
+        self.board.pending, self.board.refreshing = [], False
+        self.board.press(27)
+        self.opened("1")
+        self.assertNotIn("r/1", self.board.follow)
 
     def test_esc_on_a_set_after_the_run_moved_starts_it_afresh(self):
         self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
@@ -176,17 +278,9 @@ class MovedStop(unittest.TestCase):
         self.saved(step=1)
         self.assertEqual(self.drain(), [])
         self.assertEqual(self.answered(), [])
-        self.assertIn("r/1 has moved on", self.board.message)
-        self.assertEqual((self.board.asking.stop[1], self.board.typed), ("1", "mind the gap"))
-
-    def test_picks_of_a_stale_queued_set_are_not_a_draft(self):
-        self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
-        self.queued()
-        self.enter()
-        self.enter()
-        self.saved(step=1)
-        self.assertEqual(self.drain(), [])
-        self.assertEqual(self.board.typed, "")
+        self.assertEqual(self.board.message.count("r/1 has moved on"), 1)
+        self.assertEqual(self.board.asking.stop[1], "1")
+        self.assert_printed("mind the gap")
 
     def test_an_answer_to_the_new_card_clears_the_moved_on_message_held_for_the_run(self):
         self.gate()
