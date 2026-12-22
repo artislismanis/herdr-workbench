@@ -203,14 +203,14 @@ EVENTS = {
     "quarantined": Event("2026-12-13", "A ticket failed `quarantine_after` runs in a row, so it was labelled to keep it from being run again.", {"runs": Field("how many failed in a row"), "reasons": Field("a list of why each one stopped, oldest first")}),
     "profiled": Event(
         "2026-12-15",
-        "A delivery was given its profile cell, which sets its steps, models, effort, round cap and budget. A run on the PR of a delivery logs the same size and risk, with no cell.",
+        "A delivery was given its profile cell, which sets its steps, models, effort, round cap and budget.",
         {
-            "cell": Field("the cell, such as `S-low`, empty when the repo's own `pipeline` ran and on a run on a PR"),
-            "size": Field("`S`, `M` or `L`. Older lines can be empty"),
-            "sized_by": Field("`prepare` where you chose it at prepare, `ai` where a read did, `label` from the ticket's size label. Older lines can say `default`, where there was no choice and no label"),
-            "risk": Field("`low`, `medium` or `high`. Older lines can be empty", "2026-12-15"),
-            "rated_by": Field("as `sized_by`, for the risk", "2026-12-15"),
-            "decided": Field("`workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where no cell did, as with the repo's own `pipeline` or a run on a PR"),
+            "cell": Field("the cell, such as `S-low`, empty when the repo's own `pipeline` ran"),
+            "size": Field("`S`, `M` or `L`, empty if the ticket had none"),
+            "sized_by": Field("`prepare` from the sized event, `label` from the ticket's size label, `default` with neither"),
+            "risk": Field("`low`, `medium` or `high`, empty when the repo's own `pipeline` ran", "2026-12-15"),
+            "rated_by": Field("`prepare` from the rated event, `label` from the ticket's risk label, `default` with neither, empty when the repo's own `pipeline` ran", "2026-12-15"),
+            "decided": Field("`workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did"),
             "floor": Field("the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed", "2026-12-15"),
         },
     ),
@@ -239,8 +239,8 @@ EVENTS = {
     "reopened": Event("2026-12-01", "A merged PR's ticket was seen open again within 14 days, after being seen closed.", {"pr": Field("the PR's URL")}),
     "rated": Event(
         "2026-12-15",
-        "A ticket was given a risk as its preparing began, or a read rated it.",
-        {"risk": Field("`low`, `medium` or `high`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, where there was no choice and no label"), "suggested": Field("the risk suggested to you, empty if none")},
+        "A new ticket was given a risk as its preparing began.",
+        {"risk": Field("`low`, `medium` or `high`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither"), "suggested": Field("the risk suggested to you, empty if none")},
     ),
     "restacked": Event("2026-11-23", "A stacked branch was moved to follow the one below it.", {"onto": ONTO, **MOVE, "head": Field("the branch's own head after the move", "2026-12-17")}),
     "resumed": Event("2026-10-31", "A parked run was set going again."),
@@ -296,8 +296,8 @@ EVENTS = {
     "signed_off": Event("2026-11-01", "A section you agreed was written on the ticket.", {"step": STEP, "section": Field("the section's heading")}),
     "sized": Event(
         "2026-11-30",
-        "A ticket was given a size as its preparing began, or a read sized it.",
-        {"size": Field("`S`, `M` or `L`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, where there was no choice and no label"), "suggested": Field("the size suggested to you, empty if none")},
+        "A new ticket was given a size as its preparing began.",
+        {"size": Field("`S`, `M` or `L`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither"), "suggested": Field("the size suggested to you, empty if none")},
     ),
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(

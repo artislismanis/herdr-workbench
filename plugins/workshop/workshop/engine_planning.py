@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from . import adr, leaks, learn, rating, workstreams
+from . import adr, leaks, learn, workstreams
 from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, OUTLINE, PROPOSAL_FIELDS, Park, QUEUE, STOPS, SWEEPS, _agreed_as, blocked_by, check_overlap, estimating, owned_files, part, size_named
 from .outcomes import merged_prs
 from .pipeline import blocks, workflow_source
@@ -194,7 +194,7 @@ class Planning:
             what = " | ".join(rest[1:] if fresh else rest)
             if line not in done:
                 if fresh:
-                    done[line] = source.hand_on_new(run.key, words[1] if len(words) > 1 else "", rest[0], what, rate=rating.for_filing(self, run.repo, run.key))
+                    done[line] = source.hand_on_new(run.key, words[1] if len(words) > 1 else "", rest[0], what)
                 else:
                     source.hand_on(run.key, target, what)
                     done[line] = target
@@ -370,7 +370,7 @@ class Planning:
                     f"- The guard ({found['guard']}): {found['check']}\n\nCorrection: {one['key']}, seen on {len(one['prs'])} PRs"
                 )
             seen = learn.cited(self.store, run, found)
-            ticket = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""), rate=rating.for_filing(self, run.repo, run.key))
+            ticket = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""))
             self.store.event(run, "created", ticket=ticket, title=found["title"])
             if one:
                 self.store.event(run, "correction", correction=one["key"], state="approved", ticket=ticket, guard=found["guard"])

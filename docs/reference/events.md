@@ -606,16 +606,16 @@ A talk to prepare a ticket ended. Since 2026-11-01.
 
 ## `profiled`
 
-A delivery was given its profile cell, which sets its steps, models, effort, round cap and budget. A run on the PR of a delivery logs the same size and risk, with no cell. Since 2026-12-15.
+A delivery was given its profile cell, which sets its steps, models, effort, round cap and budget. Since 2026-12-15.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
-| `cell` | always |  | the cell, such as `S-low`, empty when the repo's own `pipeline` ran and on a run on a PR |
-| `size` | always |  | `S`, `M` or `L`. Older lines can be empty |
-| `sized_by` | always |  | `prepare` where you chose it at prepare, `ai` where a read did, `label` from the ticket's size label. Older lines can say `default`, where there was no choice and no label |
-| `risk` | always | 2026-12-15 | `low`, `medium` or `high`. Older lines can be empty |
-| `rated_by` | always | 2026-12-15 | as `sized_by`, for the risk |
-| `decided` | always |  | `workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where no cell did, as with the repo's own `pipeline` or a run on a PR |
+| `cell` | always |  | the cell, such as `S-low`, empty when the repo's own `pipeline` ran |
+| `size` | always |  | `S`, `M` or `L`, empty if the ticket had none |
+| `sized_by` | always |  | `prepare` from the sized event, `label` from the ticket's size label, `default` with neither |
+| `risk` | always | 2026-12-15 | `low`, `medium` or `high`, empty when the repo's own `pipeline` ran |
+| `rated_by` | always | 2026-12-15 | `prepare` from the rated event, `label` from the ticket's risk label, `default` with neither, empty when the repo's own `pipeline` ran |
+| `decided` | always |  | `workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where the repo's own `pipeline` ran and no cell did |
 | `floor` | always | 2026-12-15 | the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed |
 
 ## `proof`
@@ -670,12 +670,12 @@ A talk about a ticket settled its place in the queue, or took it out. Since 2026
 
 ## `rated`
 
-A ticket was given a risk as its preparing began, or a read rated it. Since 2026-12-15.
+A new ticket was given a risk as its preparing began. Since 2026-12-15.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `risk` | always |  | `low`, `medium` or `high` |
-| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, where there was no choice and no label |
+| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither |
 | `suggested` | always |  | the risk suggested to you, empty if none |
 
 ## `ready`
@@ -908,12 +908,12 @@ A section you agreed was written on the ticket. Since 2026-11-01.
 
 ## `sized`
 
-A ticket was given a size as its preparing began, or a read sized it. Since 2026-11-30.
+A new ticket was given a size as its preparing began. Since 2026-11-30.
 
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `size` | always |  | `S`, `M` or `L` |
-| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, where there was no choice and no label |
+| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `default` with neither |
 | `suggested` | always |  | the size suggested to you, empty if none |
 
 ## `skipped`

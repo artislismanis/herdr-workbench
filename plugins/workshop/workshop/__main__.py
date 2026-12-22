@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, causes, digest, followups, lead, outcomes, rating, reconcile, session_token, shell, sizing, tools, updates, workstream_lead
+from . import answers, autoapprove, causes, digest, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
@@ -103,13 +103,15 @@ def size_ticket(engine: Engine, cfg: dict[str, Any], asked: str, root: Path) -> 
     if new:
         if being_prepared(engine, name, key):
             raise Park(f"{key} is already being prepared.")
-        reads = (("size", source.size, "why", "label"), ("risk", source.risk, "risk_why", "risk_label"))
-        for step, held_of, why, labelled in reads:
+        reads = (("size", sizing, source.size, "why", "label"), ("risk", risk, source.risk, "risk_why", "risk_label"))
+        for step, reader, held_of, why, labelled in reads:
             if held := held_of(prep):
                 entry |= {step: held, labelled: True}
                 continue
             try:
-                entry[step], entry[why] = rating.ask(engine, name, key, prep, step, source.get(prep))
+                answer = engine.tools.claude(reader.prompt(source.get(prep)), sizing.MODEL, [], tags={"repo": name, "ticket": key, "step": step})
+                engine.store.note(name, prep, "spent", step=step, **{k: v for k, v in answer.items() if k != "result"})
+                entry[step], entry[why] = reader.parse(answer["result"])
             except STOPS as failed:  # you can still choose without a suggestion
                 print(f"{step}: {failed}")
     waited(root, lambda: engine.store.write(SIZING, engine.store.read(SIZING) | {asked: entry}), saving=True)
@@ -181,10 +183,9 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs = [run for row in standing.rows if row.group in ("Needs you", "Snoozed") for run in row.people if heading(run) == "Needs you"]
     dropped, red = engine.store.read(DROPPED), red_merges(engine.store.read(BASES))
-    unrated = {row.key: row.unrated for row in standing.rows if row.unrated}
     if as_json:
         listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
-        print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()], "red_bases": [{"pr": url, "why": red_advice(entry)} for url, entry in red.items()], "unrated": [dict(zip(("repo", "key"), ref.split("/", 1)), why=why) for ref, why in unrated.items()]}, indent=2))
+        print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()], "red_bases": [{"pr": url, "why": red_advice(entry)} for url, entry in red.items()]}, indent=2))
         return
     for run in runs:
         why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else run.reason
@@ -193,8 +194,6 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
         print(f"{'dropped':9} {url} {notice['why']}")
     for url, entry in red.items():
         print(f"{'red':9} {url} {red_advice(entry)}")
-    for ref, why in unrated.items():
-        print(f"{'unrated':9} {ref} {why}")
 
 
 def show_list(cfg: dict[str, Any], as_json: bool) -> None:

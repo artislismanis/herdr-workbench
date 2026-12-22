@@ -814,7 +814,7 @@ class JsonOutput(unittest.TestCase):
         engine.store.history.return_value = []
         code, out, _ = self.run_main("needs-you", "--json", engine=engine)
         shown = json.loads(out)
-        self.assertEqual((code, set(shown)), (0, {"runs", "dropped_merges", "red_bases", "unrated"}))
+        self.assertEqual((code, set(shown)), (0, {"runs", "dropped_merges", "red_bases"}))
         self.assertEqual(shown["dropped_merges"], [{"pr": "https://github.com/o/r/pull/9", "why": "DE-1 was rejected and is back at work"}])
         self.assertEqual([r["key"] for r in shown["runs"]], ["1", "2", "3"])
         self.assertTrue(all(set(r) == RUN_KEYS | {"next", "choices"} for r in shown["runs"]))

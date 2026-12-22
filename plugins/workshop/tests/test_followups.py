@@ -81,16 +81,6 @@ class Followups(Case):
         self.assertEqual(self.tools.asked[0]["tags"], {"repo": "repo", "ticket": "DE-1", "step": "follow-ups"})
 
 
-    def test_a_filed_draft_gets_its_size_and_a_read_risk(self):
-        self.merged()
-        self.tick(TWO)
-        tickets = mock.Mock()
-        tickets.hand_on_new.return_value = "DE-9"
-        with mock.patch.object(followups, "make_source", return_value=tickets):
-            followups.decide(self.engine, {"repos": {"repo": {"path": str(self.root)}}}, "file", ["1"])
-        self.assertEqual(tickets.hand_on_new.call_args.kwargs["labels"], ["size-s", "risk-low"])
-        self.assertEqual([(e["step"], e["check"]) for e in self.store.history() if e["type"] == "spent" and e["step"] == "risk"], [("risk", True)])
-
     def test_a_second_tick_drafts_nothing_new(self):
         self.merged()
         self.tick(TWO)

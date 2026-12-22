@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 from .chat import Chat
-from .engine_base import STOPS, size_named
+from .engine_base import STOPS
 from .prs import FAILING
 from .guard import Change, check
 from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
@@ -257,10 +257,8 @@ class GitHubSource:
         """What a part that merged changed for this ticket, under its own heading. The ticket's design stays as it was."""
         self.rewrite(key, noted(self.body(key), origin, text))
 
-    def create(self, title: str, body: str, labels: Sequence[str] = ()) -> str:
-        for name in labels:
-            run("gh", "label", "create", name, "--force", cwd=self.repo)
-        return run("gh", "issue", "create", "--title", title, "--body", body, *[arg for name in labels for arg in ("--label", name)], cwd=self.repo).strip().rsplit("/", 1)[-1]
+    def create(self, title: str, body: str) -> str:
+        return run("gh", "issue", "create", "--title", title, "--body", body, cwd=self.repo).strip().rsplit("/", 1)[-1]
 
     def add_part(self, original: str, blocker: str, title: str, body: str) -> str:
         """An issue for one more PR of a design, with the original's labels, blocked by the PR before it."""
@@ -273,8 +271,7 @@ class GitHubSource:
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
         """An issue for work no ticket held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
-        copied = [name for name in (self.labels(origin) if origin.isdigit() else ()) if not labelled(name, drop)]
-        kept = [name for name in (*copied, *labels) if name not in (self.label, f"{self.label}-claimed", label_for(self.label))]
+        kept = [name for name in (*(self.labels(origin) if origin.isdigit() else ()), *labels) if name not in (self.label, f"{self.label}-claimed", label_for(self.label), *drop)]
         for name in dict.fromkeys(kept):
             run("gh", "label", "create", name, "--force", cwd=self.repo)
         body = f"Taken over from #{origin}.\n\n{what}"
@@ -511,10 +508,10 @@ class JiraSource:
         req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
         jira_open(req, 60)
 
-    def create(self, title: str, body: str, labels: Sequence[str] = ()) -> str:
+    def create(self, title: str, body: str) -> str:
         if not self.project:
             raise KeyError("[jira] needs project to create tickets")
-        fields = {"project": {"key": self.project}, "summary": title, "description": wiki(body), "issuetype": {"name": "Task"}, "labels": [self.repo_name, *labels]}
+        fields = {"project": {"key": self.project}, "summary": title, "description": wiki(body), "issuetype": {"name": "Task"}, "labels": [self.repo_name]}
         return self._call("POST", "issue", {"fields": fields})["key"]
 
     def close(self, key: str, why: str) -> None:
@@ -1153,38 +1150,6 @@ class CiSource(ReplySource):
         return PullRequestSource.get(self, key)
 
 
-Rate = Callable[[str, Ticket], str]  # reads a ticket's `size` or `risk`
-
-
-def size_label(names: dict[str, str], size: str) -> str:
-    return names.get(SIZE_NAMES[size], f"size-{size.lower()}")
-
-
-def risk_label(names: dict[str, str], risk: str) -> str:
-    return names.get(f"{risk}_risk", f"risk-{risk}")  # plain `medium` is size M's
-
-
-def labelled(name: str, labels: Sequence[str]) -> bool:
-    """A label set by hand can differ in case, as `Size-S` does."""
-    return name.casefold() in {label.casefold() for label in labels}
-
-
-def holds_labels(source: Any) -> bool:
-    """Whether a label written to this source's ticket stays there."""
-    return not isinstance(source, (MarkdownSource, CommandSource))
-
-
-def rating_labels(names: dict[str, str], title: str, body: str, rate: Rate, labels: Sequence[str] = (), size: str = "") -> list[str]:
-    """`labels` with one size label and one risk label, keeping any named there. Else `size` gives the size where it reads as one, else `rate` reads it."""
-    made, ticket = list(labels), Ticket("", title, body)
-    size = size_named(size.strip())
-    if not any(labelled(size_label(names, one), made) for one in SIZES):
-        made.append(size_label(names, size or rate("size", ticket)))
-    if not any(labelled(risk_label(names, one), made) for one in RISKS):
-        made.append(risk_label(names, rate("risk", ticket)))
-    return made
-
-
 class PrepareSource:
     """A talk about a ticket. It reads the ticket, and changes it only through publish and signed, which your go calls."""
 
@@ -1198,13 +1163,10 @@ class PrepareSource:
         return self.names.get(stage, stage)
 
     def _size_label(self, size: str) -> str:
-        return size_label(self.names, size)
+        return self.names.get(SIZE_NAMES[size], f"size-{size.lower()}")
 
     def _risk_label(self, risk: str) -> str:
-        return risk_label(self.names, risk)
-
-    def holds_labels(self, key: str) -> bool:
-        return holds_labels(owner(self.ticket, self._key(key))[0])
+        return self.names.get(f"{risk}_risk", f"risk-{risk}")  # plain `medium` is size M's
 
     def guard(self, key: str) -> str:
         return "the ticket is closed." if self.ticket.closed(self._key(key)) else ""
@@ -1234,41 +1196,17 @@ class PrepareSource:
     def set_risk(self, key: str, risk: str) -> None:
         self._set(key, risk, RISKS, self._risk_label)
 
-    def sizes(self, key: str) -> list[str]:
-        """Every size the ticket is labelled."""
-        return self._all_held(key, SIZES, self._size_label)
-
-    def risks(self, key: str) -> list[str]:
-        return self._all_held(key, RISKS, self._risk_label)
-
-    def held_in(self, labels: Sequence[str]) -> dict[str, list[str]]:
-        """Every size and risk among `labels`."""
-        return {"size": self._among(labels, SIZES, self._size_label), "risk": self._among(labels, RISKS, self._risk_label)}
-
-    def add_size(self, key: str, size: str) -> None:
-        """Fills a missing label. Unlike `set_size` it removes none, as one can be set by hand meanwhile."""
-        self.ticket.tag(self._key(key), self._size_label(size))
-
-    def add_risk(self, key: str, risk: str) -> None:
-        self.ticket.tag(self._key(key), self._risk_label(risk))
-
-    def _all_held(self, key: str, choices: tuple[str, ...], label: Callable[[str], str]) -> list[str]:
-        return self._among(self.ticket.labels(self._key(key)), choices, label)
-
-    def _among(self, found: Sequence[str], choices: tuple[str, ...], label: Callable[[str], str]) -> list[str]:
-        return [choice for choice in choices if labelled(label(choice), found)]
-
     def _held(self, key: str, choices: tuple[str, ...], label: Callable[[str], str]) -> str:
-        held = self._all_held(key, choices, label)
+        found = self.ticket.labels(self._key(key))
+        held = [choice for choice in choices if label(choice) in found]
         return held[0] if len(held) == 1 else ""
 
     def _set(self, key: str, value: str, choices: tuple[str, ...], label: Callable[[str], str]) -> None:
         ticket = self._key(key)
         found = self.ticket.labels(ticket)
         for other in choices:
-            for name in found:
-                if other != value and name.casefold() == label(other).casefold():
-                    self.ticket.untag(ticket, name)
+            if other != value and label(other) in found:
+                self.ticket.untag(ticket, label(other))
         self.ticket.tag(ticket, label(value))
 
     def analysis(self, key: str) -> bool:
@@ -1335,14 +1273,9 @@ class PrepareSource:
             raise ToolError("this source can't hand work to another ticket")
         hand_on(self._key(key), target, what)
 
-    def hand_on_new(self, key: str, repo: str, title: str, what: str, rate: Rate | None = None, **fields: Any) -> str:
-        """With `rate`, the ticket is filed with one size label and one risk label, and `rate` reads each that `fields` doesn't name."""
+    def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")
-        if "labels" in fields:  # a new ticket is at no stage
-            fields["labels"] = [name for name in fields["labels"] if name not in {self._label(stage) for stage in STAGES}]
-        if rate and self.holds_labels(key):
-            fields["labels"] = rating_labels(self.names, title, what, rate, fields.get("labels", ()), fields.get("size", ""))
         drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES), *(self._risk_label(risk) for risk in RISKS)]
         return hand_on_new(self._key(key), repo, title, what, drop, **fields)
 
@@ -1399,9 +1332,8 @@ class PrepareSource:
 class SweepSource:
     """A scheduled look at a repo. It has no ticket of its own, so its brief is the backlog, and what it proposes goes through act, on your go."""
 
-    def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "", names: dict[str, str] | None = None) -> None:
+    def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "") -> None:
         self.tickets, self.name, self.declined, self.into = tickets, name, declined, into  # into: the prefix of the source a proposal is filed in
-        self.names = names or {}
 
     def _all(self) -> list[Item]:
         items = self.tickets.backlog()
@@ -1427,14 +1359,12 @@ class SweepSource:
         declined = [f"- {title}" for title in self.declined] or ["None."]
         return Ticket(key, f"{self.name} sweep", "\n".join(["Open tickets:", *tickets, "", "Declined before:", *declined]))
 
-    def create(self, title: str, body: str, rate: Rate | None = None) -> str:
+    def create(self, title: str, body: str) -> str:
         text = f"{body}\n\nProposed by workshop's {self.name} sweep."
-        target = self.tickets.child(self.into or next(iter(self.tickets.tables))) if isinstance(self.tickets, MultiSource) else self.tickets
-        more: dict[str, Any] = {"labels": rating_labels(self.names, title, body, rate)} if rate and holds_labels(target) else {}
         if isinstance(self.tickets, MultiSource):
-            return self.tickets.create(title, text, into=self.into, hold=True, **more)
+            return self.tickets.create(title, text, into=self.into, hold=True)
         # A proposal in a Markdown inbox waits there for you to triage, as you've said yes to filing it, not to building it.
-        return self.tickets.create(title, text, hold=True) if isinstance(self.tickets, MarkdownSource) else self.tickets.create(title, text, **more)
+        return self.tickets.create(title, text, hold=True) if isinstance(self.tickets, MarkdownSource) else self.tickets.create(title, text)
 
     def close_ticket(self, key: str, why: str) -> None:
         self.tickets.close(key, why)
@@ -1589,12 +1519,11 @@ class MultiSource:
     def backlog(self) -> list[Item]:
         return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: source.backlog())]
 
-    def create(self, title: str, body: str, into: str = "", hold: bool = False, labels: Sequence[str] = ()) -> str:
+    def create(self, title: str, body: str, into: str = "", hold: bool = False) -> str:
         """In the source `into` names, or the first one listed. With hold, a Markdown source keeps it from being ready work."""
         prefix = into or next(iter(self.tables))
         child = self.child(prefix)
-        more: dict[str, Any] = {"labels": labels} if labels else {}
-        return self.key(prefix, child.create(title, body, hold=True) if hold and isinstance(child, MarkdownSource) else child.create(title, body, **more))
+        return self.key(prefix, child.create(title, body, hold=True) if hold and isinstance(child, MarkdownSource) else child.create(title, body))
 
     def get(self, key: str) -> Ticket:
         source, bare = self.owner(key)

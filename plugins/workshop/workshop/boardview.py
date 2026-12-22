@@ -19,7 +19,7 @@ from .pipeline import shipped
 from .prs import FAILING
 from .review import section
 from .settle import Hold, asleep
-from .store import UNRATED, Run, Store, stamp
+from .store import Run, Store, stamp
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
 from .usage import DAY, KEEP_DAYS, by_load, outlook, top, totals, week_cost
 
@@ -73,7 +73,6 @@ class Line:
     run: Run | None = None
     pr: dict[str, Any] | None = None
     path: str = ""
-    ticket: str = ""  # `repo/key` of a ticket with no run
 
     @property
     def text(self) -> str:
@@ -89,8 +88,6 @@ class Line:
             return ("#file", self.path)
         if self.pr:
             return ("#pr", self.pr["url"])
-        if self.ticket:
-            return ("#ticket", self.ticket)
         return (self.run.repo, self.run.key) if self.run else None
 
 
@@ -578,7 +575,6 @@ class Row:
     people: list[Run] = field(default_factory=list)  # the runs in it that haven't settled
     owner: Run | None = None
     red: dict[str, Any] | None = None  # the merge whose CI on its base failed
-    unrated: str = ""  # why a ticket with no single size and risk didn't start
 
 
 def red_merges(records: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -598,7 +594,7 @@ def red_advice(entry: dict[str, Any]) -> str:
 class Standing:
     """Everything the board says about what waits on you, worked out once from the run files, the log and the PR snapshot, so the tabs, the counts, the reminders and the sidebar can't disagree."""
 
-    def __init__(self, runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None, hours: float = DONE_HOURS, operate: float = OPERATE_HOURS, whole: bool = False, rows: bool = True, last: dict[tuple[str, str], str] | None = None, bases: dict[str, Any] | None = None, unrated: dict[str, Any] | None = None) -> None:
+    def __init__(self, runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None, hours: float = DONE_HOURS, operate: float = OPERATE_HOURS, whole: bool = False, rows: bool = True, last: dict[tuple[str, str], str] | None = None, bases: dict[str, Any] | None = None) -> None:
         """`whole` takes `items` as the PRs to list, as a caller has already chosen them. Without `rows` it only works out what has settled. `last` is `moved_at(events)`, for a caller that has it already."""
         self.now, self.hold, self.last, self.whole = now, hold or Hold(), moved_at(events) if last is None else last, whole
         self.window = {"Operate": operate} | {tab: hours for tab in ("Backlog", "Delivery", "Review")}
@@ -610,13 +606,12 @@ class Standing:
         for run in runs:
             self.settle(run, hours)
         listed = {p["url"] for p in (items if whole else pr_rows(runs, items, reviewable))} if rows else set()
-        ticketed = [self.unrated_row(ref, entry) for ref, entry in (unrated or {}).items()]
-        self.rows = [self.red_row(url, entry) for url, entry in red_merges(bases or {}).items()] + ticketed + self.build(runs, items, listed) if rows else []  # first, as row_of takes the first of a ref
+        self.rows = [self.red_row(url, entry) for url, entry in red_merges(bases or {}).items()] + self.build(runs, items, listed) if rows else []  # first, as row_of takes the first of a ref
 
     @classmethod
     def of(cls, store: Store, reviewable: Callable[[Run], bool], now: float, hours: float = DONE_HOURS) -> "Standing":
         """From the files alone, as `needs-you`, the reminders and the sidebar read it."""
-        return cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=store.read(BASES), unrated=store.read(UNRATED))
+        return cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=store.read(BASES))
 
     @classmethod
     def settled_in(cls, store: Store, now: float, hours: float = DONE_HOURS) -> set[tuple[str, str]]:
@@ -713,15 +708,6 @@ class Standing:
         since = datetime.fromtimestamp(entry["red_at"], UTC).isoformat()
         return Row(("#pr", url), url, "Operate", group, None, None, "fix", since, since, entry["commit"], red=entry)
 
-    def unrated_row(self, ref: str, entry: dict[str, Any]) -> Row:
-        group = "Needs you"
-        if ref in self.hold.snoozed:
-            if asleep(self.hold.snoozed[ref], entry["why"], self.now):
-                group = "Snoozed"
-            else:
-                self.woke.add(ref)
-        return Row(("#ticket", ref), ref, "Delivery", group, None, None, "fix", entry["since"], entry["since"], entry["why"], unrated=entry["why"])
-
     def asking(self, run: Run) -> bool:
         return heading(run) == "Needs you" and any(row.group == "Needs you" and any((p.repo, p.key) == (run.repo, run.key) for p in row.people) for row in self.rows)
 
@@ -746,7 +732,6 @@ class Standing:
 
     def waiting(self) -> list["Waiting"]:
         red = [Waiting(row.ref, red_name(row.key, row.red), row.word, row.since, row.tab, row.red["repo"]) for row in self.asks() if row.red]
-        red += [Waiting(row.ref, row.key, row.word, row.since, row.tab, row.key.partition("/")[0]) for row in self.asks() if row.unrated]
         return red + [Waiting(row.ref, pr_name(row.pr) if row.pr else name(row.run), row.word, row.since, row.tab, row.pr["repo"] if row.pr else row.run.repo) for row in self.asks() if row.pr or row.run]
 
     def sidebar(self, run: Run) -> str:
@@ -879,7 +864,6 @@ class Item:
     pr: dict[str, Any] | None = None
     waiting: bool = False  # on you, so its age turns amber then red
     tone: str = ""  # the title's colour: yellow when someone reviewed first, or a sweep left something alone
-    ticket: str = ""  # `repo/key` of a ticket with no run
 
 
 def pull_item(pr: dict[str, Any], run: Run | None) -> Item:
@@ -902,8 +886,6 @@ def row_item(row: Row, title: Callable[[Run], str], ci: Callable[[str], str]) ->
     if row.red:
         said = f"{row.red['branch']} is red: {', '.join(row.red['red'])} failed"
         return Item((rank(row.word), row.since), OWNER[True], (row.word, "red"), red_name(row.key, row.red), said, "you", row.since, Span("●", "red"), row.tab, pr={"url": row.key}, waiting=True)
-    if row.unrated:
-        return Item((rank(row.word), row.since), OWNER[True], (row.word, "red"), row.key, row.unrated, "you", row.since, Span("●", "red"), row.tab, waiting=True, ticket=row.key)
     folded = [helper_name(r) for r in row.people if row.owner and r is not row.owner and r.on_a_pr and not row.owner.on_a_pr]
     prefix = f"[{', '.join(folded)}] " if folded else ""
     if row.pr:
@@ -928,7 +910,7 @@ def item_row(item: Item, sizes: tuple[int, int], width: int, now: float, work: W
     room = width - sizes[0] - who - (25 if who else 24)
     told = [Span(cell(item.who, who) + " ", item.owner)] if who else []
     age = Span(f"{since(item.stamp, now):>4} ", stale(item.stamp, now, work) if item.waiting else "dim")
-    return Line([Span(" "), Span(SIGNS[item.kind] + " ", item.owner), Span(cell(item.status[0], 10) + " ", item.status[1]), Span(cell(item.name, sizes[0]) + " "), Span(cell(item.title, max(room, 10)) + " ", item.tone), *told, age, item.dot], item.run, item.pr, ticket=item.ticket)
+    return Line([Span(" "), Span(SIGNS[item.kind] + " ", item.owner), Span(cell(item.status[0], 10) + " ", item.status[1]), Span(cell(item.name, sizes[0]) + " "), Span(cell(item.title, max(room, 10)) + " ", item.tone), *told, age, item.dot], item.run, item.pr)
 
 
 def now_view(runs: list[Run], prs: list[dict[str, Any]], linked: Callable[[dict[str, Any]], Run | None], title: Callable[[Run], str], queued: list[tuple[str, str]], events: list[dict[str, Any]], now: float, width: int, ci: Callable[[str], str] = lambda url: "", work: Work = WORK, standing: "Standing | None" = None, expanded: bool = False) -> list[Line]:

@@ -27,7 +27,6 @@ from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
 from workshop.store import SIZING, Run, Store, run_from  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
-from fakes import rates  # noqa: E402
 
 
 class StackOn(unittest.TestCase):
@@ -79,7 +78,6 @@ class StartOnAStack(unittest.TestCase):
         engine.store.stacked_on.return_value = []
         with cli_patch("make_source") as tickets, cli_patch("load"):
             tickets.return_value.guard.return_value = reason
-            tickets.return_value.labels.return_value = ["size-m", "risk-low"]
             cli.begin(engine, {"repos": {"r": {"path": "/x", "stack": stack}}}, "r", "DE-1", **kwargs)
         return engine.start.call_args
 
@@ -214,7 +212,6 @@ class Preparing(unittest.TestCase):
         self.source.in_queue.return_value = False
         self.source.size.return_value = ""
         self.source.risk.return_value = ""
-        self.source.sizes.return_value, self.source.risks.return_value = ["L"], ["low"]
         self.source.guard.return_value = ""
         patches = [cli_patch("make_source"), cli_patch("PrepareSource", return_value=self.source), cli_patch("load", return_value=load("prepare"))]
         for patch in patches:
@@ -315,8 +312,6 @@ class Sized(unittest.TestCase):
         self.root = Path(tmp.name)
         self.engine = mock.Mock()
         self.engine.store = Store(self.root)
-        self.engine.tools.claude.side_effect = rates
-        self.engine.clock.return_value = 1000.0
         self.inner = mock.Mock(label="ai")
         self.inner.labels.return_value = []
         self.inner.closed.return_value = False
@@ -343,7 +338,7 @@ class PreparingBySize(Sized):
 
     def test_a_small_ticket_is_queued_as_designed_with_no_run(self):
         self.assertIsNone(self.begin("S"))
-        self.assertEqual(self.tagged(), ["risk-low", "size-s", "ai", "designed"])
+        self.assertEqual(self.tagged(), ["size-s", "risk-low", "ai", "designed"])
         self.inner.take.assert_called_once_with("7")
         self.assertEqual([call.args for call in self.inner.move.call_args_list], [("7", "queued")])
         self.engine.start.assert_not_called()
@@ -395,13 +390,13 @@ class PreparingBySize(Sized):
         self.inner.forward.side_effect = ToolError("Jira down")
         with self.assertRaises(ToolError):
             self.begin("S")
-        self.assertEqual(self.tagged(), ["risk-low", "size-s"])
+        self.assertEqual(self.tagged(), ["size-s", "risk-low"])
 
     def test_a_small_ticket_whose_queue_move_fails_leaves_the_queue_to_be_sized_again(self):
         self.inner.move.side_effect = ToolError("Jira down")
         with self.assertRaises(ToolError):
             self.begin("S")
-        self.assertEqual(self.tagged(), ["risk-low", "size-s", "ai"])
+        self.assertEqual(self.tagged(), ["size-s", "risk-low", "ai"])
         self.inner.untag.assert_called_once_with("7", "ai")
 
     def test_a_medium_ticket_gets_its_one_talk(self):
@@ -430,10 +425,10 @@ class PreparingBySize(Sized):
         self.begin("L")
         self.assertEqual(self.started(), ["requirements"])
 
-    def test_no_size_and_no_label_is_read(self):
+    def test_no_size_and_no_label_means_large(self):
         self.begin()
         self.assertEqual(self.started(), ["requirements"])
-        self.assertEqual([(e["size"], e["by"]) for e in self.events("sized")], [("L", "ai")])
+        self.assertEqual([(e["size"], e["by"]) for e in self.events("sized")], [("L", "default")])
 
     def test_a_hand_set_label_decides_with_no_flag(self):
         self.inner.labels.return_value = ["size-m"]
@@ -446,7 +441,7 @@ class PreparingBySize(Sized):
         self.begin("L")
         self.assertEqual(self.started(), ["requirements"])
         self.inner.untag.assert_called_once_with("7", "size-s")
-        self.assertEqual(self.tagged(), ["risk-low", "size-l"])
+        self.assertEqual(self.tagged(), ["size-l", "risk-low"])
 
     def test_the_choice_is_logged_with_the_suggestion_which_is_then_forgotten(self):
         self.engine.store.write(SIZING, {"7": {"ticket": "r/7", "size": "S"}, "8": {"ticket": "r/8", "size": "L"}})
@@ -464,7 +459,7 @@ class PreparingBySize(Sized):
     def test_a_ticket_past_new_with_no_size_goes_on_from_its_stage(self):
         for labels, stage in ((["planned"], ["design"]), (["planned", "designed"], ["queue"]), (["ai"], ["requirements"])):
             with self.subTest(labels):
-                self.inner.labels.return_value = [*labels, "size-m", "risk-low"]
+                self.inner.labels.return_value = labels
                 self.begin()
                 self.assertEqual(self.started(), stage)
                 self.assertEqual((self.tagged(), self.events("sized")), ([], []))
@@ -534,10 +529,10 @@ class PreparingBySize(Sized):
         self.engine.start.assert_not_called()
         self.assertTrue({"designed", "ai"} <= set(self.tagged()))
 
-    def test_a_bad_cell_is_refused_with_only_the_read_labelled(self):
+    def test_a_bad_cell_is_refused_before_any_label(self):
         with self.assertRaises(PipelineError):
             cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {"S-low": {"rounds": 0}}}}}, "r/7", "S")
-        self.assertEqual((self.tagged(), self.events("sized")), (["risk-low"], []))
+        self.assertEqual((self.tagged(), self.events("rated")), ([], []))
 
     def test_the_risk_is_logged_labelled_and_the_only_one_left(self):
         self.engine.store.write(SIZING, {"7": {"ticket": "r/7", "size": "S", "risk": "medium"}})
@@ -548,7 +543,7 @@ class PreparingBySize(Sized):
         self.assertEqual([(e["key"], e["risk"], e["by"], e["suggested"]) for e in self.events("rated")], [("prep-7", "medium", "you", "medium")])
 
     def test_a_risk_label_decides_with_no_flag_under_its_renamed_name_too(self):
-        for labels, names, by in ((["risk-high"], {}, "label"), (["sev1"], {"high_risk": "sev1"}, "label"), ([], {}, "ai")):
+        for labels, names, by in ((["risk-high"], {}, "label"), (["sev1"], {"high_risk": "sev1"}, "label"), ([], {}, "default")):
             with self.subTest(labels):
                 self.inner.labels.return_value = [*labels, "size-s"]
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -577,7 +572,6 @@ class SizingATicket(Sized):
     ANSWER = {"result": "S | One line to change.", "model": "claude-haiku-5-5", "models": [], "turns": 1, "tokens_in": 10, "tokens_out": 5, "minutes": 0.1, "usd": 0.01}
 
     def size(self, asked="r/7", reply=None):
-        self.engine.tools.claude.side_effect = None
         self.engine.tools.claude.return_value = self.ANSWER if reply is None else self.ANSWER | {"result": reply}
         with contextlib.redirect_stdout(io.StringIO()):
             cli.size_ticket(self.engine, self.CFG, asked, self.root)
@@ -749,7 +743,6 @@ class DroppedReply(unittest.TestCase):
     def test_a_dropped_reply_can_start_again(self):
         for run, restart in ((cli.Run("r", "reply-7", "/x", "main", {"steps": []}, status="done", replying=True, landed="dropped"), True), (None, False)):
             engine = mock.Mock()
-            engine.store.all.return_value = []
             engine.store.exists.return_value = run is not None
             engine.store.load.return_value = run
             engine.review_ready.return_value = False
@@ -772,9 +765,8 @@ class ReviewSettings(unittest.TestCase):
 class Delivering(unittest.TestCase):
     def steps(self, cfg):
         engine = mock.Mock()
-        engine.store.read.return_value = {}
-        with cli_patch("make_source") as tickets:
-            tickets.return_value.labels.return_value = ["size-m", "risk-low"]
+        engine.store.rated.return_value = "low"
+        with cli_patch("make_source"):
             cli.begin(engine, {"repos": {"r": {"path": "/x"}}} | cfg, "r", "7")
         return [step["id"] for step in engine.start.call_args.args[4]["steps"]]
 
@@ -808,14 +800,12 @@ class FollowUp(unittest.TestCase):
             note.write_text("# Fix the postcode descriptions\n\nThey name the wrong sources.\n", encoding="utf-8")
             jira, engine = mock.Mock(label="ai"), mock.Mock()
             jira.hand_on_new.return_value = "DE-9"
-            engine.tools.claude.side_effect = rates
             run = Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[])
             with cli_patch("make_source", return_value=jira):
                 self.assertEqual(cli.follow_up(engine, {"repos": {"r": {}}}, run, str(note)), "DE-9")
         origin, repo, title, body, drop = jira.hand_on_new.call_args.args
         self.assertEqual((origin, repo, title, body), ("DE-1", "", "Fix the postcode descriptions", "They name the wrong sources."))
         self.assertIn("designed", drop)
-        self.assertEqual(jira.hand_on_new.call_args.kwargs, {"labels": ["size-l", "risk-low"]})
         engine.store.event.assert_called_once_with(run, "follow_up_filed", ticket="DE-9")
 
     def test_the_lines_under_the_title_set_parent_size_and_labels(self):
@@ -824,12 +814,10 @@ class FollowUp(unittest.TestCase):
             note.write_text("# Protect the raw copies\nparent: none\nsize: X-Small (1 Day)\nlabels: platform, dbt\n\nOne tag turns on every guard.\n", encoding="utf-8")
             jira = mock.Mock(label="ai")
             jira.hand_on_new.return_value = "DE-9"
-            engine = mock.Mock()
-            engine.tools.claude.side_effect = rates
             with cli_patch("make_source", return_value=jira):
-                cli.follow_up(engine, {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         self.assertEqual(jira.hand_on_new.call_args.args[3], "One tag turns on every guard.")
-        self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt", "size-s", "risk-low"]})
+        self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt"]})
 
     def test_a_file_with_no_title_files_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -845,16 +833,15 @@ class BeginByProfile(unittest.TestCase):
 
     def begin(self, repo=None, sized="", label="", cfg=None, body="", comments="", engine=None, rated="", risk_label=""):
         engine = engine or mock.Mock()
-        chosen = {"sized": {"by": "you", "size": sized} if sized else {}, "rated": {"by": "you", "risk": rated} if rated else {}}
-        engine.store.logged.side_effect = lambda _repo, _key, kind: chosen[kind]
-        engine.store.read.return_value = {}
+        engine.store.sized.return_value = sized
+        engine.store.rated.return_value = rated
         engine.store.exists.return_value = False
         with cli_patch("make_source") as tickets, cli_patch("prepare_source") as prepared:
             tickets.return_value.guard.return_value = ""
             tickets.return_value.body.return_value = body
             tickets.return_value.get.return_value.body = "\n\n".join([body, comments])
-            prepared.return_value.sizes.return_value = [label or "M"]
-            prepared.return_value.risks.return_value = [risk_label or "low"]
+            prepared.return_value.size.return_value = label
+            prepared.return_value.risk.return_value = risk_label
             prepared.return_value.analysis.return_value = False
             cli.begin(engine, {"repos": {"r": {"path": "/x", **(repo or {})}}, "review": {"copilot": True}, **(cfg or {})}, "r", "7")
         return engine.start.call_args, engine.store.event.call_args
@@ -870,13 +857,13 @@ class BeginByProfile(unittest.TestCase):
         self.assertEqual(by["ai-review"]["then"]["CHANGES_NEEDED"]["max"], 1)
         self.assertEqual(call.kwargs["budget"], 5)
         self.assertEqual(event.args[1:], ("profiled",))
-        self.assertEqual(event.kwargs, {"cell": "S-low", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "label", "decided": "workshop", "floor": ""})
+        self.assertEqual(event.kwargs, {"cell": "S-low", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "default", "decided": "workshop", "floor": ""})
 
-    def test_an_m_low_ticket_gets_todays_ticket_pipeline_with_only_its_budget_new(self):
+    def test_no_size_gets_m_low_which_is_todays_ticket_pipeline_with_only_its_budget_new(self):
         call, event = self.begin()
         self.assertEqual(call.args[4], load("ticket"))
         self.assertEqual(call.kwargs["budget"], 10)
-        self.assertEqual((event.kwargs["cell"], event.kwargs["size"], event.kwargs["sized_by"]), ("M-low", "M", "label"))
+        self.assertEqual((event.kwargs["cell"], event.kwargs["size"], event.kwargs["sized_by"]), ("M-low", "", "default"))
 
     def test_an_l_ticket_gets_l_low(self):
         call, _ = self.begin(sized="L")
@@ -930,7 +917,7 @@ class BeginByProfile(unittest.TestCase):
         with cli_patch("load", return_value={"name": "mine", "steps": [{"id": "x", "kind": "draft_pr"}]}):
             call, event = self.begin({"pipeline": "mine", "profiles": {"S-low": {"rounds": 0}}}, sized="S", body="profile-floor: XL-high")
         self.assertEqual((call.args[4]["name"], call.kwargs["budget"]), ("mine", 0.0))
-        self.assertEqual(event.kwargs, {"cell": "", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "label", "decided": "pipeline", "floor": ""})
+        self.assertEqual(event.kwargs, {"cell": "", "size": "", "sized_by": "", "risk": "", "rated_by": "", "decided": "pipeline", "floor": ""})
 
     def test_a_repo_without_copilot_still_loses_the_copilot_step_whatever_the_cell_says(self):
         call, _ = self.begin(sized="L", cfg={"review": {"copilot": False}})
@@ -945,7 +932,7 @@ class BeginByProfile(unittest.TestCase):
     def test_a_floor_raises_a_small_ticket_to_its_cell(self):
         call, event = self.begin(sized="S", body="Do it.\n\nprofile-floor: M-medium\n")
         self.assertEqual((call.kwargs["budget"], self.steps(call)["ai-review"]["then"]["CHANGES_NEEDED"]["max"]), (15, 2))
-        self.assertEqual(event.kwargs, {"cell": "M-medium", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "label", "decided": "workshop", "floor": "M-medium"})
+        self.assertEqual(event.kwargs, {"cell": "M-medium", "size": "S", "sized_by": "prepare", "risk": "low", "rated_by": "default", "decided": "workshop", "floor": "M-medium"})
 
     def test_a_floor_below_the_tickets_cell_changes_nothing(self):
         call, event = self.begin(sized="L", body="profile-floor: S-low")
@@ -956,7 +943,7 @@ class BeginByProfile(unittest.TestCase):
         self.assertEqual(event.kwargs["cell"], "L-medium")
         call, event = self.begin(body="profile-floor: S-high")
         ids = list(self.steps(call))
-        self.assertEqual((event.kwargs["cell"], event.kwargs["size"], ids[ids.index("tasks") + 1]), ("M-high", "M", "approve"))
+        self.assertEqual((event.kwargs["cell"], event.kwargs["size"], ids[ids.index("tasks") + 1]), ("M-high", "", "approve"))
 
     def test_a_floor_never_lowers_the_rated_risk(self):
         call, event = self.begin(sized="S", rated="high", body="profile-floor: M-medium")

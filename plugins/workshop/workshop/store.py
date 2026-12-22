@@ -13,7 +13,6 @@ from .events import check
 ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 SIZING = "sizes.json"  # the size suggested for each ticket you asked to prepare, until it's used
-UNRATED = "unrated.json"  # why each ticket that has no size or risk didn't start, and when the tick tries again
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
 HERDR = "herdr.json"  # why herdr gave no answer in the last tick that asked, empty when it did
 NAMES = {"running": "working", "waiting": "decide", "parked": "fix"}  # what you do about it, which is what the screen says
@@ -378,16 +377,16 @@ class Store:
         """The size chosen at prepare, from the log, as a ticket's label can be changed by others."""
         return self._chosen(repo, key, "sized", "size")
 
-    def logged(self, repo: str, key: str, kind: str) -> dict[str, Any]:
-        """The last `sized` or `rated` event of a ticket, or nothing."""
-        return next((e for e in reversed(self.history()) if e["type"] == kind and e["repo"] == repo and e["key"] == f"prep-{key}"), {})
+    def rated(self, repo: str, key: str) -> str:
+        """The risk chosen at prepare, from the log, as the size is."""
+        return self._chosen(repo, key, "rated", "risk")
 
     def judged(self, repo: str, key: str) -> bool:
         """Whether you chose both the size and the risk at prepare. A label or a default is no one's judgement."""
         return self._chosen(repo, key, "sized", "by") == self._chosen(repo, key, "rated", "by") == "you"
 
     def _chosen(self, repo: str, key: str, kind: str, field: str) -> str:
-        return self.logged(repo, key, kind).get(field, "")
+        return next((e[field] for e in reversed(self.history()) if e["type"] == kind and e["repo"] == repo and e["key"] == f"prep-{key}"), "")
 
     def history(self) -> list[dict[str, Any]]:
         return read_jsonl(self.root / "events.jsonl")

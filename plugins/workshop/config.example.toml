@@ -261,7 +261,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # [backlog]
 # planned = "planned"
 # designed = "designed"
-# small = "size-s"            # the size labels, which set how much preparing a new ticket gets. Each ticket gets one before it starts
+# small = "size-s"            # the size labels, which set how much preparing a new ticket gets
 # medium = "size-m"
 # large = "size-l"
 # low_risk = "risk-low"       # the risk labels. A ticket's size and risk pick its profile cell

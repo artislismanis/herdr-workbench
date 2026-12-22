@@ -29,7 +29,7 @@ from .review import decisions
 from . import settle
 from .settle import SETTLED, SNOOZED, Hold
 from .shell import ToolError
-from .store import UNRATED, FOCUS, HERDR, SIZING, Log, Run
+from .store import FOCUS, HERDR, SIZING, Log, Run
 from .system import Meter
 from .throttle import hours_of
 from .tools import HeadMoved
@@ -179,7 +179,7 @@ class Board:
         self.looked = self.piles()  # what each tab held when you last looked, so what's arrived since gets a dot
 
     def stamp(self) -> tuple[int, ...]:
-        paths = (self.store.root / "runs", self.store.root / "events.jsonl", self.store.root / SNAPSHOT, self.store.root / SKIPPED, self.store.root / FOCUS, self.store.root / APPROVALS, self.store.root / MERGING, self.store.root / SETTLED, self.store.root / SNOOZED, self.store.root / BASES, self.store.root / UNRATED)
+        paths = (self.store.root / "runs", self.store.root / "events.jsonl", self.store.root / SNAPSHOT, self.store.root / SKIPPED, self.store.root / FOCUS, self.store.root / APPROVALS, self.store.root / MERGING, self.store.root / SETTLED, self.store.root / SNOOZED, self.store.root / BASES)
         return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in paths)
 
     def reload(self) -> None:
@@ -193,7 +193,6 @@ class Board:
             self.approvals = self.store.read(APPROVALS)
             self.merging = self.store.read(MERGING)
             self.bases = self.store.read(BASES)
-            self.unrated = self.store.read(UNRATED)
             self.hold = settle.load(self.store)
             if waiting and self.picked not in self.your_pile():  # dealt with, so the next one is ready
                 self.picked, self.viewing, self.side, self.earlier = None, "", 0, False
@@ -221,7 +220,7 @@ class Board:
         """What waits on you, settled and put aside, as of now. A settle it finds is kept, so it stays settled when the PR leaves the snapshot."""
         if self.stood and self.framed is not None:
             return self.stood
-        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS, last=self.last, bases=self.bases, unrated=self.unrated)
+        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS, last=self.last, bases=self.bases)
         if found.fresh or found.lapsed or found.woke:
             unchanged = self.stamp() == self.seen
             found.keep(self.store)
@@ -287,9 +286,6 @@ class Board:
         return next((i for i in self.snapshot.get("repos", {}).get(repo, {}).get("items", []) if i["key"] == key), None)
 
     def detail(self, ref: tuple[str, str] | None, width: int) -> list[Line]:
-        if ref and ref[0] == "#ticket" and (entry := self.unrated.get(ref[1])):  # first, as the row cuts its reason short
-            item = self.ticket(ref)
-            return [*wrapped(entry["why"], width, "red"), plain(), *(ticket_view(ref[1], item, self.skipped, width) if item else [plain(ref[1], "dim")])]
         if (item := self.ticket(ref)) and ref:
             return ticket_view(ref[1], item, self.skipped, width)
         if ref and ref[0] == "#pr" and (entry := red_merges(self.bases).get(ref[1])):

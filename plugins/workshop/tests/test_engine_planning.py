@@ -101,7 +101,6 @@ class Sweeps(unittest.TestCase):
         run = self.engine.approve(self.swept([self.CREATE]))
         self.assertEqual((run.status, run.landed), ("done", "swept"))
         self.assertIn("docs sweep", self.ticket.create.call_args.args[1])
-        self.assertEqual(self.ticket.create.call_args.kwargs["labels"], ["size-m", "risk-low"])
 
     def test_nothing_to_propose_ends_quietly(self):
         run = self.swept([])
@@ -1368,7 +1367,7 @@ class Prepare(unittest.TestCase):
     def handing(self):
         handed, filed = [], []
         self.ticket.hand_on = lambda origin, target, what: handed.append((origin, target, what))
-        self.ticket.hand_on_new = lambda origin, repo, title, what, drop, **_: filed.append((origin, repo, title, what, drop)) or "12"
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append((origin, repo, title, what, drop)) or "12"
         return handed, filed
 
     def test_work_handed_on_lands_on_the_ticket_that_takes_it(self):
@@ -1379,12 +1378,6 @@ class Prepare(unittest.TestCase):
         self.assertEqual(filed, [("7", "infra", "Grant the read", "Grant SELECT on both catalogs.", ["planned", "designed", "size-s", "size-m", "size-l", "risk-low", "risk-medium", "risk-high"])])
         self.assertNotIn("HANDOFF", self.ticket.text)
         self.assertIn("### Handed on\n\n- 9: Test the edge cases end to end.\n- 12: Grant SELECT on both catalogs.", self.ticket.text)
-
-    def test_a_new_handover_is_filed_with_both_labels(self):
-        filed = []
-        self.ticket.hand_on_new = lambda *args, labels=(): filed.append(labels) or "12"
-        self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: new infra | Grant the read | Grant it.\nVERDICT: READY\n")
-        self.assertEqual(filed, [["size-m", "risk-low"]])
 
     def test_new_with_a_comma_still_files_a_ticket(self):
         _, filed = self.handing()
@@ -1402,7 +1395,7 @@ class Prepare(unittest.TestCase):
         self.ticket.hand_on_new = mock.Mock(side_effect=ToolError("Jira down"))
         run = self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: 9 | Do B.\nHANDOFF: new | C | Do C.\nVERDICT: READY\n")
         self.assertEqual(run.status, "parked")
-        self.ticket.hand_on_new = lambda origin, repo, title, what, drop, **_: filed.append(title) or "12"
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append(title) or "12"
         self.engine.resume(run)
         self.assertEqual((len(handed), filed), (1, ["C"]))
 

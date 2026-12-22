@@ -43,12 +43,10 @@ class Label(unittest.TestCase):
 
     def test_an_analysis_ticket_runs_its_own_cell_and_investigate_gets_the_repos_connectors(self):
         engine = mock.Mock()
-        engine.store.logged.return_value = {"by": "you", "size": "S", "risk": "low"}
-        engine.store.read.return_value = {}
+        engine.store.sized.return_value = "S"
         with cli_patch("make_source") as tickets, cli_patch("prepare_source") as prepared:
             tickets.return_value.guard.return_value = ""
             prepared.return_value.analysis.return_value = True
-            prepared.return_value.sizes.return_value, prepared.return_value.risks.return_value = ["S"], ["low"]
             cli.begin(engine, {"repos": {"r": {"path": "/x", "pipeline": "ticket", "stack": True, "analysis_mcp": ["https://api.slite.com/mcp"], "analysis_deny": {"https://api.slite.com/mcp": ["mcp__slite__create-note"], "other": ["mcp__other__x"]}, "analysis_deny_commands": ["Bash(gh pr merge:*)"]}}, "review": {"copilot": True}}, "r", "7")
         steps = {s["id"]: s for s in engine.start.call_args.args[4]["steps"]}
         self.assertEqual(list(steps)[:3], ["tasks", "investigate", "write-up"])

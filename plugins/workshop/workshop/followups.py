@@ -5,11 +5,11 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import findings as ledger, lead, leaks, rating
+from . import findings as ledger, lead, leaks
 from .engine import STOPS, Engine
 from .engine_base import RETRY_AFTER
 from .shell import ToolError, run_json
-from .sources import SIZES, PrepareSource, failures, make_source, size_label, together
+from .sources import PrepareSource, failures, make_source, together
 from .store import Run, now
 from .tools import UsageLimit
 
@@ -223,9 +223,7 @@ def file_one(engine: Engine, cfg: dict[str, Any], state: dict[str, Any], draft: 
             engine.store.write(STATE, state)
             return f"{draft['number']}: not filed, {draft['why']}."
     source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
-    sized = draft["size"].upper()  # picked as the draft was written, so it isn't read again
-    labels = [size_label(cfg.get("backlog", {}), sized)] if sized in SIZES else []
-    ticket = source.hand_on_new(run.key, "", draft["title"], body_of(draft), rate=rating.for_filing(engine, run.repo, run.key), labels=labels)
+    ticket = source.hand_on_new(run.key, "", draft["title"], body_of(draft))
     draft.update(state="filed", ticket=ticket)
     draft.pop("why", None)
     engine.store.write(STATE, state)  # first: a failure below mustn't let the same draft file twice
