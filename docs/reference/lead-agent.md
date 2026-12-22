@@ -47,7 +47,7 @@ Four more stops clear themselves, with no rule count and an event in the log:
 
 Gates and talks with you are never taken, bar a frozen talk under the quiet rule. Nor is an agent that's gone or out of time with a question for you. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.
 
-Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. A stop at a round cap gets none either, bar `ai-review` with `fix` in `act`: see [the review cap](#the-review-cap). A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
+Any other stop, or a second one that a rule has had its go at, parks the run and gets a look too: a test that hung, an agent that went away or a check that timed out. The lead agent reads the stop and the end of the step's report. Where the cause looks passing, it runs the step once more, with a note if one helps, and the ticket says why. It retries each step once a run. A look the 5h or weekly limit refuses isn't given up: it waits for the reset and is then made, rather than leaving the stop or question to you. A gate, a talk with you and a stop only you can clear, such as a rejection or someone else's push, never get a look. Nor does a stop at a round cap. [The review cap](#the-review-cap) has the one case that does. A stop it leaves shows its reading on the board. Its looks at questions and stops share `daily_usd`, and the Usage tab lists both.
 
 - It never answers a gate, but for one line of the `release` gate: a live check that passes closes its own line, and you still answer each other gate and line. It never answers anything that merges, posts, spends money, touches preprod or prod, or changes what a dealer sees.
 - One look per question, one for proposals when there are new answers, and nothing more once the day's spend reaches `daily_usd` under `[lead]`. A look costs about a quarter of a dollar.
@@ -67,13 +67,15 @@ Any other stop, or a second one that a rule has had its go at, parks the run and
 
 ### The review cap
 
-A run stops once `ai-review` still says `CHANGES_NEEDED` after its last round. With `fix` in `act`, the lead agent looks at the open blocking findings. Where each one names a fix, it retries the run with a note that lists them all. It does so where the report allows a pass too, as it never passes a review. Each retry gives a fresh set of rounds, and the run budget still holds.
+A run stops when `ai-review` says `CHANGES_NEEDED` after its last round. With `fix` in `act`, the lead agent reads the open blocking findings. Where each one names a fix, it retries the run with a note of them all.
 
-- It does this twice for a run. Your own retries don't count.
-- A finding that asks for a call on scope or design leaves the stop with you. So does a report with no findings it can read. The board shows why.
-- Each retry logs `lead_retried` and `lead_acted` with `act` as `fix`.
-- A `security`, `proof`, `qa`, `ci` or `reply` stop at its cap stays yours.
-- `enabled = false`, `daily_usd` and the wait after a usage limit hold here too.
+It retries where the report allows a pass too, as it never passes a review. Each retry gives a fresh set of rounds. The run budget still holds.
+
+- It does this twice for a run, and your own retries don't count.
+- It leaves you a stop with a finding on scope or design. The same goes for a report it can't read findings in. The board says why.
+- Each retry logs `lead_retried`, and `lead_acted` with `act` as `fix`.
+- You still clear a stop at a round cap in `security`, `proof`, `qa`, `ci` or `reply`.
+- The `[lead]` settings `enabled` and `daily_usd` apply. So does the wait after a usage limit.
 
 ### Reconcile on merge
 

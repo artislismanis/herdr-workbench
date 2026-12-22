@@ -485,7 +485,7 @@ def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     standing.keep(engine.store)
     for run in engine.store.all():
         engine.show(run, standing.sidebar(run))
-    noticed = notice(engine.store, standing, now, engine.tools.notify)
+    noticed = notice(engine.store, standing, now, engine.tools.notify, work_of(cfg))
     remind(engine.store, standing.waiting(), now, engine.tools.notify, work_of(cfg), noticed)
 
 def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:

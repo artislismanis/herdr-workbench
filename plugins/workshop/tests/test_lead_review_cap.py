@@ -12,7 +12,9 @@ import test_lead  # noqa: E402
 from fakes import Case, to_draft  # noqa: E402
 
 from workshop import lead, tick  # noqa: E402
+from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop.tools import UsageLimit  # noqa: E402
 
 BLOCKING = "## Findings\n\n### F1 blocking: The total is wrong\nIn `a.py:3`, add the tax.\n\n### F2 note: A name is vague\n\n### F3 blocking: The file stays open\nIn `b.py:9`, close it.\n"
 FIXABLE = {"retry": True, "why": "Both name a fix."}
@@ -65,8 +67,7 @@ class Capped(Case):
 
     def test_one_tick_sends_it_back_with_every_blocking_finding(self):
         run = self.at_cap()
-        with mock.patch.object(tick, "set_room"), mock.patch.object(tick, "start_ready"):
-            tick.ask_lead(self.engine, {})
+        tick.ask_lead(self.engine, {})
         run = self.engine.store.load(run.repo, run.key)
         self.assertEqual(run.status, "running")
         note = self.events("retried")[-1]["note"]
@@ -131,6 +132,18 @@ class Capped(Case):
         for settings in ({"enabled": False}, {"daily_usd": 0}):
             lead.look_stopped(self.engine, run, settings)
         self.assertEqual(self.looks(), [])
+
+    def test_a_look_the_limit_refuses_waits_for_the_reset(self):
+        run = self.at_cap()
+        self.tools.claude = mock.Mock(side_effect=UsageLimit("limit", 9000.0))
+        run = self.look(run)
+        self.assertEqual((run.status, self.events("lead_left"), lead.seen_of(self.engine.store.files(run)).get("capped")), ("parked", [], None))
+        self.tools.claude = self.claude
+        self.now = 9000.0
+        self.look(run)
+        self.assertEqual(self.looks(), [])
+        self.now = 9000.0 + RETRY_AFTER
+        self.assertEqual(self.look(run).status, "running")
 
     def test_your_answer_meanwhile_wins_even_where_it_stops_again(self):
         run = self.at_cap()

@@ -12,20 +12,21 @@ REMINDED = "reminded.json"
 AFTER = 3600  # working seconds before the first reminder
 NOTICED = "noticed.json"
 NOTICE_AFTER = 1800  # seconds by the clock, as runs also stop out of working hours
+UNSEEN = "out of hours"  # no day, so the first working look still reminds, as nobody was there for the notice
 
 
-def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, str], None]) -> set[str]:
-    """One notification for each stop that has waited on you half an hour, at any hour. Gives the rows that had theirs, as `remind` keys them."""
+def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, str], None], work: Work = WORK) -> dict[str, str]:
+    """One notification for each stop that has waited on you half an hour, at any hour. Gives the rows that had theirs, as `remind` keys them, each with the day that counts as reminded."""
     stops = {}
     for e in store.history():
         if e["type"] in ("parked", "waiting"):
             key = f"{e['repo']}/{e['key']}"
             stops[key] = (stops.get(key, (0, ""))[0] + 1, e["at"])
     seen = store.read(NOTICED)
-    kept, rows, due = {}, set(), []
+    kept, rows, due = {}, {}, []
     for run in (r for r in store.all() if r.status in ("parked", "waiting")):
         key = f"{run.repo}/{run.key}"
-        if key in stops and seen.get(key) == list(stops[key]):
+        if key in stops and seen.get(key, [])[:2] == list(stops[key]):
             kept[key] = seen[key]  # snoozed or not, so waking it sends no second one
     for row in standing.asks():
         run = row.run
@@ -34,9 +35,10 @@ def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, 
         if key not in kept:
             if now - stamp(stops[key][1]) < NOTICE_AFTER:
                 continue
-            kept[key] = list(stops[key])
+            kept[key] = [*stops[key], now]
             due.append((row.ref, run))
-        rows.add("|".join(row.ref))
+        sent = datetime.fromtimestamp(kept[key][2])
+        rows["|".join(row.ref)] = sent.date().isoformat() if in_hours(sent, work) else UNSEEN
     store.write(NOTICED, kept)  # first, so a notification that fails isn't sent every 5 minutes
     for ref, run in due:
         store.write(FOCUS, {"ref": list(ref), "at": now})
@@ -45,14 +47,14 @@ def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, 
     return rows
 
 
-def remind(store: Store, found: list[Waiting], now: float, notify: Callable[[str, str], None], work: Work = WORK, noticed: set[str] = frozenset()) -> None:
-    """Once when something has waited an hour, unless it had its notice, then once each working morning while it still waits. Everything due goes in one notification."""
+def remind(store: Store, found: list[Waiting], now: float, notify: Callable[[str, str], None], work: Work = WORK, noticed: dict[str, str] | None = None) -> None:
+    """Once when something has waited an hour, unless it had its notice in working hours, then once each working morning while it still waits. Everything due goes in one notification."""
     if not in_hours(datetime.fromtimestamp(now), work):
         return
     seen, today, due, kept = store.read(REMINDED), datetime.fromtimestamp(now).date().isoformat(), [], {}
     for item in found:
         key = "|".join(item.ref)
-        day = seen.get(key, "") or (today if key in noticed else "")
+        day = seen.get(key, "") or (noticed or {}).get(key, "")
         if (not day and item.since and working(stamp(item.since), now, work) >= AFTER) or (day and day != today):
             due.append(item)
             day = today

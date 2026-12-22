@@ -132,11 +132,16 @@ class Notices(unittest.TestCase):
         self.look(at + 1800)
         self.assertEqual([title for title, _ in self.sent].count("7 is waiting on you"), 2)
 
-    def test_the_hour_reminder_leaves_out_a_run_that_had_its_notice(self):
-        remind(self.store, [item(MONDAY_NINE)], MONDAY_NINE + 3600, lambda *said: self.sent.append(said), noticed={"r|1"})
-        self.assertEqual(self.sent, [])
-        remind(self.store, [item(MONDAY_NINE)], MONDAY_NINE + 86400, lambda *said: self.sent.append(said), noticed={"r|1"})
-        self.assertEqual(len(self.sent), 1)
+    def test_a_notice_stands_for_the_reminder_only_where_you_were_at_work(self):
+        for stopped, again in ((10, 0), (2, 1)):
+            with self.subTest(stopped=stopped):
+                self.setUp()
+                monday = datetime(2026, 11, 9, stopped)
+                with mock.patch("workshop.store.now", return_value=monday.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")):
+                    self.stop()
+                self.look(monday.timestamp() + 1800)
+                self.look(monday.replace(hour=16).timestamp())
+                self.assertEqual(len(self.sent), 1 + again)
 
 
 if __name__ == "__main__":
