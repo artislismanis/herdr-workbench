@@ -146,8 +146,9 @@ class Running(Case):
 
         self.tools.start_agent = start
         run = self.to_review("trial")
+        run = self.engine.advance(self.engine.store.load(run.repo, run.key))
         self.assertEqual((run.status, run.arms["ai-review"]["arm"], self.tools.models[run.step_agent]), ("running", "trial", "sonnet"))
-        self.assertNotIn("trial_start_failed", [e["type"] for e in self.engine.store.history()])
+        self.assertEqual(self.failed_starts(), 0)
 
     def test_where_the_steps_own_model_cant_start_either_the_run_parks_on_main(self):
         self.failing("sonnet", "opus", error="agent_name_taken")
@@ -185,6 +186,53 @@ class Running(Case):
         (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It shows.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.finish_agent(run, run.step_agent, "ai-review")
         self.assertEqual([e.get("step") for e in self.engine.store.history() if e["type"] == "waiting"], ["ai-review"])
+
+    def silent(self, pane):
+        raise Unanswered("Can't tell whether the pane holds a live agent.")
+
+    def ticks(self, run):
+        """Four ticks on a silent herdr, each from the saved run, with a draw that would now pick the other arm."""
+        self.tools.pane_agent_active = self.silent
+        other = {"trial": "main", "main": "trial"}[run.arms["ai-review"]["arm"]] if "ai-review" in run.arms else "main"
+        with drawing(other):
+            for _ in range(3):
+                self.engine.advance(self.engine.store.load(run.repo, run.key))
+        return self.engine.store.load(run.repo, run.key)
+
+    def failed_starts(self):
+        return [e["type"] for e in self.engine.store.history()].count("trial_start_failed")
+
+    def test_a_silent_herdr_counts_no_failed_start_and_keeps_the_arm(self):
+        for arm in ("trial", "main"):
+            with self.subTest(arm=arm):
+                self.setUp()
+                run = self.engine.start("repo", "DE-1", self.root, "main", reviewed(), self.source)
+                answering = self.tools.pane_agent_active
+                self.tools.pane_agent_active = self.silent
+                with drawing(arm):
+                    run = self.finish_agent(run, run.step_agent, "implement")
+                run = self.ticks(run)
+                self.assertEqual((run.arms["ai-review"]["arm"], self.failed_starts()), (arm, 0))
+                self.tools.pane_agent_active = answering
+                run = self.engine.advance(run)
+                self.assertEqual(self.tools.models[run.step_agent], {"trial": "sonnet", "main": "opus"}[arm])
+
+    def test_a_failed_trial_counts_once_while_herdr_is_silent_for_the_main_start(self):
+        self.failing("sonnet")
+        start, answering = self.tools.start_agent, self.tools.pane_agent_active
+
+        def silent_on_main(name, pane, *args, **kwargs):
+            if args[1] == "opus" and "-ai-review-" in name:
+                raise Unanswered("herdr gave no answer.")
+            return start(name, pane, *args, **kwargs)
+
+        self.tools.start_agent = silent_on_main
+        run = self.to_review("trial")
+        run = self.ticks(run)
+        self.assertEqual((run.arms["ai-review"]["arm"], self.failed_starts()), ("main", 1))
+        self.tools.start_agent, self.tools.pane_agent_active = start, answering
+        run = self.engine.advance(run)
+        self.assertEqual((self.tools.models[run.step_agent], self.failed_starts()), ("opus", 1))
 
     def test_a_restart_draws_again(self):
         self.to_review("trial")

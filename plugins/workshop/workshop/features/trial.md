@@ -20,7 +20,8 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 - `share` is a percentage above 0 and below 100.
 - `runs` is how many runs can pass unread before a warning. It defaults to 50.
 - Each run draws an arm as the step first starts, and keeps it. `start --restart` is a new run, so it draws again.
-- A failed trial start gets one more try in a new agent. Any error earns that second try. If that fails too, the run takes the `main` arm for that step.
+- A failed trial start gets one more try in a new agent. Any error earns that second try, save a silent herdr. If that fails too, the run takes the `main` arm for that step.
+- A herdr that gives no answer is no error of the model, and no failed start. The run keeps its arm and the next tick tries again.
 - Claude Code can start and then refuse the model. Where that leaves no report, the run parks. The next retry takes the `main` arm.
 - You replace a profile cell whole, so copy the cell to set a trial there. A trial in your own `ticket` pipeline reaches every cell that starts from it.
 

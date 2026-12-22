@@ -87,12 +87,15 @@ class Steps:
             from .features import trial  # here, as `workshop update` loads no feature file
 
             run.arms[step["id"]] = trial.draw(step)
+            self.save(run)
         if said := run.model_refused.pop(step["id"], ""):
             self._leave_trial(run, step, said)
         if run.arms.get(step["id"], {}).get("arm") == "trial":
             for _ in range(2):
                 try:
                     return self._new_agent(run, step)
+                except Unanswered:
+                    raise  # says nothing about the model: see features/trial.md
                 except (Park, *STOPS) as failed:
                     reason = str(failed)
             self._leave_trial(run, step, reason)
