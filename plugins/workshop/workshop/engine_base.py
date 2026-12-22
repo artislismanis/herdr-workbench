@@ -314,8 +314,14 @@ def blocked_by(parts: list[tuple[str, str, bool]], n: int) -> int:
 
 def listed(words: list[str]) -> list[str]:
     """The files and folders on an `OWNS:` or `FILES:` line, split by spaces or commas. A remark in brackets, such as `(high confidence)`, is no path. Raises ValueError where the line can't be used."""
-    text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " ", " ".join(words).replace(",", " "))
-    paths = [path for word in text.split() if (path := word.strip("`").removeprefix("./"))]
+    text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " # ", " ".join(words).replace(",", " "))
+    paths: list[str] = []
+    for word in text.replace("`", "").split():
+        word = word.removeprefix("./")
+        if paths and not _stands_alone(word) and (found := NAMED_PART.fullmatch(paths[-1])):
+            paths[-1] = found[1]
+        if word and ("/" in word or not re.match(r"""#|[^#]*\[["']""", word)):
+            paths.append(_whole(word))
     if not paths:
         raise ValueError("names no path")
     if any(mark in path for path in paths for mark in "*?["):
@@ -331,15 +337,44 @@ def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
         try:
             if not (number.isdecimal() and 1 <= int(number) <= count):
                 raise ValueError(f"gives no PR number from 1 to {count}")
-            owned.setdefault(int(number), []).extend(listed(words))
+            owned.setdefault(int(number), []).extend(map(bare, listed(words)))
         except ValueError as wrong:
             raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.") from wrong
     return owned
 
 
+SHELL = (".sh", ".bash", ".zsh", ".bats")
+NAMED = (".py", ".md", ".mdx", *SHELL)  # the files whose parts can be told apart
+
+
+NAMED_PART = re.compile(rf"(.*?(?:{'|'.join(map(re.escape, NAMED))}))#(.*)", re.IGNORECASE)
+NAME = re.compile(r"[\w-]+(\.[\w-]+)*")
+
+
+def bare(entry: str) -> str:
+    """The file or folder of an entry, without any part name."""
+    if found := NAMED_PART.fullmatch(entry):
+        return found[1]
+    path, _, name = entry.rpartition("#")
+    return path if path and "/" not in name else entry
+
+
+def _whole(entry: str) -> str:
+    """The bare path, unless the entry is a well formed part of a `NAMED` file."""
+    found = NAMED_PART.fullmatch(entry)
+    return entry if found and NAME.fullmatch(found[2]) else bare(entry)
+
+
+def _stands_alone(word: str) -> bool:
+    """Whether a word is sure to be a path, not one more part name."""
+    return not word.startswith("#") and ":" not in word and ("/" in word or bare(word).lower().endswith(NAMED))
+
+
 def _within(path: str, owner: str) -> bool:
-    """Whether a path is the file or folder `owner` names, or lies under it, a folder's name ending in `/`."""
-    return path == owner or (owner.endswith("/") and path.startswith(owner))
+    """Whether `path` is what `owner` names or lies under it. Either may be a file, a folder ending in `/` or a part such as `a.py#Store.event`."""
+    path, owner = _whole(path), _whole(owner)
+    under = (owner,) if owner.endswith("/") else (f"{owner}.",) if owner != bare(owner) else (f"{owner}#",)
+    return path == owner or path.startswith(under)
 
 
 def outside_plan(changed: list[str], owned: list[str]) -> int:
@@ -348,8 +383,8 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
 
 
 def shared(ours: list[str], theirs: list[str]) -> str:
-    """A path both lists hold: the file, or the folder inside the other one. Nothing where they share none."""
-    return next((max(a, b, key=len) for a in ours for b in theirs if _within(a, b) or _within(b, a)), "")
+    """What both lists hold: the narrower of the two entries, as a part, a file or a folder. Nothing where they share none."""
+    return next((max(a, b, key=len) for a in map(_whole, ours) for b in map(_whole, theirs) if _within(a, b) or _within(b, a)), "")
 
 
 def delivers(run: Run) -> bool:
@@ -368,7 +403,7 @@ def awaits_files(run: Run) -> bool:
 
 
 def files_of(store: Store, run: Run) -> list[str]:
-    return workstreams.talked(store, run.repo, run.key) or run.files_planned
+    return [bare(entry) for entry in workstreams.talked(store, run.repo, run.key)] or run.files_planned
 
 
 def sharing(store: Store, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str]]:
