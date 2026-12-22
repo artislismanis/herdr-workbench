@@ -202,6 +202,12 @@ class Keeping:
             self._move_to(run, work, head)
             return
         state = ci_state(checks)
+        partly = bool(run.commands.get("touched"))  # qa left the full suite to CI
+        if partly and state == "passed" and all(c["state"] == "SKIPPED" for c in checks):
+            state = "none"
+        unlisted = self._unlisted(run, checks) if partly and state == "passed" else []
+        if unlisted:
+            state = "pending"
         deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
         if run.rerun_red and self._rerun_red(run, head, checks, deadline):
             return
@@ -209,6 +215,8 @@ class Keeping:
             return
         # A CI fix has checks to wait for. A conflict's may be in a repo with none.
         if state == "none" and (run.resolving or not run.fixing) and self.clock() - run.started_at > CI_NONE:
+            if partly:
+                raise Park("No checks ran on the PR, and qa ran only the tests that cover the change. Start CI, or take `touched` out of the repo's commands and start again.")
             self._fixed(run, head)  # first, so a failed read of GitHub leaves the step to run again
             self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
@@ -217,7 +225,7 @@ class Keeping:
             return
         if state in ("pending", "none"):
             if self.clock() > deadline:
-                raise Park(f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes." if state == "pending" else "No checks ran on the fix.")
+                raise Park(f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes" + (f": {', '.join(unlisted)}, which {run.base} requires, never started." if unlisted else ".") if state == "pending" else "No checks ran on the fix.")
             return
         verdict = "PASS" if state == "passed" else "FAILED"
         if verdict == "PASS":
@@ -234,6 +242,17 @@ class Keeping:
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
             raise Park(f"CI still fails. See {report}.")
+
+    def _unlisted(self, run: Run, checks: list[dict[str, str]]) -> list[str]:
+        """The checks the base requires that GitHub doesn't list yet. It adds a job that needs others only once they end, so the rest can all have passed before it."""
+        try:
+            required = self.tools.required_checks(run.pr, run.base)
+        except Offline:
+            raise
+        except STOPS as failed:  # the merge asks again, and waits where it can't tell
+            self.store.event(run, "check_failed", reason=f"required checks: {failed}")
+            return []
+        return sorted(set(required) - {c["name"] for c in checks})
 
     def _carry_go(self, run: Run) -> None:
         """With `merge` in `[lead] act`, your go on the PR waits through this conflict fix."""
