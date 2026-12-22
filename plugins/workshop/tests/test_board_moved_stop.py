@@ -286,7 +286,7 @@ class MovedStop(unittest.TestCase):
             self.board.asking = None
             if card:
                 self.gate()
-            self.board.follow = {"r/2": None}
+            self.board.follow = {"r/2": ((), None, None)}
             screen = mock.Mock(**{"getch.return_value": ord("q"), "getmaxyx.return_value": (40, 120)})
             with mock.patch("workshop.board.curses"), mock.patch("workshop.board.sys"), mock.patch.object(self.board, "carry_on"), mock.patch.object(self.board, "draw"), mock.patch.object(self.board, "colours"), mock.patch.object(self.board, "press", return_value=False):
                 self.board.loop(screen)
@@ -369,16 +369,42 @@ class MovedStop(unittest.TestCase):
             self.board.work_through()
         self.queued()
         self.enter()
-        self.assertNotIn("r/1", self.board.stale)
+        self.assertIsNone(self.board.follow["r/1"][2])
+
+    def test_a_card_typed_at_the_old_stop_then_closed_does_not_reopen(self):
+        for refused_first in (False, True):
+            self.gate()
+            self.queued()
+            self.type_in("mind the gap")
+            with mock.patch("workshop.board.left", return_value=True):
+                self.enter()
+            self.gate(step=1)
+            if refused_first:
+                self.drain()
+            self.board.press(27)
+            self.drain()
+            self.assertIsNone(self.board.asking)
+            self.board.drafts.clear()
+
+    def test_the_same_answer_queued_twice_offers_nothing_and_opens_the_new_card(self):
+        with mock.patch("workshop.board.left", return_value=True):
+            for reason in ("Dev asks: which table?", "Dev asks: which column?"):
+                self.stopped("1", status="waiting", reason=reason)
+                self.opened()
+                self.board.refreshing = True
+                self.type_in("same words")
+                self.enter()
+        self.assertEqual(self.drain(), [])
+        self.assertEqual((self.board.asking.command, self.board.asking.stop[2]), ("retry", "Dev asks: which column?"))
 
     def test_the_new_stop_is_drawn_before_a_held_offer(self):
         self.gate()
         offer = self.board.drop_ask(self.board.runs[0])._replace(command="keep", stop=())
-        self.board.follow["r/1"] = offer
+        self.board.follow["r/1"] = (), offer, None
         self.saved(step=1)
         self.enter()
         self.assertEqual(self.board.asking.command, "reject")
-        self.assertEqual(self.board.follow["r/1"], offer)
+        self.assertEqual(self.board.follow["r/1"][1], offer)
 
     def test_a_queued_answer_that_goes_is_logged(self):
         self.gate()
