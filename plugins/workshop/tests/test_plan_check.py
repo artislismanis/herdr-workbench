@@ -69,6 +69,7 @@ class Changed(unittest.TestCase):
         for path, before, after in (
             ("a.py", "import os\n\nx = 1\n", "import os\nimport re\n\n# why\n\nx = 1\n"),
             ("a.sh", "#!/bin/sh\n# why\nsource a.sh\n", "#!/bin/sh\n# why not\n\n. \"$HOME/b.sh\"  # b\n"),
+            ("a.sh", "echo hi # don't\n# why\n", "echo hi # don't\n# why not\n"),
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.changed(path, before, after), [])
@@ -80,6 +81,7 @@ class Changed(unittest.TestCase):
             ("a.py", 'print("""\n# {0}\n""")\n'),
             ("a.sh", "cat <<-'END-1'\n# {0}\nEND-1\n"),
             ("a.sh", "source a.sh && run {0}\n"),
+            ("a.sh", "x='\\n# {0}\\n'\n"),
             ("a.js", "// {0}\n"),
         ):
             with self.subTest(code=code):

@@ -98,16 +98,35 @@ def python_comments(text: str) -> set[int]:
     return {t.start[0] for t in tokens if t.type == tokenize.COMMENT and not t.line[: t.start[1]].strip()}
 
 
+def open_quote(line: str, quote: str) -> str:
+    """The quote still open as a shell line ends, given the one open as it starts."""
+    at = 0
+    while at < len(line):
+        char = line[at]
+        if char == "\\" and quote != "'":
+            at += 1
+        elif quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (not at or line[at - 1].isspace()):
+            break
+        at += 1
+    return quote
+
+
 def shell_skipped(lines: list[str]) -> set[int]:
-    """The comment and `source` lines of a shell file. A heredoc holds neither."""
-    found, ends = set(), ""
+    """The comment and `source` lines of a shell file. A heredoc and a quoted string hold neither."""
+    found, ends, quote = set(), "", ""
     for number, line in enumerate(lines, 1):
         if ends:
             ends = "" if line.strip() == ends else ends
-        elif line.lstrip().startswith("#") or SOURCE.match(line):
+        elif not quote and (line.lstrip().startswith("#") or SOURCE.match(line)):
             found.add(number)
-        elif opened := HEREDOC.search(line):
-            ends = opened[2]
+        else:
+            quote = open_quote(line, quote)
+            if not quote and (opened := HEREDOC.search(line)):
+                ends = opened[2]
     return found
 
 

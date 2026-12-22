@@ -24,6 +24,8 @@ class Sharing(unittest.TestCase):
             ("src/a.py", "src/a.py#one", "src/a.py#one"),
             ("src/", "src/a.py#one", "src/a.py#one"),
             ("src/a.py#one", "src/b.py#one", ""),
+            ("a.sh#one", "a.sh#two", ""),
+            ("a.sh#outer", "a.sh#outer.inner", "a.sh#outer.inner"),
             ("a.go#one", "a.go#two", "a.go"),
             ("web/a.ts#one", "web/a.ts", "web/a.ts"),
             ("c#/a.py#one", "c#/a.py#two", ""),
