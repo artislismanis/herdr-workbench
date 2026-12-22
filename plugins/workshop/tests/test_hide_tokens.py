@@ -1,0 +1,143 @@
+import isolation  # noqa: F401
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from test_leaks import BODY, VALUE  # noqa: E402
+from test_read_token import repo, started  # noqa: E402
+from workshop.features import hide_tokens  # noqa: E402
+from workshop.store import Store  # noqa: E402
+from workshop.tools import Tools, agent_settings  # noqa: E402
+from workshop.transcripts import transcripts  # noqa: E402
+
+BIN = Path(__file__).resolve().parents[1] / "bin" / "workshop"
+PEM = "\n".join([BODY[:64]] * 3)
+# Joined at run time, so no line here looks like a secret to GitHub or to workshop's own scan.
+SECRETS = {
+    "GitHub": "gh" + "p_" + BODY[:36],
+    "long GitHub": "gh" + "s_" + BODY[:70],
+    "fine-grained GitHub": "github_" + "pat_" + BODY[:70],
+    "Anthropic": "sk-" + "ant-api03-" + BODY[:40],
+    "AWS": "AKIA" + "IOSFODNN7EXAMPLE",
+    "Slack": "xox" + "b-1234567890-" + BODY[:24],
+    "Jira": "ATA" + "TT3xFfGF0" + BODY[:60],
+    "GitLab": "glp" + "at-" + BODY[:20],
+    "Grafana": "gls" + "a_" + BODY[:32] + "_a1b2c3d4",
+    "JWT": "ey" + "J" + BODY[:30] + ".ey" + "J" + BODY[:40] + "." + BODY[:43],
+    "private key": "-----BEGIN OPENSSH " + f"PRIVATE KEY-----\n{PEM}\n-----END OPENSSH " + "PRIVATE KEY-----",
+    "cut private key": "-----BEGIN " + f"PRIVATE KEY-----\n{PEM}",
+}
+BROKE = {"type": "hook_non_blocking_error", "hookEvent": "PostToolUse", "command": hide_tokens.HOOK, "stderr": "Failed with non-blocking status code: x"}
+
+
+def bash(text):
+    return {"stdout": text, "stderr": "", "interrupted": False, "isImage": False}
+
+
+def mcp(text):
+    return [{"type": "text", "text": text}, {"type": "text", "text": "b"}]
+
+
+def read(text):
+    return {"type": "text", "file": {"filePath": "/w/a", "content": text, "numLines": 3, "startLine": 1, "totalLines": 3}}
+
+
+def hook(said):
+    """The hook as Claude Code runs it."""
+    done = subprocess.run([str(BIN), "hide-tokens"], input=said if isinstance(said, str) else json.dumps(said), capture_output=True, text=True)
+    return done.returncode, done.stdout, done.stderr
+
+
+def replaced(response):
+    code, out, err = hook({"hook_event_name": "PostToolUse", "tool_name": "T", "tool_response": response})
+    assert (code, err) == (0, ""), err
+    return json.loads(out)["hookSpecificOutput"]["updatedToolOutput"] if out else None
+
+
+class Hides(unittest.TestCase):
+    def test_each_kind_goes_from_a_bash_a_read_and_an_mcp_result_and_the_rest_stays(self):
+        for kind, secret in SECRETS.items():
+            tail = "" if kind == "cut private key" else " after\n"
+            for shape in (bash, read, mcp):
+                with self.subTest(kind=kind, shape=shape.__name__):
+                    self.assertEqual(replaced(shape(f"before {secret}{tail}")), shape(f"before <hidden secret>{tail}"))
+
+    def test_a_secret_behind_other_text_goes_and_so_does_a_value_set_on_a_secret_name(self):
+        for before in ("\x1b[32m", "\\n", "x_"):
+            self.assertEqual(hide_tokens.hide(before + SECRETS["GitHub"]), before + "<hidden secret>")
+        self.assertEqual(hide_tokens.hide(f'A=1\nDB_PASSWORD={VALUE}\n"api_key": "{VALUE}",\n'), 'A=1\nDB_PASSWORD=<hidden secret>\n"api_key": "<hidden secret>",\n')
+
+    def test_a_result_with_no_token_is_left_alone(self):
+        text = 'max_tokens = 4096\ntoken = os.environ["GITHUB_TOKEN"]\nghp_short\nit starts with -----BEGIN ' + "PRIVATE KEY-----, then base64\n"
+        for response in (bash(text), read(text), mcp(text), text, None, 3):
+            self.assertIsNone(replaced(response))
+
+
+class SaysSo(unittest.TestCase):
+    def test_a_failed_call_that_printed_a_token_fails_the_hook_without_repeating_it(self):
+        code, out, err = hook({"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "error": f"Exit code 1\n{SECRETS['GitHub']}"})
+        self.assertEqual((code, out, err.strip()), (1, "", hide_tokens.FAILED_CALL))
+        self.assertEqual(hook({"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "error": "Exit code 1"}), (0, "", ""))
+
+    def test_a_broken_hook_exits_1_and_never_quotes_its_input(self):
+        for said in (SECRETS["GitHub"], f'["{SECRETS["GitHub"]}"]'):
+            code, out, err = hook(said)
+            self.assertEqual((code, out), (1, ""))
+            self.assertNotIn(SECRETS["GitHub"], err)
+
+    def test_the_run_logs_each_one_once_and_notifies(self):
+        engine = mock.Mock()
+        engine.store = Store(Path(tempfile.mkdtemp()))
+        run = mock.Mock(repo="r", key="5", worktree=tempfile.mkdtemp())
+        notes = [
+            BROKE, BROKE,
+            BROKE | {"hookEvent": "PostToolUseFailure", "stderr": f"Failed with non-blocking status code: {hide_tokens.FAILED_CALL}"},
+            {"type": "hook_cancelled", "hookEvent": "PostToolUse"},
+            BROKE | {"command": "mine"}, {"type": "hook_cancelled", "hookEvent": "Stop"}, {"type": "hook_success", "command": hide_tokens.HOOK},
+        ]
+        log = transcripts(Path(run.worktree)) / "s" / "subagents" / "a.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text("".join(json.dumps({"attachment": note}) + "\n" for note in notes) + '{"attachment": {"type": "hook_')
+
+        def look():
+            with mock.patch.object(engine.store, "all", return_value=[run]):
+                if found := hide_tokens.consult(engine, {}):
+                    hide_tokens.settle(engine, found)
+
+        look()
+        look()
+        logged = engine.store.history()
+        self.assertEqual([(e["type"], e["repo"], e["key"], e["why"]) for e in logged], [("output_unhidden", "r", "5", why) for why in ("broke", "failed call", "stopped")])
+        engine.tools.notify.assert_called_once()
+        with log.open("a") as out:
+            out.write('cancelled", "hookEvent": "PostToolUse"}}\n')
+        look()
+        self.assertEqual(len(engine.store.history()), 4)
+
+
+class Settings(unittest.TestCase):
+    def held(self, settings):
+        return [settings["hooks"][event][-1]["hooks"][0]["command"] for event in ("PostToolUse", "PostToolUseFailure")]
+
+    def test_every_agent_holds_the_hook_for_every_tool_and_a_resume_too(self):
+        work = repo()
+        flag, *_ = started(Tools(), work, False, before=json.dumps({"hooks": {"PostToolUse": [{"hooks": [{"type": "command", "command": "mine"}]}]}}))
+        local = json.loads((work / ".claude" / "settings.local.json").read_text())
+        for settings in (agent_settings(), json.loads(flag.read_text()), local):
+            self.assertEqual(self.held(settings), ["workshop hide-tokens"] * 2)
+            self.assertNotIn("matcher", settings["hooks"]["PostToolUse"][-1])
+        self.assertEqual(local["hooks"]["PostToolUse"][0]["hooks"][0]["command"], "mine")
+
+    def test_a_single_call_holds_it_with_a_connector_too(self):
+        reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
+        for tool in ("Read", "mcp__jira__get"):
+            with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called:
+                Tools().claude("hi", "haiku", [tool])
+            self.assertEqual(self.held(json.loads(next(arg for arg in called.call_args.args[0] if arg.startswith("{")))), ["workshop hide-tokens"] * 2)

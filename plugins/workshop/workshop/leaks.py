@@ -1,4 +1,4 @@
-"""What a secret looks like, for the commits and the standing decisions. It never hands back the text it matched, so nothing that uses it can print one.
+"""What a secret looks like, for the commits, the standing decisions and the hook that hides tokens. It never hands back the text it matched, so nothing that uses it can print one.
 
 Imports only shell, as learn imports this.
 """
@@ -22,6 +22,7 @@ ASSIGNED = re.compile(
     r"(?i)(?:token|secret|passw(?:or)?d|api[_-]?key)[\w-]*[\"'\]]*\s*(?::\s*\w+\s*)?(?::=|=>|[:=])\s*([\"']?)([\w+/=.!@#%^&*-]{16,})(?![^\s\"',;)}\]])"
 )
 CODE_NAME = re.compile(r"[A-Za-z_]\w{0,15}(?:[._]\w{1,15})+")  # unquoted, such as self.tools.agent_token
+HIDE_HOOK = "workshop hide-tokens"  # here, as features/hide_tokens.py must load without tools.py
 ENTROPY = 3.0  # bits a character: words and placeholders sit below, generated values above
 
 
@@ -35,13 +36,18 @@ def _random(value: str) -> bool:
     return -sum(n / len(value) * math.log2(n / len(value)) for n in Counter(value).values()) >= ENTROPY
 
 
+def is_value(quote: str, value: str) -> bool:
+    """Whether what ASSIGNED found is a secret, and not code or a placeholder."""
+    return _random(value) and (bool(quote) or not CODE_NAME.fullmatch(value))
+
+
 def kind_of(line: str) -> str:
     """The kind of secret a line looks to hold, or nothing."""
     for kind, shape in SHAPES:
         if shape.search(line):
             return kind
     for quote, value in ASSIGNED.findall(line):
-        if _random(value) and (quote or not CODE_NAME.fullmatch(value)):
+        if is_value(quote, value):
             return "a password or token"
     return ""
 
