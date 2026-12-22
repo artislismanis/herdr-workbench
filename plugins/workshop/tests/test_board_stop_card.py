@@ -305,6 +305,16 @@ class Card(unittest.TestCase):
         self.assertIn("hunk didn't open a review.", text)
         self.assertIn("The verify step failed.", text)
 
+    def test_a_late_failure_leaves_the_drop_card_in_view(self):
+        self.stopped()
+        self.board.seen = None
+        self.board.reload()
+        self.board.press(ord("d"))
+        self.board.message, self.board.failed = "hunk didn't open a review.", True
+        text = joined(self.board.note(100))
+        self.assertIn("hunk didn't open a review.", text)
+        self.assertIn("Drop 1?", text)
+
     def test_a_number_picks_and_only_enter_sends(self):
         self.stopped()
         self.opened()

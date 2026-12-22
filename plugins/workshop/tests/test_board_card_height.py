@@ -88,6 +88,15 @@ class CardHeight(unittest.TestCase):
         self.assertIn("Should widgets go into the", text)
         self.assertIn("› 1. Use the existing table", text)
 
+    def test_the_links_go_before_any_option_row(self):
+        self.opened("Dev asks: " + CARD)
+        for height in range(len(self.board.note(56)), 0, -1):
+            text = " ".join(part.text for line in self.board.note(56, height) for part in line.spans)
+            if "^G run" not in text:
+                break
+        for row in ("› 1. Use the existing", "2. Add a new table", "3. Write both"):
+            self.assertIn(row, text)
+
 
 if __name__ == "__main__":
     unittest.main()

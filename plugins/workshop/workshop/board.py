@@ -544,7 +544,7 @@ class Board:
         if key != curses.KEY_RESIZE:
             self.record.acted()
         if self.asking:
-            if self.failed and self.asking.counted:  # a stop's card holds the message, so a key has been read past it
+            if self.failed:  # the card holds the message, so a key has been read past it
                 self.message, self.failed = "", False
             if key in (curses.KEY_NPAGE, curses.KEY_PPAGE):
                 self.scroll(PAGE if key == curses.KEY_NPAGE else -PAGE, width)
@@ -1281,7 +1281,7 @@ class Board:
 
     def note(self, width: int, height: int | None = None) -> list[Line]:
         """Grows upward as you type, so what you're answering stays in view. A card taller than `height` gives up rows in the order docs/reference/board.md lists."""
-        if self.failed and self.message and not (self.asking and self.asking.counted):
+        if self.failed and self.message and not self.asking:
             return [*wrapped(self.message, width, "yellow"), plain(" any key clears this", "dim")]
         if self.asking is None:
             return fold(self.footer(width), width)
@@ -1302,8 +1302,8 @@ class Board:
             ranked += [(ranks[bool(j)], plain(f" {'›' if i == self.choice and not j else ' '} {part}", "bold" if i == self.choice else "")) for j, part in enumerate(parts)]
         if asking.links:
             buttons = [part for kind, _ in asking.links for part in (Span(f" {LINK_KEYS[kind][1]} {kind} ", "button", f"key:{LINK_KEYS[kind][0]}"), Span(" "))]
-            ranked += [(2, line) for line in fold(Line([Span(" "), *buttons]), width - 1)]
-        if asking.counted and self.message and (self.failed or self.clock() - self.said < MESSAGE_SECONDS):
+            ranked += [(5.5, line) for line in fold(Line([Span(" "), *buttons]), width - 1)]
+        if self.message and (self.failed or self.clock() - self.said < MESSAGE_SECONDS):
             ranked += [(0, line) for line in wrapped(self.message, width - 1, "yellow")]
         ranked += [(0.5, plain(f" {part.text}")) for line in asking.context if line.startswith(ANSWERS) for part in wrapped(line, room)]
         ranked += [(0, plain(f" {'›' if typing else ' '} {asking.typed}:", "bold" if typing else ""))] if asking.typed else []  # a plain yes or no has no words of your own
