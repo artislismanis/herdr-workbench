@@ -24,7 +24,7 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 
 ### Read the result
 
-`workshop stats --by-arm` prints a row for each step, arm and model. It gives runs, pass rate and stops for you. Rounds, cost and time are averages for each run. Add `--json` for the totals.
+`workshop stats --by-arm` prints a row for each step, arm and model. It gives runs, pass rate, rounds and stops for you. Cost and time are averages for each run. Add `--json` for their totals.
 
 - Workshop logs each print as a read. `workshop doctor` warns once a step has more than `runs` runs since the last read.
 - The command leaves out runs from before the trial, which have no arm.

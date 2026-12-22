@@ -14,6 +14,7 @@ from ..stats import _totals
 RUNS = 50  # runs of a step since the last read before the doctor warns, for a trial that sets no `runs`
 EVENTS = {"trial_read": Event("2026-12-22", "`workshop stats --by-arm` printed the result of the trials, which is logged under `workshop` and `trial`.")}
 PASSED = ("PASS", "READY")
+ENDED = (*PASSED, "SKIPPED", "", None)  # a `done` that leaves no round cap to stop at
 ASKED_HERE = re.compile(ASKED)  # a wait that asks you something, not one at a gate or for the budget
 NO_ARM = "No run has an arm yet. Set `trial` on a step: see docs/reference/pipelines.md."
 
@@ -33,8 +34,13 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
             arms = {e["step"]: (e["arm"], e["model"]) for e in attempt if e["type"] == "step" and "arm" in e}
             mine: dict[str, list[dict[str, Any]]] = {}
             skipped: set[str] = set()
+            at = ""  # the step the run is at, for a stop that names none
             for e in attempt:
-                step = e.get("step", "")
+                if e["type"] == "step":
+                    at = e["step"] if e["state"] == "running" or e.get("verdict") not in ENDED else ""
+                elif e["type"] == "sent_back":
+                    at = ""
+                step = at if e["type"] in ("parked", "waiting") and "step" not in e else e.get("step", "")
                 if step not in arms:
                     continue
                 if e["type"] == "review_skipped":
@@ -72,7 +78,7 @@ def render(found: Iterable[dict[str, Any]]) -> str:
         runs = row["runs"]
         rate = "none" if row["pass_rate"] is None else f"{row['pass_rate']:.0%} of {row['verdicts']}"
         unpriced = " plus unpriced" if row["unpriced"] else ""
-        lines.append(f"  {row['arm']} {row['model'] or 'default'}: {runs} runs, pass rate {rate}, {row['stops']} stops for you, {row['rounds'] / runs:.2f} rounds, ${row['usd'] / runs:.2f}{unpriced} and {row['minutes'] / runs:.1f} min a run")
+        lines.append(f"  {row['arm']} {row['model'] or 'default'}: {runs} runs, pass rate {rate}, {row['stops']} stops for you, {row['rounds']} rounds, ${row['usd'] / runs:.2f}{unpriced} and {row['minutes'] / runs:.1f} min a run")
     return "\n".join(lines) or NO_ARM
 
 

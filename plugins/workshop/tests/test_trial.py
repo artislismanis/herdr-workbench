@@ -145,6 +145,17 @@ class Figures(unittest.TestCase):
             {**both, "arm": "trial", "model": "sonnet", "verdicts": 1, "passed": 1, "stops": 2, "pass_rate": 1.0, "rounds": 2, "usd": 0.25, "minutes": 4.0, "unpriced": True},
         ])
 
+    def test_a_stop_that_names_no_step_counts_where_the_run_was(self):
+        asks = ev("waiting", reason="ai-review asks: which?")
+        capped = [step("done", "trial", verdict="CHANGES_NEEDED"), ev("parked", reason="ai-review still says CHANGES_NEEDED after 2 rounds.")]
+        log = [ev("claimed"), step("running", "trial"), asks, ev("parked", reason="Agent gone."), *capped]
+        self.assertEqual([row["stops"] for row in trial.rows(log)], [3])
+        self.assertEqual([row["stops"] for row in trial.rows(log, "2026-12-01")], [3])
+        later = ev("parked", reason="The push was refused.")
+        for ended in ([step("done", "trial", verdict="PASS")], [step("done", "trial")], [*capped[:1], ev("sent_back", step="implement", by="ai-review")]):
+            with self.subTest(ended=ended):
+                self.assertEqual([row["stops"] for row in trial.rows([ev("claimed"), step("running", "trial"), *ended, later])], [0])
+
     def test_stats_by_arm_prints_the_text_or_the_same_figures_as_json_and_logs_the_read(self):
         def printed(*args):
             out, engine = io.StringIO(), mock.Mock()
@@ -156,7 +167,7 @@ class Figures(unittest.TestCase):
             return out.getvalue()
 
         self.assertEqual(json.loads(printed("--by-arm", "--json"))["arms"], trial.rows(LOG))
-        self.assertIn("  trial sonnet: 1 runs, pass rate 100% of 1, 2 stops for you, 2.00 rounds, $0.25 plus unpriced and 4.0 min a run", printed("--by-arm"))
+        self.assertIn("  trial sonnet: 1 runs, pass rate 100% of 1, 2 stops for you, 2 rounds, $0.25 plus unpriced and 4.0 min a run", printed("--by-arm"))
 
 
 class Doctor(unittest.TestCase):
