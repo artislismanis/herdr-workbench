@@ -53,6 +53,7 @@ BRIEF = ("What", "Why", "Background", "Bottom line")
 PROPOSAL_LINES = ("From:", "Into:")  # what workshop adds to a proposal's brief, which its card shows too
 BRIEF_ROWS = 2  # a line that runs longer is cut, as the report above has it in full
 ANSWERS, KEPT = "Your answer goes to: ", "Kept with: "  # the answers line is never cut: docs/reference/board.md
+KEPT_COLUMNS = 60  # the keep offer cuts each answer here, so it can't push the asks off screen
 OPTION_ROWS = 3  # an option that isn't picked is cut here, so it can't push the picked one off screen
 CURSOR = "▌"
 CTRL_U, CTRL_W = 21, 23
@@ -93,6 +94,10 @@ Action = str | tuple[str, str]
 class Keys(Protocol):
     def getch(self) -> int: ...
     def timeout(self, delay: int) -> None: ...
+
+
+def shortened(words: str) -> str:
+    return cell(" ".join(words.split()), KEPT_COLUMNS).rstrip()
 
 
 def named(run: Run) -> str:
@@ -157,7 +162,7 @@ class Board:
         self.reasked: set[str] = set()  # asked about again since you last pressed M on it
         self.series = False  # several decisions, answered one card at a time
         self.queue: list[Ask] = []
-        self.given: list[str] = []
+        self.given: list[tuple[str, str]] = []
         self.paused: dict[str, tuple[Ask, list[Ask], list[str]]] = {}
         self.failed = False  # a failure stays until a key, so it can be read
         self.drafts: dict[tuple[str, str], str] = {}  # what esc left, for when you come back
@@ -925,13 +930,14 @@ class Board:
                 if command == CHOOSE_SIZE:
                     self.ask_risk(words)
                     return
+                notes: list[tuple[str, str]] = []
                 if self.series:
-                    self.given.append(f"{asking.asked} {words}" if words else "")
+                    self.given.append((asking.asked, words))
                     if self.queue:
                         self.begin_note(self.queue.pop(0))
                         return
-                    notes = [note for note in self.given if note]
-                    command, words = (asking.command, "\n".join(notes)) if notes else (command, "")
+                    notes = [(asked, note) for asked, note in self.given if note]
+                    command, words = (asking.command, "\n".join(f"{asked} {note}" for asked, note in notes)) if notes else (command, "")
                 run = next((r for r in self.runs if named(r) == asking.key), None)
                 flags = asking.flags
                 if command == CHOOSE_BACK:
@@ -949,7 +955,7 @@ class Board:
                 self.follow = asking.key
                 if words and command != "keep" and run and question(run) and left(self.engine, run):
                     asked = asked_of(run.reason)
-                    said = (*([f"{KEPT}{asked}"] * (not words.startswith(asked))), *words.split("\n"))
+                    said = tuple(f"{ask} {shortened(note)}" for ask, note in notes) or (f"{KEPT}{asked}", shortened(words))
                     self.offer = Ask(asking.key, f"Keep that as a standing decision for {run.repo}?", said, (("Keep it", "keep", words),), "", "keep")
                 words = f"{asking.within}/{words}" if asking.within else words
                 if command == SIZE:
@@ -1137,7 +1143,7 @@ class Board:
             return fold(self.footer(width), width)
         asking, room = self.asking, max(width - 4, 20)
         typing = self.choice == len(asking.options)
-        context = [part.text for line in asking.context for part in wrapped(line, room)[: None if asking.command == "keep" or line.startswith(ANSWERS) else BRIEF_ROWS]]
+        context = [part.text for line in asking.context if not line.startswith(ANSWERS) for part in wrapped(line, room)[: None if asking.command == "keep" else BRIEF_ROWS]]
         lines = [rule(cell(asking.key or "Answer", width - 6).rstrip(), width), *wrapped(asking.question, width - 1, "bold")]
         lines += [plain(f" {text}") for text in context]
         lines += [plain()]
@@ -1146,6 +1152,7 @@ class Board:
             if i != self.choice and len(parts) > OPTION_ROWS:
                 parts = [*parts[: OPTION_ROWS - 1], f"{parts[OPTION_ROWS - 1][: room - 1]}…"]
             lines += [plain(f" {'›' if i == self.choice and not j else ' '} {part}", "bold" if i == self.choice else "") for j, part in enumerate(parts)]
+        lines += [plain(f" {part.text}") for line in asking.context if line.startswith(ANSWERS) for part in wrapped(line, room)]
         lines += [plain(f" {'›' if typing else ' '} {asking.typed}:", "bold" if typing else "")] if asking.typed else []  # a plain yes or no has no words of your own
         marked = self.typed[: self.cursor] + (CURSOR if typing else "") + self.typed[self.cursor :]
         rows = [part for line in marked.split("\n") for part in textwrap.wrap(clean(line), room, drop_whitespace=False, replace_whitespace=False, break_on_hyphens=False) or [""]]

@@ -64,6 +64,15 @@ class LeadSeries(Keys):
         self.board.follow_up()
         self.assertIn(f"{first} yes {second} yes", self.card_text())
 
+    def test_a_long_answer_is_cut_on_the_keep_offer_and_kept_in_full(self):
+        long = " ".join(["word"] * 30)
+        self.led(FIRST, FIRST)
+        self.type_in(long)
+        self.assertEqual(self.sent(), ("retry", "r/1", long))
+        self.board.follow_up()
+        self.assertIn("word…", self.card_text())
+        self.assertEqual(self.board.asking.options[0][2], long)
+
     def test_a_lead_ask_that_matches_adds_no_line(self):
         self.led(FIRST, FIRST)
         self.assertNotIn("Your answer goes to", self.card_text())
