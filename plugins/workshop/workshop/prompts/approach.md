@@ -18,6 +18,10 @@ For each way, say how many cases it must list by hand to be right. Name what the
 
 Test the way you favour hardest. Where you say it is safe from a risk, name what guards it.
 
+- For each risk you name, say whether it breaks the way and what goes wrong then.
+- Trust a guard only once you have read its code. Say where it is and what it lets through.
+- A way may need a guard that is not there yet. Design it now and stress it like a way. Count what it must list by hand.
+
 Look wider than this ticket:
 
 - Which open tickets touch the same part? Where you can't list them, say so and don't guess.
