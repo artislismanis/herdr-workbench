@@ -92,7 +92,7 @@ class EditableSource(Source, Protocol):
     def tag(self, key: str, label: str) -> None: ...
     def untag(self, key: str, label: str) -> None: ...
     def labels(self, key: str) -> list[str]: ...
-    def create(self, title: str, body: str) -> str: ...
+    def create(self, title: str, body: str, *, labels: Sequence[str] = ()) -> str: ...
     def close(self, key: str, why: str) -> None: ...
 
 
@@ -257,8 +257,10 @@ class GitHubSource:
         """What a part that merged changed for this ticket, under its own heading. The ticket's design stays as it was."""
         self.rewrite(key, noted(self.body(key), origin, text))
 
-    def create(self, title: str, body: str) -> str:
-        return run("gh", "issue", "create", "--title", title, "--body", body, cwd=self.repo).strip().rsplit("/", 1)[-1]
+    def create(self, title: str, body: str, *, labels: Sequence[str] = ()) -> str:
+        for name in labels:
+            run("gh", "label", "create", name, "--force", cwd=self.repo)
+        return run("gh", "issue", "create", "--title", title, "--body", body, *[arg for name in labels for arg in ("--label", name)], cwd=self.repo).strip().rsplit("/", 1)[-1]
 
     def add_part(self, original: str, blocker: str, title: str, body: str) -> str:
         """An issue for one more PR of a design, with the original's labels, blocked by the PR before it."""
@@ -509,10 +511,10 @@ class JiraSource:
         req.add_header("Content-Type", f"multipart/form-data; boundary={boundary}")
         jira_open(req, 60)
 
-    def create(self, title: str, body: str) -> str:
+    def create(self, title: str, body: str, *, labels: Sequence[str] = ()) -> str:
         if not self.project:
             raise KeyError("[jira] needs project to create tickets")
-        fields = {"project": {"key": self.project}, "summary": title, "description": wiki(body), "issuetype": {"name": "Task"}, "labels": [self.repo_name]}
+        fields = {"project": {"key": self.project}, "summary": title, "description": wiki(body), "issuetype": {"name": "Task"}, "labels": [self.repo_name, *labels]}
         return self._call("POST", "issue", {"fields": fields})["key"]
 
     def close(self, key: str, why: str) -> None:
@@ -603,7 +605,7 @@ class JiraSource:
             fields["parent"] = {"key": f["parent"]["key"]}
         elif parent and parent.lower() != "none":
             fields["parent"] = {"key": parent}
-        if size:
+        if size and (self.estimate or size not in SIZES):  # with no estimate field, S, M or L is the label alone
             field, choices = self._estimate_field(origin)
             if not field:
                 raise ValueError("A follow-up names a size, and [jira] estimate names no field to hold it")
@@ -781,7 +783,7 @@ class MarkdownSource:
     def rewrite(self, key: str, text: str) -> None:
         self._file(key).write_text(text, encoding="utf-8")
 
-    def create(self, title: str, body: str, hold: bool = False) -> str:
+    def create(self, title: str, body: str, hold: bool = False, **_: Any) -> str:
         """With hold, the file waits in held/ instead of being ready work."""
         stem = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
         if not stem:
@@ -941,7 +943,7 @@ class CommandSource:
     def rewrite(self, key: str, text: str) -> None:
         raise ToolError(f"{self.name}: a command source's items can't be edited")
 
-    def create(self, title: str, body: str) -> str:
+    def create(self, title: str, body: str, **_: Any) -> str:
         raise ToolError(f"{self.name}: a command source can't file tickets")
 
     def report(self, key: str, text: str) -> None:
@@ -1198,6 +1200,21 @@ class PrepareSource:
     def set_risk(self, key: str, risk: str) -> None:
         self._set(key, risk, RISKS, self._risk_label)
 
+    def lacks(self, key: str, size: str = "", risk: str = "") -> str:
+        """Why work can't start on the ticket, or nothing. A size or risk you chose counts as its label."""
+        if not rated_by_label(owner(self.ticket, self._key(key))[0]):
+            return ""
+        return self.unrated(self.ticket.labels(self._key(key)), size, risk)
+
+    def unrated(self, labels: Sequence[str], size: str = "", risk: str = "") -> str:
+        kinds = (("size", size, SIZES, self._size_label), ("risk", risk, RISKS, self._risk_label))
+        wrong = [kind for kind, chosen, choices, label in kinds if not chosen and sum(label(choice) in labels for choice in choices) != 1]
+        return f"needs one size label and one risk label, and has no single {' or '.join(wrong)} label." if wrong else ""
+
+    def rating(self, size: str, risk: str) -> list[str]:
+        """The labels for a size and a risk, leaving out one that isn't a choice."""
+        return [*([self._size_label(size)] if size in SIZES else []), *([self._risk_label(risk)] if risk in RISKS else [])]
+
     def _held(self, key: str, choices: tuple[str, ...], label: Callable[[str], str]) -> str:
         found = self.ticket.labels(self._key(key))
         held = [choice for choice in choices if label(choice) in found]
@@ -1278,7 +1295,7 @@ class PrepareSource:
     def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")
-        drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES), *(self._risk_label(risk) for risk in RISKS), PRIORITY]  # or it spreads to work nobody put first
+        drop = [*(self._label(stage) for stage in STAGES), *(name for name in (*map(self._size_label, SIZES), *map(self._risk_label, RISKS)) if name not in fields.get("labels", ())), PRIORITY]  # or it spreads to work nobody put first
         return hand_on_new(self._key(key), repo, title, what, drop, **fields)
 
     def upstream(self, key: str) -> list[tuple[str, str]]:
@@ -1334,8 +1351,8 @@ class PrepareSource:
 class SweepSource:
     """A scheduled look at a repo. It has no ticket of its own, so its brief is the backlog, and what it proposes goes through act, on your go."""
 
-    def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "") -> None:
-        self.tickets, self.name, self.declined, self.into = tickets, name, declined, into  # into: the prefix of the source a proposal is filed in
+    def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "", labels: dict[str, str] | None = None) -> None:
+        self.tickets, self.name, self.declined, self.into, self.names = tickets, name, declined, into, labels or {}  # into: the prefix of the source a proposal is filed in
 
     def _all(self) -> list[Item]:
         items = self.tickets.backlog()
@@ -1361,12 +1378,13 @@ class SweepSource:
         declined = [f"- {title}" for title in self.declined] or ["None."]
         return Ticket(key, f"{self.name} sweep", "\n".join(["Open tickets:", *tickets, "", "Declined before:", *declined]))
 
-    def create(self, title: str, body: str) -> str:
+    def create(self, title: str, body: str, size: str = "", risk: str = "") -> str:
+        labels = PrepareSource(self.tickets, self.names).rating(size, risk)  # filed with it, as a retry after a failed tag would file twice
         text = f"{body}\n\nProposed by workshop's {self.name} sweep."
         if isinstance(self.tickets, MultiSource):
-            return self.tickets.create(title, text, into=self.into, hold=True)
+            return self.tickets.create(title, text, into=self.into, hold=True, labels=labels)
         # A proposal in a Markdown inbox waits there for you to triage, as you've said yes to filing it, not to building it.
-        return self.tickets.create(title, text, hold=True) if isinstance(self.tickets, MarkdownSource) else self.tickets.create(title, text)
+        return self.tickets.create(title, text, hold=True) if isinstance(self.tickets, MarkdownSource) else self.tickets.create(title, text, labels=labels)
 
     def close_ticket(self, key: str, why: str) -> None:
         self.tickets.close(key, why)
@@ -1521,11 +1539,11 @@ class MultiSource:
     def backlog(self) -> list[Item]:
         return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: source.backlog())]
 
-    def create(self, title: str, body: str, into: str = "", hold: bool = False) -> str:
+    def create(self, title: str, body: str, into: str = "", hold: bool = False, **more: Any) -> str:
         """In the source `into` names, or the first one listed. With hold, a Markdown source keeps it from being ready work."""
         prefix = into or next(iter(self.tables))
         child = self.child(prefix)
-        return self.key(prefix, child.create(title, body, hold=True) if hold and isinstance(child, MarkdownSource) else child.create(title, body))
+        return self.key(prefix, child.create(title, body, hold=True) if hold and isinstance(child, MarkdownSource) else child.create(title, body, **more))
 
     def get(self, key: str) -> Ticket:
         source, bare = self.owner(key)
@@ -1661,6 +1679,11 @@ class MultiSource:
 def owner(source: Any, key: str) -> tuple[Any, str]:
     """For code that asks what a source is, not just calls it: the one that holds the key, and the key as it knows it."""
     return source.owner(key) if isinstance(source, MultiSource) else (source, key)
+
+
+def rated_by_label(source: Any) -> bool:
+    """Whether a ticket's size and risk must be labels. A folder or a script has none to set, and a Jira with an estimate keeps its size in that field."""
+    return not isinstance(source, (MarkdownSource, CommandSource)) and not (isinstance(source, JiraSource) and source.estimate)
 
 
 def failures(source: Any) -> dict[str, str]:

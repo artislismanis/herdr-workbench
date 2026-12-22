@@ -59,7 +59,7 @@ Each finding is a rule and a place, never the text found. The list also says whe
 
 An ignore comment or a config file in your repo can't hide a finding. A scan can't see a secret that was added and then removed. Workshop has [its own check on commits](safety.md#safety) for some kinds of secret. A scanner hit alone sends nothing back.
 
-The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
+The size and the risk are those logged when the ticket was prepared. With none logged, each comes from the ticket's label, and failing that the size is M and the risk low, so a ticket with neither runs M-low, which is `ticket` as it is. Most tickets need both labels to [start](workflow.md). A repo without `[review] copilot` has no `copilot` step in any cell. Each run logs a `profiled` event with its cell, the floor the ticket asked for, where the size and the risk came from and whether workshop's or the repo's cell decided, and `workshop doctor` lists a repo's nine cells with the replaced ones marked.
 
 #### Analysis tickets
 

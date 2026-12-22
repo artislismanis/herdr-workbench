@@ -44,7 +44,7 @@ class Sweeps(unittest.TestCase):
         self.tools.statuses[run.step_agent] = "idle"
         return self.engine.advance(run)
 
-    CREATE = {"action": "create", "title": "Add docs", "body": "Body", "why": "Missing"}
+    CREATE = {"action": "create", "title": "Add docs", "body": "Body", "size": "S", "risk": "low", "why": "Missing"}
     CLOSE = {"action": "close", "key": "1", "why": "Done already"}
     COMMENT = {"action": "comment", "key": "2", "text": "Which one?", "why": "Vague"}
 
@@ -101,6 +101,7 @@ class Sweeps(unittest.TestCase):
         run = self.engine.approve(self.swept([self.CREATE]))
         self.assertEqual((run.status, run.landed), ("done", "swept"))
         self.assertIn("docs sweep", self.ticket.create.call_args.args[1])
+        self.assertEqual(self.ticket.create.call_args.kwargs["labels"], ["size-s", "risk-low"])
 
     def test_nothing_to_propose_ends_quietly(self):
         run = self.swept([])
@@ -237,6 +238,11 @@ class Sweeps(unittest.TestCase):
         self.assertIn("proposal 2 has no text", run.reason)
         self.ticket.close.assert_not_called()
 
+    def test_a_new_ticket_with_no_real_risk_stops_before_anything_is_done(self):
+        run = self.agent_rewrites(self.guided(), [self.CLOSE, {**self.CREATE, "risk": "tiny"}])
+        self.assertIn("proposal 2's size isn't S, M or L, or its risk", run.reason)
+        self.ticket.close.assert_not_called()
+
     def test_retrying_a_broken_file_asks_the_agent_again(self):
         run = self.agent_rewrites(self.guided(), [{"action": "comment", "key": "2", "why": "No text"}])
         run = self.engine.retry(run)
@@ -318,7 +324,7 @@ class Learning(unittest.TestCase):
     """The learn sweep, on three runs with the same finding and one with a one-off."""
 
     GUARD = {"guard": "test", "test": "A query without a tenant fails.", "check": "The query helper refuses one."}
-    SAME = {"action": "create", "title": "Check the tenant", "body": "Add this line to CLAUDE.md.", "why": "Keeps failing", "key": "review:blocking:app.query.py", **GUARD}
+    SAME = {"action": "create", "title": "Check the tenant", "body": "Add this line to CLAUDE.md.", "size": "S", "risk": "low", "why": "Keeps failing", "key": "review:blocking:app.query.py", **GUARD}
     OTHER = {**SAME, "title": "Other", "key": "review:blocking:app.rows.py"}
     ONCE = {"action": "decision", "line": "Mind the typos.", "why": "A typo", "runs": ["14"]}
 
@@ -537,7 +543,7 @@ class Learning(unittest.TestCase):
         run = self.engine.advance(run)
         self.assertEqual((run.landed, self.refused(), self.ticket.create.call_count), ("swept", [], 3))
 
-    DELETION = {"action": "create", "title": "Drop the tabs rule", "body": "Delete it.", "why": "Unused", "removes": "Use tabs."}
+    DELETION = {"action": "create", "title": "Drop the tabs rule", "body": "Delete it.", "size": "S", "risk": "low", "why": "Unused", "removes": "Use tabs."}
 
     def test_a_deletion_waits_for_90_days_of_log(self):
         (self.root / "CLAUDE.md").write_text("# Rules\n\n- Use tabs.\n")

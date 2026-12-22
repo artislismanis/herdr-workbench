@@ -27,11 +27,11 @@ A file in `features/` can hold any of these names:
 
 `workshop tick`: Moves every run on, then starts one ready ticket if there's room. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level).
 
-`workshop start`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check, and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.
+`workshop start`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check but not the one for [size and risk labels](workflow.md), and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.
 
 `workshop prepare`: Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog. Yours and the Lead tab's: other agents are denied it, as it rates the ticket as yours. A script still gets past the rule.
 
-`workshop follow-up`: Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`) and extra `labels:`. Otherwise it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token.
+`workshop follow-up`: Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`, else `S`, `M` or `L`), `risk:` and extra `labels:`. A follow-up needs both a size and a risk. Otherwise it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token.
 
 `workshop refresh`: Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new.
 

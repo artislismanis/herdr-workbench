@@ -24,12 +24,12 @@ from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
 from .profiles import table
-from .pipeline import EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
+from .pipeline import RISKS, SIZES, EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
-from .shell import GITHUB_HOST, ToolError, dns_failure, herdr_run, herdr_socket, hosts, jira_host, on_screen, run, unresolved
-from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner
+from .shell import GITHUB_HOST, ToolError, dns_failure, herdr_run, herdr_socket, hosts, jira_host, on_screen, run, run_json, unresolved
+from .sources import JiraSource, MultiSource, PrepareSource, bad_sources, folder_gone, make_source, owner
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, clean_env, script, slug, temp_folder, token_env, token_vars
 
@@ -722,7 +722,7 @@ def analysis_connectors(name: str, repo: dict[str, Any]) -> list[Result]:
     return found
 
 
-def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = (), read: str = "", lead: str = "") -> list[Result]:
+def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, used: list[dict[str, Any]], token: str = "", missing: Collection[str] = (), read: str = "", lead: str = "", names: dict[str, str] | None = None) -> list[Result]:
     """A repo's checks. The pipelines it loads are added to used, so each model in them is checked once across repos."""
     path = Path(repo["path"]).expanduser()
     results = [Result(f"{name} checkout", (path / ".git").exists(), f"{path} isn't a git checkout")]
@@ -742,6 +742,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     used += cells
     results += [found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)]
     results += source_checks(name, repo, jira, missing)
+    results += rating_labels_made(name, repo, names or {}, missing)
     if command := repo.get("commands", {}).get("preflight"):
         results.append(preflight(name, path, command))
     if autoapprove.on(name, repo):
@@ -766,6 +767,22 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
     if launch:
         results.append(launch_test(path, name, base, token, read))
     return results
+
+
+def rating_labels_made(name: str, repo: dict[str, Any], names: dict[str, str], missing: Collection[str] = ()) -> list[Result]:
+    """Warns where a repo on GitHub lacks a size or risk label. Jira's labels are free text and a folder has none."""
+    if bad_sources(name, repo) or not any(table.get("provider", table.get("source")) == "github" for table in repo.get("sources", [repo])):
+        return []
+    title = f"{name} size and risk labels"
+    if GITHUB_HOST in missing:
+        return [_skip(title, GITHUB_HOST)]
+    try:
+        found = {label["name"] for label in run_json("gh", "label", "list", "--limit", "1000", "--json", "name", cwd=Path(repo["path"]).expanduser())}
+    except (ToolError, OSError, KeyError, ValueError, TypeError) as failed:
+        return [Result(title, True, note=f"warning: can't list the labels: {failed}")]
+    wanted = PrepareSource(None, names)  # type: ignore[arg-type]  # only names labels
+    lacking = [label for size, risk in zip(SIZES, RISKS, strict=True) for label in wanted.rating(size, risk) if label not in found]
+    return [Result(title, True, note=f"warning: no label {', '.join(lacking)}. No work starts on a ticket without one of each" if lacking else "")]
 
 
 def source_checks(name: str, repo: dict[str, Any], jira: dict[str, str], missing: Collection[str] = ()) -> list[Result]:
@@ -942,7 +959,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         if "auto_approve" in repo:
             wrong = autoapprove.bad(name, repo)
             results.append(Result(f"{name} auto_approve", not wrong, wrong))
-        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing, read, lead)
+        results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing, read, lead, names=cfg.get("backlog"))
     results += models(used, launch, token)
     results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
     found, bad = publishers(cfg)

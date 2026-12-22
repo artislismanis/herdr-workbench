@@ -1,0 +1,115 @@
+"""No work starts on a ticket without one size label and one risk label."""
+
+import isolation  # noqa: F401
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import test_multi_source
+from workshop import followups, launch
+from workshop.doctor import Result, _repo
+from workshop.engine import Park
+from workshop.sources import CommandSource, GitHubSource, JiraSource, MarkdownSource, PrepareSource, SweepSource
+from workshop.store import Run
+
+
+class Held(unittest.TestCase):
+    setUp = test_multi_source.Several.setUp
+    start_ready = test_multi_source.Several.start_ready
+
+    def unlabelled_first(self):
+        self.repo.pop("sources")
+        self.repo["source"] = "github"
+        self.github["ready"].return_value = ["7", "8"]
+        self.github["labels"].side_effect = lambda key: ["size-s"] if key == "7" else ["size-s", "risk-low"]
+
+    def test_the_tick_holds_it_and_starts_the_one_behind(self):
+        self.unlabelled_first()
+        runs, skipped = self.start_ready()
+        self.assertEqual(list(runs), ["8"])
+        self.assertIn("no single risk label", skipped["r/7"])
+        self.github["claim"].assert_called_once_with("8")
+
+    def test_override_does_not_skip_it(self):
+        self.unlabelled_first()
+        with self.assertRaisesRegex(Park, "no single risk label"):
+            launch.begin(self.engine, self.cfg, "r", "7", override=True)
+        self.github["claim"].assert_not_called()
+        self.assertEqual(self.engine.store.all(), [])
+
+    def test_a_source_that_keeps_no_rating_in_labels_is_never_held(self):
+        jira = {"base_url": "https://x", "email": "e", "token": "t"}
+        sources = (MarkdownSource(self.intents), CommandSource("r", "s", ["x"], True), JiraSource("r", "ai", [], jira | {"estimate": "T-Shirt Size"}))
+        with mock.patch.object(JiraSource, "labels", return_value=["ai"]):
+            for source in sources:
+                with self.subTest(type(source).__name__):
+                    self.assertEqual(PrepareSource(source, {}).lacks("prep-1"), "")
+            self.assertIn("no single size or risk label", PrepareSource(JiraSource("r", "ai", [], jira), {}).lacks("prep-1"))
+
+
+class Filed(unittest.TestCase):
+    def test_a_follow_up_has_both_labels_and_not_the_size_of_its_origin(self):
+        made = []
+        with tempfile.TemporaryDirectory() as folder:
+            note = Path(folder) / "follow-up.md"
+            note.write_text("# Tidy up\nsize: S\nrisk: low\n\nIt is untidy.\n", encoding="utf-8")
+            with mock.patch("workshop.launch.make_source", return_value=GitHubSource(Path(folder), "ai")), mock.patch("workshop.sources.run", side_effect=lambda *argv, **_: made.append(argv) or "u/12"), mock.patch("workshop.sources.run_json", return_value={"labels": [{"name": "size-l"}]}):
+                launch.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
+        [create] = [argv for argv in made if argv[1:3] == ("issue", "create")]
+        self.assertEqual([create[i + 1] for i, word in enumerate(create) if word == "--label"], ["size-s", "risk-low"])
+
+    def test_a_sweep_ticket_has_both_labels(self):
+        tickets = mock.Mock()
+        SweepSource(tickets, "docs", []).create("Title", "Body", "M", "high")
+        self.assertEqual(tickets.create.call_args.kwargs["labels"], ["size-m", "risk-high"])
+
+    def test_a_filed_draft_passes_both_labels(self):
+        draft = dict.fromkeys(("title", "problem", "where", "fix", "test"), "x") | {"number": 1, "repo": "r", "key": "7", "size": "M", "risk": "high"}
+        with mock.patch("workshop.followups.make_source") as made:
+            made.return_value.hand_on_new.return_value = "12"
+            followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {}}}, {}, draft)
+        self.assertEqual(made.return_value.hand_on_new.call_args.kwargs["labels"], ["size-m", "risk-high"])
+
+    def test_a_draft_with_no_risk_files_nothing(self):
+        draft = dict.fromkeys(("title", "problem", "where", "fix", "test"), "x") | {"number": 1, "repo": "r", "key": "7", "size": "M"}
+        with mock.patch("workshop.followups.make_source") as made:
+            said = followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {}}}, {}, draft)
+        self.assertIn("no size or no risk", said)
+        made.return_value.hand_on_new.assert_not_called()
+
+    def test_two_labels_of_one_kind_hold_a_ticket(self):
+        self.assertIn("no single size label", PrepareSource(mock.Mock(), {}).unrated(["size-s", "size-m", "risk-low"]))
+
+    def test_a_follow_up_with_no_risk_files_nothing(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("workshop.launch.make_source") as made:
+            note = Path(folder) / "follow-up.md"
+            note.write_text("# Tidy up\nsize: S\n\nIt is untidy.\n", encoding="utf-8")
+            with self.assertRaisesRegex(KeyError, "no single risk label"):
+                launch.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
+        made.return_value.hand_on_new.assert_not_called()
+
+    def test_jira_with_no_estimate_takes_a_bare_size_as_the_label_alone(self):
+        jira = JiraSource.__new__(JiraSource)
+        jira.label, jira.repo_name, jira.estimate = "ai", "r", ""
+        with mock.patch.object(JiraSource, "_call", return_value={"key": "DE-2", "fields": {"labels": [], "issuetype": {"id": "1"}}}) as call:
+            self.assertEqual(jira.hand_on_new("DE-1", "", "T", "B", [], size="S"), "DE-2")
+        self.assertNotIn("S", call.call_args_list[1].args[2]["fields"].values())
+
+    def test_a_new_idea_with_no_size_or_risk_is_never_filed(self):
+        with mock.patch("workshop.launch.make_source") as made, self.assertRaisesRegex(Park, "needs a size and a risk"):
+            launch.begin_prepare(mock.Mock(), {"repos": {"r": {"path": "/x"}}}, "Greet a team")
+        made.return_value.create.assert_not_called()
+
+
+class Doctor(unittest.TestCase):
+    def test_it_warns_of_a_missing_label(self):
+        found = [{"name": name} for name in ("size-s", "size-m", "size-l", "risk-low", "risk-medium")]
+        with tempfile.TemporaryDirectory() as folder, mock.patch("workshop.doctor.run_json", return_value=found), mock.patch("workshop.doctor.source_check", return_value=Result("r source", True)):
+            (Path(folder) / ".git").mkdir()
+            results = _repo("r", {"path": folder, "source": "github"}, {}, False, [], names={"high_risk": "sev1"})
+        self.assertIn("no label sev1.", {result.name: result.note for result in results}["r size and risk labels"])
+
+
+if __name__ == "__main__":
+    unittest.main()
