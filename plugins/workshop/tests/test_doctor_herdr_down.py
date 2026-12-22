@@ -31,7 +31,7 @@ class HerdrDown(unittest.TestCase):
             return Result(name, name != "herdr server", "no server")
 
         with mock.patch.multiple(module, _tools=lambda: [], settings_check=lambda *a: ok, temp_space=lambda *a: ok, unresolved=lambda *a: [], _try=tried, _repo=lambda *a, **_: [], models=lambda *a: []), mock.patch.object(module, "probe_run", return_value=Result("probe", True)) as probed:
-            found = module.doctor({"repos": {"r": {"path": tempfile.gettempdir()}}}, launch=False, probe=True)
+            found = module.doctor({"repos": {"r": {"path": tempfile.gettempdir()}}}, launch=False, probe=True)[:-1]  # the last line says what the repo allows
         self.assertEqual((probed.call_count, found[-1].detail), (0, "fix these checks first: herdr server"))
 
 

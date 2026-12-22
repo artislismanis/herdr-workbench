@@ -21,7 +21,7 @@ from workshop.engine_base import MERGING  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.throttle import Throttle  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
-from fakes import Case  # noqa: E402
+from fakes import Case, allow_merges  # noqa: E402
 
 URL = "https://github.com/o/r/pull/9"
 GREEN = [{"name": "ci", "state": "SUCCESS", "link": ""}]
@@ -40,6 +40,7 @@ class Configured(Case):
 
     def setUp(self):
         super().setUp()
+        allow_merges(self)
         self.merged = []
         self.tools.merge = self.merge
         self.tools.open_threads = lambda url: 0
@@ -62,7 +63,7 @@ class Configured(Case):
 
     def config_text(self, act):
         lead = f"[lead]\nact = {json.dumps(list(act))}\n" if act is not None else ""
-        return f'max_active = 0\n{lead}[repos.repo]\npath = "{self.root}"\nmerge = "admin"\n{self.repo_extra}'
+        return f'max_active = 0\n{lead}[repos.repo]\npath = "{self.root}"\nmerge = "admin"\n{self.repo_extra}without_me = {{ merge = ["S-low"], admin = ["S-low"] }}\n'
 
     def run_main(self, argv, act):
         path = self.root / "config.toml"
@@ -75,7 +76,7 @@ class Configured(Case):
             return self.engine
 
         out, err = io.StringIO(), io.StringIO()
-        env = {"WORKSHOP_CONFIG": str(path), "XDG_STATE_HOME": str(self.root / "xdg")}
+        env = {"WORKSHOP_CONFIG": str(path), "XDG_STATE_HOME": str(self.root / "xdg"), "WORKSHOP_VIA": "board"}
         with mock.patch.dict(os.environ, env), cli_patch("Engine", side_effect=build), cli_patch("timed_tick", side_effect=lambda engine, cfg, root: tick.tick(engine, cfg)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = main(argv)
         return code, out.getvalue(), err.getvalue()

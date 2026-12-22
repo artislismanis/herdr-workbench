@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -92,6 +93,16 @@ class FakeTickets(FakeSource):
 
     def labels(self, key):
         return self.labelled
+
+ALONE = {"merge": ["S-low"], "admin": ["S-low"]}
+
+
+def allow_merges(case):
+    """Every PR reads as an S-low ticket's, for a test about what happens where the repo's `without_me` allows a merge."""
+    patcher = mock.patch("workshop.without_me.merge_check", return_value=("", ["S-low"]))
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
 
 class OnAPr(unittest.TestCase):
     """A run that fixes your own PR, whose checks a test sets."""
@@ -479,7 +490,7 @@ class FakeTools:
         self.bodies = [*getattr(self, "bodies", []), body]
 
     def pr_state(self, url, fresh=False):
-        return {"state": "OPEN", "isDraft": True} | (self.pr if isinstance(self.pr, dict) else {})
+        return {"state": "OPEN", "isDraft": True, "baseRefName": "main", "reviewDecision": ""} | (self.pr if isinstance(self.pr, dict) else {})
 
     in_merge = False
 
@@ -520,13 +531,27 @@ class FakeTools:
     def stale_below(self, url):
         return None
 
+    below = ()  # the open layers under the PR
+
     def open_below(self, url):
-        return []
+        return [{"html_url": layer} for layer in self.below]
 
     def stack_base(self, url):
         return "main"
 
     stacked = False  # whether GitHub lists the PR in an open stack, or the error its read raises
+
+    asks_review = False  # whether the base's rules ask for a review, or the error their read raises
+
+    def review_asked(self, url, base):
+        if isinstance(self.asks_review, Exception):
+            raise self.asks_review
+        return self.asks_review
+
+    blocked = ()  # who asked for changes
+
+    def blockers(self, url):
+        return list(self.blocked)
 
     def in_stack(self, url):
         if isinstance(self.stacked, Exception):
