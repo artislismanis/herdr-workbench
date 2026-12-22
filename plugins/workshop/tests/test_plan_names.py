@@ -9,6 +9,7 @@ from workshop import workstreams  # noqa: E402
 from workshop.engine_base import shared  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case  # noqa: E402
+from test_plan_check import repo  # noqa: E402
 
 
 class Sharing(unittest.TestCase):
@@ -32,6 +33,58 @@ class Sharing(unittest.TestCase):
         ):
             with self.subTest(ours=ours, theirs=theirs):
                 self.assertEqual((shared([ours], [theirs]), shared([theirs], [ours])), (both, both))
+
+
+FILES = {"src/a.py": "def one():\n    pass\n\n\ndef two():\n    pass\n\n\nclass Board:\n    def draw(self):\n        pass\n\n\nEVENTS = {\"x\": 1}\n", "docs/x.md": "## Answering\n", "long.py": "if a:\n    pass\n" + "elif a:\n    pass\n" * 6000}
+
+
+class CheckedNames(Case):
+    def waits(self, theirs, planned):
+        self.engine.store.save(Run("repo", "DE-0", "/x", "main", {"name": "ticket", "steps": []}, files_planned=[theirs], files_at=500.0, begun=500.0))
+        run = self.start()
+        for path in FILES:
+            (Path(run.worktree) / path).parent.mkdir(parents=True, exist_ok=True)
+        repo(Path(run.worktree), FILES, FILES)
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"FILES: {planned}\nVERDICT: READY\n").reason
+
+    def holds(self, theirs, planned):
+        self.assertIn("Waits for DE-0", self.waits(theirs, planned))
+
+    def test_a_name_with_brackets_after_it_holds_the_file(self):
+        self.holds("src/a.py#one", "src/a.py#one()")
+
+    def test_an_empty_name_holds_the_file(self):
+        self.holds("src/a.py#one", "src/a.py#")
+
+    def test_names_joined_by_a_comma_hold_the_file(self):
+        self.holds("src/a.py#one", "src/a.py#two,one")
+
+    def test_a_method_without_its_class_holds_the_file(self):
+        self.holds("src/a.py#Board.draw", "src/a.py#draw")
+
+    def test_a_heading_in_another_case_holds_the_file(self):
+        self.holds("docs/x.md#answering", "docs/x.md#Answering")
+
+    def test_a_name_that_reads_as_a_glob_holds_the_file(self):
+        self.holds("src/a.py#one", 'src/a.py#EVENTS["x"]')
+
+    def test_a_file_too_long_to_parse_is_held_whole(self):
+        self.holds("long.py#one", "long.py#two")
+
+    def test_names_that_are_in_the_file_still_go_on(self):
+        self.assertEqual(self.waits("src/a.py#one", "src/a.py#two src/a.py#Board.draw src/a.py#EVENTS.x"), "")
+
+    def test_a_reader_that_fails_holds_the_file_and_is_logged(self):
+        def fails(work, planned):
+            raise MemoryError
+
+        self.tools.planned_parts = fails
+        self.holds("src/a.py#one", "src/a.py#two")
+        self.assertIn("check_failed", [e["type"] for e in self.engine.store.history()])
+
+    def test_a_talk_list_means_whole_files(self):
+        workstreams.keep_one(self.engine.store, "repo", "DE-0", ["src/a.py#draw"])
+        self.holds("src/b.py", "src/a.py#two")
 
 
 class Holding(Case):

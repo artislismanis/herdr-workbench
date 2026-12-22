@@ -2078,6 +2078,12 @@ class Tools:
 
         return changed(work, base)
 
+    def planned_parts(self, work: Path, planned: list[str]) -> list[str]:
+        """The planned list, with the bare path where a part is not in its file."""
+        from .features.plan_check import planned_parts
+
+        return planned_parts(work, planned)
+
     def changed_since(self, repo: Path, url: str, base: str, fork: str, handed: str, merge_commit: str, head: str) -> int | None:
         """Lines the merged head differs by from the commit handed over, once that's moved onto the base the head ended on. None where moving it conflicts.
 

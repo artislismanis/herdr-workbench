@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from .. import pack
-from ..engine_base import NAMED, SHELL, STOPS, _within, delivers, files_of, shared
+from ..engine_base import NAMED, NAMED_PART, SHELL, _within, bare, delivers, files_of, shared
 from ..events import Event, Field
 from ..store import Run, stamp
 
-HEADING = re.compile(r" {0,3}#{1,6}\s+(.*?)(\s+#+)?\s*$")
+HEADING = re.compile(r" {0,3}#{1,6}\s(.*)")
 FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
-LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+LINK = re.compile(r"\[([^\[\]]*)\]\([^)]*\)")
 HARD = re.compile(r"""<<|\$'|\\$|\$\([^)]*(?:['"(]|$)|(?<![^\s;&)])\}\s*\S""")
 PLAIN = re.compile(r"""(?:\\\S|'[^']*'|"(?:\\.|[^"\\`])*"|(?<=[^\s;&|()<>])#|[^'"\\#`])*(?:(?<!\S)#.*)?""")
 OPENS = re.compile(r"(\{|\(\)|[;\s]\})\s*$")
@@ -29,6 +29,13 @@ def anchor(heading: str) -> str:
     return re.sub(r"[^\w\- ]", "", LINK.sub(r"\1", heading).lower()).replace(" ", "-")
 
 
+def title(heading: str) -> str:
+    """A heading less its closing `#`s. No regex, as one takes seconds on a long run of spaces."""
+    text = heading.strip()
+    less = text.rstrip("#")
+    return less.rstrip() if not less or less[-1].isspace() else text
+
+
 def sections(lines: list[str]) -> list[Span]:
     heads, fence, seen = [], "", {}
     for number, line in enumerate(lines, 1):
@@ -38,7 +45,7 @@ def sections(lines: list[str]) -> list[Span]:
             elif marked[1].startswith(fence) and not marked[2].strip():
                 fence = ""
         elif not fence and (found := HEADING.match(line)):
-            name = anchor(found[1])
+            name = anchor(title(found[1]))
             seen[name] = seen.get(name, -1) + 1
             heads.append((number, f"{name}-{seen[name]}" if seen[name] else name))
     return [(start, end - 1, name) for (start, name), (end, _) in zip(heads, [*heads[1:], (len(lines) + 1, "")])]
@@ -105,19 +112,16 @@ def plain_shell(tree: pack.Tree, path: str) -> bool:
     return True
 
 
-def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]:
-    """The parts of a `NAMED` file the changed lines of one side fall in: `path#name`, or the bare path for a line in no name.
-
-    A blank line is left out, and so is an import or a comment in no name. A `#!` first line is no comment.
-    """
+def spans_of(tree: pack.Tree, path: str) -> tuple[list[str], list[Span], set[int]] | None:
+    """The lines of a `NAMED` file, the spans of its names and the lines that are in no name's way. None where it can't be read."""
     text = tree.read([path]).get(path)
     # git ends no line at a lone `\r`, so line numbers would drift
     if text is None or re.search(r"\r(?!\n)", text):
-        return {path}
+        return None
     lines, skipped = re.split(r"\r?\n", text), set()
     if path.lower().endswith(".py"):
         if not (parsed := tree.python([path]).get(path)):
-            return {path}
+            return None
         spans, imports = python_spans(parsed[2])
         skipped = imports | python_comments(text)
     elif path.lower().endswith(SHELL):
@@ -127,6 +131,34 @@ def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]
         spans = sections(lines)
     if lines[0].startswith("#!"):
         skipped.discard(1)
+    return lines, spans, skipped
+
+
+def planned_parts(work: Path, planned: list[str]) -> list[str]:
+    """The planned list, with the bare path where a part's name is not in its file, or the file is shell that is not plain."""
+    tree = pack.Tree(work, "HEAD", (), time.monotonic() + pack.SECONDS)
+    names: dict[str, set[str]] = {}
+
+    def held(entry: str) -> str:
+        if not (found := NAMED_PART.fullmatch(entry)):
+            return entry
+        path, name = found.groups()
+        if path not in names:
+            read = None if path.lower().endswith(SHELL) and not plain_shell(tree, path) else spans_of(tree, path)
+            names[path] = {span[2] for span in read[1]} if read else set()
+        return entry if name in names[path] else bare(entry)
+
+    return [held(entry) for entry in planned]
+
+
+def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]:
+    """The parts of a `NAMED` file the changed lines of one side fall in: `path#name`, or the bare path for a line in no name.
+
+    A blank line is left out, and so is an import or a comment in no name. A `#!` first line is no comment.
+    """
+    if not (read := spans_of(tree, path)):
+        return {path}
+    lines, spans, skipped = read
     found = set()
     for first, count in ranges:
         for number in range(first, first + count):
@@ -177,8 +209,8 @@ def pr_opened(engine: Any, run: Run, work: Path) -> None:
         return
     try:
         planned, found = files_of(engine.store, run), engine.tools.changed_parts(work, run.base)
-    except STOPS as failed:
-        engine.store.event(run, "check_failed", reason=f"plan check: {failed}")
+    except Exception as failed:  # `ast` raises MemoryError on a long enough file
+        engine.store.event(run, "check_failed", reason=f"plan check: {failed!r}")
         return
     missed = [part for part in found if not any(_within(part, plan) for plan in planned)]
     unused = [plan for plan in planned if not any(_within(part, plan) for part in found)]

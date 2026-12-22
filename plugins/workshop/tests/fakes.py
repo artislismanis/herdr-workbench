@@ -749,6 +749,9 @@ class FakeTools:
     def changed_parts(self, work, base):
         return plan_check.changed(work, base) if (work / ".git").exists() else []  # only a test that makes a repo has parts to read
 
+    def planned_parts(self, work, planned):
+        return plan_check.planned_parts(work, planned) if (work / ".git").exists() else planned
+
     def changed_lines(self, work, base):
         if isinstance(self.diff, Exception):
             raise self.diff

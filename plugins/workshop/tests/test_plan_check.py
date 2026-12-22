@@ -2,6 +2,7 @@ import isolation  # noqa: F401
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -56,6 +57,22 @@ def repo(work, before, after):
         git("commit", "-qm", "x", "--allow-empty")
         if files is before:
             git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+
+class Headings(unittest.TestCase):
+    def test_a_long_heading_is_read_fast(self):
+        started = time.monotonic()
+        [(_, _, name)] = plan_check.sections([f"## a{' ' * 30_000}b"])
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertEqual(name, f"a{'-' * 30_000}b")
+
+    def test_a_heading_of_open_brackets_is_read_fast(self):
+        started = time.monotonic()
+        plan_check.sections([f"## {'[' * 30_000}"])
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_closing_marks_are_left_off(self):
+        self.assertEqual([name for *_, name in plan_check.sections(["## foo ##", "## bar#", "## ##"])], ["foo", "bar", ""])
 
 
 class Changed(unittest.TestCase):
@@ -135,6 +152,12 @@ class Opening(Case):
         self.opened(["a.js#x"], {"a.js": "x = 1\n"}, {"a.js": "x = 2\n"})
         [found] = self.logged()
         self.assertEqual((found["missed"], found["unused"]), ([], []))
+
+    def test_a_file_too_long_to_parse_never_stops_the_pr(self):
+        code = "if a:\n    pass\n" + "elif a:\n    pass\n" * 6000
+        run = self.opened([], {"a.py": code}, {"a.py": code + "x = 1\n"})
+        self.assertEqual(run.status, "done")
+        self.assertIn("MemoryError", self.logged("check_failed")[0]["reason"])
 
     def test_a_run_with_no_list_misses_all_it_changed(self):
         self.opened([], {"a.py": "x = 1\n"}, {"a.py": "x = 2\n"})

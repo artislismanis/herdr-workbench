@@ -33,7 +33,7 @@ Any other line outside a name gives the bare path. These give the bare path too:
 - A submodule.
 - A file of any other kind, such as a script with no ending.
 
-[The `FILES:` line](../../../../docs/reference/pipelines.md) says how the hold reads a part name.
+[The `FILES:` line](../../../../docs/reference/pipelines.md) says how the hold reads a part name. It holds the whole file where a name is odd or is not in the file.
 
 ## Clashes the hold let through
 
