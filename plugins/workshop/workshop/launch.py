@@ -467,7 +467,7 @@ def still_waits(engine: Engine, cfg: dict[str, Any], name: str, key: str, listin
     if (item := listing().get(key)) is None:
         return ""
     held = source.held_in(item.labels)
-    missing = [kind for kind, found in held.items() if not found]
+    missing = [kind for kind, event in (("size", "sized"), ("risk", "rated")) if not held[kind] and engine.store.logged(name, key, event).get("by") != "you"]  # one chosen at prepare needs no read
     changed = waiting and missing != own.get("missing")  # `rate` then says what is wrong today, with no read
     return "" if not missing or changed or any(len(found) > 1 for found in held.values()) else why
 

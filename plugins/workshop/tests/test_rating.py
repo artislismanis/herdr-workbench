@@ -318,6 +318,12 @@ class Outage(unittest.TestCase):
         self.assertEqual(self.tick(1600)[0], 1)
         self.assertEqual(list(self.unrated()), ["r/0", "r/1"])
 
+    def test_a_ticket_rated_at_prepare_needs_no_read_and_is_not_paused(self):
+        self.queue()
+        self.engine.store.note("r", "prep-1", "sized", size="S", by="you", suggested="")
+        self.engine.store.note("r", "prep-1", "rated", risk="low", by="you", suggested="")
+        self.assertEqual(self.tick(1000), (1, ["1", "20"]))
+
     def test_a_waiting_ticket_labelled_by_hand_starts_on_the_next_tick(self):
         self.queue()
         self.tick(1000)
