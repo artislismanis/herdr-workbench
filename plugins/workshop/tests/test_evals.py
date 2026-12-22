@@ -1275,6 +1275,17 @@ class Cached(unittest.TestCase):
         self.assertIn("workshop-eval-cache", done.stderr)
 
 
+class PackedKey(unittest.TestCase):
+    def test_what_the_prompt_says_of_its_pack_is_in_the_key(self):
+        for step in ("ai-review", "security"):
+            for case in sorted(p.parent for p in (EVALS / step).glob("*/place-files.sh")):
+                with self.subTest(step=step, case=case.name):
+                    given = (step, case.name, "m", "high", 1, "v", [])
+                    was = cache.key(*given)
+                    with mock.patch.object(cache.render, "pack_note", lambda path: "Another note."):
+                        self.assertNotEqual(cache.key(*given), was)
+
+
 class ScoringReused(unittest.TestCase):
     def reused(self, scored, kept):
         given = result([], cost=0)

@@ -90,6 +90,28 @@ class Delivery(Prompts):
         self.finish("ai-review")
         self.assertEqual(pack.read_text(), "pack of abc123 same")
 
+    def linked(self, text):
+        """A first pack, swapped for a link to a file holding `text`, or its own text where None."""
+        self.tools.tree = "same"
+        self.start()
+        self.finish("implement", "Done\n")
+        pack = self.engine.store.files(self.run) / self.packed("ai-review")
+        victim = self.root / "victim"
+        victim.write_text(pack.read_text() if text is None else text)
+        pack.unlink()
+        pack.symlink_to(victim)
+        self.finish("ai-review")
+        return pack, victim
+
+    def test_a_link_to_the_same_text_is_replaced_by_a_file(self):
+        pack, _ = self.linked(None)
+        self.assertFalse(pack.is_symlink())
+
+    def test_a_planted_link_is_never_written_through(self):
+        pack, victim = self.linked("keep")
+        self.assertEqual(victim.read_text(), "keep")
+        self.assertFalse(pack.is_symlink())
+
     def test_a_repos_own_review_prompt_still_points_to_the_pack(self):
         (self.root / ".workshop" / "prompts").mkdir(parents=True)
         (self.root / ".workshop" / "prompts" / "ai-review.md").write_text("Our own review.\n")
