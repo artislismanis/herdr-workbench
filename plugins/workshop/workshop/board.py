@@ -935,6 +935,8 @@ class Board:
                 self.seen = None
                 self.reload()
                 self.say_moved(key)
+                if offer:  # the new stop's card goes first
+                    self.follow[key], offer = offer, None
             run = next((r for r in self.runs if named(r) == key), None)
             if run and offer:  # most answers are for this run alone, so only a yes makes one a rule
                 self.begin_note(offer)
@@ -1075,7 +1077,6 @@ class Board:
                         return
                     notes = [(asked, note) for asked, note in self.given if note]
                     command, words = (asking.command, "\n".join(f"{asked} {note}" for asked, note in notes)) if notes else (command, "")
-                    own = words
                 flags = asking.flags
                 if command == CHOOSE_BACK:
                     command, flags, words = "retry", ("--to", words), ""
@@ -1229,6 +1230,7 @@ class Board:
                 log = None
             if stop:
                 self.checks[args] = stop, log, own
+                self.stale.discard(args[1])  # this one is a later answer, to a newer card
             self.pending.append(args)
             if self.refreshing:
                 return

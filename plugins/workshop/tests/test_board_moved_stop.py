@@ -58,6 +58,7 @@ class MovedStop(unittest.TestCase):
         card, choice = self.board.asking, self.board.choice
         self.drain()
         self.assertEqual((self.board.asking, self.board.typed, self.board.choice), (card, "half", choice))
+        self.assertEqual(self.sent()[1], "r/2")
 
     def test_a_held_offer_opens_once_the_card_closes(self):
         self.stopped("2")
@@ -177,6 +178,35 @@ class MovedStop(unittest.TestCase):
         self.assertEqual(self.answered(), [])
         self.assertIn("r/1 has moved on", self.board.message)
         self.assertEqual((self.board.asking.stop[1], self.board.typed), ("1", "mind the gap"))
+
+    def test_picks_of_a_stale_queued_set_are_not_a_draft(self):
+        self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
+        self.queued()
+        self.enter()
+        self.enter()
+        self.saved(step=1)
+        self.assertEqual(self.drain(), [])
+        self.assertEqual(self.board.typed, "")
+
+    def test_an_answer_to_the_new_card_clears_the_moved_on_message_held_for_the_run(self):
+        self.gate()
+        self.queued()
+        self.enter()
+        self.gate(step=1)
+        with mock.patch.object(self.board, "catch_up"):
+            self.board.work_through()
+        self.queued()
+        self.enter()
+        self.assertNotIn("r/1", self.board.stale)
+
+    def test_the_new_stop_is_drawn_before_a_held_offer(self):
+        self.gate()
+        offer = self.board.drop_ask(self.board.runs[0])._replace(command="keep", stop=())
+        self.board.follow["r/1"] = offer
+        self.saved(step=1)
+        self.enter()
+        self.assertEqual(self.board.asking.command, "reject")
+        self.assertEqual(self.board.follow["r/1"], offer)
 
     def test_a_queued_answer_that_goes_is_logged(self):
         self.gate()
