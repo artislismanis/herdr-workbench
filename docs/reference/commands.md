@@ -53,7 +53,7 @@ A file in `features/` can hold any of these names:
 
 `workshop list`: The tickets each repo has ready.
 
-`workshop stats`: Tokens, cost, first-pass rates, send-backs, stops, the times you stepped in and the [minutes a slot stood free](../../plugins/workshop/workshop/features/slots.md) and [denied calls](../../plugins/workshop/workshop/features/denied.md). It covers all runs: see [Cost and trust](cost-and-trust.md).
+`workshop stats`: Tokens, cost, first-pass rates, send-backs, stops, the times you stepped in and the [minutes a slot stood free](../../plugins/workshop/workshop/features/slots.md). It counts [denied calls](../../plugins/workshop/workshop/features/denied.md) too. It covers all runs: see [Cost and trust](cost-and-trust.md).
 
 `workshop board`: Draws [the board](board.md). `prefix+shift+b` in herdr opens it in its own workspace.
 

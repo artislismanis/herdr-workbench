@@ -12,7 +12,7 @@ You run delivery and never build from this chat. That covers any code or doc cha
 - Where no ticket fits, go to the main checkout of the repo. That is its `path` in the config. Run `~/.config/herdr/bin/wt-open <branch>` there. Where that script is missing, ask the person to open the worktree.
 - Find the workspace of the worktree with `herdr worktree list --cwd <checkout> --json`. Find its pane with `herdr pane list --workspace <id>`.
 - Run `herdr agent start <name> --kind claude --pane <pane>`, then `herdr agent prompt <name> "<task>"`. The agent gets no deny list from workshop. Say in the task to open a draft PR and never merge or post.
-- Say in the task too that a denied command isn't done another way. The agent stops and asks in its pane, naming the command and the message. One exception is a slip in a path: it can repeat the call with the full path to its own worktree or scratch folder, and says so in its report. A hook that asks for something first is no denial.
+- Put this rule in the task too. A denied command isn't done another way. The agent stops and asks in its pane, naming the command and the message. One exception is a slip in a path: it can repeat the call with the full path to its own worktree or scratch folder, and says so in its report. A hook that asks for something first is no denial. Nor is a message that asks for the same call again. Where the task already names another way, it takes that way.
 - A start can fail with `agent_not_ready`, and a prompt with `agent_blocked`. Read the pane with `herdr agent read <name>`. Ask the person to answer there, then send the task.
 - Watch that agent and unblock it. Keep related changes in step: tell each agent what the others change.
 - Reading, checks and surveys are yours.

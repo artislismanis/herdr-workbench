@@ -1,8 +1,10 @@
 ## Denied calls
 
-An agent whose command is denied stops and asks. It doesn't reach the same end another way. One exception is a slip in a path: it can repeat the call with the full path to its own worktree or scratch folder, and says so in its report. The prompt of each step says this, and the Lead tab puts it in the task of each agent it starts. A way your workflow choices or the prompt of the step already name stays open.
+The prompt of each step tells the agent to stop and ask when a command is denied. It must not reach the same end another way. The Lead tab puts the same rule in the task of each agent it starts.
 
-At the end of each round, workshop logs one `denied` event for each call a rule denied, subagents included. It holds the run, the step, the tool and the kind of rule, and no text from the call:
+One exception is a slip in a path. The agent can repeat the call with the full path to its own worktree or scratch folder. It says so in its report. A way named in your workflow choices or in the step prompt stays open.
+
+At the end of each round, workshop logs a `denied` event for each denied call, subagents included. It holds the run, step, tool and kind of rule. It holds no text from the call.
 
 | Kind | What denied it |
 |---|---|
@@ -13,8 +15,14 @@ At the end of each round, workshop logs one `denied` event for each call a rule 
 | `safety_check` | The built-in safety check of Claude Code |
 | `guard` | The acting guard of workshop |
 
-A hook that asks for a step first, such as loading a skill, is no denial and isn't counted. Nor is a block by the hook of another plugin, a command that failed by itself, or output that quotes a denial.
+These aren't denials and aren't counted:
 
-`workshop stats` lists the count for each kind, tool and step, most first. `--json` has them under `denied`.
+- A hook that asks for a step first, such as loading a skill
+- A message that asks for the same call again
+- A block by the hook of another plugin
+- A command that failed by itself
+- Output that quotes a denial
 
-The count rests on the wordings of Claude Code. Where one changes, its kind drops to zero with no error. A round that never ends, such as in a dropped run, logs nothing. Calls of the Lead tab and the agents it starts aren't counted.
+`workshop stats` lists the counts, most first. `--json` has them under `denied`.
+
+The count rests on how Claude Code words each denial. If a wording changes, its kind drops to zero with no error. A round that never ends logs nothing, such as in a dropped run. Calls by the Lead tab and its agents aren't counted.

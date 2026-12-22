@@ -21,10 +21,11 @@ from fakes import Case  # noqa: E402
 RULE = "A denied command isn't done another way."
 SLIP = "One exception is a slip in a path: you may repeat the call with the full path to your own worktree or scratch folder, and say so in your report."
 HOOK = "A hook that asks for something first, such as loading a skill, is no denial: do it and repeat the call."
-NAMED = "Where the person's workflow choices or this step's own prompt already name another way, take that way."
+NAMED = "Where the person's workflow choices or the prompt of this step already name another way, take that way."
+AGAIN = "Nor is a message that asks you to make the same call again."
 STOP = "Stop and ask a person in `{run}/ask.md`, or in the chat where this step is a talk. Name the command and the message you got"
 
-# One real wording of each kind, with MARKER where a command or a path goes.
+# A real wording of each kind, but for `tool_rule`, which is assumed. With MARKER where a command or a path goes.
 WORDINGS = {
     "bash_rule": "Permission to use Bash with command cat MARKER has been denied.",
     "tool_rule": "Permission to use WebFetch has been denied.",
@@ -128,7 +129,7 @@ class Stats(unittest.TestCase):
 
 class Told(Case):
     def assert_rule(self, text, where):
-        for words in (RULE, SLIP, HOOK, NAMED, "Stop and ask a person in `"):
+        for words in (RULE, SLIP, HOOK, AGAIN, NAMED, "Stop and ask a person in `"):
             self.assertIn(words, text, where)
 
     def test_every_shipped_steps_prompt_has_the_rule(self):
@@ -158,7 +159,7 @@ class Told(Case):
 
     def test_the_lead_passes_the_rule_and_its_exception_on(self):
         text = (PLUGIN / "lead-chat.md").read_text(encoding="utf-8")
-        self.assertIn("a denied command isn't done another way. The agent stops and asks", text)
+        self.assertIn("A denied command isn't done another way. The agent stops and asks", text)
         self.assertIn("One exception is a slip in a path: it can repeat the call with the full path to its own worktree or scratch folder", text)
 
 
