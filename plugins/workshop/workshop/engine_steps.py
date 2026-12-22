@@ -697,9 +697,11 @@ class Steps:
             run.scanned = self.tools.scan(work, since or self.tools.fork_point(work, run.base))
             (self.store.files(run) / "scanners.md").write_text(f"## Scanners\n\n{run.scanned}\n", encoding="utf-8")
         fills = {"{commits}": commit_rules(run, step), "{from}": since, "{run}": str(self.store.files(run)), "{base}": run.base, "{since}": self._last_seen(run, step), "{now}": run.checking, "{pr}": run.pr, "{queued}": self._queue_list(run) if step.get("queues") else "", "{sender}": run.sent_back, "{report}": str(self._report(run, sender)) if sender else "", "{out}": str(self._report(run, step)), "{pane}": run.step_pane or run.pane} | (self.live_fills(run) if step["id"] == "live-check" else {})
+        command = run.commands.get("test")
+        shown = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else ""
         if step["id"] == hidden.STEP:  # only its prompt has the mark, and another's text may hold those letters
-            command = run.commands.get("test")
-            fills["{test}"] = " then ".join(f"`{part}`" for part in ([command] if isinstance(command, str) else command)) if command else "none is set"
+            fills["{test}"] = shown or "none is set"
+        fills["{named-test}"] = f" The repo's `test` command is {shown}. Put your test's name in place of `$TEST` and run it once. Hand over only a name that ran the test." if shown else ""
         if "{suite}" in asked:
             fills["{suite}"] = self._suite(run)
         if "{standards}" in asked:

@@ -282,6 +282,19 @@ class Proving(Case):
 
 
 class Bugs(Proving):
+    def test_the_builder_is_given_the_test_command_to_try_its_name_in(self):
+        self.to_proof()
+        prompt = self.tools.prompts[-1][1]
+        self.assertIn('The repo\'s `test` command is `pytest "$TEST"`. Put your test\'s name in place of `$TEST` and run it once.', prompt)
+        self.assertNotIn("{named-test}", prompt)
+
+    def test_a_repo_with_no_test_command_gets_neither_command_nor_instruction(self):
+        self.commands = {}
+        self.to_proof()
+        prompt = next(text for _, text in self.tools.prompts if "## Regression test" in text)
+        for absent in ("`test` command is", "in place of `$TEST`", "{named-test}"):
+            self.assertNotIn(absent, prompt)
+
     def test_a_bug_without_a_regression_test_blocks_whoever_says_its_a_bug(self):
         for marked, said in ((True, "no"), (False, "yes")):
             with self.subTest(marked=marked, said=said):
