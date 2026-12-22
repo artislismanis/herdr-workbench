@@ -85,8 +85,8 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `arms[].passed` | of those, `PASS` or `READY` |
 | `arms[].pass_rate` | `passed` over `verdicts`, null with none |
 | `arms[].stops` | questions, parks and round caps that waited for you |
-| `arms[].cost_usd` | what they cost in all |
-| `arms[].minutes` | their agent minutes in all |
+| `arms[].cost_usd` | what the runs cost in all |
+| `arms[].minutes` | the agent minutes of the runs |
 | `arms[].unpriced` | true where a round has no price |
 | `splits.count` | splits in the window |
 | `splits.parts` | a spread, over the splits |
