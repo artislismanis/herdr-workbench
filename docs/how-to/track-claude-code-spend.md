@@ -81,6 +81,13 @@ Each panel answers one question. A session without the tags shows as `untagged`.
 - **Spend**, **API requests**, **5-minute cache writes (tokens)** and **1-hour cache writes (tokens)**: the totals over the range.
 - **Requests**: each request, as a log.
 
+## Workshop's events
+
+Each tick also sends workshop's events to the same place, under the service name `workshop`. [What is sent and what stays](../../plugins/workshop/workshop/features/otel.md) has the detail. To send the events from before, do these in order:
+
+1. Copy `telemetry/loki-config.yaml` to the telemetry machine, and run `docker compose restart lgtm` there. Loki drops old records without this, and still answers that it took them.
+2. On each machine with a workshop, run `workshop send-past` once.
+
 ## Behind HTTPS with a private CA
 
 Put the collector behind a reverse proxy that serves HTTPS on a certificate from your own CA. On each machine, make the endpoint `https://` and add the root certificate of that CA, in PEM, to the same `env` block:
