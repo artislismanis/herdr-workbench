@@ -45,7 +45,7 @@ from .throttle import Throttle, hours_of, usage_path
 from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
 from .tools import Tools, temp_folder
 from .usage import sample
-from .without_me import by_person
+from .without_me import by_person, label_guard, start_check
 
 
 # Commands that print JSON on --json. Only these take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
@@ -269,6 +269,13 @@ def main(argv: list[str]) -> int:
     if command in ("reject", "retry") and "--to" in argv[:-1]:
         at = argv.index("--to")
         to, argv = argv[at + 1], [*argv[:at], *argv[at + 2 :]]
+    if argv == ["acting-guard", "lead"]:
+        try:
+            refusal = label_guard(sys.stdin.read(), config())
+        except Exception as failed:  # only exit 2 stops a command
+            refusal = f"Refused: the guard can't read this call or the config ({failed})."
+        print(refusal, end="\n" if refusal else "", file=sys.stderr)
+        return 2 if refusal else 0
     if command == "acting-guard":
         try:
             allow = config().get("agents", {}).get("allow", [])
@@ -372,7 +379,7 @@ def main(argv: list[str]) -> int:
             case "advance":
                 locked(root, lambda: advance_all(engine), ADVANCE_WAIT, "advance")  # an agent's event comes once, so a busy tick mustn't drop it
             case "start":
-                return each(root, "start", [word for word in argv[2:] if not word.startswith("--")], lambda key: print(engine.explain(begin(engine, cfg, argv[1], key, "--override" in argv, "--restart" in argv))))
+                return each(root, "start", [word for word in argv[2:] if not word.startswith("--")], lambda key: (start_check(engine, cfg, argv[1], key), print(engine.explain(begin(engine, cfg, argv[1], key, "--override" in argv, "--restart" in argv)))))
             case "status":
                 show_status(engine, cfg, as_json)
             case "needs-you":
