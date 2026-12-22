@@ -1744,7 +1744,8 @@ class RetryRules(Case):
         self.assertEqual(self.later(run, STEP_TIMEOUT).status, "running")
 
 class BlockedAtTrust(RetryRules):
-    EDIT = "Read the untrusted input. | " + "+    value = clean(value) | " * 15 + "Allow edit? | 1. Yes 2. No"
+    EDIT = "Yes, I trust this folder. | " + "+    value = clean(value) | " * 15 + "Allow edit? | 1. Yes 2. No"
+    SHORT = ("Read the untrusted input. | Allow edit? | 1. Yes 2. No", "Edit test_trust_blocked_note.py | Allow edit? | 1. Yes 2. No")
     NOT_READY = 'herdr agent failed: {"error":{"code":"agent_not_ready","message":"agent claude in pane p1 blocked during startup"},"id":"cli:agent:start"}'
 
     def blocked(self, screen="Is this a project you trust? 1. Yes, I trust this folder"):
@@ -1772,6 +1773,14 @@ class BlockedAtTrust(RetryRules):
         run = self.blocked(self.EDIT)
         self.parks(run, "agent_not_ready")
         self.assertNotIn("trust prompt", run.reason)
+
+    def test_a_short_edit_prompt_holding_the_word_trust_is_not_the_trust_prompt(self):
+        for screen in self.SHORT:
+            with self.subTest(screen=screen):
+                self.setUp()
+                run = self.blocked(screen)
+                self.parks(run, "agent_not_ready")
+                self.assertNotIn("trust prompt", run.reason)
 
     def test_a_long_trust_prompt_is_still_seen_and_replaced(self):
         run = self.blocked("Accessing workspace: | " + "Claude Code can read, edit and run files here. | " * 8 + "1. Yes, I trust this folder | 2. No, exit")
@@ -1836,6 +1845,16 @@ class BlockedAtTrust(RetryRules):
         run = self.engine.retry(run)
         self.assertEqual((self.tools.closed, self.tools.started, run.pane, run.status), ([], [], "p1", "running"))
         self.assertEqual(on_screen(self.tools.screen(run.pane)), "a prompt")
+
+    def test_a_retry_keeps_an_agent_at_a_short_edit_prompt_holding_the_word_trust(self):
+        for screen in self.SHORT:
+            with self.subTest(screen=screen):
+                self.setUp()
+                run = self.blocked(screen)
+                self.fixed()
+                self.tools.statuses[run.agent] = "blocked"
+                run = self.engine.retry(run)
+                self.assertEqual((self.tools.closed, self.tools.started, run.pane, run.status), ([], [], "p1", "running"))
 
 
 class FlakyChecks(Case):

@@ -38,7 +38,7 @@ def on_screen(text: str) -> str:
         return AUTO_MODE
     if "automodeworksbetterwhenitknowsyourenvironment" in squeezed or ("notnow" in squeezed and "don'tshowagain" in squeezed):
         return AUTO_MODE_OFFER
-    if "trust" in lowered:
+    if any(words in squeezed for words in ("trustthisfolder", "trustthefiles", "startwithoutit")):
         return TRUST
     return "plan mode" if "plan mode" in lowered else "a prompt"
 
