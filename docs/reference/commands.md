@@ -31,7 +31,7 @@ A file in `features/` can hold any of these names:
 
 `workshop prepare`: Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog. Yours and the Lead tab's: other agents are denied it, as it rates the ticket as yours. A script still gets past the rule.
 
-`workshop follow-up`: Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`, else `S`, `M` or `L`), `risk:` and extra `labels:`. A follow-up needs both a size and a risk. Otherwise it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token.
+`workshop follow-up`: Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`, else `S`, `M` or `L`), `risk:` (`low`, `medium` or `high`) and extra `labels:`. A follow-up needs both a size and a risk. With no `parent:` line, it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token.
 
 `workshop refresh`: Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new.
 
