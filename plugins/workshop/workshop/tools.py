@@ -410,9 +410,9 @@ BUILD_DRIVES = ("agent start", "agent prompt")  # how a workstream lead sends a 
 
 
 def acting_rules(grant: Iterable[str] = (), spared: tuple[str, ...] = ()) -> list[str]:
-    """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane, as written plain or with a flag, less those in `spared`."""
-    trailing = [f"{words}* --session{end}*" for words in KEPT_DRIVES if words not in spared for end in (" ", "=")]  # herdr reads --session after them too
-    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in (*(d for d in HERDR_DRIVES if d.removesuffix(" *") not in spared), *_flagged(d for d in FLAGGED_DRIVES if d not in spared), *trailing) for wrap in WORKSHOP_WRAPS]
+    """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane, as written plain or with a flag. `spared` lifts the plain form only."""
+    trailing = [f"{words}* --session{end}*" for words in dict.fromkeys((*KEPT_DRIVES, *spared)) for end in (" ", "=")]  # herdr reads --session after them too
+    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in (*(d for d in HERDR_DRIVES if d.removesuffix(" *") not in spared), *_flagged(FLAGGED_DRIVES), *trailing) for wrap in WORKSHOP_WRAPS]
 
 
 def _flagged(drives: Iterable[str]) -> list[str]:

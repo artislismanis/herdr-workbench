@@ -16,7 +16,12 @@ ACTS = (
     "herdr --session x pane run p ls",
     "herdr --session=x pane send-text p t",
     "herdr --machine m pane send-keys p enter",
+    "herdr --session x agent prompt a t",
     "herdr --session x agent send-keys a enter",
+    "herdr --session x agent start a",
+    "herdr agent --session x prompt a t",
+    "herdr agent prompt a t --session x",
+    "herdr agent start a --session x",
     "herdr --session x terminal session control t",
     "herdr pane --session x send-text p t",
     "herdr terminal --session x session control t",
@@ -25,9 +30,6 @@ ACTS = (
     "printf '%s' t | herdr --session x terminal session control t",
 )
 READS = (
-    "herdr --session x agent prompt a t",
-    "herdr --session x agent start a",
-    "herdr agent --session x prompt a t",
     "herdr pane list",
     "herdr --session x pane list",
     "herdr --session x agent read a",
