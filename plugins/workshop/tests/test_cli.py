@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli  # noqa: E402
 from workshop.__main__ import budget_for, budget_stops_for, main, quarantine_after_for  # noqa: E402
+from workshop.launch import bad_queue  # noqa: E402
 from workshop.doctor import Result  # noqa: E402
 from workshop.engine_base import CI_SETTLE  # noqa: E402
 from workshop.merging import Updating  # noqa: E402
@@ -1000,7 +1001,14 @@ class Cli(unittest.TestCase):
             with self.subTest(text=text), mock.patch.object(cli.Tools, "open_lead") as opened:
                 self.config.write_text(text, encoding="utf-8")
                 self.assertEqual(self.run_main("lead"), (0, ""))
-                opened.assert_called_once_with(cli.state_root() / "lead", [], [], name)
+                opened.assert_called_once_with(cli.state_root() / "lead", [], [], name, "")
+
+    def test_the_lead_gets_your_tag_with_tickets_and_none_without(self):
+        for text, tag in (('[lead]\nact = ["tickets"]\n[repos]\n', "[ai]"), ('comment_prefix = "[bot]"\n[lead]\nact = ["tickets"]\n[repos]\n', "[bot]"), ('[lead]\nact = ["fix"]\n[repos]\n', "")):
+            with self.subTest(text=text), mock.patch.object(cli.Tools, "open_lead") as opened:
+                self.config.write_text(text, encoding="utf-8")
+                self.assertEqual(self.run_main("lead")[0], 0)
+                self.assertEqual(opened.call_args.args[4], tag)
 
     def test_a_lead_name_that_is_blank_or_not_text_is_refused(self):
         for text in ('[lead]\nname = ""\n', '[lead]\nname = "  "\n', "[lead]\nname = 3\n", "[lead]\nname = true\n", '[lead]\nname = ["Lead"]\n', 'lead = "Lead"\n'):
@@ -1011,11 +1019,15 @@ class Cli(unittest.TestCase):
                 self.assertIn(f"workshop: {self.config}: lead", err)
                 opened.assert_not_called()
 
-    def test_lead_act_takes_only_a_list_of_fix_merge_and_resume(self):
-        for act, ok in (('["fix", "merge", "resume"]', True), ("[]", True), ('["tidy"]', False), ('"fix"', False), ("[1]", False), ('["fix", "Merge"]', False)):
+    def test_lead_act_takes_only_a_list_of_fix_merge_resume_and_tickets(self):
+        for act, ok in (('["fix", "merge", "resume", "tickets"]', True), ("[]", True), ('["tidy"]', False), ('"fix"', False), ("[1]", False), ('["fix", "Merge"]', False)):
             with self.subTest(act=act):
                 self.config.write_text(f"[lead]\nact = {act}\n[repos]\n", encoding="utf-8")
                 code, err = self.run_main("status")
+                self.assertEqual(code, 0 if ok else 1, err)
+                self.assertEqual("lead.act" in err, not ok)
+                with cli_patch("doctor", return_value=[]):
+                    code, err = self.run_main("doctor", "--no-launch")
                 self.assertEqual(code, 0 if ok else 1, err)
                 self.assertEqual("lead.act" in err, not ok)
 
@@ -1067,6 +1079,15 @@ class Cli(unittest.TestCase):
                 code, err = self.run_main("status")
                 self.assertEqual(code, 1)
                 self.assertIn(f"repos.r.{name}", err)
+
+    def test_an_overlap_waits_for_other_than_merge_or_pr_is_refused_and_named(self):
+        for value in ('"open"', "true", '""'):
+            with self.subTest(value=value):
+                self.config.write_text(f'[repos.r]\npath = "/"\noverlap_waits_for = {value}\n', encoding="utf-8")
+                code, err = self.run_main("status")
+                self.assertEqual(code, 1)
+                self.assertIn("repos.r.overlap_waits_for", err)
+        self.assertEqual([bad_queue({"repos": {"r": table}}) for table in ({"overlap_waits_for": "merge"}, {"overlap_waits_for": "pr"}, {})], ["", "", ""])
 
     def test_a_repo_quarantines_after_3_unless_it_says_otherwise(self):
         find = quarantine_after_for({"repos": {"a": {}, "b": {"quarantine_after": 5}, "c": {"quarantine_after": 0}}})

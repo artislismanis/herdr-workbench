@@ -100,6 +100,13 @@ DENY = (
 )
 # Outside DENY, as an earlier agent's file is recognised by holding all of that. The Lead tab alone is spared them.
 ISSUE_WRITES = tuple(f"Bash(gh issue {verb} *)" for verb in ("create", "new", "edit"))
+# Outside DENY too. A kill by name or pattern, or of process id 0 or a negative id, ends other runs on the machine. A kill of one positive id stays open. The Lead tab is spared them.
+# pkill and killall start the command, as the prepare rules do, so a grep or a commit message that names them still runs.
+KILLS = (
+    *(f"Bash({wrap}{name}*)" for name in ("pkill", "killall") for wrap in WORKSHOP_WRAPS),
+    "Bash(*kill *pgrep*)", "Bash(*kill *pidof*)", "Bash(*xargs*kill*)",
+    "Bash(*kill 0*)", "Bash(*kill * 0*)", "Bash(*kill * -$*)", *(f"Bash(*kill * -{digit}*)" for digit in "123456789"), "Bash(*kill -- -*)",
+)
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
 LOCAL_SETTINGS = ".claude/settings.local.json"
 SHARED_SETTINGS = ".claude/settings.json"
@@ -122,6 +129,8 @@ PYPROJECT_CHECKS = ("pytest", "coverage", "mypy", "pyright", "basedpyright", "ru
 SETUP_CHECKS = ("tool:pytest", "pytest", "flake8", "pycodestyle", "pep8", "pydocstyle", "isort", "bandit", "tox:tox")
 SETUP_CHECK_STARTS = ("coverage:", "mypy", "pylint", "testenv")
 CHECK_FOLDERS = (".github/workflows/", ".circleci/")
+TICKET_PHRASES = ("gh issue close", "gh issue comment", "gh pr comment", "gh pr close")  # what `[lead] act = ["tickets"]` lifts, for the Lead tab alone
+TICKET_KEEPS = ("Bash(gh pr close*-d*)", "Bash(gh pr close*--delete-branch*)", "Bash(gh * comment *--delete-last*)", "Bash(gh * comment *--edit-last*)")  # flags that delete or rewrite, kept refused when `tickets` lifts the four
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
@@ -397,12 +406,13 @@ HERDR_DRIVES = ("pane run *", "pane send*", "agent prompt *")  # each types into
 
 KEPT_DRIVES = ("agent send-keys", "agent start", "terminal session control")  # a run agent keeps the plain form
 FLAGGED_DRIVES = ("pane run", "pane send", "agent prompt", *KEPT_DRIVES)  # refused with a flag before any of their words
+BUILD_DRIVES = ("agent start", "agent prompt")  # how a workstream lead sends a change on
 
 
-def acting_rules(grant: Iterable[str] = ()) -> list[str]:
-    """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane, as written plain or with a flag."""
-    trailing = [f"{words}* --session{end}*" for words in KEPT_DRIVES for end in (" ", "=")]  # herdr reads --session after them too
-    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in (*HERDR_DRIVES, *_flagged(FLAGGED_DRIVES), *trailing) for wrap in WORKSHOP_WRAPS]
+def acting_rules(grant: Iterable[str] = (), spared: tuple[str, ...] = ()) -> list[str]:
+    """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane, as written plain or with a flag, less those in `spared`."""
+    trailing = [f"{words}* --session{end}*" for words in KEPT_DRIVES if words not in spared for end in (" ", "=")]  # herdr reads --session after them too
+    return [f"Bash({wrap}workshop {name}{tail})" for name, tails in ACTING.items() if name not in grant for tail in ([tails] if isinstance(tails, str) else tails) for wrap in WORKSHOP_WRAPS] + [f"Bash({wrap}herdr {drive})" for drive in (*(d for d in HERDR_DRIVES if d.removesuffix(" *") not in spared), *_flagged(d for d in FLAGGED_DRIVES if d not in spared), *trailing) for wrap in WORKSHOP_WRAPS]
 
 
 def _flagged(drives: Iterable[str]) -> list[str]:
@@ -450,16 +460,17 @@ GH_READ_ONLY = {
 
 
 def read_only_rules() -> list[str]:
-    """The writes a run agent may make and a session that only reads may not."""
+    """What a workstream lead is refused. It may still start a run, and start and prompt a build agent."""
     return [
-        *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", "herdr agent send-keys", "herdr agent start", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
+        *acting_rules(("start",), BUILD_DRIVES),
+        *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", "herdr agent send-keys", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
         *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
         *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
     ]
 
 
-def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False) -> dict[str, Any]:
-    """What every agent starts with: the deny list, and no MCP server its step didn't name. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`. `changes_nothing` adds the rules of a session that only reads."""
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False, kills: bool = True) -> dict[str, Any]:
+    """What every agent starts with: the deny list, and no MCP server its step didn't name. A wide kill is refused unless `kills` is false. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`. `changes_nothing` adds the rules of a workstream lead."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
     resets = [
@@ -473,8 +484,22 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [rule for rule in [*DENY, *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = [rule for rule in [*DENY, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
+
+
+def lead_brief(tickets: str = "") -> str:
+    """The Lead tab's brief. With `tickets`, the AI tag to start each comment with, it closes and comments without asking."""
+    text = LEAD_BRIEF.read_text(encoding="utf-8")
+    if not tickets:
+        return text
+    refused = "the `gh` commands that merge, review, comment, close or delete"
+    assert refused in text
+    return text.replace(refused, "the `gh` commands that merge, review or delete") + (
+        "\n## Tickets\n\n"
+        "- Close and comment on tickets and PRs without asking, with `gh issue close`, `gh issue comment`, `gh pr comment` and `gh pr close`. Never delete a branch or a comment, or edit one, with `-d`, `--delete-branch`, `--delete-last` or `--edit-last`. Merge, approve and every other post still need the person's yes.\n"
+        f"- Start every comment with `{tickets}`. That covers the text after `--comment` on a close too. A comment without it reads as the person's own.\n"
+    )
 
 
 class Launch(NamedTuple):
@@ -862,31 +887,31 @@ class Tools:
             run("herdr", "tab", "focus", tab)
         run("herdr", "pane", "run", pane, f"exec {Path.home()}/.local/bin/workshop board")
 
-    def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None, name: str = LEAD_TAB) -> None:
-        """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it."""
+    def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None, name: str = LEAD_TAB, tickets: str = "") -> None:
+        """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it. A `tickets` tag lets it close and comment, and starts its comments with that tag."""
         self.open_board()
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
         for tab in run_json("herdr", "tab", "list", "--workspace", space)["result"]["tabs"]:
             if tab["label"] == LEAD_TAB:
                 run("herdr", "tab", "focus", tab["tab_id"])
                 return
-        self._lead_tab(space, home, LEAD_BRIEF.read_text(encoding="utf-8"), servers, allow, LEAD_TAB, name, resume=True, issues=False, prepare=False)
+        self._lead_tab(space, home, lead_brief(tickets), servers, [*(allow or []), *(TICKET_PHRASES if tickets else ())], LEAD_TAB, name, resume=True, issues=False, prepare=False, keep=TICKET_KEEPS if tickets else ())
 
     def open_workstream_lead(self, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str) -> str:
-        """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start. It changes nothing, so `allow` lifts no rule."""
+        """A fresh session for one workstream, in a tab of its own beside the board, and its pane. Its brief is the folder's CLAUDE.md, written anew each start. It never builds, and `allow` lifts no rule."""
         self.open_board()
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
         return self._lead_tab(space, home, brief, servers, None, label, label, resume=False, changes_nothing=True)
 
-    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True, changes_nothing: bool = False) -> str:
+    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True, changes_nothing: bool = False, keep: tuple[str, ...] = ()) -> str:
         home.mkdir(parents=True, exist_ok=True)
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=changes_nothing, changes_nothing=changes_nothing), token_env(self.lead_token))
+        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
-        settings["permissions"]["deny"] = [rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])]
+        settings["permissions"]["deny"] = [*(rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])), *keep]
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking

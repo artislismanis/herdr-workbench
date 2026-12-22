@@ -13,9 +13,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_learn import DAY, FINDING, a_run, failed_rounds, found, log, put  # noqa: E402
-from workshop import lead, learn  # noqa: E402
+from workshop import lead, learn, workstreams  # noqa: E402
 from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
-from workshop.engine_base import blocked_by, check_overlap, owned_files, part, size_named  # noqa: E402
+from workshop.engine_base import blocked_by, check_overlap, estimating, owned_files, part, size_named  # noqa: E402
 from workshop.launch import size_of  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -1305,14 +1305,34 @@ class Prepare(unittest.TestCase):
         run, untouched = self.refused(self.owning(["One", "Two"], "2"))
         self.assertEqual((run.status, filed, untouched), ("parked", [], True))
 
-    def test_one_pr_takes_any_owns_line_off_the_ticket_unchecked(self):
+    def test_one_pr_keeps_its_owns_list_out_of_any_workstream_and_a_later_talk_drops_it(self):
         for prs in ([], ["The whole thing"]):
             with self.subTest(prs=prs):
                 self.setUp()
-                run = self.design(self.owning(prs, "1 src/*.py", ""))
-                self.assertNotEqual(run.status, "parked", run.reason)
+                self.design(self.owning(prs, "1 src/a.py tests/"))
+                self.assertEqual(workstreams.talked(self.engine.store, "r", "7"), ["src/a.py", "tests/"])
+                self.assertEqual(workstreams.find(self.engine.store, "r/7"), ("", {}))
                 self.assertNotIn("OWNS", self.ticket.text)
-                self.assertNotIn("src/", self.ticket.text)
+                self.ticket.text = "Edited by hand, with src/b.py."
+                self.assertEqual(workstreams.talked(self.engine.store, "r", "7"), ["src/a.py", "tests/"])
+                self.engine.store.path("r", "prep-7").unlink()
+                self.design(self.owning(prs))
+                self.assertEqual(workstreams.talked(self.engine.store, "r", "7"), [])
+
+    def test_a_bad_owns_line_in_one_pr_stops_the_sign_off(self):
+        for line in ("1 src/*.py", "2 a.py", "1"):
+            with self.subTest(line=line):
+                self.setUp()
+                run, untouched = self.refused(self.owning([], line))
+                self.assertEqual((run.status, untouched), ("parked", True))
+                self.assertIn(f"`OWNS: {line}`", run.reason)
+                self.assertEqual(workstreams.talked(self.engine.store, "r", "7"), [])
+
+    def test_the_design_talk_asks_one_pr_for_its_owns_line(self):
+        for choices in ([], ["Small (3 Days)"]):
+            with self.subTest(choices=choices):
+                self.assertIn("a design of one PR too", estimating(choices))
+                self.assertIn("`OWNS: 1 src/board.py` for one PR", estimating(choices))
 
     def test_each_parts_files_reach_its_ticket(self):
         filed, _ = self.splitting()

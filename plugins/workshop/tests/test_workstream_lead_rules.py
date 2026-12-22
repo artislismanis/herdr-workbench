@@ -16,7 +16,7 @@ from test_workstream_lead import Lead  # noqa: E402
 from workshop import transcripts, workstream_lead  # noqa: E402
 from workshop.pipeline import config_path, state_root  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.tools import DENY, ISSUE_WRITES, WORKSHOP_WRAPS, Tools, acting_rules, agent_settings  # noqa: E402
+from workshop.tools import BUILD_DRIVES, DENY, ISSUE_WRITES, WORKSHOP_WRAPS, Tools, acting_rules, agent_settings  # noqa: E402
 
 SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
 MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
@@ -25,7 +25,10 @@ ACTS = (
     "gh pr merge 5", "workshop merge https://example.invalid/pr/1", "uv run workshop approve DE-1", "workshop reconcile apply 1", "workshop follow-up DE-1 f.md", "herdr pane run p1 ls",
     "gh pr create --fill", "gh pr ready", "gh pr edit 5", "gh workflow run ci.yml", "git push", "git -C /w push origin x", "/usr/bin/git push", "bash -c 'git push'",
     "gh pr lock 5", "gh issue unlock 5", "gh label create x", "gh variable set X -b y", "gh secret remove X", "gh release delete-asset v1 a",
+    "workshop reject DE-1", "workshop answer DE-1 yes", "workshop retry DE-1", "workshop drop DE-1", "workshop decisions go 1",
+    "pkill x", "herdr pane send-text p1 ls", "herdr agent send-keys a Enter", "herdr terminal session control p1",
 )
+SENDS = ("workshop start repo DE-1", "herdr agent start a --kind claude --pane p1", 'herdr agent prompt a "task"')
 READS = ("workshop status", "workshop explain DE-1", "workshop list", "gh pr view 5", "gh pr diff 5", "gh issue view 5", "gh api repos/o/r/pulls", "git log", "git -C /w log", "gh label list", "gh variable list")
 
 
@@ -44,9 +47,13 @@ class Settings(unittest.TestCase):
 
     def test_both_files_hold_every_rule_that_acts_or_writes(self):
         for deny in self.denies:
-            self.assertEqual({*acting_rules(), *DENY, *ISSUE_WRITES} - set(deny), set())
+            self.assertEqual({*acting_rules(("start",), BUILD_DRIVES), *DENY, *ISSUE_WRITES} - set(deny), set())
             wrapped = [f"{wrap.replace('*', 'x')}workshop {name}" for wrap in WORKSHOP_WRAPS for name in ("follow-up DE-1 f.md", "prepare DE-1", "reset-auto repo ci")]
             self.assertEqual([c for c in wrapped if not refused(deny, "Bash", c)], [])
+
+    def test_it_may_send_a_change_on(self):
+        for deny in self.denies:
+            self.assertEqual([c for c in SENDS if refused(deny, "Bash", c)], [])
 
     def test_both_files_refuse_writes_to_state_and_config(self):
         paths = [config_path(), *(state_root() / name for name in ("digest.json", "lock", "runs/r.json", "runs/r/answers.md"))]

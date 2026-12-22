@@ -74,6 +74,7 @@ class Run:
     sent: int = 0  # how many replies have, should a send stop halfway
     reviewed: str = ""  # what the last review looked at, a commit on a PR, otherwise a snapshot
     checking: str = ""  # the snapshot this review is looking at
+    seen_by: dict[str, str] = field(default_factory=dict)  # by step id, the snapshot that step last looked at, so a reviewer's next round starts from its own
     passed: dict[str, list[str]] = field(default_factory=dict)  # by step id, the [tree, head] it last returned PASS on, or READY for a step that can only say READY
     seen: str = ""  # the snapshot the running read-only step was prompted on
     begun: float = 0.0
@@ -88,6 +89,11 @@ class Run:
     merged_by: str = ""  # who merged its PR, logged once
     prod_checked: float = 0.0  # when workshop last looked for its merge in prod
     wake_at: float = 0.0  # a step that said LATER runs again from then
+    queued_at: float = 0.0  # when you answered with every slot full: the run takes no slot until a tick resumes it
+    queued_prompt: str = ""  # what its agent is told when it resumes
+    stalled: bool = False  # a working agent with no new commit for stall_minutes
+    stall_head: str = ""  # the commit the stall clock last saw
+    stall_since: float = 0.0  # when that commit was first seen
     open_checked: int = -1  # the step the ticket was last asked about, so a step held back asks its source once
     sweeping: str = ""  # which scheduled look at the repo this is
     fixing: bool = False  # your PR's failing CI, which it fixes and watches until it passes
@@ -135,6 +141,9 @@ class Run:
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
+    files_planned: list[str] = field(default_factory=list)  # the `FILES:` line of the last tasks report, which a design talk's list outranks
+    files_at: float = 0.0  # when its first tasks step ended, which orders two runs that wait on a file they share
+    files_due: bool = False  # its tasks step ended with no talk list, and it has yet to pass its check of shared files
     no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
     proof_tree: str = ""  # the worktree's files as the proof found them
     proof_base: str = ""  # the base's files with the regression test laid over them

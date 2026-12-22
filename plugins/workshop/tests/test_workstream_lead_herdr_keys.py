@@ -16,8 +16,8 @@ from workshop.tools import Tools  # noqa: E402
 SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
 MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
 
-ACTS = ("herdr agent send-keys lead Enter", "herdr agent start x")
-READS = ("herdr agent list", "herdr agent read x", "herdr pane list")
+ACTS = ("herdr agent send-keys lead Enter",)
+READS = ("herdr agent start x", "herdr agent list", "herdr agent read x", "herdr pane list")
 
 
 class HerdrKeys(unittest.TestCase):

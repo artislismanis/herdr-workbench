@@ -14,7 +14,7 @@
 # ── General ──────────────────────────────────────────────────────────────────────────────────────
 # Top-level keys. TOML puts any key under the [table] above it, so these must stay above every table.
 
-# max_active = 2              # agent runs at once. Runs stopped on you don't count
+# max_active = 2              # agent runs at once. Runs stopped on you don't count, and your answer waits for a free slot
 # max_waiting = 0             # 0 is off. At this many items waiting on you, no new tickets or sweeps start
 # done_hours = 24             # how long finished work stays on Delivery and Review
 # comment_prefix = "[ai]"     # starts everything workshop posts, so it never reads as your comment. Can't be empty
@@ -25,6 +25,7 @@
 # quiet_minutes = 20          # a working agent whose pane and branch show nothing new this long is told to carry on, once
 # herdr_socket = "~/.config/herdr/herdr.sock"  # the herdr server workshop lives on: `herdr session list` prints a named session's path. Change it only with no run in progress, as the new server doesn't know their agents. Never taken from HERDR_SOCKET_PATH, and doctor warns when it differs from the shell's
 # prompt_minutes = 10         # an agent at a prompt in its pane this long stops the run for you
+# stall_minutes = 45          # a working agent with no new commit this long gets a stalled mark on the board. It never stops the run
 
 
 # ══ 1. Required ══════════════════════════════════════════════════════════════════════════════════
@@ -241,7 +242,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # name = "Lead"               # the name of the session in the Lead tab, which your other Claude sessions message it by
 # mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
 # allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
-# act = ["fix", "merge", "resume"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. Default none
+# act = ["fix", "merge", "resume", "tickets"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. "tickets" lets the Lead tab close and comment, with your AI tag, and logs nothing. Default none
 
 # ── Live checks ──────────────────────────────────────────────────────────────────────────────────
 # A release step of the form: - Live check: `<recipe>` on `<repo>`, $<budget>, with `stack = true`
@@ -279,6 +280,8 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # max_usd = 30                # default: the top-level max_usd, else the budget of the ticket's profile cell. This repo's budget per run, and 0 turns it off
 # quarantine_after = 3        # failed runs of a ticket in a row before it's labelled <label>-quarantined and won't start. 0 is off. docs/how-to/send-work-back.md, A ticket that keeps failing
 # max_open_prs = 0            # 0 is off. At this many delivery PRs open and unmerged, the timer starts no new ticket here
+# overlap_waits_for = "merge" # default: "merge". A queued ticket that plans to change a file a started one plans to change
+#                             # waits until that one's PR merges, or with "pr" until it opens
 # qa_minutes = 90             # default: the qa step's minutes, else 45. Past it qa is stopped and runs once more,
 #                             # then the run waits for you. A qa that changed files waits at once
 # flaky_checks = ["e2e-nightly"]
