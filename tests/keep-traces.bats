@@ -29,3 +29,5 @@ teardown() { chmod -R u+rwX "$TMPDIR"; }
   [ -z "$(cd "$OUT" && find . -type f)" ]
   [ ! -e "$BATS_TEST_TMPDIR/report.html" ]
 }
+
+@test "a part that fails on purpose" { false; }
