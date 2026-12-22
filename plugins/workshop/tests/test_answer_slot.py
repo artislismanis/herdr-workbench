@@ -41,10 +41,11 @@ class AnswerWaitsForASlot(Case):
         return run
 
     def assert_sent(self, run, before, words):
+        """`words` is what the agent's prompt has to say."""
         self.assertEqual((run.queued_at, run.queued_prompt), (0.0, ""))
         sent = self.tools.prompts[before:]
         self.assertEqual([name for name, _ in sent], [run.agent])
-        self.assertIn(words, sent[0][1] + (self.kept() / "answers.md").read_text(encoding="utf-8"))
+        self.assertIn(words, sent[0][1])
 
     def assert_queued(self, run, before):
         self.assertTrue(run.queued_at)
@@ -65,7 +66,8 @@ class AnswerWaitsForASlot(Case):
     def test_a_retry_note_on_a_parked_step_of_the_runs_agent_goes_at_once(self):
         run = self.parked()
         before = len(self.tools.prompts)
-        self.assert_sent(self.engine.retry(run, "Keep both sides"), before, "Keep both sides")
+        self.assert_sent(self.engine.retry(run, "Keep both sides"), before, "answers.md")
+        self.assertIn("A: Keep both sides", (self.kept() / "answers.md").read_text(encoding="utf-8"))
 
     def test_a_note_for_a_fresh_step_with_no_agent_of_its_own_queues(self):
         run = self.parked()
