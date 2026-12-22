@@ -103,6 +103,14 @@ class Scan(StandIns):
             self.assertIn(f" {flag} ", ruff)
         self.assertTrue(ruff.endswith(" -- tree/tool"), ruff)
 
+    def test_a_file_that_is_not_utf8_is_skipped_beside_the_rest(self):
+        names = [self.write("a.py", "x\n"), self.write("b.py", ""), self.write(".github/workflows/w.yml", "on: push\n"), self.write(".github/workflows/x.yml", "")]
+        for name in ("b.py", ".github/workflows/x.yml"):
+            (self.work / name).write_bytes(b"# caf\xe9\n")
+        said = scanners.scan(self.work, names)
+        for line in ("`zizmor` `template-injection`: `.github/workflows/w.yml:7`", "`zizmor` skipped `.github/workflows/x.yml`", "`ruff` `S602`: `a.py:2`", "`ruff` skipped `b.py`"):
+            self.assertIn(f"- {line}", said)
+
     def test_a_link_out_of_the_worktree_is_not_read(self):
         (self.root / "mine").write_text(SECRET)
         (self.work / "link").symlink_to(self.root / "mine")
