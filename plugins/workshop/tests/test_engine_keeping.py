@@ -1335,9 +1335,15 @@ class TicketCi(Case):
     def test_a_skip_the_merge_adds_to_a_test_is_sent_back(self):
         run = self.later(self.clashing())
         skip = edited("@unittest.skip('mine')")
-        self.tools.test_diffs = {"origin/workshop/de-1": skip, "newbase": skip}
+        self.tools.test_diffs = {run.clash_head: skip, "newbase": skip}  # `origin` shows nothing where the agent pushed
         run = self.resolved(run)
         self.assertEqual((run.current["id"], run.flagged_tests), ("fix-conflict", ["tests/test_a.py: @unittest.skip('mine')"]))
+
+    def test_the_agent_on_a_clash_is_told_not_to_push(self):
+        self.later(self.clashing())
+        prompt = self.tools.prompts[-1][1]
+        self.assertIn("Don't push", prompt)
+        self.assertNotIn("git push -u", prompt)
 
     def test_a_clash_for_you_stops_at_once_and_names_the_files(self):
         self.tools.clashes = ("app.py", "gone.py")

@@ -1899,6 +1899,18 @@ class AutoApprove(unittest.TestCase):
         self.assertEqual((self.logged("auto_approved"), len(self.tools.reviews), run.handed_at), ([], 1, 1000.0))
         self.assertIn("auto-approve: gh pr ready failed", self.logged("check_failed")[0]["reason"])
 
+    def test_a_clash_fixed_after_the_review_stops_for_you(self):
+        start = self.engine.start
+
+        def clashed(*args, **kwargs):
+            run = start(*args, **kwargs)
+            run.clashes = 1
+            return run
+
+        with mock.patch.object(self.engine, "start", clashed):
+            self.deliver()
+        self.assert_stops_for_you()
+
     def test_a_secret_in_the_branch_stops_for_you(self):
         self.tools.in_branch = ["app/config.py:3"]
         self.deliver()

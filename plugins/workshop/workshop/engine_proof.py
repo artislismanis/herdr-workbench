@@ -193,7 +193,7 @@ class Proof:
     def _block_weakened(self, run: Run, step: dict[str, Any]) -> bool:
         """Sends a reply or fix back before qa where it weakens an existing test itself, as these have no proof step. Whether it did."""
         work = Path(run.worktree)
-        ours = f"origin/{run.branch}"
+        ours = run.clash_head or f"origin/{run.branch}"  # an agent's push moves `origin`
         if run.base_tip:  # against both sides, with added files, as a test file only one side has is new to the other
             found = resolved(self.tools.test_edits(work, ours, added=True), self.tools.test_edits(work, run.base_tip, added=True))
         else:

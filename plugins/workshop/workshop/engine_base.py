@@ -204,7 +204,7 @@ def commit_rules(run: Run, step: dict[str, Any]) -> str:
     # Prepare, sweep and after-merge runs have no branch for workshop to deliver.
     if step.get("read_only") or run.reviewing or run.preparing or run.operating or run.merged_by:
         return NO_COMMITS
-    return f"{COMMITS} {NO_PUSH if run.on_a_pr else MAY_PUSH.format(branch=run.branch)}"
+    return f"{COMMITS} {NO_PUSH if run.on_a_pr or run.base_tip else MAY_PUSH.format(branch=run.branch)}"
 
 
 def hooks_of(text: str) -> str:
