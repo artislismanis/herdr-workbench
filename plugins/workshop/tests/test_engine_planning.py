@@ -1644,6 +1644,7 @@ class Prepare(unittest.TestCase):
         self.assertEqual(run.current["id"], "design")
 
     def test_you_can_drop_it_mid_talk(self):
+        self.tools.ahead_count = 0  # a talk commits nothing
         run = self.start()
         self.tools.statuses[run.step_agent] = "idle"
         run = self.engine.drop(self.engine.advance(run), "Not worth it")

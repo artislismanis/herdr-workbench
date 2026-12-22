@@ -2,6 +2,7 @@
 
 import configparser
 import contextlib
+import filecmp
 import fnmatch
 import json
 import math
@@ -1642,6 +1643,28 @@ class Tools:
         lines = run("git", "status", "--porcelain", "--untracked-files=all", cwd=work).splitlines()
         return sorted(line for line in lines if not any(f"{g}/" in line for g in GENERATED))
 
+    def unseen_work(self, work: Path, main: Path) -> str:
+        """Why a worktree holding what `git status` leaves out must stay, or nothing. Raises where git can't say."""
+        if not self.current_branch(work) and not run("git", "for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes", cwd=work).strip():
+            return f"its HEAD is detached at {self.head(work)[:12]}, a commit no branch holds"
+        found = run("git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ":(glob)**/.env*", ":(glob)**/*.db", ":(glob)**/*.sqlite*", cwd=work)
+        for path in filter(None, found.split("\0")):
+            if set(GENERATED) & set(Path(path).parts[:-1]):
+                continue
+            if not (main / path).is_file() or not filecmp.cmp(work / path, main / path, shallow=False):
+                return f"git ignores {path}, and {main} has no equal copy of it"
+        for line in run("git", "ls-files", "-v", cwd=work).splitlines():
+            if line[0].islower() or line[0] == "S":
+                return f"git status skips edits to {line[2:]}, which is marked assume-unchanged or skip-worktree"
+        modules = work / run("git", "rev-parse", "--git-path", "modules", cwd=work).strip()
+        if modules.is_dir() and any(modules.iterdir()):
+            return f"it has a submodule repo of its own, which would go with it, in {modules}"
+        for entry in filter(None, run("git", "ls-files", "-s", "-z", cwd=work).split("\0")):
+            mode, path = entry.split(" ", 1)[0], entry.split("\t", 1)[1]
+            if mode == "160000" and (work / path / ".git").is_dir():
+                return f"it has a submodule repo of its own, which would go with it, in {work / path / '.git'}"
+        return ""
+
     def tracked_changes(self, work: Path) -> list[str]:
         return run("git", "status", "--porcelain", "--untracked-files=no", cwd=work).splitlines()
 
@@ -2025,8 +2048,21 @@ class Tools:
     def ahead(self, work: Path, base: str) -> int:
         return int(run("git", "rev-list", "--count", f"origin/{base}..HEAD", cwd=work).strip())
 
-    def unpushed(self, work: Path, branch: str) -> int:
-        return int(run("git", "rev-list", "--count", f"origin/{branch}..HEAD", cwd=work).strip())
+    def unpushed(self, work: Path, branch: str, tip: str = "HEAD") -> int:
+        return int(run("git", "rev-list", "--count", f"origin/{branch}..{tip}", cwd=work).strip())
+
+    def delete_branch(self, repo: Path, branch: str, at: str) -> None:
+        """Deletes the branch only while it's still at `at` and checked out nowhere."""
+        ref = f"refs/heads/{branch}"
+        if where := run("git", "for-each-ref", "--format=%(worktreepath)", ref, cwd=repo).strip():
+            raise ToolError(f"it's checked out in {where}")
+        try:
+            run("git", "update-ref", "-d", ref, at, cwd=repo)  # not `branch -D`, which also takes a commit made since the check
+        except ToolError:
+            if run("git", "rev-parse", ref, cwd=repo).strip() == at:
+                raise
+            raise ToolError("it moved after the check, so it can hold a new commit") from None
+        subprocess.run(["git", "config", "--remove-section", f"branch.{branch}"], cwd=repo, capture_output=True)  # fails where it has none
 
     def has_branch(self, repo: Path, branch: str) -> bool:
         return subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], cwd=repo, capture_output=True).returncode == 0

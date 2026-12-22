@@ -9,7 +9,7 @@ status: draft
 
 `a` on a PR in the Review tab, or `workshop pr <url>`, reviews it with AI. The repo needs a `[repos]` table with its path, found by its origin. Workshop checks out the PR's own branch and runs the repo's `qa` command, then a fresh read-only agent writes a report and a draft review, and hunk opens with those notes against where the PR branched. A failing `qa` becomes a finding. Shape the review in hunk, then `prefix+shift+u` posts it, with the choice of comment, approve, request changes or draft.
 
-When a run's PR merges or closes, its worktree and workspace go too, and `wt` deletes the branch if it merged. A worktree with uncommitted changes, or commits that aren't on the PR, stays, and the event log says why. One that is only behind the PR, such as after "Update branch" on GitHub, goes too. `workshop tidy <key>` tries again on one that stayed.
+When a run's PR merges or closes, its worktree and workspace go too, and `wt` deletes the branch if it merged. A worktree with uncommitted changes, or commits that aren't on the PR, stays, and the event log says why. One that is only behind the PR, such as after "Update branch" on GitHub, goes too. A merge also keeps the worktree for [work `git status` can't see, or a branch outside `workshop/`](../reference/workflow.md#answering). `workshop tidy <key>` tries again on one that stayed.
 
 A review starts silent by default, so nobody sees it until you post. `[review]` in the config sets `mode`, `silent` or `claimed`, and `claim`, how a review shows as yours: `none`, `github-reviewer` or `github-assignee`. `none` is the default, for teams that assign reviewers themselves. `a` on the board uses your mode and `A` the other, and `m` claims a review already going. While a review is silent, each refresh watches the PR, and if someone else reviews or comments you're told once and the run shows it. The draft stays for you to drop or post. The handover has `Changes checks` for the PR, as for your own, and a skip, xfail, retry or sleep the PR adds to an existing test is listed under `Needs you` and called `blocking:` in the reviewer's prompt. Posting shows anything new first, then after your go the claim goes out just before the review.
 
@@ -47,7 +47,7 @@ Each `tick` then looks at every draft or open PR that workshop delivered in the 
 
 Both push as a CI fix does: straight to a draft, and on your go to an open PR, or where the fix changes check config. A conflict fix is held to what the resolution itself adds, so a skip or a config change the base brings in blocks nothing. A repo with no checks ends the conflict fix after 10 minutes. `workshop fix-conflict <url>` starts one by hand, watched or not. When a new fix of either kind starts on a PR, the last one's answers and reports are set aside.
 
-Dropping a fix leaves the PR as it stands: the watch starts no other fix until it has a new commit. A fix that fails to start tells you once, and isn't tried again on that commit.
+Dropping a fix leaves the PR as it stands: the watch starts no other fix until it has a new commit. A reply or conflict run can end with unpushed commits. `workshop status` counts them and names the branch. So does a notice. Where git can't count them, both say so. A fix that fails to start tells you once, and isn't tried again on that commit.
 
 A watch starts nothing while:
 

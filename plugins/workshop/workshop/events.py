@@ -143,6 +143,7 @@ EVENTS = {
         "You did something to a run, logged before the event for what came of it.",
         {"what": Field("`answer`, `retry`, `pass`, `drop`, `resume`, `approve`, `reject`, `talk`, `override`, `restart` or `self-review`"), "step": Field("the step the run was at, empty if none")},
     ),
+    "kept_notice": Event("2026-12-22", "You got the notice that a worktree stays.", {"reason": REASON}),
     "kept_worktree": Event("2026-11-01", "A finished run's worktree couldn't be removed, or holds work, so it stays.", {"reason": REASON}),
     "landed": Event("2026-10-31", "A run's PR closed, or merged with nothing left to follow: a delivery to environments waits until prod.", {"state": Field("`merged` or `closed`")}),
     "files_held": Event("2026-12-21", "A run shares a file with a run labelled priority, or ended tasks with no talk sharing one with a run that is building it or listed it first. It waits until that PR merges or opens, and goes on by itself.", {"reason": REASON}),
