@@ -65,15 +65,15 @@ Nothing but the size and risk labels reaches the ticket before your yes. Where t
 
 ## Every ticket has a size and a risk
 
-No work starts on a ticket until it has one size label and one risk label. `workshop start`, `workshop prepare` and the timer all check first.
+No work starts on a ticket until it has one size and one risk, held as labels where the tracker takes them. `workshop start`, `workshop prepare` and the timer all check first.
 
-- A missing label is read from the ticket, then written. A label that is there stays.
+- Where a label is missing, a model reads the ticket and workshop writes one. A label that is there stays.
 - A size or risk you chose at prepare beats the label, and goes back on a ticket that lost it.
 - Where the read fails, or a ticket has two labels of one kind, it doesn't start. It shows under Needs you with the reason.
-- The timer waits an hour, or until a usage limit resets, to read again. Your `start` or `prepare` reads at once.
-- Follow-ups, sweeps and `HANDOFF: new` lines file tickets with both labels. Where the read fails, nothing is filed.
+- The timer waits at least an hour to read again, and longer where a usage limit resets later. Your `start` or `prepare` reads at once.
+- Follow-ups, sweeps and `HANDOFF: new` lines put both labels on new tickets, where the tracker takes labels. Where the read fails, nothing is filed.
 
-A folder of intent files and a command source can't take a label, so the log alone holds what was read. The log says who gave each value: `prepare`, `ai` or `label`.
+A folder of intent files and a command source can't take a label, so the log alone holds what was read. The `profiled` event says who gave each value: `prepare`, `ai` or `label`.
 
 ## PRs
 

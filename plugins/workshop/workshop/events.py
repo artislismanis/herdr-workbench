@@ -206,9 +206,9 @@ EVENTS = {
         "A delivery was given its profile cell, which sets its steps, models, effort, round cap and budget. A run on the PR of a delivery logs the same size and risk, with no cell.",
         {
             "cell": Field("the cell, such as `S-low`, empty when the repo's own `pipeline` ran and on a run on a PR"),
-            "size": Field("`S`, `M` or `L`"),
-            "sized_by": Field("`prepare` where you chose it at prepare, `ai` where a read did, `label` from the ticket's size label. Older lines can say `default`, with neither"),
-            "risk": Field("`low`, `medium` or `high`", "2026-12-15"),
+            "size": Field("`S`, `M` or `L`. Older lines can be empty"),
+            "sized_by": Field("`prepare` where you chose it at prepare, `ai` where a read did, `label` from the ticket's size label. Older lines can say `default`, where there was no choice and no label"),
+            "risk": Field("`low`, `medium` or `high`. Older lines can be empty", "2026-12-15"),
             "rated_by": Field("as `sized_by`, for the risk", "2026-12-15"),
             "decided": Field("`workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where no cell did, as with the repo's own `pipeline` or a run on a PR"),
             "floor": Field("the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed", "2026-12-15"),
@@ -240,7 +240,7 @@ EVENTS = {
     "rated": Event(
         "2026-12-15",
         "A ticket was given a risk as its preparing began, or a read rated it.",
-        {"risk": Field("`low`, `medium` or `high`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, with neither"), "suggested": Field("the risk suggested to you, empty if none")},
+        {"risk": Field("`low`, `medium` or `high`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, where there was no choice and no label"), "suggested": Field("the risk suggested to you, empty if none")},
     ),
     "restacked": Event("2026-11-23", "A stacked branch was moved to follow the one below it.", {"onto": ONTO, **MOVE, "head": Field("the branch's own head after the move", "2026-12-17")}),
     "resumed": Event("2026-10-31", "A parked run was set going again."),
@@ -297,7 +297,7 @@ EVENTS = {
     "sized": Event(
         "2026-11-30",
         "A ticket was given a size as its preparing began, or a read sized it.",
-        {"size": Field("`S`, `M` or `L`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, with neither"), "suggested": Field("the size suggested to you, empty if none")},
+        {"size": Field("`S`, `M` or `L`"), "by": Field("`you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, where there was no choice and no label"), "suggested": Field("the size suggested to you, empty if none")},
     ),
     "skipped": Event("2026-11-01", "You said no to a sweep's proposal.", {"proposal": PROPOSAL}, retired={"proposals": Field("a list, before proposals were decided one at a time")}),
     "spent": Event(

@@ -611,9 +611,9 @@ A delivery was given its profile cell, which sets its steps, models, effort, rou
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `cell` | always |  | the cell, such as `S-low`, empty when the repo's own `pipeline` ran and on a run on a PR |
-| `size` | always |  | `S`, `M` or `L` |
-| `sized_by` | always |  | `prepare` where you chose it at prepare, `ai` where a read did, `label` from the ticket's size label. Older lines can say `default`, with neither |
-| `risk` | always | 2026-12-15 | `low`, `medium` or `high` |
+| `size` | always |  | `S`, `M` or `L`. Older lines can be empty |
+| `sized_by` | always |  | `prepare` where you chose it at prepare, `ai` where a read did, `label` from the ticket's size label. Older lines can say `default`, where there was no choice and no label |
+| `risk` | always | 2026-12-15 | `low`, `medium` or `high`. Older lines can be empty |
 | `rated_by` | always | 2026-12-15 | as `sized_by`, for the risk |
 | `decided` | always |  | `workshop` for its own cell, `repo` for one the repo replaced, `pipeline` where no cell did, as with the repo's own `pipeline` or a run on a PR |
 | `floor` | always | 2026-12-15 | the cell the ticket asked for as its `profile-floor`, empty with none. `cell` is where the run landed |
@@ -675,7 +675,7 @@ A ticket was given a risk as its preparing began, or a read rated it. Since 2026
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `risk` | always |  | `low`, `medium` or `high` |
-| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, with neither |
+| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, where there was no choice and no label |
 | `suggested` | always |  | the risk suggested to you, empty if none |
 
 ## `ready`
@@ -913,7 +913,7 @@ A ticket was given a size as its preparing began, or a read sized it. Since 2026
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `size` | always |  | `S`, `M` or `L` |
-| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, with neither |
+| `by` | always |  | `you` when you chose it or passed a flag, `label` from the ticket's label, `ai` when a read chose it. Older lines can say `default`, where there was no choice and no label |
 | `suggested` | always |  | the size suggested to you, empty if none |
 
 ## `skipped`
