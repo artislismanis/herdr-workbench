@@ -14,8 +14,7 @@ from .launch import Turn, holder
 
 HELD = "WORKSHOP_SUITE_HELD"  # set for what runs inside the line, as <folder>:<pid of the holder>
 # A deny rule matches the command's text, which starts with the wrapper here, so the wrapper refuses these itself.
-REFUSED = {"git", "gh", "herdr", "workshop", "kill", "pkill", "killall", "xargs", "rm", "mv", "tee", "sed", "dd", "truncate"}
-FIRST = {"cp", "ln", "rsync", "install"}  # refused only as the command itself, as `npm install` runs no such program
+REFUSED = {"git", "gh", "herdr", "workshop", "kill", "pkill", "killall", "xargs", "rm", "mv", "cp", "ln", "rsync", "install", "tee", "sed", "dd", "truncate"}
 SHELLS = {"sh", "bash", "zsh", "dash"}
 LAUNCHERS = {"env", "nohup", "timeout", "sudo", "exec", "uv", "uvx", "pipx"}  # each runs a program named after it
 
@@ -38,7 +37,7 @@ def refused(argv: list[str]) -> str:
             after = False
             continue
         word = arg.rsplit("/", 1)[-1].split(".")[0] if at == 0 or arg.rsplit("/", 2)[-2:-1] in ([], ["bin"]) else ""  # not plugins/workshop
-        if word in REFUSED or at == 0 and word in FIRST:
+        if word in REFUSED:
             return word
         if word in SHELLS:
             shell = word

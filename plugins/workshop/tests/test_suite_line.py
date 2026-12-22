@@ -123,10 +123,10 @@ class Line(unittest.TestCase):
         self.assertEqual(got.communicate(timeout=PATIENCE)[0], "alive\n")
 
     def test_only_a_word_in_the_place_of_a_program_is_read(self):
-        for argv in (["python", "-m", "pytest", "-m", "not rm"], ["npm", "test", "--", "--grep", "kill"], ["npx", "playwright", "test", "--grep=rm"], ["pytest", "-k", "x", "git"], ["uv", "run", "--", "pytest", "-k", "kill"], ["bash", "lint.sh", "-c", "rm"]):
+        for argv in (["python", "-m", "pytest", "-m", "not rm"], ["npm", "test", "--", "--grep", "kill"], ["npx", "playwright", "test", "--grep=rm"], ["pytest", "-k", "x", "git"], ["uv", "run", "--", "pytest", "-k", "kill"], ["uv", "run", "-q", "--", "pytest", "-k", "kill"], ["bash", "lint.sh", "-c", "rm"]):
             with self.subTest(argv=argv):
                 self.assertEqual(suite.refused(argv), "")
-        for argv in (["python", "-m", "pkill"], ["env", "-k", "git"], ["env", "A=1", "rm"], ["nohup", "rm"], ["timeout", "5", "pkill"], ["timeout", "-s", "KILL", "5", "pkill"], ["sudo", "-u", "x", "rm"], ["exec", "kill"], ["uv", "run", "--with", "pytest", "pkill"], ["uvx", "--with", "pytest-xdist==3.9.0", "python", "-m", "pkill"], ["uvx", "--with", "pytest-xdist==3.9.0", "python", "-m", "workshop", "approve", "1"]):
+        for argv in (["python", "-m", "pkill"], ["env", "-k", "git"], ["env", "A=1", "rm"], ["env", "cp", "a", "b"], ["nohup", "rm"], ["timeout", "5", "pkill"], ["timeout", "-s", "KILL", "5", "pkill"], ["sudo", "-u", "x", "rm"], ["exec", "kill"], ["uv", "run", "--with", "pytest", "pkill"], ["uvx", "--with", "pytest-xdist==3.9.0", "python", "-m", "pkill"], ["uvx", "--with", "pytest-xdist==3.9.0", "python", "-m", "workshop", "approve", "1"]):
             with self.subTest(argv=argv):
                 self.assertNotEqual(suite.refused(argv), "")
 
