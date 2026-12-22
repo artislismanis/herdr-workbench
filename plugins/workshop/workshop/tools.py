@@ -1184,12 +1184,12 @@ class Tools:
             if "to enable this feature" not in str(refused):  # a private repo on a plan with no rules has none to enforce
                 raise
             rules = []
-        for kind, what in (("workflows", "whole workflows"), ("code_scanning", "code scanning")):
-            if any(rule["type"] == kind for rule in rules):
-                raise ToolError(f"{branch} requires {what}, whose checks can't be named before they start")
+        if any(rule["type"] == "workflows" for rule in rules):
+            raise ToolError(f"{branch} requires whole workflows, whose checks can't be named before they start")
+        scans = [scan["tool"] for rule in rules if rule["type"] == "code_scanning" for scan in rule["parameters"]["code_scanning_tools"]]  # GitHub names the check of each after its tool
         found = run_json("gh", "api", f"{path}/branches/{name}")
         classic = found["protection"]["required_status_checks"]["contexts"] if found["protected"] else []
-        return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + classic
+        return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + scans + classic
 
     def _compare(self, url: str, base: str, head: str) -> dict[str, Any]:
         owner, repo = url.rstrip("/").split("/")[-4:-2]

@@ -249,19 +249,18 @@ class FinishMerges(unittest.TestCase):
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_called_once_with(self.URL, True, "update1")
 
-    def test_rules_that_cannot_be_read_still_hold_for_a_check_they_required_before(self):
-        self.tools.required_checks.return_value = ["audit"]
-        self.assertIn(self.URL, self.finish())
+    def test_with_no_rules_readable_a_waiting_merge_waits_for_a_first_check(self):
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"checks": []}})
         self.tools.required_checks.side_effect = ToolError("403")
+        self.checks = []
         self.assertIn(self.URL, self.finish())
-        self.engine.store.write(MERGING, {})
-        with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "audit, not started yet"):
-            merge(self.engine, {"repos": {"r": {"merge": "admin"}}}, self.URL)
         self.tools.merge.assert_not_called()
 
-    def test_an_offline_read_of_the_rules_keeps_a_waiting_merge_for_the_next_tick(self):
+    def test_an_offline_or_5xx_read_of_the_rules_keeps_a_waiting_merge_for_the_next_tick(self):
         self.checks = self.evals("IN_PROGRESS")
-        for reads in ([Offline("no network")], [["ci"], ["ci"], Offline("no network")]):  # as it settles, then past both looks at that, as it merges
+        passing = Offline("no network"), ToolError("gh api failed: gh: Bad Gateway (HTTP 502)")
+        for reads in [[*before, failed] for failed in passing for before in ([], [["ci"], ["ci"]])]:  # as it settles, then past both looks at that, as it merges
             self.tools.required_checks.side_effect = reads
             self.assertIn(self.URL, self.finish())
         self.tools.merge.assert_not_called()

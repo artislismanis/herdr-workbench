@@ -7,13 +7,14 @@ Your go covers the code you saw. A PR turned back into a draft, or with a run at
 """
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from . import basewatch, tools
 from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, REQUIRED, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
+from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError
 from .store import Run
@@ -107,7 +108,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         return update(engine, repo, url, head, checks, needs, pending, run or (held or {}).get("run", ""), cfg)
     if required is None and not checks:
         raise ToolError(f"{url} isn't merged: workshop can't read which checks {gap['branch']} requires, and none has reported. Merge once they pass.")
-    if missing := sorted((last_required(engine, url, gap["branch"]) if required is None else required) - {c["name"] for c in checks}):  # after the draft wait and the update, as either can start one
+    if missing := sorted((required or set()) - {c["name"] for c in checks}):  # after the draft wait and the update, as either can start one
         raise ToolError(f"{url} has checks pending: {gap['branch']} requires {', '.join(missing)}, not started yet. Merge once they pass.")
     going = sorted({c["name"] for c in checks if unfinished([c])})
     target = basewatch.base_of(engine, url, gap["branch"], usual)  # before the merge, which can close its stack
@@ -167,21 +168,14 @@ def ready_checks(engine: Engine, repo: str, url: str, head: str, before: list[di
 
 
 def required_by(engine: Engine, repo: str, url: str, branch: str) -> set[str] | None:
-    """The checks the branch requires, or None where they can't be read. Offline is raised, as a saved merge is then tried again."""
+    """The checks the branch requires, or None where they can't be read. A fault that passes, offline or a 5xx, raises Offline, so a saved merge is tried again."""
     try:
-        required = set(engine.tools.required_checks(url, branch))
-        if required != last_required(engine, url, branch):
-            engine.store.write(REQUIRED, engine.store.read(REQUIRED) | {f"{tools.owner_repo(url)} {branch}": sorted(required)})
-        return required
-    except Offline:
-        raise
+        return set(engine.tools.required_checks(url, branch))
     except STOPS as failed:
+        if isinstance(failed, Offline) or isinstance(failed, ToolError) and re.search(r"HTTP 5\d\d", str(failed)):
+            raise Offline(str(failed)) from failed
         engine.store.note(repo, key_of(engine, url), "check_failed", reason=f"reading the checks {branch} requires for {url}: {failed}")
         return None
-
-
-def last_required(engine: Engine, url: str, branch: str) -> set[str]:
-    return set(engine.store.read(REQUIRED).get(f"{tools.owner_repo(url)} {branch}", []))
 
 
 def waited_for(checks: list[dict[str, str]], required: set[str] | None) -> list[dict[str, str]]:
@@ -225,7 +219,7 @@ def settled(engine: Engine, repo: str, url: str, pending: dict[str, Any], checks
     if required is None:  # every earlier check is, so it never merges on less
         if not checks:
             return False
-        required = before | last_required(engine, url, pending["branch"])
+        required = before
     return required <= present
 
 

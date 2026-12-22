@@ -393,9 +393,12 @@ class BaseTools(unittest.TestCase):
     def test_required_checks_that_cannot_be_told_are_an_error(self):
         with self.assertRaises(KeyError):
             self.required([], {"protected": True})
-        for kind, said in (("workflows", "whole workflows"), ("code_scanning", "code scanning")):
-            with mock.patch("workshop.tools.run_json", return_value=[{"type": kind}]), self.assertRaisesRegex(ToolError, said):
-                self.tools().required_checks(self.URL, "main")
+        with mock.patch("workshop.tools.run_json", return_value=[{"type": "workflows"}]), self.assertRaisesRegex(ToolError, "whole workflows"):
+            self.tools().required_checks(self.URL, "main")
+
+    def test_a_code_scanning_rule_requires_the_check_named_after_each_tool(self):
+        rules = [{"type": "code_scanning", "parameters": {"code_scanning_tools": [{"tool": "CodeQL", "alerts_threshold": "errors", "security_alerts_threshold": "high_or_higher"}, {"tool": "zizmor", "alerts_threshold": "all", "security_alerts_threshold": "all"}]}}]
+        self.assertEqual(self.required(rules, {"protected": False}), ["CodeQL", "zizmor"])
 
     def test_a_private_repo_on_a_plan_with_no_rules_requires_nothing(self):
         no_plan = ToolError("gh api failed: gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)")
