@@ -818,7 +818,7 @@ class FollowUp(unittest.TestCase):
             with cli_patch("make_source", return_value=jira):
                 cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         self.assertEqual(jira.hand_on_new.call_args.args[3], "One tag turns on every guard.")
-        self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt"]})
+        self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt", "size-s"]})
 
     def test_a_file_with_no_title_files_nothing(self):
         with tempfile.TemporaryDirectory() as folder:

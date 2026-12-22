@@ -128,7 +128,7 @@ def toml(value):
 
 
 def draft(finding, title, duplicate="", **more):
-    return {"finding": finding, "title": title, "problem": f"Problem of {title}.", "where": "workshop/thing.py:12", "fix": f"Fix of {title}.", "test": f"Test of {title}.", "size": "S", "duplicate": duplicate, **more}
+    return {"finding": finding, "title": title, "problem": f"Problem of {title}.", "where": "workshop/thing.py:12", "fix": f"Fix of {title}.", "test": f"Test of {title}.", "size": "S", "risk": "low", "duplicate": duplicate, **more}
 
 
 TWO = [draft("F1", "Back off the retry loop"), draft("security:F1", "Stop logging request headers")]
