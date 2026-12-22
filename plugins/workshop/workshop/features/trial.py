@@ -13,9 +13,10 @@ from ..stats import _totals
 
 RUNS = 50  # runs of a step since the last read before the doctor warns, for a trial that sets no `runs`
 EVENTS = {"trial_read": Event("2026-12-22", "`workshop stats --by-arm` printed the result of the trials, which is logged under `workshop` and `trial`.")}
-PASSED = ("PASS", "READY")
-ENDED = (*PASSED, "SKIPPED", "", None)  # a `done` that leaves no round cap to stop at
-NOT_ASKING = re.compile(BUDGET + r"|.* needs your (approval|go)\b")  # a wait for the budget or at a gate
+PASSED = ("PASS", "READY", "DONE", "FIXED", "REPLIED", "REWORK", "TALK", "TALK_LARGE", "RERUN")  # the round did its job
+UNGRADED = ("APPROVE", "COMMENT", "REQUEST_CHANGES", "SKIPPED", "", None)  # no pass or fail of the round, as a review verdict judges the PR
+STOPPING = ("BLOCKED", "CHANGES_NEEDED", "FAILED", "NOT_SHOWN", "COULD_NOT_RUN", "NEEDS_YOU", "RERUN", "REJECTED")  # a `done` the run can stop after
+NOT_ASKING = re.compile(BUDGET + r"|\S+ needs your approval\.\Z|The report needs your go: ")  # a wait for the budget or at a gate
 NO_ARM = "No run has an arm yet. Set `trial` on a step: see docs/reference/pipelines.md."
 
 
@@ -37,8 +38,8 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
             at = ""  # the step the run is at, for a stop that names none
             for e in attempt:
                 if e["type"] == "step":
-                    at = e["step"] if e["state"] == "running" or e.get("verdict") not in ENDED else ""
-                elif e["type"] == "sent_back":
+                    at = e["step"] if e["state"] == "running" or e.get("verdict") in STOPPING else ""
+                elif e["type"] in ("sent_back", "passed"):
                     at = ""
                 step = at if e["type"] in ("parked", "waiting") and "step" not in e else e.get("step", "")
                 if step not in arms:
@@ -53,7 +54,7 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                 arm, model = arms[step]
                 label, model = named(step, model)
                 row = found.setdefault((label, arm, model), {"runs": 0, "verdicts": 0, "passed": 0, "stops": 0, "spent": []})
-                ended = [e["verdict"] for e in some if e["type"] == "step" and e.get("verdict") not in (None, "", "SKIPPED")]
+                ended = [e["verdict"] for e in some if e["type"] == "step" and e.get("verdict") not in UNGRADED]
                 row["runs"] += 1
                 row["verdicts"] += len(ended)
                 row["passed"] += sum(verdict in PASSED for verdict in ended)

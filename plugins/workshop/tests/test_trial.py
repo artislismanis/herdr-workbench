@@ -156,6 +156,18 @@ class Figures(unittest.TestCase):
             with self.subTest(ended=ended):
                 self.assertEqual([row["stops"] for row in trial.rows([ev("claimed"), step("running", "trial"), *ended, later])], [0])
 
+    def test_a_round_that_did_its_job_passes_and_a_pr_review_is_not_graded(self):
+        for verdict, counts in (("DONE", (1, 1, 1.0)), ("APPROVE", (0, 0, None))):
+            with self.subTest(verdict=verdict):
+                row = trial.rows([ev("claimed"), step("running", "trial"), step("done", "trial", verdict=verdict)])[0]
+                self.assertEqual((row["verdicts"], row["passed"], row["pass_rate"]), counts)
+
+    def test_a_wait_at_a_gate_is_no_stop(self):
+        for reason in ("tasks needs your approval.", "The report needs your go: /x/report.md\nTicket: https://example.com/1"):
+            with self.subTest(reason=reason):
+                log = [ev("claimed"), step("running", "trial"), ev("waiting", reason=reason)]
+                self.assertEqual([row["stops"] for row in trial.rows(log)], [0])
+
     def test_a_question_counts_however_it_is_worded(self):
         log = [ev("claimed"), step("running", "trial"), ev("waiting", reason="Which file?"), ev("waiting", reason="It has spent $9 of its $8 budget.")]
         self.assertEqual([row["stops"] for row in trial.rows(log)], [1])

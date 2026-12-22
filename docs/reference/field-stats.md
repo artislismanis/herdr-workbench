@@ -81,8 +81,8 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `arms[].model` | a model in workshop's price list, a short name such as `sonnet`, or `other` |
 | `arms[].runs` | runs in the arm |
 | `arms[].rounds` | their rounds |
-| `arms[].verdicts` | rounds that ended with a verdict |
-| `arms[].passed` | of those, `PASS` or `READY` |
+| `arms[].verdicts` | rounds that ended with a verdict other than `APPROVE`, `COMMENT` or `REQUEST_CHANGES` |
+| `arms[].passed` | of those, `PASS`, `READY`, `DONE`, `FIXED`, `REPLIED`, `REWORK`, `TALK`, `TALK_LARGE` or `RERUN` |
 | `arms[].pass_rate` | `passed` over `verdicts`, null with none |
 | `arms[].stops` | questions, parks and round caps that waited for you |
 | `arms[].cost_usd` | what the runs cost in all |

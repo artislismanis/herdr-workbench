@@ -26,6 +26,7 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 
 `workshop stats --by-arm` prints a row for each step, arm and model. It gives runs, pass rate, rounds and stops for you. Cost and time are averages for each run. Add `--json` for their totals.
 
+- A round passes on a verdict such as `PASS`, `READY` or `DONE`. `CHANGES_NEEDED` and `NEEDS_YOU` count against the rate. The pass rate leaves out `APPROVE`, `COMMENT` and `REQUEST_CHANGES`. Those judge the PR.
 - Workshop logs each print as a read. `workshop doctor` warns once a step has more than `runs` runs since the last read.
 - The command leaves out runs from before the trial, which have no arm.
 - A model name such as `sonnet` can move to a newer model during a trial. The `spent` events hold the model each round ran on.
