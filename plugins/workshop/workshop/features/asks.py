@@ -90,7 +90,7 @@ def listing(engine: Engine, cfg: dict[str, Any]) -> list[Found]:
     """Every open decision, in the order that unblocks most, each with its number."""
     with locked_state(engine) as state:
         lead = [lead_row(ident, row) for ident, row in state["rows"].items() if "card" in row]
-        found = [*gather(engine, cfg), *lead]
+        found = [*gather(engine, cfg, set(state.get("merged", []))), *lead]
         found.sort(key=lambda one: (one.order[0], -one.order[1], one.order[2], one.since))
         rows = state["rows"]
         state["rows"] = {one.ident: rows[one.ident] for one in found if one.ident in rows}
@@ -123,7 +123,7 @@ def said_holding(waiting: list[str], what: str) -> str:
     return f"{', '.join(waiting)} {'waits' if len(waiting) == 1 else 'wait'} on this." if waiting else f"Only this {what} waits."
 
 
-def gather(engine: Engine, cfg: dict[str, Any]) -> list[Found]:
+def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]:
     """What waits on you by the files alone. The questions from the Lead are kept apart."""
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs, events = engine.store.all(), engine.store.history()
@@ -147,7 +147,7 @@ def gather(engine: Engine, cfg: dict[str, Any]) -> list[Found]:
     for url in sorted(ready | set(dropped)):
         pr = prs.get(url, {})
         working = any(run.pr == url and run.status == "running" for run in runs)
-        if url in covered or url in merging or (url not in dropped and (working or landed.get(url) == pr.get("head"))):
+        if url in covered or url in merging or url in merged or (url not in dropped and (working or url in landed)):
             continue
         waiting = sorted({ref for run in runs if run.pr == url for ref in behind(runs, run)})
         number = url.rsplit("/", 1)[-1]
@@ -229,8 +229,15 @@ def unlogged_on_failure() -> Iterator[None]:
         print(f"workshop: this answer isn't logged: {failed}", file=sys.stderr)
 
 
-def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], via: str) -> Callable[[], None] | None:
-    """For a command that answers without `decide`: what to call once it ends, which logs each decision it answered."""
+def went_in(engine: Engine, urls: list[str]) -> None:
+    """A merge command that passed takes its PR off the list at once, unless it waits for checks."""
+    waiting = engine.store.read(MERGING)
+    with locked_state(engine) as state:
+        state["merged"] = sorted({*state.get("merged", []), *(url for url in urls if url not in waiting)})
+
+
+def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], via: str) -> Callable[[int], None] | None:
+    """For a command that answers without `decide`: what to call with its exit code, which logs each decision it answered."""
     command, words = argv[0], argv[1:]
     runs = store.all()
     if command in RUN_ANSWERS:
@@ -258,12 +265,14 @@ def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], vi
         before = open_now()
     landed = store.read(LANDED)
 
-    def after() -> None:
+    def after(code: int) -> None:
         with unlogged_on_failure():
+            if command == "merge" and code == 0:
+                went_in(engine, [one.url for one in before.values()])
             left = open_now() if before else {}
             for ident, one in before.items():
                 # A merge that fails also forgets a dropped go, so only a go that took counts.
-                took = not one.url or one.url in store.read(MERGING) or store.read(LANDED).get(one.url) != landed.get(one.url)
+                took = not one.url or code == 0 or one.url in store.read(MERGING) or store.read(LANDED).get(one.url) != landed.get(one.url)
                 if ident not in left and took:
                     record(engine, one, choice, via)
 
@@ -372,6 +381,8 @@ def send_merge(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> 
 def send_and_record(engine: Engine, cfg: dict[str, Any], one: Found, choice: str, *args: str) -> int:
     if code := engine.dispatch(*filter(None, args)):
         return code
+    if one.url:
+        went_in(engine, [one.url])
     if all(left.ident != one.ident for left in listing(engine, cfg)):
         record(engine, one, choice, engine.via)
     return 0

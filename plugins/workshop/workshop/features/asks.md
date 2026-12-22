@@ -30,6 +30,7 @@ Some choices wait for your own key. Once you have tried `decide`, the entry name
 
 - A draft of a PR or of replies waits for `prefix+shift+u`.
 - A merge that [`without_me`](without_me.md) keeps from the Lead waits for `M` on the board.
+- A PR leaves the list as soon as your merge of it passes.
 - PRs that a run listed wait for `a` on the board, under the same rule.
 
 ## A question from the Lead

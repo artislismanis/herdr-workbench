@@ -191,6 +191,23 @@ class Listed(unittest.TestCase):
         self.assertEqual(self.listed(), [])
         self.assertEqual([e["via"] for e in self.decided()], ["card"])
 
+    def test_your_own_merge_takes_the_row_off_before_github_is_read_again(self):
+        for argv in (("decide", "1", "yes"), ("merge", PR, "abc1234")):
+            with self.subTest(argv[0]):
+                self.store.write(asks.STATE, {})
+                self.pr()
+                number = self.only()["number"]
+                with mock.patch.object(asks, "repo_of", return_value=("r", "9")), cli_patch("merge", return_value="Merged."):
+                    code, _, err = self.run_main(*(str(number) if word == "1" else word for word in argv), via="board")
+                self.assertEqual(code, 0, err)
+                self.assertEqual(self.listed(), [])
+        self.assertEqual([e["via"] for e in self.decided()], ["card", "card"])
+
+    def test_a_merge_of_an_updated_head_does_not_bring_the_row_back(self):
+        self.pr()
+        self.store.write("landed.json", {PR: "def5678"})
+        self.assertEqual(self.listed(), [])
+
     def test_a_lead_question_is_recorded_or_dropped(self):
         (self.tmp / "card.md").write_text(LEAD, encoding="utf-8")
         for _ in range(2):

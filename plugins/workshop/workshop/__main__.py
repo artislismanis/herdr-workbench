@@ -265,16 +265,18 @@ NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "m
 
 
 def main(argv: list[str]) -> int:
-    after: list[Callable[[], None]] = []
+    after: list[Callable[[int], None]] = []
+    code = 1
     try:
-        return dispatch(argv, after)
+        code = dispatch(argv, after)
+        return code
     finally:
         for record in after:
-            record()
+            record(code)
 
 
-def dispatch(argv: list[str], after: list[Callable[[], None]] | None = None) -> int:
-    """One command. `after` takes what to run once it ends. A command run by another gets none, so an answer is logged once."""
+def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None) -> int:
+    """One command. `after` takes what to run with its exit code. A command run by another gets none, so an answer is logged once."""
     command = argv[0] if argv else ""
     via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
     as_json = command in JSON_COMMANDS and "--json" in argv[1:]
