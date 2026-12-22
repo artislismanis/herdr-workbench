@@ -118,7 +118,13 @@ The board shows the reason and the report, so you shouldn't need to open the wor
 
 Press `a` on anything stopped for you. A card opens at the bottom with a short brief and the question, the options, and room to write your own. Up and down choose, or just start typing, and enter confirms. If that run has another question, it follows straight away. When it's done, the board tells you and moves to the next thing that needs you, for `a` to pick up. `d` drops the run. When one answer isn't enough, choose Talk it through: Claude opens beside the run, already briefed on why it stopped, and the run waits until you come back and answer it. `workshop talk <key>` does the same from a terminal.
 
-With every `max_active` slot full, an answer goes into `answers.md` and logs `answered`, but the agent isn't told yet. The row leaves Needs you and says `waiting`. The next tick with a free slot sends the answer first, before new tickets, in the order the answers came. A build agent that works for `stall_minutes` with no new commit gets `stalled` on its row until it commits or reports. The mark never stops the run.
+An answer or retry note goes to a live agent even with every slot full. More than `max_active` runs can then be going until some stop or finish.
+
+With every slot full, an answer waits if its step needs a new agent. It also waits if herdr can't say the agent is alive. Workshop keeps it in `answers.md`, and `workshop status` says `answer queued, waiting for a free slot`.
+
+A tick with a free slot sends queued answers before it starts new tickets. It sends the oldest first. Until then the row leaves Needs you and says `waiting`.
+
+A build agent that works for `stall_minutes` with no new commit gets `stalled` on its row until it commits or reports. The mark never stops the run.
 
 Workshop keeps what you answer, and the lead agent may propose a standing decision from it, which `workshop decisions` asks you about. See [what it keeps](lead-agent.md#what-it-keeps-and-what-it-proposes).
 

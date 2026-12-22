@@ -604,6 +604,11 @@ class Steps:
             return ""
         return pack_note(str(target))
 
+    def _replaces(self, run: Run, step: dict[str, Any], status: str) -> bool:
+        """Whether the run's own agent, though not gone, gives way to a new one."""
+        # A token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is.
+        return run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen_text(run.pane)) == TRUST)
+
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
         # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
@@ -664,7 +669,7 @@ class Steps:
             if gone:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
-            elif run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen_text(run.pane)) == TRUST):  # a token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is
+            elif self._replaces(run, step, status):
                 if run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
                     self._guard_pane(run, run.pane)  # a blocked pane at the trust prompt is replaced as it is
                 self._replace_agent(run, agent, step)

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
+from . import answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, where, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
@@ -166,7 +166,8 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
-        print(f"{run.label:9} {run.repo}/{run.key} {step} {run.held or run.reason or run.pr}")
+        queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
+        print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
     if held:
         print(f"held     new tickets: {held}")
     if proposed := lead.pending(engine):
