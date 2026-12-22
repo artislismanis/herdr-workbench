@@ -111,7 +111,7 @@ class Skip(Base):
 
     def test_a_required_check_not_on_the_head_brings_it_up_to_date_first(self):
         self.merge(ONE)
-        for name, required in (("not there", [["ci", "scan"]]), ("unreadable", ToolError("no"))):
+        for name, required in (("not there", lambda url, branch: ["ci", "scan"]), ("unreadable", ToolError("no"))):
             with self.subTest(name):
                 self.engine.store.write(MERGING, {})
                 self.engine.tools.required_checks.side_effect = required
@@ -617,6 +617,12 @@ class Held(Base):
         self.tick()
 
     def test_a_go_after_a_catch_up_waits_and_merges_once_the_failed_check_passes(self):
+        self.caught_up()
+        self.waits_then("SUCCESS")
+        self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_over_a_red_base_a_waiting_merge_waits_for_the_failed_check_though_it_is_not_required(self):
+        self.engine.tools.required_checks.return_value = ["ci"]
         self.caught_up()
         self.waits_then("SUCCESS")
         self.assertEqual(self.merged, [ONE, TWO])

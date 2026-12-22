@@ -100,6 +100,17 @@ class FinishMerges(unittest.TestCase):
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_called_once_with(self.URL, True, "update1")
 
+    def test_an_unrequired_check_still_going_does_not_hold_a_waiting_merge(self):
+        self.approved_with_evals()
+        self.tools.required_checks.return_value = ["ci"]
+        self.checks = [*self.RUNNING, *self.evals("IN_PROGRESS")[1:]]
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.checks = self.evals("IN_PROGRESS")
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+        self.assertEqual([e["checks"] for e in self.engine.store.history() if e["type"] == "merged_early"], [["evals"]])
+
     def test_a_check_that_starts_late_and_fails_is_not_merged(self):
         self.approved_with_evals()
         self.checks, self.now = self.evals("FAILURE"), 1000.0 + 400
