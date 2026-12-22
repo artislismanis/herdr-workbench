@@ -142,7 +142,7 @@ After a delivery is dropped, the ticket stays open with a comment and a `dropped
 
 - A `.env*`, `*.db` or `*.sqlite*` file that git ignores, with no equal copy in the main checkout. Cache folders such as `node_modules` don't count. Other ignored files go with the checkout.
 - A file marked `assume-unchanged` or `skip-worktree`. A sparse checkout stays for this reason.
-- A submodule repo in the git folder of the worktree. So does one in a `.git` folder inside the submodule. A clean one counts too. `git submodule deinit` leaves the first kind behind.
+- A submodule repo, in the git folder of the worktree or in a `.git` folder inside the submodule. A clean one counts too. `git submodule deinit` leaves the first kind behind.
 - A run on a PR whose branch doesn't start with `workshop/`. Workshop has no record that it made that worktree.
 - One of these checks failing to run.
 
