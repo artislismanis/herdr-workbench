@@ -1,4 +1,4 @@
-"""Every relative link and #anchor in the docs and the READMEs that point into them resolves."""
+"""Every relative link and #anchor in the docs, the feature pages and the READMEs that point into them resolves."""
 
 import isolation  # noqa: F401
 import re
@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-FILES = [*sorted((ROOT / "docs").rglob("*.md")), *(ROOT / name for name in ("README.md", "AGENTS.md", "REVIEW.md", "plugins/workshop/README.md", "plugins/workshop/evals/README.md"))]
+FILES = [*sorted((ROOT / "docs").rglob("*.md")), *sorted((ROOT / "plugins/workshop/workshop/features").glob("*.md")), *(ROOT / name for name in ("README.md", "AGENTS.md", "REVIEW.md", "plugins/workshop/README.md", "plugins/workshop/evals/README.md"))]
 LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 
 

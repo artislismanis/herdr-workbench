@@ -522,7 +522,7 @@ class DocsAskForTheMinimums(unittest.TestCase):
         self.assertRegex(opening, re.compile(r"minimum|oldest|or newer|or later|or above", re.I))
 
     def test_doctor_row_in_commands_names_the_version_check(self):
-        row = next(line for line in (ROOT / "docs/reference/commands.md").read_text().splitlines() if line.startswith("| `workshop doctor"))
+        row = next(line for line in (ROOT / "docs/reference/commands.md").read_text().splitlines() if line.startswith("`workshop doctor"))
         self.assertRegex(row, re.compile(r"version", re.I))
 
 

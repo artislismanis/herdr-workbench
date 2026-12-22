@@ -27,9 +27,10 @@ license: MIT
 # Reference
 
 * [Board](reference/board.md) - `prefix+shift+b` opens the board in a `workshop` workspace at the top of the list, and opening it costs no tokens or API calls.
-* [Commands](reference/commands.md) - Every `workshop` command, and the JSON the status commands print.
+* [Commands](reference/commands.md) - Notes on the `workshop` commands, and the JSON the status commands print.
 * [Cost and trust](reference/cost-and-trust.md) - What a run costs, the shadow verdict, auto-approve eligibility and the scorers.
-* [Events](reference/events.md) - Each event workshop logs to events.jsonl, with what it means, when it's logged and what it holds.
+* [Events](reference/events.md) - Where to read what each event in events.jsonl means and holds.
+* [Feature pages](../plugins/workshop/workshop/features/) - One page beside each feature's file.
 * [Field stats](reference/field-stats.md) - `workshop stats --share` writes the file this page explains, so numbers from a work instance can come here, where the trials cite them.
 * [Glossary and ADRs](reference/glossary-and-adrs.md) - A repo can keep what its design talks settle in two reviewed files: `docs/GLOSSARY.md` for terms, and short architecture decision records (ADRs) in `docs/adr/`.
 * [The lead agent](reference/lead-agent.md) - The lead agent, what it keeps and proposes, reconcile on merge, follow-up tickets, and talking to it.

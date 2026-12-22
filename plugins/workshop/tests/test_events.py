@@ -12,17 +12,20 @@ from unittest import mock
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN))
 
-from workshop import cost, events, transcripts  # noqa: E402
+from workshop import cost, events, features, transcripts  # noqa: E402
 from workshop.chat import Chat  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
-DOCS = PLUGIN.parents[1] / "docs" / "reference" / "events.md"
+
+def sources():
+    """The plugin's code, and each folder feature files come from."""
+    return sorted({*(PLUGIN / "workshop").rglob("*.py"), *(path for folder in features.__path__ for path in Path(folder).glob("*.py"))})
 
 
 def calls():
     """Every place the code logs an event: where, its type if that's written out, the fields written out, and whether more come through **."""
-    for path in sorted((PLUGIN / "workshop").glob("*.py")):
+    for path in sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         own = {id(n) for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and c.name == "Store" for n in ast.walk(c)}
         for node in ast.walk(tree):
@@ -63,7 +66,7 @@ class Events(unittest.TestCase):
         for where, kind, given, more in calls():
             with self.subTest(where):
                 self.assertIsInstance(kind, str, "write the type out, so it can be checked")
-                self.assertIn(kind, events.EVENTS)
+                self.assertIn(kind, events.table())
                 if more:
                     spread.add(kind)
                 else:
@@ -75,8 +78,8 @@ class Events(unittest.TestCase):
         self.store.event(self.run_, "spent", step="plan", asked=False, **self.spent_by_a_step())
         for line in (self.store.history()[-1], self.spent_by_one_call()):
             logged["spent"] |= line.keys() - events.COMMON.keys()
-        self.assertEqual(set(logged), set(events.EVENTS), "the table lists an event nothing logs")
-        for kind, event in events.EVENTS.items():
+        self.assertEqual(set(logged), set(events.table()), "the table lists an event nothing logs")
+        for kind, event in events.table().items():
             with self.subTest(kind):
                 self.assertEqual(logged[kind], {*event.required, *event.optional})
 
@@ -100,9 +103,6 @@ class Events(unittest.TestCase):
         old = [{"type": "skipped", "repo": "r", "key": "1", "proposals": [1]}, {"type": "gone", "repo": "r", "key": "1"}, {"type": "spent", "repo": "r", "key": "1", "step": "plan"}]
         self.log.write_text("".join(json.dumps(line) + "\n" for line in old))
         self.assertEqual(self.store.events(self.run_), old)
-
-    def test_the_reference_page_is_the_tables(self):
-        self.assertEqual(DOCS.read_text(encoding="utf-8"), events.render(), "run: cd plugins/workshop && python3 -m workshop.events > ../../docs/reference/events.md")
 
 
 if __name__ == "__main__":
