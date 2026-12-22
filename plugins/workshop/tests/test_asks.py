@@ -477,6 +477,16 @@ class Listed(unittest.TestCase):
         (cli.state_root() / "follow-ups.json").write_text(json.dumps({"drafts": [{}, draft]}))
         self.assertEqual([one["ref"] for one in self.listed()], ["r/1"])
 
+    def test_odd_values_in_the_lists_own_file_still_print(self):
+        self.stop("1")
+        row = {"number": 1, "since": "x", "card": {"ask": "Which?", "why_now": [], "options": [], "picked": None, "why": "", "holds_up": "r/1"}}
+        for state in ({"merged": None}, {"rows": {"lead|1|x": row}}, {"rows": {"run|r/1|x": {"number": 1, "since": 5}}}):
+            with self.subTest(state=state):
+                (cli.state_root() / "asks.json").write_text(json.dumps(state))
+                code, out, err = self.run_main("needs-you")
+                self.assertEqual(code, 0, err)
+                self.assertIn("r/1", out)
+
     def test_the_label_of_an_option_sends_that_option(self):
         for words in ("Accept it", "accept it.", "Accept it (recommended)"):
             with self.subTest(words):

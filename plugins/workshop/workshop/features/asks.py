@@ -79,11 +79,19 @@ def sound_row(row: object) -> bool:
         return False
     if "card" not in row:
         return True
-    return sound(row, {"since": str}) and sound(row["card"], CARD) and all(isinstance(o, list) and len(o) == 2 for o in row["card"]["options"])
+    return sound(row["card"], CARD) and all(isinstance(o, list) and len(o) == 2 for o in row["card"]["options"])
 
 
-def entries(engine: Engine, file: str, kinds: dict[str, Any]) -> dict[str, Any]:
-    return {key: entry for key, entry in read_state(engine.store, file).items() if sound(entry, kinds)}
+def dated(value: object) -> bool:
+    try:
+        stamp(value)
+    except UNREADABLE:
+        return False
+    return True
+
+
+def entries(engine: Engine, file: str) -> dict[str, Any]:
+    return {key: entry for key, entry in read_state(engine.store, file).items() if sound(entry, {})}
 
 
 def listed(folder: Path) -> list[str]:
@@ -103,8 +111,10 @@ def locked_state(engine: Engine) -> Iterator[dict[str, Any]]:
         before = json.dumps(state, sort_keys=True)
         rows = state.get("rows")
         state["rows"] = {ident: row for ident, row in rows.items() if sound_row(row)} if isinstance(rows, dict) else {}
-        merged = state.get("merged")
-        if merged is not None:
+        for row in state["rows"].values():
+            row["since"] = row["since"] if dated(row.get("since")) else now()
+        if "merged" in state:
+            merged = state["merged"]
             state["merged"] = [url for url in merged if isinstance(url, str)] if isinstance(merged, list) else []
         state["next"] = state["next"] if isinstance(state.get("next"), int) else 1
         yield state
@@ -164,8 +174,8 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
     """What waits on you by the files alone. The questions from the Lead are kept apart."""
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs, events = engine.store.all(), engine.store.history()
-    landed = read_state(engine.store, LANDED)
-    merging, dropped = entries(engine, MERGING, {}), entries(engine, DROPPED, {"why": str})
+    landed, dropped = (read_state(engine.store, file) for file in (LANDED, DROPPED))
+    merging = entries(engine, MERGING)
     found: list[Found] = []
     covered: set[str] = set()  # PRs a run's row stands for, unless your go on one was dropped
     shown: set[str] = set()  # PRs a run's row names, so they get no row of their own
