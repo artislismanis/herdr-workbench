@@ -1209,6 +1209,45 @@ class Tools:
         classic = found["protection"]["required_status_checks"]["contexts"] if found["protected"] else []
         return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + scans + classic
 
+    def review_asked(self, url: str, branch: str) -> bool:
+        """Whether the base's rules ask for a review. Raises where it can't tell, as required_checks does. Classic protection says so only to an admin."""
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
+        try:
+            rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        except ToolError as refused:
+            if "to enable this feature" not in str(refused):
+                raise
+            rules = []
+        asks = [rule["parameters"] for rule in rules if rule["type"] == "pull_request"]
+        if any(ask["required_approving_review_count"] or ask.get("require_code_owner_review") or ask.get("require_last_push_approval") or ask.get("required_reviewers") for ask in asks):
+            return True
+        found = run_json("gh", "api", f"{path}/branches/{name}")
+        return bool(found["protected"] and found["protection"].get("enabled", True) and "required_pull_request_reviews" in run_json("gh", "api", f"{path}/branches/{name}/protection"))
+
+    def closes(self, url: str) -> dict[str, list[str]]:
+        """The tickets GitHub says the PR closes, by number, with the labels of each. Raises where one is in another repo, there are more than it lists, or the PR comes from someone with no part in the repo, as anyone can write "closes" on theirs."""
+        query = "query($url:URI!){resource(url:$url){...on PullRequest{authorAssociation baseRepository{nameWithOwner} closingIssuesReferences(first:50){totalCount nodes{number repository{nameWithOwner} labels(first:100){nodes{name}}}}}}}"
+        pr = run_json("gh", "api", "graphql", "-f", f"url={url}", "-f", f"query={query}")["data"]["resource"]
+        if pr["authorAssociation"] not in ("OWNER", "MEMBER", "COLLABORATOR"):
+            raise ToolError(f"{url} waits for you: its author has no part in the repo.")
+        issues = pr["closingIssuesReferences"]
+        if issues["totalCount"] > len(issues["nodes"]) or any(issue["repository"] != pr["baseRepository"] for issue in issues["nodes"]):
+            raise ToolError(f"{url} waits for you: workshop can't read every ticket it closes.")
+        return {str(issue["number"]): [label["name"] for label in issue["labels"]["nodes"]] for issue in issues["nodes"]}
+
+    def layers(self, url: str) -> list[str]:
+        """The open PRs that merge with this one, the bottom of its stack first and itself last."""
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        if (stack := self._stack(url)) is None:
+            return [url]
+        below = []
+        for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:
+            if layer["number"] == int(number):
+                break
+            below += [layer["html_url"]] if layer["state"] == "open" else []
+        return [*below, url]
+
     def _compare(self, url: str, base: str, head: str) -> dict[str, Any]:
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         return run_json("gh", "api", f"repos/{owner}/{repo}/compare/{quote(base)}...{head}")

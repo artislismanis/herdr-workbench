@@ -18,7 +18,7 @@ from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, MERGE_HE
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError
 from .store import Run
-from .without_me import alone, merge_refusal, skips_review
+from .without_me import alone, merge_refusal, not_ready, skips_review
 
 
 class Updating(str):
@@ -73,11 +73,13 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             engine.tools.mark_ready(None, url)
         except ToolError as failed:  # the same class, so the tick still tries an Offline one again
             raise type(failed)(f"{url} is a draft and couldn't be marked ready, so it isn't merged: {failed}") from failed
-    if not admin and pr["reviewDecision"] != "APPROVED":
+    if alone(engine, pending):
+        if why := not_ready(engine, url, admin):
+            raise ToolError(f"{url} isn't merged: {why}. `admin` in repos.{repo}.without_me skips a review alone, for the cells it lists.")
+    elif not admin and pr["reviewDecision"] != "APPROVED":
         if pending and not ready:
             raise ToolError(f"{url} isn't approved: bringing it up to date may have dismissed the approval. Approve it again on GitHub, then merge.")
-        how = f"`admin` in repos.{repo}.without_me doesn't list its cell." if alone(engine, pending) else 'merge = "admin" in its repo\'s table merges it without.'
-        raise ToolError(f"{url} isn't approved. {how}")
+        raise ToolError(f'{url} isn\'t approved. merge = "admin" in its repo\'s table merges it without.')
     # Admin override skips GitHub's own rules, so these stand in for them.
     if ci_state(checks) == "failed":
         raise ToolError(f"{url} has checks failed. Merge once they pass.")

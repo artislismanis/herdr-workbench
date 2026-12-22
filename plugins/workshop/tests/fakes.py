@@ -99,7 +99,7 @@ ALONE = {"merge": ["S-low"], "admin": ["S-low"]}
 
 def allow_merges(case):
     """Every PR reads as an S-low ticket's, for a test about what happens where the repo's `without_me` allows a merge."""
-    patcher = mock.patch("workshop.without_me.merge_check", return_value=("", "S-low"))
+    patcher = mock.patch("workshop.without_me.merge_check", return_value=("", ["S-low"]))
     patcher.start()
     case.addCleanup(patcher.stop)
 
@@ -487,7 +487,7 @@ class FakeTools:
         self.bodies = [*getattr(self, "bodies", []), body]
 
     def pr_state(self, url):
-        return {"state": "OPEN", "isDraft": True} | (self.pr if isinstance(self.pr, dict) else {})
+        return {"state": "OPEN", "isDraft": True, "baseRefName": "main"} | (self.pr if isinstance(self.pr, dict) else {})
 
     in_merge = False
 
@@ -532,6 +532,18 @@ class FakeTools:
         return "main"
 
     stacked = False  # whether GitHub lists the PR in an open stack, or the error its read raises
+
+    asks_review = False  # whether the base's rules ask for a review, or the error their read raises
+
+    def review_asked(self, url, base):
+        if isinstance(self.asks_review, Exception):
+            raise self.asks_review
+        return self.asks_review
+
+    below = ()  # the open layers under the PR
+
+    def layers(self, url):
+        return [*self.below, url]
 
     def in_stack(self, url):
         if isinstance(self.stacked, Exception):

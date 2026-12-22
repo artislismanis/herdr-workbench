@@ -17,6 +17,7 @@ from workshop.features.without_me import check_config, doctor  # noqa: E402
 from workshop.merging import finish_merges, merge, merge_listed  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
 from workshop.without_me import by_person  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case  # noqa: E402
@@ -73,8 +74,18 @@ class Merges(Case):
 
     def test_a_cell_in_merge_alone_waits_for_a_review_though_the_repo_has_admin(self):
         self.labels("size-m", "risk-low")
-        self.refuses("isn't approved")
+        for decision, asks in (("REVIEW_REQUIRED", False), ("CHANGES_REQUESTED", False), ("", True)):
+            self.tools.pr["reviewDecision"], self.tools.asks_review = decision, asks
+            self.refuses("isn't approved")
         self.tools.pr["reviewDecision"] = "APPROVED"
+        self.go()
+        self.assertEqual(self.merged, [False])
+
+    def test_a_cell_in_merge_alone_merges_where_the_rules_ask_for_no_review_and_waits_where_they_cant_be_read(self):
+        self.labels("size-m", "risk-low")
+        self.tools.pr["reviewDecision"], self.tools.asks_review = "", ToolError("HTTP 403")
+        self.refuses("can't read whether main asks for a review")
+        self.tools.asks_review = False
         self.go()
         self.assertEqual(self.merged, [False])
 
@@ -104,13 +115,43 @@ class Merges(Case):
                 self.labels(*labels)
                 self.refuses("has no size or no risk")
 
-    def test_a_pr_no_ticket_run_opened_a_stack_and_no_merge_in_act_wait_too(self):
+    def test_no_merge_in_act_waits_too(self):
         self.refuses("leaves out merge", act=())
-        self.tools.stacked = True
-        self.refuses("in a stack")
+
+    def test_a_pr_no_run_opened_takes_the_highest_of_the_tickets_it_closes(self):
         self.run_.pr = ""
         self.engine.save(self.run_)
-        self.refuses("no run of workshop opened it")
+        small, medium, unrated = ["size-s", "risk-low"], ["size-m", "risk-low"], ["size-s"]
+        for tickets, why in (({}, "closes no ticket, which has no size"), ({"5": small, "6": unrated}, "has no size or no risk"), ({"5": medium, "6": ["size-s", "risk-high"]}, "is M-high")):
+            self.tools.closes = lambda url: tickets
+            self.refuses(why)
+        self.tools.closes = lambda url: {"5": small, "6": medium}
+        self.refuses("isn't approved")
+        self.tools.closes = lambda url: {"5": small}
+        self.go()
+        self.assertEqual(self.merged, [True])
+
+    def test_every_layer_of_a_stack_counts(self):
+        lower = "https://github.com/o/r/pull/8"
+        self.tools.below = (lower,)
+        self.tools.closes = lambda url: {"8": ["size-s", "risk-high"]}
+        self.refuses("pull/8 closes 8, which is S-high")
+        self.tools.closes = lambda url: {"8": ["size-m", "risk-low"]}  # in merge, and not in admin
+        self.refuses("isn't approved")
+        self.tools.pr["reviewDecision"] = "APPROVED"
+        real = self.tools.checks
+        self.tools.checks = lambda url: ("b1", [{"name": "ci", "state": "FAILURE", "link": ""}]) if url == lower else real(url)
+        self.refuses("the checks of .*pull/8 haven't all passed")
+        self.tools.checks = lambda url: ("b1", [{"name": "lint", "state": "SUCCESS", "link": ""}]) if url == lower else real(url)
+        self.refuses("the checks of .*pull/8 haven't all passed")
+        self.tools.checks = real
+        self.go()
+        self.assertEqual(self.merged, [False])
+
+    def test_a_stack_whose_layers_are_all_in_admin_skips_the_review(self):
+        self.tools.below, self.tools.closes = ("https://github.com/o/r/pull/8",), lambda url: {"8": ["size-s", "risk-low"]}
+        self.go()
+        self.assertEqual(self.merged, [True])
 
     def test_a_merge_that_waited_is_weighed_again_and_a_persons_is_not(self):
         self.labels("size-l", "risk-low")
@@ -143,6 +184,42 @@ class Merges(Case):
             self.engine.person, self.engine.answer = person, mock.Mock()
             said = merge_listed(self.engine, self.cfg(None), self.run_)
             self.assertEqual((self.approved, "Not merged" in said), (approved, not person), said)
+
+
+class Reads(unittest.TestCase):
+    """What GitHub is asked, from the shapes its API gives."""
+
+    def ask(self, name, *args, **answers):
+        def read(*argv):
+            found = next(answer for piece, answer in answers.items() if argv[2].endswith(piece.replace("_", "/")) or argv[2].split("?")[0].endswith(piece.replace("_", "/")))
+            if isinstance(found, Exception):
+                raise found
+            return found
+        with mock.patch("workshop.tools.run_json", side_effect=read):
+            return getattr(Tools(), name)(URL, *args)
+
+    def test_whether_the_rules_ask_for_a_review(self):
+        rule = lambda **more: [{"type": "pull_request", "parameters": {"required_approving_review_count": 0} | more}]
+        off, on = ({"protected": True, "protection": {"enabled": enabled}} for enabled in (False, True))
+        for rules, branch, classic, asked in ((rule(), off, {}, False), (rule(required_approving_review_count=1), off, {}, True), (rule(require_code_owner_review=True), off, {}, True), ([], on, {"required_pull_request_reviews": {}}, True), ([], on, {}, False), ([], {"protected": False}, {}, False)):
+            with self.subTest(rules=rules, branch=branch, classic=classic):
+                self.assertEqual(self.ask("review_asked", "main", rules_branches_main=rules, protection=classic, branches_main=branch), asked)
+        with self.assertRaises(ToolError):
+            self.ask("review_asked", "main", rules_branches_main=[], protection=ToolError("HTTP 403"), branches_main=on)
+
+    def test_the_tickets_a_pr_closes(self):
+        def pr(author="OWNER", repo="o/r", total=1):
+            nodes = [{"number": 5, "repository": {"nameWithOwner": repo}, "labels": {"nodes": [{"name": "size-s"}]}}]
+            return {"data": {"resource": {"authorAssociation": author, "baseRepository": {"nameWithOwner": "o/r"}, "closingIssuesReferences": {"totalCount": total, "nodes": nodes}}}}
+        self.assertEqual(self.ask("closes", graphql=pr()), {"5": ["size-s"]})
+        for bad in (pr(author="NONE"), pr(author="CONTRIBUTOR"), pr(repo="o/other"), pr(total=2)):
+            with self.assertRaisesRegex(ToolError, "waits for you"):
+                self.ask("closes", graphql=bad)
+
+    def test_the_layers_that_land_with_a_pr(self):
+        parts = [{"number": number, "state": state, "html_url": f"https://github.com/o/r/pull/{number}"} for number, state in ((6, "closed"), (8, "open"), (9, "open"), (10, "open"))]
+        self.assertEqual(self.ask("layers", stacks_3={"pull_requests": parts}, stacks=[[{"open": True, "number": 3, "pull_requests": parts}]]), ["https://github.com/o/r/pull/8", URL])
+        self.assertEqual(self.ask("layers", stacks=[[]]), [URL])
 
 
 class WhoAsked(unittest.TestCase):
