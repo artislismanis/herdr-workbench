@@ -17,7 +17,10 @@ SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]
 MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
 
 ACTS = ("gh stack merge 5 --yes", "gh stack submit --auto", "gh stack push", "gh stack sync", "gh pr new --fill", "gh pr update-branch 5", "gh pr reopen 5", "gh pr revert 5", "gh issue reopen 5", "gh issue transfer 5 o/r", "gh release create v1", "gh run cancel 5", "gh workflow disable ci.yml", "gh secret set X -b y", "gh repo edit --visibility public")
-READS = ("gh stack view", "gh pr view 5", "gh pr checks 5", "gh issue view 5", "gh run view 5", "gh release view v1", "gh workflow view ci.yml")
+READS = ("gh stack view", "gh pr view 5", "gh pr checks 5", "gh issue view 5", "gh run view 5", "gh release view v1", "gh workflow view ci.yml",
+         "gh pr -R o/r view 5 --json mergeable,mergeStateStatus", "gh -R o/r pr list", "gh run -R o/r view 5 --log", "gh project item-list 1", "gh repo deploy-key list", "gh auth status")
+FLAGGED = ("gh pr -R o/r merge 5", "gh -R o/r pr merge 5", "gh pr --repo=o/r merge", "gh workflow -R o/r run ci.yml", "gh -R o/r release create v1", "gh secret -R o/r set X", "gh release -R o/r delete v1", "gh issue -R o/r create")
+NOUNS = ('gh alias set m "pr merge"', "gh ssh-key add k.pub", "gh gist create n.md --public", "gh project item-edit --id 1", "gh repo deploy-key add k", "gh cache delete 1", "gh auth token", "gh cs delete", "gh ext install o/r", "gh agents create x", "gh -R o/r gist list")
 
 
 class GhWrites(unittest.TestCase):
@@ -32,6 +35,14 @@ class GhWrites(unittest.TestCase):
     def test_the_writes_are_refused(self):
         for deny in self.denies:
             self.assertEqual([c for c in ACTS if not refused(deny, "Bash", c)], [])
+
+    def test_a_repo_flag_does_not_get_round_a_refusal(self):
+        for deny in self.denies:
+            self.assertEqual([c for c in FLAGGED if not refused(deny, "Bash", c)], [])
+
+    def test_the_other_nouns_are_refused(self):
+        for deny in self.denies:
+            self.assertEqual([c for c in NOUNS if not refused(deny, "Bash", c)], [])
 
     def test_the_reads_still_run(self):
         for deny in self.denies:

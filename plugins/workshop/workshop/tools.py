@@ -456,15 +456,33 @@ GH_READ_ONLY = {
     "variable": ("set", "delete", "remove"),
     "label": ("create", "edit", "delete", "clone"),
     "repo": ("create", "new", "edit", "rename", "archive", "unarchive", "sync", "fork"),
+    "project": ("close", "copy", "create", "delete", "edit", "field-create", "field-delete", "item-add", "item-archive", "item-create", "item-delete", "item-edit", "link", "mark-template", "unlink"),
+    "discussion": ("create", "comment", "edit"),
+    "auth": ("login", "logout", "refresh", "setup-git", "switch", "token"),
+    "repo deploy-key": ("add", "delete"),
+    "repo autolink": ("create", "delete"),
 }
+
+
+# Refused whole, as a workstream lead needs no read from them. `gh`'s own aliases are spelled out, as the rules match text.
+GH_NOUNS = ("agent", "agents", "agent-task", "agent-tasks", "alias", "cache", "codespace", "cs", "config", "copilot", "ext", "extension", "extensions", "gist", "gpg-key", "skill", "skills", "ssh-key")
+
+
+def _gh_rules() -> list[str]:
+    """The `gh` nouns refused whole, and these and every refused write with a repo flag, which `gh` takes before the noun or the verb."""
+    denied = [rule[len("Bash(gh "):-len(" *)")] for rule in (*DENY, *ISSUE_WRITES) if rule.startswith("Bash(gh ") and not rule.startswith("Bash(gh api ")]
+    writes = [*(f"{noun} {verb}" for noun, verbs in GH_READ_ONLY.items() for verb in verbs), *denied, *GH_NOUNS]
+    # Bare or then a space, as a * straight after `merge` would take in `--json mergeable`.
+    return [f"Bash(gh {command}{end})" for command in (*GH_NOUNS, *(p.removesuffix("*") for p in _flagged(writes))) for end in ("", " *")]
 
 
 def read_only_rules() -> list[str]:
     """What a workstream lead is refused. It may still start a run, and start and prompt a build agent."""
     return [
         *acting_rules(("start",), BUILD_DRIVES),
-        *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", "herdr agent send-keys", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
+        *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", *(f"workshop {name}" for name in ("ci", "size", "sample", "refresh", "doctor", "lead", "pr-context", "open-board", "session-token", "stats* --share")), "herdr agent send-keys", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
         *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
+        *_gh_rules(),
         *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
     ]
 
