@@ -6,6 +6,8 @@ Before you write new production code, go up this ladder and take the first rung 
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
+Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper.
+
 What failed is in `{report}`. The ticket is in `{run}/brief.md`, with earlier steps' reports beside it. {commits}
 
 When you're done, write `{out}` again, updated for what you changed. Keep its `##` sections, with `## Acceptance criteria`, `## Regression test` and `## How to revert` in the form below.

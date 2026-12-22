@@ -457,7 +457,8 @@ class Steps:
             self._preflight(run, step, report, finished, checked, gone)
             return
         if not finished.exists():
-            died = gone or self.clock() - run.started_at > self._time_limit(run, step)
+            since = self._line_taken(run, report) if qa else run.started_at
+            died = gone or since is not None and self.clock() - since > self._time_limit(run, step)
             if died:
                 self.tools.stop_command(run.command_pid)
                 run.phase, run.command_pid = "", 0
@@ -511,6 +512,16 @@ class Steps:
             log.write(f"\nqa {CHANGED}:\n{files}\n\nSee the changes with `git diff {before} {after}` in the worktree. To fix this, either make a change part of the work on purpose, or put the file back: `git show {before}:<path> > <path>` restores one, and delete one that's new. Leaving them as they are isn't a fix, as the next qa would pass with them in. If only the qa command itself can stop it changing them, stop and ask.\n")
         return True
 
+    def _line_taken(self, run: Run, report: Path) -> float | None:
+        """When qa's time limit starts: when it got the line for full test suites. None while it waits."""
+        try:
+            taken = float(report.with_suffix(".line").read_text(encoding="utf-8"))
+        except FileNotFoundError:  # started by a workshop with no line
+            return run.started_at
+        except ValueError:  # still waiting
+            return None
+        return max(taken, run.started_at)
+
     def _time_limit(self, run: Run, step: dict[str, Any]) -> float:
         """In seconds. The repo's qa_minutes beats the qa step's own, and is read as it is now, so raising it reaches a run already going."""
         repos = self.qa_minutes_for(run) if step["id"] == "qa" else 0
@@ -520,8 +531,12 @@ class Steps:
         finished.unlink(missing_ok=True)
         limit = self._time_limit(run, step)
         stack_dump = max(1, min(300, int(limit / 4))) if step["id"] == "qa" else 0
+        line = {}
+        if step["id"] == "qa":
+            report.with_suffix(".line").write_text("", encoding="utf-8")  # empty while it waits, and no file means a qa with no line
+            line = {"line": report.with_suffix(".line")}
         # No agent event will wake the run.
-        run.command_pid = self.tools.start_command(run.commands[step["id"]], Path(run.worktree), report, finished, "workshop advance", limit=limit, stack_dump=stack_dump)
+        run.command_pid = self.tools.start_command(run.commands[step["id"]], Path(run.worktree), report, finished, "workshop advance", limit=limit, stack_dump=stack_dump, **line)
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running")
 
