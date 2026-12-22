@@ -26,7 +26,8 @@ class LoadTests(unittest.TestCase):
         picky.load_tests = lambda loader, tests, pattern: unittest.TestSuite([unittest.TestSuite([Own("test_own")])])
         own, other = item(picky, Own, "test_own"), item(plain, Own, "test_reused")
         items = [item(picky, Base, "test_reused"), item(picky, Own, "test_reused"), own, other]
-        pytest_collection_modifyitems(items)
+        config = SimpleNamespace(hook=SimpleNamespace(pytest_deselected=lambda items: None))
+        pytest_collection_modifyitems(config, items)
         self.assertEqual(items, [own, other])
 
 
