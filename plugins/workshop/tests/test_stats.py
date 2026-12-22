@@ -54,7 +54,7 @@ def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
 
 
-DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "analysis", "sent_back", "send_back_causes", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review", "board"}
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "analysis", "sent_back", "send_back_causes", "send_backs_per_merged", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review", "board", "free_slots"}
 ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
 
 
@@ -482,6 +482,36 @@ class Outcomes(unittest.TestCase):
 
     def test_a_log_with_no_merges_shows_nothing(self):
         self.assertNotIn("Outcomes", stats([spent("1", "build"), done("1")]))
+
+
+class SendBacksPerMerged(unittest.TestCase):
+    LOG = [
+        # Week of 9 November: 1 is clean, and 2 was sent back three times, once on an attempt before this one.
+        on("claimed", "2", 11, 9, 1), on("sent_back", "2", 11, 9, 2, by="qa", verdict="FAILED"),
+        *delivery("1", 11, 10),
+        on("claimed", "2", 11, 10, 1), on("sent_back", "2", 11, 10, 2, by="ai-review", verdict="CHANGES_NEEDED"), on("sent_back", "2", 11, 10, 3, by="ci", verdict="FAILED"),
+        on("sent_back", "2", 11, 10, 4, by="approve", verdict="REJECTED"), on("rework", "2", 11, 10, 5),
+        *delivery("2", 11, 11),
+        # Week of 16 November. 4 never merged.
+        on("claimed", "3", 11, 16, 1), on("sent_back", "3", 11, 16, 2, by="proof", verdict="FAILED"), *delivery("3", 11, 17),
+        on("claimed", "4", 11, 16, 1), on("sent_back", "4", 11, 16, 2, by="qa", verdict="FAILED"),
+    ]
+    WEEKS = {"2026-11-09": {"merged": 2, "send_backs": 3, "per_ticket": 1.5}, "2026-11-16": {"merged": 1, "send_backs": 1, "per_ticket": 1.0}}
+
+    def test_each_week_of_merges_has_its_send_backs_by_a_step(self):
+        self.assertEqual(stats_data(self.LOG)["send_backs_per_merged"], self.WEEKS)
+
+    def test_the_text_has_the_same(self):
+        lines = stats([spent("1", "build"), *self.LOG]).splitlines()
+        start = lines.index("Send-backs per merged ticket, by week merged:")
+        self.assertEqual(lines[start + 1 : start + 3], ["  2026-11-09: 1.50 (3 over 2 merged)", "  2026-11-16: 1.00 (1 over 1 merged)"])
+
+    def test_a_ticket_that_merged_twice_splits_its_send_backs_by_when(self):
+        events = [
+            on("sent_back", "1", 11, 9, 1, by="qa", verdict="FAILED"), *delivery("1", 11, 10, pr="7"),
+            on("sent_back", "1", 11, 16, 1, by="qa", verdict="FAILED"), *delivery("1", 11, 17, pr="8"),
+        ]
+        self.assertEqual([n["send_backs"] for n in stats_data(events)["send_backs_per_merged"].values()], [1, 1])
 
 
 class Stats(unittest.TestCase):

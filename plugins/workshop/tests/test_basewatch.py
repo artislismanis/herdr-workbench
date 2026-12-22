@@ -517,6 +517,21 @@ class Stop(Base):
         self.assertEqual(self.merged, [ONE, TWO])
         self.engine.tools.update_branch.assert_not_called()
 
+    def test_a_stacked_pr_waits_after_an_update_for_a_check_the_foot_requires(self):
+        cfg = {"repos": {"r": {"merge": "admin", "commands": {"touched": {"a": "b"}}}}}
+        tools, found = self.engine.tools, ran(ci="SUCCESS")
+        self.engine.store.write(MERGING, {TWO: {"approved": "old", "from": "old", "base": "base", "branch": "layer1", "checks": ["ci"], "since": self.now - CI_SETTLE, "rounds": 1, "run": ""}})
+        tools.parents.return_value = ["old", "base"]
+        tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"branch": "layer1"}
+        tools.in_stack.return_value, tools.stack_base.return_value, tools.open_below.return_value = True, "main", []
+        tools.required_checks.side_effect = lambda url, branch: ["test"] if branch == "main" else []
+        tools.checks.side_effect = lambda url: ("head2", found)
+        for state in (None, "IN_PROGRESS", "SUCCESS"):
+            found = ran(ci="SUCCESS", evals="IN_PROGRESS", **({"test": state} if state else {}))
+            with cli_patch("repo_of", return_value=("r", "2")):
+                finish_merges(self.engine, cfg)
+            self.assertEqual((self.merged, TWO in self.engine.store.read(MERGING)), ([TWO], False) if state == "SUCCESS" else ([], True), state)
+
     def test_merge_listed_merges_both_and_tells_the_run_at_once(self):
         folder = self.engine.store.root
         (folder / "merges.md").write_text(f"{ONE}\n{TWO}\n", encoding="utf-8")

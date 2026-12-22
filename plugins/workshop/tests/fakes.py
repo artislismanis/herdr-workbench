@@ -127,6 +127,9 @@ class FakeThrottle:
     def hold_steps(self):
         return self.held
 
+    def hold_new(self, active):
+        return self.held
+
     def snapshot(self):
         return {"5h": 10, "7d": 20}
 
@@ -516,6 +519,9 @@ class FakeTools:
 
     def stale_below(self, url):
         return None
+
+    def open_below(self, url):
+        return []
 
     def stack_base(self, url):
         return "main"
