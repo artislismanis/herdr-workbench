@@ -1633,6 +1633,10 @@ class Tools:
         modules = work / run("git", "rev-parse", "--git-path", "modules", cwd=work).strip()
         if modules.is_dir() and any(modules.iterdir()):
             return f"it has a submodule repo of its own, which would go with it, in {modules}"
+        for entry in filter(None, run("git", "ls-files", "-s", "-z", cwd=work).split("\0")):
+            mode, path = entry.split(" ", 1)[0], entry.split("\t", 1)[1]
+            if mode == "160000" and (work / path / ".git").is_dir():
+                return f"it has a submodule repo of its own, which would go with it, in {work / path / '.git'}"
         return ""
 
     def tracked_changes(self, work: Path) -> list[str]:
