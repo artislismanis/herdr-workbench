@@ -241,8 +241,9 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
                     # A removal at a function's edge shows only on the old side.
                     lost = {f.qualname for f in touched(before[was][1], ranges[0])}
                     hit = {id(f) for f in touched(found, ranges[1])}
-                    then = {(f.qualname, "\n".join(before[was][0][f.start - 1 : f.end])) for f in before[was][1]}
-                    every = [f for f in found if id(f) in hit or (f.qualname in lost and (f.qualname, "\n".join(lines[f.start - 1 : f.end])) not in then)]
+                    gained = Counter((f.qualname, "\n".join(lines[f.start - 1 : f.end])) for f in found)
+                    gained -= Counter((f.qualname, "\n".join(before[was][0][f.start - 1 : f.end])) for f in before[was][1])
+                    every = [f for f in found if id(f) in hit or (f.qualname in lost and (f.qualname, "\n".join(lines[f.start - 1 : f.end])) in gained)]
                 for f in every:
                     changed.add((now, f.start))
                     sections["Changed functions"].append(Block("changed functions", now, shown(f, lines)))

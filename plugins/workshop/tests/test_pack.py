@@ -148,6 +148,12 @@ class Matched(Repo):
         self.assertIn("### use/c.py:1 use", section(text, "Callers"))
         self.assertNotIn("app/c.py:2 C.v", section(text, "Changed functions"))
 
+    def test_a_removed_getter_and_setter_give_one_note(self):
+        both = "    @property\n    def v(self):\n        return self._v\n\n    @v.setter\n    def v(self, value):\n        self._v = value\n"
+        self.base = self.commit({"app/c.py": "class C:\n    x = 1\n\n" + both})
+        text = self.built({"app/c.py": "class C:\n    x = 1\n"})
+        self.assertEqual(text.count("`C.v` in `app/c.py` is removed or renamed."), 1)
+
 
 class Limits(Repo):
     def test_a_build_past_its_time_limit_stops(self):
