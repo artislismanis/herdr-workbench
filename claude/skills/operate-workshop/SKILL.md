@@ -41,15 +41,15 @@ Opens something on the person's screen. Run only when they ask: `talk`, `board`,
 
 ## Holds and how each ends
 
-`docs/reference/commands.md` in the `herdr-workshop` repo says more on each.
+See `docs/reference/commands.md` in the `herdr-workshop` repo.
 
 - A wait on shared files ends with `pass`, or `drop` to end the run.
-- A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`, as `choices` offers.
+- A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`, or `rethink` at a round cap.
 - A usage hold, shown as `held` on a run, ends by itself with no command.
 - A `merge-after` order ends when you run `workshop merge-after <repo>/<key>` with no order.
 - A queued ticket skipped for shared files or `max_open_prs` starts by itself once clear.
 
-`drop`, `answer` and `retry` need a stopped or held run. `answer` and `retry` do not end a wait on shared files or a usage hold. `drop` ends a wait on shared files and not a usage hold.
+`drop`, `answer` and `retry` need a stopped or held run. `answer` and `retry` refuse a run held for shared files or usage. `drop` refuses a usage hold.
 
 ## Reading a run's pane
 

@@ -18,19 +18,19 @@ class Holds(unittest.TestCase):
     def test_the_brief_holds_the_lessons_on_holds_labels_and_load(self):
         for tickets in ("", "[ai]"):
             job = section(lead_brief(tickets), "Drive delivery", "##")
-            for wanted in ('`workshop pass <repo>/<key> "<note>"` ends a wait on shared files', "First compare the `FILES:` lines in the `tasks.md` of each run", "Lift the hold where the overlap is small", "Leave it where the runs share most files", "standing go to unblock runs covers this", "Before any start or `prepare`, check for a size and a risk label", "agents outside workshop", "An AI rating is fine", "under about three quarters of the cores", "Hold back once load passes the core count", "As a PR opens, check for a clash with `main`", "run `workshop fix-conflict <url>` at once"):
+            for wanted in ('`workshop pass <repo>/<key> "<note>"` ends a wait on shared files', "First compare the `FILES:` lines in the `tasks.md` of each run", "Lift the hold where the overlap is small", "Leave it where the runs share most files", "standing go to unblock runs covers this", "Before any start or `prepare`, check for a size and a risk label", "agents outside workshop", "An AI rating is fine", "under about three quarters of the cores", "Hold back once load passes the core count", "As a PR opens, check for a clash with `main`", "run `workshop fix-conflict <url>` once that run has finished", 'Send a stopped review back with `workshop retry <repo>/<key> "<note>" --to implement`', "A plain `retry` reruns the review", "ended its turn with a shell still running for 10 minutes is stuck", "Read its pane and act"):
                 with self.subTest(tickets=tickets, wanted=wanted):
                     self.assertIn(wanted, job)
 
     def test_the_skill_says_how_each_hold_ends(self):
         holds = section(SKILL.read_text(), "Holds and how each ends", "##")
-        for wanted in ("shared files ends with `pass`, or `drop` to end the run", "A gate ends with `approve` or `reject`", "A stopped step ends with `answer`, `retry`, `pass` or `drop`", "usage hold, shown as `held` on a run, ends by itself with no command", "`workshop merge-after <repo>/<key>` with no order", "skipped for shared files or `max_open_prs` starts by itself once clear", "`drop`, `answer` and `retry` need a stopped or held run", "`answer` and `retry` do not end a wait on shared files or a usage hold"):
+        for wanted in ("shared files ends with `pass`, or `drop` to end the run", "A gate ends with `approve` or `reject`", "A stopped step ends with `answer`, `retry`, `pass` or `drop`", "usage hold, shown as `held` on a run, ends by itself with no command", "`workshop merge-after <repo>/<key>` with no order", "skipped for shared files or `max_open_prs` starts by itself once clear", "`drop`, `answer` and `retry` need a stopped or held run", "`answer` and `retry` refuse a run held for shared files or usage", "`rethink` at a round cap"):
             with self.subTest(wanted=wanted):
                 self.assertIn(wanted, holds)
 
     def test_each_command_named_is_real(self):
         named = re.findall(r"`workshop ([a-z][a-z-]*)", BRIEF.read_text() + SKILL.read_text())
-        named += re.findall(r"`([a-z]+(?:-[a-z]+)?)`", section(SKILL.read_text(), "Holds and how each ends", "##").replace("`held`", "").replace("`choices`", "").replace("`herdr-workshop`", ""))
+        named += re.findall(r"`([a-z]+(?:-[a-z]+)?)`", section(SKILL.read_text(), "Holds and how each ends", "##").replace("`held`", "").replace("`herdr-workshop`", ""))
         self.assertTrue(named)
         self.assertEqual(set(named) - set(COMMANDS), set())
 
