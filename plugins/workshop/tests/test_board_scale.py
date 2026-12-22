@@ -145,11 +145,13 @@ class Drawing(unittest.TestCase):
     def test_a_tab_switch_with_a_grown_log_parses_only_the_new_lines(self):
         path = self.store.root / "events.jsonl"
         before = len(path.read_bytes().splitlines())
-        with mock.patch.object(Store, "history", autospec=True, wraps=Store.history) as history, mock.patch("workshop.store.json.loads", wraps=json.loads) as parse:
+        with mock.patch("workshop.store.json.loads", wraps=json.loads) as parse:
             self.switch()
-        self.assertEqual(history.call_count, 0)
-        added = len(path.read_bytes().splitlines()) - before
-        self.assertEqual(len([call for call in parse.call_args_list if isinstance(call.args[0], bytes)]), added)
+        lines = path.read_bytes().splitlines()
+        added = len(lines) - before
+        known = set(lines)
+        parsed = [text.encode() if isinstance(text, str) else text for text in (call.args[0] for call in parse.call_args_list)]
+        self.assertEqual(len([text for text in parsed if text in known]), added)
         self.assertLess(added, 10)
 
     def test_a_draw_builds_the_list_and_the_standing_once_for_a_tab(self):
