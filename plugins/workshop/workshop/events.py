@@ -29,7 +29,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is"),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo"),
-    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `suite` for a full test suite outside any run, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -338,6 +338,7 @@ EVENTS = {
         {"step": STEP, "state": Field("`running` or `done`")},
         {"verdict": Field("how it ended, which may be empty"), "usage": Field("the usage limits as they stood, by window"), "pr": Field("the PR's URL, from the step that opens it"), "peak_context": Field("the largest `peak_context` of an agent step's rounds, on `done`", "2026-12-16")},
     ),
+    "suite_hung": Event("2026-12-22", "`workshop suite` stopped a command that made no progress, and freed the line for full test suites.", {"command": Field("the program's name, or `qa`, without its arguments"), "held": Field("the seconds it had the line")}),
     "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
     "thread_held": Event("2026-12-04", "The watch stopped answering one thread on a PR.", {"thread": Field("`pr` for the PR's own comments, else the id of the thread's first comment"), "reason": Field("`three tries` or `needs you`")}),
     "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),

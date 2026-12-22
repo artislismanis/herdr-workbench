@@ -118,6 +118,7 @@ KILLS = (
     "Bash(*kill 0*)", "Bash(*kill * 0*)", "Bash(*kill * -$*)", *(f"Bash(*kill * -{digit}*)" for digit in "123456789"), "Bash(*kill -- -*)",
 )
 # Run by path, so the repo's command gets no PYTHONPATH of workshop's.
+HUNG = 128 + signal.SIGRTMAX  # the exit code a shell gives a suite that workshop stopped for no progress
 HOLD = "import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import hold; sys.exit(hold(sys.argv[1:]))"
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
 LOCAL_SETTINGS = ".claude/settings.local.json"
