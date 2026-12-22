@@ -485,7 +485,7 @@ def read_only_rules() -> list[str]:
         *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", *(f"workshop {name}" for name in ("ci", "size", "sample", "refresh", "doctor", "lead", "pr-context", "open-board", "session-token", "stats* --share")), "herdr agent send-keys", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
         *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
         *_gh_rules(),
-        *(f"Bash(gh auth* {flag}*)" for flag in ("--show-token", "-t", "-at")),  # each prints the token, and `gh auth status` alone must run
+        *(f"Bash(gh{middle}*)" for middle in ("* --show-token", *(m for flag in ("-t", "-at") for m in (f" auth* {flag}", f" {flag}", f" -* {flag}* auth")))),  # each prints the token, and gh takes a flag before `auth` too
         *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
     ]
 
