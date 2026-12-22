@@ -69,8 +69,8 @@ def merge_refusal(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> s
 def not_ready(engine: Engine, url: str, admin: bool) -> str:
     """What a merge with no person still waits for: a review the branch rules ask for, unless `admin` skips it, and the checks, draft state and threads of each layer below it."""
     layers = engine.tools.layers(url)
-    base = engine.tools.stack_base(url) if len(layers) > 1 else engine.tools.pr_state(url)["baseRefName"]
-    decisions = {layer: "" if admin else engine.tools.pr_state(layer)["reviewDecision"] for layer in layers}
+    base = engine.tools.stack_base(url) if len(layers) > 1 else engine.tools.pr_state(url, fresh=True)["baseRefName"]
+    decisions = {layer: "" if admin else engine.tools.pr_state(layer, fresh=True)["reviewDecision"] for layer in layers}
     if waits := [layer for layer, decision in decisions.items() if decision not in ("", "APPROVED")]:
         return f"{waits[0]} isn't approved"
     if not admin and "" in decisions.values():
@@ -89,7 +89,7 @@ def not_ready(engine: Engine, url: str, admin: bool) -> str:
         checks = engine.tools.checks(layer)[1]
         if ci_state(checks) == "failed" or unfinished(checks) or not checks or needed - {check["name"] for check in checks}:
             return f"the checks of {layer} haven't all passed"
-        if engine.tools.pr_state(layer)["isDraft"]:
+        if engine.tools.pr_state(layer, fresh=True)["isDraft"]:
             return f"{layer} is a draft"
         if engine.tools.open_threads(layer):
             return f"{layer} has an open thread"

@@ -138,6 +138,9 @@ class FakeThrottle:
     def hold_steps(self):
         return self.held
 
+    def hold_new(self, active):
+        return self.held
+
     def snapshot(self):
         return {"5h": 10, "7d": 20}
 
@@ -486,7 +489,7 @@ class FakeTools:
         self.notes.append(title)
         self.bodies = [*getattr(self, "bodies", []), body]
 
-    def pr_state(self, url):
+    def pr_state(self, url, fresh=False):
         return {"state": "OPEN", "isDraft": True, "baseRefName": "main"} | (self.pr if isinstance(self.pr, dict) else {})
 
     in_merge = False
@@ -527,6 +530,9 @@ class FakeTools:
 
     def stale_below(self, url):
         return None
+
+    def open_below(self, url):
+        return []
 
     def stack_base(self, url):
         return "main"
@@ -760,6 +766,7 @@ class FakeTools:
         if self.tips.get(branch) in self.absent:
             raise ToolError("git push failed: non-fast-forward")
         self.pushes += 1
+        self.tips = {**self.tips, branch: self.head(work)}
 
     def current_branch(self, work):
         return getattr(self, "on_branch", getattr(self, "made_branch", ""))

@@ -21,7 +21,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime
-from itertools import product
+from itertools import product, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
@@ -1041,8 +1041,9 @@ class Tools:
         if who:
             run("gh", "pr", "edit", number, "--add-reviewer", ",".join(who), cwd=repo)
 
-    def pr_state(self, url: str) -> dict[str, Any]:
-        if (hit := self._warmed("pr_state", url)) is not None:
+    def pr_state(self, url: str, fresh: bool = False) -> dict[str, Any]:
+        """`fresh` asks GitHub even where a tick has read it already."""
+        if not fresh and (hit := self._warmed("pr_state", url)) is not None:
             return hit
         pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews")
         # GitHub leaves the decision blank on a branch whose rules ask for no review, though people approved it.
@@ -1267,16 +1268,19 @@ class Tools:
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         return run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{self._stack(url)['number']}")["pull_requests"][0]["base"]["ref"]
 
-    def stale_below(self, url: str) -> dict[str, Any] | None:
-        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
+    def open_below(self, url: str) -> list[dict[str, Any]]:
+        """The open PRs below this one in its GitHub stack, bottom first, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
         stack = self._stack(url)
         if stack is None or stack["pull_requests"][0]["number"] == int(number):
-            return None
-        for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first
-            if layer["number"] == int(number):
-                break
-            if layer["state"] == "open" and (behind := self._compare(url, layer["base"]["ref"], layer["head"]["sha"])["behind_by"]):
+            return []
+        layers = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]
+        return [layer for layer in takewhile(lambda one: one["number"] != int(number), layers) if layer["state"] == "open"]
+
+    def stale_below(self, url: str) -> dict[str, Any] | None:
+        """The lowest of those that's behind its own base."""
+        for layer in self.open_below(url):
+            if (behind := self._compare(url, layer["base"]["ref"], layer["head"]["sha"])["behind_by"]):
                 return {"url": layer["html_url"], "branch": layer["base"]["ref"], "behind": behind}
         return None
 
