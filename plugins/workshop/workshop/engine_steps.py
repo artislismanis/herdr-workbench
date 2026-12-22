@@ -430,7 +430,7 @@ class Steps:
         if run.phase == "":
             if qa and run.name_tree:  # a round that only put a test's name right, so this passed on the same files
                 asked, run.name_tree = run.name_tree, ""
-                if asked == self.tools.snapshot(Path(run.worktree)):
+                if asked == self.tools.proof_snapshot(Path(run.worktree)):
                     self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
                     run.step += 1
                     return

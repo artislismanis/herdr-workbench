@@ -326,7 +326,9 @@ class Proof:
         log = self.store.files(run) / "proof-head.log"
         if run.name_asked or not log.exists() or not name_not_found(log.read_text(encoding="utf-8", errors="replace")):
             return ""
-        return step.get("then", {}).get("FAILED", {}).get("goto", "")
+        # Only `implement` writes the report that names the test, so no other step is asked.
+        goto = step.get("then", {}).get("FAILED", {}).get("goto", "")
+        return goto if goto == "implement" and run.index_of(goto) < run.step else ""
 
     def _run_report(self, run: Run, side: str, result: str, title: str = "") -> str:
         log = self.store.files(run) / f"proof-{side}.log"
@@ -401,8 +403,10 @@ class Proof:
             run.step, run.name_asked = run.step + 1, False
         elif rename:  # not `_follow`, as this round leaves the FAILED ones unused
             self.store.event(run, "sent_back", step=rename, by=step["id"], verdict=verdict)
-            run.name_asked, run.name_tree = True, self.tools.snapshot(Path(run.worktree))
-            run.step, run.phase = run.index_of(rename), ""
+            target = run.index_of(rename)
+            ran_qa = any(s["id"] == "qa" for s in run.pipeline["steps"][target:run.step])
+            run.name_asked, run.name_tree = True, self.tools.proof_snapshot(Path(run.worktree)) if ran_qa else ""
+            run.step, run.phase = target, ""
             run.next_prompt, run.sent_back = "fix-test-name.md", step["id"]
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")

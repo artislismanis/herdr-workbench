@@ -130,7 +130,7 @@ def name_form(command: str | list[str] | None) -> str:
     if not said:
         return ""
     # Only where `$TEST` is a word of its own, as anything joined to it changes what a name has to look like.
-    alone = re.search(r"""(?<![^\s"'])\$\{?TEST\}?(?![^\s"';&|)])""", said) and not re.search(r"\s-k\s", said)
+    alone = re.search(r"""(?<!\S)(["']?)\$\{?TEST\}?\1(?![^\s;&|)])""", said) and not re.search(r"""\s-k\s|\s-[mp]\s+["']?\$\{?TEST""", said)
     examples = [example for runner, example in (("unittest", "test_x.Class.test_y"), ("pytest", "tests/test_x.py::test_y")) if re.search(rf"\b{runner}\b", said)]
     example = f", such as `{examples[0]}`" if alone and len(examples) == 1 else ""
     return f"{example}. The command is `{said}`"

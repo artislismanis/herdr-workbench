@@ -520,6 +520,7 @@ class WrongName(Proving):
         super().setUp()
         self.commands = {"test": 'python3 -m unittest "$TEST"', "qa": "make qa"}
         self.tools.tree = "built"
+        self.tools.proof_snapshot = lambda work: self.tools.tree
 
     def qa_passed(self, run):
         self.assertEqual((run.current["id"], run.phase), ("qa", "prompted"))
@@ -602,6 +603,16 @@ class WrongName(Proving):
         self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
         self.assertIn("after 2 rounds", run.reason)
 
+    def test_a_retry_or_an_answer_ends_the_name_round(self):
+        for act in (self.engine.retry, self.engine.answer):
+            with self.subTest(act=act.__name__):
+                self.setUp()
+                run = self.asked()
+                run.status, run.reason = "parked", "Stopped."
+                self.engine.store.save(run)
+                run = getattr(self.engine, act.__name__)(run, "go on")
+                self.assertEqual((run.name_asked, run.name_tree), (False, ""))
+
     def test_a_proof_step_that_only_parks_still_parks(self):
         run = self.qa_passed(self.to_proof())
         next(s for s in run.pipeline["steps"] if s["id"] == "proof").pop("then")
@@ -615,6 +626,8 @@ class WrongName(Proving):
             ('npm test -- "$TEST"', ""),
             ('pytest "tests/$TEST"', ""),
             ('pytest -k "$TEST"', ""),
+            ('pytest -m "$TEST"', ""),
+            ('python3 -m unittest discover -p "$TEST"', ""),
         ):
             with self.subTest(command=command):
                 self.setUp()

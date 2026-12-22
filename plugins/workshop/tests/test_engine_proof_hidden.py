@@ -81,6 +81,14 @@ class Proved(Hidden):
         self.assertNotIn(CODE.strip(), proof)
         self.assertEqual(list(self.kept().glob("proof-*.log")), [])  # where the builder could read them
 
+    def test_a_hidden_failure_beside_a_wrong_name_is_sent_back_in_full(self):
+        wrong = "ERROR: nope (unittest.loader._FailedTest.nope)\n\nRan 1 test in 0.000s\n\nFAILED (errors=1)"
+        run = self.build(self.to_implement(bug="yes"), built(regression=TEST))
+        for side, code, output in (("base", 1, "ran"), ("head", 1, wrong), ("hidden-0", 1, "ran"), ("hidden-1", 0, "ran")):
+            run = self.ran(run, side, code, output)
+        self.assertEqual((run.current["id"], run.name_asked), ("implement", False))
+        self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])
+
     def proofs(self):
         return [e["hidden_failed"] for e in self.engine.store.history() if e["type"] == "proof"]
 
