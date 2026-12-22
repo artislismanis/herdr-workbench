@@ -35,7 +35,7 @@ class Profile(unittest.TestCase):
         self.assertEqual(args[0], "--strict-mcp-config")
         self.assertIn("--disable-slash-commands", args)
         self.assertEqual(settings["autoMemoryEnabled"], False)
-        self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
+        self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"})
         self.assertNotIn("permissions", settings)  # a reviewer tries a finding by changing the code for a moment
 
     def test_a_read_only_step_without_edit_cannot_write_in_the_checkout(self):
@@ -135,21 +135,17 @@ class Advisor(unittest.TestCase):
     """A blank advisorModel still attaches one, so only the variable turns it off."""
 
     def setUp(self):
-        self.config = Path(tempfile.mkdtemp())
-        self.yours({"advisorModel": "fable"})
-        patch = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.config)})
+        config = Path(tempfile.mkdtemp())
+        (config / "settings.json").write_text(json.dumps({"advisorModel": "fable"}))
+        patch = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)})
         patch.start()
         self.addCleanup(patch.stop)
-        os.environ.pop(OFF, None)
 
-    def yours(self, settings):
-        (self.config / "settings.json").write_text(json.dumps(settings))
-
-    def start(self, work=None, **kwargs):
+    def start(self, work=None, before=None, handover=False, **named):
         work = work or repo()
-        launch = launch_profile(blocks()["tasks"], work, skills=False)
+        launch = launch_profile(blocks()["tasks"] | named, work, skills=False)
         with mock.patch("workshop.tools.run", side_effect=lambda *a, **k: str(work / ".git") if a[0] == "git" else ""):
-            Tools("tok").start_agent("a", "p1", Path("/runs/x"), work=work, launch=launch, flag=(flag := flag_file()), **kwargs)
+            Tools("tok").start_agent("a", "p1", Path("/runs/x"), work=work, launch=launch, before=before, handover=handover, flag=(flag := flag_file()), **named)
         return json.loads(flag.read_text()), json.loads((work / ".claude" / "settings.local.json").read_text()), work
 
     def test_a_step_without_one_starts_and_resumes_with_it_off(self):
@@ -159,30 +155,23 @@ class Advisor(unittest.TestCase):
                 self.assertEqual(settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "sonnet")
                 self.assertEqual(settings["env"]["GH_TOKEN"], "tok")
 
-    def test_it_stays_off_once_handed_over(self):
-        self.assertEqual(self.start(handover=True)[1]["env"][OFF], "1")
+    def test_handover_puts_back_your_own_value(self):
+        for before, yours in ((None, None), (json.dumps({"env": {OFF: "0"}}), "0")):
+            flag, local, _ = self.start(before=before, handover=True)
+            self.assertEqual(flag["env"][OFF], "1")
+            self.assertEqual(local["env"].get(OFF), yours)
 
-    def test_a_step_that_names_one_gets_it_even_after_a_step_without(self):
-        _, left, work = self.start()
-        flag, local, _ = self.start(work, advisor="opus", before=json.dumps(left))
+    def test_a_step_that_names_one_gets_no_switch_even_after_a_step_without(self):
+        _, _, work = self.start()
+        flag, local, _ = self.start(work, advisor="opus")
         for settings in (flag, local):
             self.assertEqual(settings["advisorModel"], "opus")
-            self.assertEqual(settings["env"][OFF], "")
+            self.assertNotIn(OFF, settings["env"])
 
-    def test_your_own_off_switch_holds_for_a_step_that_names_one(self):
-        self.yours({"env": {OFF: "1"}})
-        for settings in self.start(advisor="opus")[:2]:
-            self.assertEqual(settings["env"][OFF], "1")
-        self.yours({})
-        with mock.patch.dict(os.environ, {OFF: "true"}):
-            os.environ.pop("CLAUDECODE", None)
-            for settings in self.start(advisor="opus")[:2]:
-                self.assertEqual(settings["env"][OFF], "true")
-
-    def test_a_switch_workshop_set_in_an_agents_shell_is_not_taken_as_yours(self):
-        with mock.patch.dict(os.environ, {OFF: "1", "CLAUDECODE": "1"}):
-            for settings in self.start(advisor="opus")[:2]:
-                self.assertEqual(settings["env"][OFF], "")
+    def test_a_step_that_names_one_keeps_the_value_the_checkout_had(self):
+        flag, local, _ = self.start(advisor="opus", before=json.dumps({"env": {OFF: "1"}}))
+        self.assertNotIn(OFF, flag["env"])
+        self.assertEqual(local["env"][OFF], "1")
 
 
 class Started(unittest.TestCase):
@@ -222,7 +211,7 @@ class Started(unittest.TestCase):
         left = json.loads(keep_on_resume(work, "", "", launch=launch.handed_over()))
         self.assertNotIn(f"Edit(/{work}/**)", left["permissions"]["deny"])
         self.assertNotIn("autoMemoryEnabled", left)
-        self.assertEqual(left["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", OFF: "1"})
+        self.assertEqual(left["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
 
     def test_a_gone_lead_restarted_at_handover_runs_with_the_deny_but_leaves_none(self):
         _, flag, local, work = self.start(blocks()["tasks"], handover=True)

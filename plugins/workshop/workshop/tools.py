@@ -547,8 +547,10 @@ class Launch(NamedTuple):
     grant: tuple[str, ...] = ()  # acting commands its step lets the agent run
 
     def handed_over(self) -> "Launch":
-        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch, and its telemetry counts as self-review."""
+        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code, no memory switch and no advisor switch, and its telemetry counts as self-review."""
         kept = {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")}
+        if "env" in kept:
+            kept["env"] = {k: v for k, v in kept["env"].items() if k != ADVISOR_OFF}
         if tags := kept.get("env", {}).get(OTEL_TAGS):
             kept["env"] = kept["env"] | {OTEL_TAGS: re.sub(r"(^|,)step=[^,]*$", r"\1step=self-review", tags)}
         return Launch(self.args, kept)
@@ -567,14 +569,6 @@ def otel_tags(tags: dict[str, str]) -> str:
 ADVISOR_OFF = "CLAUDE_CODE_DISABLE_ADVISOR_TOOL"
 
 
-def advisor_env(advisor: str) -> dict[str, str]:
-    """A blank advisorModel still attaches one (docs/reference/pipelines.md). A named one keeps your own off switch, and inside a Claude session the shell's may be workshop's."""
-    if not advisor:
-        return {ADVISOR_OFF: "1"}
-    shell = "" if "CLAUDECODE" in os.environ else os.environ.get(ADVISOR_OFF, "")
-    return {ADVISOR_OFF: claude_settings().get("env", {}).get(ADVISOR_OFF) or shell}
-
-
 def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "", tags: dict[str, str] | None = None, env: dict[str, str] | None = None) -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
     tools = step.get("tools") or []
@@ -586,6 +580,8 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     deny += step.get("deny", [])  # a connector's write tools, which a read-only step gets with the rest of the connector
     if deny:
         settings["permissions"] = {"deny": deny}
+    if not step.get("advisor"):
+        settings["env"][ADVISOR_OFF] = "1"  # a blank advisorModel still attaches one (docs/reference/pipelines.md)
     if mark:
         settings["env"][system.MARK] = mark
     settings["env"] |= env or {}
@@ -673,7 +669,6 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, acting=False)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_session_hook(with_token(with_launch(found, launch), env or {}), hook)
-    found["env"] = found.get("env", {}) | advisor_env(advisor)
     found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
     written = json.dumps(found, indent=2) + "\n"
     # Before the write, so the token is never in a file git would pick up.
@@ -1498,7 +1493,7 @@ class Tools:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
         # The cache TTL goes here too, as this beats the local file a later step rewrites.
-        settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else ()) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v} | {"env": advisor_env(advisor)}, launch)
+        settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else ()) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
