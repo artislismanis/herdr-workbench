@@ -11,11 +11,16 @@ from workshop import doctor as module  # noqa: E402
 from workshop.doctor import Result  # noqa: E402
 
 
+LOOKED = mock.patch("workshop.updates.missing", return_value=[])
+
+
 def setUpModule():
     """No test asks GitHub for a newer workshop."""
-    looked = mock.patch("workshop.updates.missing", return_value=[])
-    looked.start()
-    unittest.addModuleCleanup(looked.stop)
+    LOOKED.start()
+
+
+def tearDownModule():
+    LOOKED.stop()
 
 
 class HerdrDown(unittest.TestCase):

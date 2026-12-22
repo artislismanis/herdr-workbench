@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import ast
 import contextlib
 import io
 import os
@@ -13,7 +14,10 @@ from pathlib import Path
 from unittest import mock
 
 from isolation import DAY, ROOT, sweep
-from workshop import launch, pipeline, schedule, throttle
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from workshop import launch, pipeline, schedule, throttle  # noqa: E402
 
 NAMES = ("WORKSHOP_PIPELINES", "WORKSHOP_PROMPTS", "WORKSHOP_REPOS")
 
@@ -40,6 +44,24 @@ class Isolation(unittest.TestCase):
 
     def test_temp_folders_land_under_the_root(self):
         self.assertTrue(tempfile.mkdtemp().startswith(ROOT))
+
+    def test_two_workers_at_once_never_share_a_root_or_a_home(self):
+        code = f"import sys; sys.path.insert(0, {str(Path(__file__).parent)!r}); import isolation; print(isolation.ROOT); print(isolation.HOME, flush=True); sys.stdin.read()"
+        workers = [subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+        for worker in workers:
+            self.addCleanup(worker.communicate)
+        found = [(worker.stdout.readline().strip(), worker.stdout.readline().strip()) for worker in workers]
+        (root, home), (other_root, other_home) = found
+        self.assertEqual(len({ROOT, root, other_root}), 3, found)
+        self.assertNotEqual(home, other_home)
+        for root, home in found:
+            self.assertTrue(Path(home).is_relative_to(root), found)
+
+    def test_a_root_with_a_home_in_it_still_imports(self):
+        root = tempfile.mkdtemp()
+        os.mkdir(os.path.join(root, "home"))
+        code = f"import sys, tempfile; sys.path.insert(0, {str(Path(__file__).parent)!r}); real = tempfile.mkdtemp; tempfile.mkdtemp = lambda *a, **k: {root!r} if k.get('prefix') == 'workshop-tests-' else real(*a, **k); import isolation"
+        subprocess.run([sys.executable, "-c", code], check=True)
 
     def test_the_sweep_removes_roots_a_day_old_and_leaves_fresher_ones(self):
         folder = Path(tempfile.mkdtemp())
@@ -172,6 +194,12 @@ class Isolation(unittest.TestCase):
         code = f"import sys; sys.path.insert(0, {str(Path(__file__).parent)!r}); import isolation"
         subprocess.run([sys.executable, "-c", code], env={**os.environ, "TMPDIR": str(folder)}, check=True)
         self.assertEqual((old.exists(), fresh.exists()), (False, True))
+
+    def test_no_test_module_leaves_its_undoing_to_a_module_cleanup(self):
+        for module in sorted(Path(__file__).parent.glob("test_*.py")):
+            nodes = ast.walk(ast.parse(module.read_bytes()))
+            used = {getattr(node, key, None) for node in nodes for key in ("attr", "id", "name")}
+            self.assertFalse(used & {"addModuleCleanup", "enterModuleContext"}, f"{module.name}: pytest never runs it, so use tearDownModule")
 
     def test_every_test_module_imports_isolation_first(self):
         for module in sorted(Path(__file__).parent.glob("test_*.py")):

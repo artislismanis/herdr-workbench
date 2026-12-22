@@ -56,7 +56,7 @@ atexit.register(shutil.rmtree, ROOT, ignore_errors=True)
 # Keeps the tests off your real config and run state. WORKSHOP_CONFIG and CLAUDE_CONFIG_DIR bypass HOME, so they are dropped.
 REAL_ENV = dict(os.environ)
 HOME = os.path.join(ROOT, "home")
-os.mkdir(HOME)
+os.makedirs(HOME, exist_ok=True)
 os.environ.update(HOME=HOME, XDG_CONFIG_HOME=os.path.join(HOME, ".config"), XDG_STATE_HOME=os.path.join(HOME, ".local", "state"))
 for name in ("WORKSHOP_CONFIG", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(name, None)

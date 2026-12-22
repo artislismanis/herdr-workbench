@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import compileall
 import contextlib
 import io
 import json
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -1133,10 +1135,15 @@ class WalkKey(unittest.TestCase):
             shutil.copytree(EVALS.parent / part, plugin / part, ignore=shutil.ignore_patterns("__pycache__"))
         for part in ("steps.toml", "standards.md"):
             shutil.copy(EVALS.parent / part, plugin / part)
+        compileall.compile_dir(plugin, quiet=1)
         cases = tuple(Walk.FOLDERS)
 
+        def key(case):
+            return cache.key("walk", case, "sonnet", "medium", 1, "2.1.332", ["Write"], root=plugin / "evals")
+
         def keys():
-            return {case: cache.key("walk", case, "sonnet", "medium", 1, "2.1.332", ["Write"], root=plugin / "evals") for case in cases}
+            with ThreadPoolExecutor(len(cases)) as pool:
+                return dict(zip(cases, pool.map(key, cases)))
 
         before = keys()
         self.assertEqual(keys(), before)
@@ -1208,12 +1215,18 @@ class Cached(unittest.TestCase):
             self.assertEqual(self.run_it(cached=False)[0], ["clear", "vague"])
         self.assertFalse(self.store.exists())
 
-    def test_a_case_that_failed_or_was_not_fully_graded_runs_again(self):
-        for why, given in (("failed", {"clear": [plain(verdict=False)]}), ("unknown run", {"clear": [plain(), plain(skipped=True)]}), ("stopped early", {"exits": {"clear": 2}})):
-            with self.subTest(why=why):
-                shutil.rmtree(self.store, ignore_errors=True)
-                self.run_it(**given)
-                self.assertIn("clear", self.run_it()[0])
+    def assert_runs_again(self, **given):
+        self.run_it(**given)
+        self.assertIn("clear", self.run_it()[0])
+
+    def test_a_case_that_failed_runs_again(self):
+        self.assert_runs_again(clear=[plain(verdict=False)])
+
+    def test_a_case_with_an_unknown_run_runs_again(self):
+        self.assert_runs_again(clear=[plain(), plain(skipped=True)])
+
+    def test_a_case_that_stopped_early_runs_again(self):
+        self.assert_runs_again(exits={"clear": 2})
 
     def test_an_api_error_stores_nothing_of_its_case_and_a_stored_case_is_still_reused(self):
         self.run_it(clear=[plain(verdict=False)])  # stores vague alone
