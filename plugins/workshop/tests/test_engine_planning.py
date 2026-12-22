@@ -1427,6 +1427,15 @@ class Prepare(unittest.TestCase):
         self.assertEqual((run.status, self.ticket.text), ("running", "Body"))
         self.assertGreater(len(self.tools.prompts), prompts)
 
+    def test_a_plain_retry_while_your_note_waits_for_a_slot_never_signs_off_the_old_report(self):
+        run, prompts = self.stopped_at_its_handover()
+        self.engine.full = lambda: True
+        run = self.engine.retry(run, "Leave B here.")
+        self.assertTrue(run.queued_at)
+        run = self.engine.retry(run)
+        self.assertEqual((run.status, run.queued_at, self.ticket.text), ("running", 0.0, "Body"))
+        self.assertGreater(len(self.tools.prompts), prompts)
+
     def test_the_brief_holds_what_the_tickets_before_it_agreed(self):
         self.ticket.upstream = lambda key: [("5", "### Out of scope\n\nThe edge cases go to 7.")]
         run = self.start()

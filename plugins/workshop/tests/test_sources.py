@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.sources import PERMISSIONS, GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, noted, prepared, shortened, wiki  # noqa: E402
+from workshop.sources import PERMISSIONS, GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, noted, prepared, shortened, taken_over, wiki  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import slug  # noqa: E402
 
@@ -422,12 +422,29 @@ class TicketWrites(unittest.TestCase):
     def test_github_hands_work_on_once_after_the_original(self):
         source, body, edited = GitHubSource(Path("."), "ai"), ["## Requirements\n\nR\n\n## Original ticket\n\nO"], []
         source.body = lambda key: body[0]
+        source.closed = lambda key: False
         source.rewrite = lambda key, text: edited.append(key) or body.__setitem__(0, text)
         source.hand_on("1", "9", "Test x.")
         source.hand_on("1", "#9", "Test y.")
         source.hand_on("12", "9", "Test z.")
         self.assertEqual(body[0], "## Requirements\n\nR\n\n## Original ticket\n\nO\n\n## Taken over from #1\n\nTest y.\n\n## Taken over from #12\n\nTest z.\n")
         self.assertEqual(edited, ["9", "9", "9"])
+
+    def test_github_hands_no_work_to_a_closed_issue_or_to_the_origin(self):
+        source = GitHubSource(Path("."), "ai")
+        source.body, source.rewrite = lambda key: "O", mock.Mock()
+        source.closed = lambda key: key == "9"
+        for target, why in (("#9", "#9 is closed"), ("#1", "#1 can't hand work to itself"), ("1", "#1 can't hand work to itself")):
+            with self.assertRaisesRegex(ToolError, why):
+                source.hand_on("1", target, "Test x.")
+        source.rewrite.assert_not_called()
+
+    def test_a_second_handover_keeps_what_a_person_wrote_under_the_first(self):
+        for after in ("", "\n## Next\n\nMore.\n"):
+            body = taken_over("O", "#1", "Test x.")
+            body = taken_over(f"{body}\nMine.\n\n### Mine too\n{after}", "#1", "Test y.")
+            self.assertEqual(body, f"O\n\n## Taken over from #1\n\nTest y.\n\nMine.\n\n### Mine too\n{after}")
+        self.assertEqual(taken_over("## Taken over from #1\n\n## Next\n", "#1", "Test y."), "## Taken over from #1\n\nTest y.\n\n## Next\n")
 
     def test_a_note_goes_under_its_own_heading_after_all_else_and_a_second_from_the_same_landing_replaces_it(self):
         for source, heading, first in ((self.jira(), "h2. ", "h2. Original ticket\n\nO"), (GitHubSource(Path("."), "ai"), "## ", "## Original ticket\n\nO")):

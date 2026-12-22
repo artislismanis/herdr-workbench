@@ -59,9 +59,9 @@ Nothing but the size and risk labels, written once you've chosen both, reaches t
 
 ### Work handed to another ticket
 
-A talk can agree that some work belongs to another ticket. The report then has a line for each piece, such as `HANDOFF: 9 | Test the edge cases`. Your yes writes the text into that ticket, under a heading that names the ticket it came from. A second write from the same ticket replaces the first.
+A talk can agree that some work belongs to another ticket. The report then has a line for each piece, such as `HANDOFF: 9 | Test the edge cases`. Your yes writes the text into that ticket, under a heading that names the ticket it came from. On GitHub and in a folder, a second write replaces only the first line under that heading. What you wrote below it stays.
 
-- GitHub takes an issue number, such as `9` or `#9`.
+- GitHub takes the number of another open issue, such as `9` or `#9`. A closed one stops the run.
 - Jira takes a ticket key, and also links the two tickets.
 - A folder takes the name of a file there without `.md`.
 - A `command` source can't take work, so the run stops.
