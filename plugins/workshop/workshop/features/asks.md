@@ -26,7 +26,7 @@ A number stays while its decision waits. A new stop gets a new number, and so do
 | A follow-up ticket | `1` files it and `2` skips it |
 | A question from the Lead | `yes`, a number, `talk` or your own words |
 
-You can type the label of an option in place of its number. Other words you type at a gate reject it, apart from `yes` and `talk`. So `decide` refuses words such as "approve the plan". It knows a list of them, so check how you phrase a change. For `Drop it` or a send back, it names the command to run.
+You can type the label of an option in place of its number. Other words you type at a gate reject it, apart from `yes` and `talk`. `decide` refuses words such as "approve the plan". It knows a list of them, so check how you phrase a change. For `Drop it` or a send back, it names the command to run.
 
 An answer can wait while workshop is busy. A run can ask something new in that time. `decide` then sends the run nothing. It says the decision is gone. A merge sends the commit in the list instead.
 
