@@ -445,7 +445,7 @@ class Listed(unittest.TestCase):
     def test_words_of_yes_never_reject_a_gate(self):
         self.stop("1", status="waiting", step=1, reason="Accept the plan?")
         number = str(self.only()["number"])
-        for words in ("approve", "Agree", "Yes.", "1 yes", "Yes please", "looks good", "all good", "Accept the plan", "I agree", "approve the plan", "yes, thanks"):
+        for words in ("approve", "Agree", "Yes.", "1 yes", "Yes please", "looks good", "all good", "Accept the plan", "I agree", "approve the plan", "yes, thanks", "please accept", "all accepted"):
             with self.subTest(words), mock.patch("workshop.engine.Engine.reject", autospec=True) as rejected:
                 code, _, err = self.run_main("decide", number, words)
                 self.assertEqual(code, 1)

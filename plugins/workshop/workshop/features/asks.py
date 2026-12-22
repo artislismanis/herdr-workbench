@@ -36,7 +36,7 @@ NAMED = re.compile(r"[\w.-]+/[\w.-]+")
 HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)
 UNREADABLE = (Park, PipelineError, ToolError, AttributeError, KeyError, IndexError, OSError, TypeError, ValueError)
 CLEAR_YES = frozenset("accept accepted agree agreed approve approved confirm confirmed lgtm ok okay y yeah yep yes yup".split())  # one of these first is a yes, whatever follows
-YES_WORDS = frozenset("all acceptaccepted agree agreed ahead approve approved as confirm confirmed correct do fine for go good great is it lgtm looks ok okay option please proceed recommendation right ship sounds sure that the this with works y yeah yep yes yup".split())
+YES_WORDS = frozenset("all accept accepted agree agreed ahead approve approved as confirm confirmed correct do fine for go good great is it lgtm looks ok okay option please proceed recommendation right ship sounds sure that the this with works y yeah yep yes yup".split())
 
 
 @dataclass
