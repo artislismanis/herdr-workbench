@@ -111,15 +111,13 @@ class OnRealGit(Case):
                 self.tools.pr = {"state": state, "headRefOid": head}
                 self.assert_kept(self.drop(pr=PR), "workshop/7 has 1 commit that isn't on main or in a merged PR")
 
-    def test_an_untracked_file_keeps_it_all(self):
-        (self.work / "note.txt").write_text("mine")
-        self.assert_kept(self.drop(), "uncommitted or untracked files")
-
-    def test_an_uncommitted_change_keeps_it_all(self):
-        self.commit("a")
-        git(self.work, "push", "-q", "origin", "HEAD:main")
-        (self.work / "a").write_text("changed")
-        self.assert_kept(self.drop(), "uncommitted or untracked files")
+    def test_an_untracked_file_or_an_uncommitted_change_keeps_it_all(self):
+        for name in ("note.txt", "a"):
+            with self.subTest(name):
+                (self.work / name).write_text("mine")
+                self.assert_kept(self.drop(), "uncommitted or untracked files")
+                self.commit(name)
+                git(self.work, "push", "-q", "origin", "HEAD:main")
 
     def test_a_review_of_an_open_pr_leaves_nothing_as_github_has_it_all(self):
         head = self.commit("a")

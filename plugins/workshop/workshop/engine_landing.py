@@ -404,17 +404,14 @@ class Landing:
 
     def _clear_dropped(self, run: Run) -> None:
         """A dropped run's checkout goes where it holds no work. One that another run records stays: a run on a PR only gives up its claim."""
-        if not run.worktree or not self._shares_checkout(run):
-            self._tidy(run, dropped=True)
-        elif run.on_a_pr:
-            self._release(run)
-        else:
-            self._sweep_scratchpads(run)
-            self.store.event(run, "kept_worktree", reason=f"another run, {self._sharing(run).key}, uses it too")
-
-    def _try_clear_dropped(self, run: Run) -> None:
         try:
-            self._clear_dropped(run)
+            if not run.worktree or not self._shares_checkout(run):
+                self._tidy(run, dropped=True)
+            elif run.on_a_pr:
+                self._release(run)
+            else:
+                self._sweep_scratchpads(run)
+                self.store.event(run, "kept_worktree", reason=f"another run, {self._sharing(run).key}, uses it too")
         except STOPS as failed:  # the run has ended, whatever stays behind
             self.store.event(run, "check_failed", reason=f"clean-up after the drop: {failed}")
 

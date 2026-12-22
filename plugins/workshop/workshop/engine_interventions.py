@@ -316,7 +316,7 @@ class Interventions:
             run.status, run.reason, run.blocked_at, run.your_turn, run.wake_at = "done", "", 0.0, False, 0.0
             run.step = len(run.pipeline["steps"])
             self.save(run)
-            self._try_clear_dropped(run)
+            self._clear_dropped(run)
             return run
         self._post(run, f"Dropped. {reason}".strip())
         self.store.event(run, "dropped", reason=reason)
@@ -326,7 +326,7 @@ class Interventions:
         self._move(run, "dropped")
         self._count_unpushed(run)
         self.save(run)
-        self._try_clear_dropped(run)
+        self._clear_dropped(run)
         return run
 
     def resume(self, run: Run, person: bool = False) -> Run:
