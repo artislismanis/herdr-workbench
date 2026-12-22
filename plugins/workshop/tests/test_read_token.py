@@ -261,7 +261,7 @@ class Doctor(unittest.TestCase):
     def test_the_read_only_token_is_checked_for_reading_and_refused_a_push_a_label_and_a_pull_request(self):
         refused = done(128, err="remote: Permission to o/r.git denied to x.\nfatal: unable to access: The requested URL returned error: 403")
         with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
-            found, calls = self.asked(lambda: read_token_checks("r", Path("/r"), READ), self.https, self.filled, answer(200), refused, answer(403), answer(403), answer(403))
+            found, calls = self.asked(lambda: list(read_token_checks("r", Path("/r"), READ)), self.https, self.filled, answer(200), refused, answer(403), answer(403), answer(403))
         self.assertEqual([(r.name, r.ok) for r in found], [("r read-only token reads", True), ("r git uses the read-only token", True), ("r read-only token push refused", True), ("r read-only token writes", True)])
         self.assertEqual({c.kwargs["env"]["GH_TOKEN"] for c in calls if "env" in c.kwargs and c.kwargs["env"].get("GH_TOKEN") != "yours"}, {READ})
 
@@ -270,7 +270,7 @@ class Doctor(unittest.TestCase):
         found, _ = self.asked(lambda: push_refused("r", Path("/r"), "o/r", READ, ok), done())
         self.assertEqual((found.ok, "can push to o/r" in found.detail), (False, True))
         with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
-            found, _ = self.asked(lambda: read_token_checks("r", Path("/r"), READ), self.https, self.filled, answer(200), done(), answer(422), answer(201), answer(403))
+            found, _ = self.asked(lambda: list(read_token_checks("r", Path("/r"), READ)), self.https, self.filled, answer(200), done(), answer(422), answer(201), answer(403))
         self.assertEqual([r.ok for r in found], [True, True, False, False])
         self.assertIn("can write issues, pulls", found[3].detail)
 
@@ -284,14 +284,14 @@ class Doctor(unittest.TestCase):
         self.assertEqual((found.ok, calls), (False, []))
         for answers in ((answer(500), answer(500), answer(500)), (answer(404), answer(0, code=1), answer(403))):
             with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
-                found, _ = self.asked(lambda: read_token_checks("r", Path("/r"), READ), self.https, self.filled, answer(200), done(128, err="fatal: 500"), *answers)
+                found, _ = self.asked(lambda: list(read_token_checks("r", Path("/r"), READ)), self.https, self.filled, answer(200), done(128, err="fatal: 500"), *answers)
             self.assertTrue(found[3].ok)
             self.assertIn("warning: can't tell", found[3].note)
             self.assertFalse(found[2].ok)
 
     def test_an_ssh_origin_proves_nothing_and_warns_the_agent_uses_your_key(self):
         with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
-            found, calls = self.asked(lambda: read_token_checks("r", Path("/r"), READ), done(out="git@github.com:o/r.git"), answer(200), answer(403), answer(403), answer(403))
+            found, calls = self.asked(lambda: list(read_token_checks("r", Path("/r"), READ)), done(out="git@github.com:o/r.git"), answer(200), answer(403), answer(403), answer(403))
         self.assertIn("read-only agent's push uses your key", found[1].note)
         self.assertEqual((found[2].ok, "proved nothing" in found[2].note), (True, True))
         self.assertFalse(any(c.args[0][:2] == ["git", "push"] for c in calls))
@@ -303,7 +303,7 @@ class Doctor(unittest.TestCase):
         found = token_file(path, "read-only token file")
         self.assertEqual((found.name, found.note.startswith("warning:")), ("read-only token file", True))
         with mock.patch("workshop.doctor.github_repo", return_value="o/r"):
-            reads, _ = self.asked(lambda: read_token_checks("r", Path("/r"), READ), self.https, self.filled, answer(200, "Github-Authentication-Token-Expiration: 2999-01-01 00:00:00 UTC\n"), done(128, err="403"), answer(403), answer(403), answer(403))
+            reads, _ = self.asked(lambda: list(read_token_checks("r", Path("/r"), READ)), self.https, self.filled, answer(200, "Github-Authentication-Token-Expiration: 2999-01-01 00:00:00 UTC\n"), done(128, err="403"), answer(403), answer(403), answer(403))
         self.assertIn("the token expires 2999-01-01", reads[0].note)
 
     def run_doctor(self, agent, read):
@@ -314,7 +314,7 @@ class Doctor(unittest.TestCase):
                 (files / key).write_text(token)
                 github[key] = str(files / key)
         shown = [Result("r launch", False, f"saw {agent} and {read}", f"saw {read}")]
-        with mock.patch("workshop.doctor._repo", return_value=shown), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
+        with mock.patch("workshop.doctor._repo", side_effect=lambda *args: [args[9](r) for r in shown]), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)), mock.patch("workshop.doctor.models", return_value=[]):
             return doctor({"github": github, "repos": {"r": {}}}, token=agent, read=read)
 
     def test_builders_using_your_login_is_warned_of_only_with_just_the_read_key(self):

@@ -1039,7 +1039,12 @@ class Counting(unittest.TestCase):
     def test_doctor_marks_a_skipped_check(self):
         results = [Result("name resolution", False, "DNS can't resolve api.github.com"), Result("gh login", True, note="skipped: DNS can't resolve api.github.com", skipped=True)]
         out = io.StringIO()
-        with cli_patch("doctor", return_value=results), contextlib.redirect_stdout(out):
+        def checked(*args):
+            for result in results:
+                args[-1](result)
+            return results
+
+        with cli_patch("doctor", side_effect=checked), contextlib.redirect_stdout(out):
             self.assertEqual(cli.show_doctor({}, False, False), 1)
         self.assertEqual(out.getvalue(), "FAIL name resolution: DNS can't resolve api.github.com\nskip gh login: skipped: DNS can't resolve api.github.com\n")
 
