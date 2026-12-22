@@ -270,6 +270,7 @@ class Listed(unittest.TestCase):
 
     def test_a_dropped_merge_stays_when_the_merge_fails(self):
         self.store.write("dropped-merges.json", {PR: {"why": "its run went back to work", "run": "", "told": True}})
+        self.pr()
         one = self.only()
         self.assertEqual((one["kind"], one["why_now"]), ("merge", ["its run went back to work"]))
 

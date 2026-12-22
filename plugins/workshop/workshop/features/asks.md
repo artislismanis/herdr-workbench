@@ -22,7 +22,7 @@ A number stays while its decision waits. A new stop gets a new number, and so do
 | A stopped run or a gate | `yes` for the recommendation, the number of an option, `talk` or your own words |
 | A stop with several questions | `talk`, your own words, or `yes` if each question has a recommendation. The entry gives each one |
 | A run that waits for a talk | `talk` or `yes` |
-| A merge | `yes` or `1` |
+| A merge | `yes` or `1`. None where the last read of GitHub lacks the commit of the PR: `decide` says what to run |
 | A follow-up ticket | `1` files it and `2` skips it |
 | A question from the Lead | `yes`, a number, `talk` or your own words |
 

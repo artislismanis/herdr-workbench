@@ -158,7 +158,9 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
         ask = f"Your go on #{number} was dropped. Merge it?" if url in dropped else f"Merge #{number}, {pr['title']}?"
         snoozed = any(row.key == url and row.group == "Snoozed" for row in standing.rows)
         ident = f"pr|{url}|dropped|{pr.get('head', '')}|{why}" if url in dropped else f"pr|{url}|merge|{pr.get('head', '')}"
-        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=[(1, "Merge it", "merge", pr.get("head", ""))], picked=1, why=why, holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, len(waiting), rank("merge")), repo=repo, key="merge", url=url, head=pr.get("head", "")))
+        head = pr.get("head", "")
+        options = [(1, "Merge it", "merge", head)] if head else []
+        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head else None, why=why if head else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, len(waiting), rank("merge")), repo=repo, key="merge", url=url, head=head))
     for draft in followups.waiting(engine):
         ref = f"{draft['repo']}/{draft['key']}"
         found.append(Found(f"follow|{draft['number']}", "draft", f"File a follow-up ticket: {draft['title']}?", ref=ref, why_now=[draft["problem"], f"Fix: {draft['fix']}"], options=[(1, "File it", "file", str(draft["number"])), (2, "Skip it", "skip", str(draft["number"]))], holds_up="Only this draft waits.", order=(False, 0, rank("check")), repo=draft["repo"], key=draft["key"]))
@@ -334,6 +336,8 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
         if not one.run or one.kind == "draft":
             raise ToolError(f"Decision {number} has no run to open a talk for.")
         return engine.dispatch("talk", one.ref)
+    if one.kind == "merge" and not one.head:
+        raise ToolError(f"The list has no commit to merge for {one.url}. Check the PR, then run `workshop merge {one.url}`.")
     if len(one.cards) > 1:
         return send_series(engine, cfg, one, choice)
     found = option(one, choice)
