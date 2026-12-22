@@ -17,6 +17,7 @@ from workshop.__main__ import main  # noqa: E402
 from workshop.doctor import models, trials  # noqa: E402
 from workshop.features import trial  # noqa: E402
 from workshop.pipeline import PipelineError, expand, validate  # noqa: E402
+from workshop.store import Store  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case  # noqa: E402
 
@@ -97,6 +98,20 @@ class Running(Case):
         self.assertEqual({row["arm"] for row in self.logged("ai-review")}, {"trial"})
 
 
+    def test_a_question_at_the_step_is_logged_against_it(self):
+        run = self.to_review("trial")
+        (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It shows.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.finish_agent(run, run.step_agent, "ai-review")
+        self.assertEqual([e.get("step") for e in self.engine.store.history() if e["type"] == "waiting"], ["ai-review"])
+
+    def test_a_restart_draws_again(self):
+        self.to_review("trial")
+        run = self.engine.start("repo", "DE-1", self.root, "main", reviewed(), self.source, restart=True)
+        with drawing("main"):
+            run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual(run.arms["ai-review"]["arm"], "main")
+
+
 def ev(kind, key="1", day=10, **fields):
     return {"at": f"2026-12-{day:02d}T00:00:00Z", "type": kind, "repo": "alpha", "key": key, **fields}
 
@@ -150,9 +165,10 @@ class Doctor(unittest.TestCase):
         log = [ev("claimed"), step("running", "main"), ev("claimed", "2"), step("running", "trial", key="2")]
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "events.jsonl"
-            for more, warned in ((log, True), ([ev("trial_read")], False)):
-                with path.open("a", encoding="utf-8") as file:
-                    file.writelines(json.dumps(e) + "\n" for e in more)
+            path.write_text("".join(json.dumps(e) + "\n" for e in log), encoding="utf-8")
+            for read, warned in ((False, True), (True, False)):
+                if read:
+                    Store(Path(tmp)).note("workshop", "trial", "trial_read")
                 before = path.read_bytes()
                 self.assertEqual([(r.name, "workshop stats --by-arm" in r.note) for r in trials(used, path)], [("trial ai-review", True)] if warned else [])
                 self.assertEqual(path.read_bytes(), before)
