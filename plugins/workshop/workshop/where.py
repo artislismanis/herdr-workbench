@@ -75,7 +75,7 @@ def _sent_back(run: Run) -> str:
     return f"Sent back by {sender['id']}" + (f", round {done} of {rule['max']}" if rule and done else "") + "."
 
 
-def _state(run: Run) -> str:
+def state(run: Run) -> str:
     if run.status in ("done", "parked"):
         return "finished" if run.status == "done" else "parked"
     if run.status == "waiting":
@@ -98,7 +98,7 @@ def text(run: Run, folder: Path) -> str:
     if step is None:
         lines.append("Now: finished. No step is left to run.")
     else:
-        lines.append(f"Now: `{step['id']}`, {_state(run)}.")
+        lines.append(f"Now: `{step['id']}`, {state(run)}.")
         if reason and run.status in ("parked", "waiting"):
             lines.append(f"Why: {reason}")
         if run.reworking and (note := _sent_back(run)):

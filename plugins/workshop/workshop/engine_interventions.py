@@ -6,13 +6,18 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge, files_of, holding, sharing
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
 from .review import proposed_places, verdicts
 from .shell import Unanswered
 from .store import Run, run_fields
+
+
+def _on_files(run: Run) -> bool:
+    """Whether the run waits on shared files. One held since before `waits_on` was kept says so by `files_due`."""
+    return run.on_hold or awaits_files(run) and bool(run.wake_at)
 
 
 class Interventions:
@@ -84,14 +89,14 @@ class Interventions:
 
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
-        timed = word != "retry" and run.status == "running" and (run.wake_at > self.clock() or awaits_files(run) and bool(run.wake_at))  # a step waiting to try again, or on shared files, which a person can call off
+        timed = word != "retry" and run.status == "running" and (run.wake_at > self.clock() or _on_files(run))  # a step waiting to try again, or on shared files, which a person can call off
         queued = word != "pass" and bool(run.queued_at)  # an answer waiting for a free slot, which a person can call off
         if run.status not in ("parked", "waiting") and not timed and not queued and not (word == "drop" and run.your_turn):
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
-        if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and awaits_files(run)) and not self._watching_stopped(run):
+        if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and _on_files(run)) and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
 
     def _lose_go(self, run: Run, why: str) -> None:
@@ -208,8 +213,11 @@ class Interventions:
         step = run.current
         assert step is not None  # _check made sure of it
         self._intervened(run, "pass", said=note or "pass")
-        if awaits_files(run) and run.wake_at:  # the pass ends the wait on shared files, not the step after it
+        if _on_files(run):  # the pass ends the wait on shared files, not the step after it
+            others = holding(self.store, run.repo, self.overlap_waits_for(run))
+            run.waived += [other.key for other, _ in sharing(self.store, others, files_of(self.store, run), {run.key, *run.waived}) if self._priority(other)]
             run.files_due, run.reason, run.wake_at = False, "", 0.0
+            run.end_hold()
             return self.advance(run)
         if run.over_budget:
             return self._carry_on(run, step, note)
@@ -541,11 +549,25 @@ class Interventions:
         run.status, run.reason, run.blocked_at = "running", "", 0.0
         self.store.event(run, "answered")
         prompt = f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step."
-        if self.full():  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
+        if self.full() and not self._open_to_a_note(run, step):  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
             run.queued_at, run.queued_prompt = self.clock(), prompt
             self.save(run)
             return run
         return self._send_answer(run, prompt)
+
+    def _open_to_a_note(self, run: Run, step: dict[str, Any]) -> bool:
+        """Whether the agent `_send_answer` would reach is alive now. A step that starts again in a new agent has none."""
+        if run.phase == "prompted":
+            agent = run.step_agent or run.agent
+        elif step.get("fresh"):
+            return False
+        else:
+            agent = run.agent
+        try:
+            status = self.tools.agent_status(agent)
+            return status != "gone" and (run.phase == "prompted" or not self._replaces(run, step, status))
+        except Unanswered:  # no answer isn't a yes
+            return False
 
     def resume_answer(self, run: Run) -> Run:
         """An answer that waited for a slot goes to the agent now."""

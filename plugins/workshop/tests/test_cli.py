@@ -69,6 +69,44 @@ class Merge(unittest.TestCase):
             with self.assertRaisesRegex(ToolError, "checks"):
                 self.merge({"merge": "admin"}, "")
 
+    def requiring(self, required, **states):
+        """A merge with these checks on the head, where the base requires those in required, or can't say."""
+        engine = merging_engine()
+        engine.tools.checks.return_value = ("head", [{"name": name, "state": state, "link": ""} for name, state in states.items()])
+        engine.tools.open_threads.return_value = 0
+        engine.tools.required_checks.side_effect = required if isinstance(required, Exception) else lambda url, branch: required
+        engine.store.all.return_value = []
+        with cli_patch("repo_of", return_value=("r", "9")):
+            try:
+                return engine, cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL)
+            except ToolError as refused:
+                engine.tools.merge.assert_not_called()
+                return engine, str(refused)
+
+    def test_an_unrequired_check_still_going_is_named_and_does_not_hold_the_merge(self):
+        engine, said = self.requiring(["test"], test="SUCCESS", evals="IN_PROGRESS")
+        engine.tools.merge.assert_called_once_with(self.URL, True, "head")
+        self.assertIn("Still going, and not required: evals.", said)
+        engine.store.note.assert_called_once_with("r", "merge", "merged_early", pr=self.URL, checks=["evals"])
+
+    def test_a_required_check_going_or_not_reported_holds_the_merge(self):
+        self.assertIn("checks pending", self.requiring(["test"], test="IN_PROGRESS", evals="SUCCESS")[1])
+        for states in ({"evals": "SUCCESS"}, {"evals": "IN_PROGRESS"}, {}):
+            with self.subTest(states):
+                self.assertIn("checks pending: main requires test, not started yet", self.requiring(["test"], **states)[1])
+
+    def test_a_failed_or_cancelled_check_refuses_the_merge_required_or_not(self):
+        for state in ("FAILURE", "CANCELLED"):
+            for states in ({"test": "SUCCESS", "evals": state}, {"test": state, "evals": "SUCCESS"}):
+                with self.subTest(states):
+                    self.assertIn("checks failed", self.requiring(["test"], **states)[1])
+
+    def test_with_no_required_checks_or_none_readable_every_check_is_waited_for(self):
+        for required in ([], ToolError("403")):
+            with self.subTest(required):
+                self.assertIn("checks pending", self.requiring(required, test="SUCCESS", evals="IN_PROGRESS")[1])
+                self.requiring(required, test="SUCCESS", evals="SUCCESS")[0].tools.merge.assert_called_once_with(self.URL, True, "head")
+
     def test_an_open_thread_stops_even_an_admin_merge(self):
         self.threads = 2
         with self.assertRaisesRegex(ToolError, "2 open threads"):
@@ -250,6 +288,12 @@ class DraftMerge(unittest.TestCase):
                 name, saved = self.engine.store.write.call_args.args
                 entry = {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": names, "since": 1000.0, "rounds": 0, "run": "", "ready": True}
                 self.assertEqual((name, saved[self.URL]), ("merging.json", entry))
+
+    def test_a_required_check_that_leaving_draft_does_not_start_holds_the_merge(self):
+        self.engine.tools.required_checks.return_value = ["test"]
+        with self.assertRaisesRegex(ToolError, "requires test, not started yet"):
+            self.merge()
+        self.engine.tools.merge.assert_not_called()
 
     def test_with_no_check_started_it_waits_briefly_and_merges_in_the_same_call(self):
         self.merge()
@@ -719,7 +763,7 @@ class BoundMerge(unittest.TestCase):
                 self.merge(head)
             self.assertNotIsInstance(caught.exception, HeadMoved)
 
-RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn"}
+RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since"}
 
 
 class Status(unittest.TestCase):
@@ -740,6 +784,15 @@ class Status(unittest.TestCase):
         self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
         self.assertEqual(set(shown), {"runs", "held", "skipped"})
         self.assertEqual(set(shown["runs"][0]), RUN_KEYS)
+
+    def test_a_held_run_is_listed_as_held_with_the_run_it_waits_on_and_for_how_long(self):
+        engine = mock.Mock()
+        engine.store.all.return_value = [a_run("7", reason="Waits for 8.", waits_on="8", held_since=100.0, wake_at=8000.0)]
+        engine.clock.return_value = 7300.0
+        engine.throttle.hold_new.return_value = ""
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": tempfile.mkdtemp()}), mock.patch.multiple(cli, your_pile=mock.Mock(return_value=""), running=mock.Mock(return_value=[])), mock.patch.object(cli.lead, "pending", return_value=[]), mock.patch.object(cli.reconcile, "pending", return_value=[]), mock.patch.object(cli.followups, "waiting", return_value=[]), contextlib.redirect_stdout(io.StringIO()) as out:
+            cli.show_status(engine, {})
+        self.assertEqual(out.getvalue(), "held      r/7 qa Waits for 8. Held for 2h.\n")
 
 
 def a_run(key, **fields):

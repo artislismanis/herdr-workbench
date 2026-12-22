@@ -4,6 +4,10 @@
 # With file arguments only those scripts are checked, as a hook wants.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
+# A full run waits its turn in the machine's line for full suites, where the wrapper is here.
+if [ "$#" -eq 0 ] && [ -z "${LINT_IN_LINE:-}" ] && [ -x plugins/workshop/bin/workshop ]; then
+  LINT_IN_LINE=1 exec plugins/workshop/bin/workshop suite -- bash lint.sh
+fi
 
 if [ "$#" -gt 0 ]; then
   files=("$@")

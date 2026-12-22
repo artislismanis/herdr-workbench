@@ -1,10 +1,13 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.__main__ import show_status  # noqa: E402
 from workshop.launch import bad_liveness, running  # noqa: E402
 from workshop.boardview import doing  # noqa: E402
 from workshop.tick import resume_answers, set_room, tick  # noqa: E402
@@ -23,9 +26,88 @@ class AnswerWaitsForASlot(Case):
         self.full = False
         self.engine.full = lambda: self.full
 
-    def test_an_answer_with_every_slot_full_is_kept_and_not_sent(self):
+    def gone(self):
+        run = self.asked()
+        self.tools.statuses[run.step_agent or run.agent] = "gone"
+        self.full = True
+        return run
+
+    def parked(self):
+        run = self.asked()
+        (self.kept() / "ask.md").unlink()
+        run.status, run.phase, run.reason = "parked", "", "A conflict needs your call."
+        self.engine.save(run)
+        self.full = True
+        return run
+
+    def assert_sent(self, run, before, words):
+        """`words` is what the agent's prompt has to say."""
+        self.assertEqual((run.queued_at, run.queued_prompt), (0.0, ""))
+        sent = self.tools.prompts[before:]
+        self.assertEqual([name for name, _ in sent], [run.agent])
+        self.assertIn(words, sent[0][1])
+
+    def assert_queued(self, run, before):
+        self.assertTrue(run.queued_at)
+        self.assertEqual(len(self.tools.prompts), before)
+
+    def test_an_answer_to_an_open_agent_goes_at_once_with_every_slot_full(self):
         run = self.asked()
         self.full = True
+        before = len(self.tools.prompts)
+        self.assert_sent(self.engine.answer(run, "Use v2"), before, "Use v2")
+
+    def test_an_answer_to_a_fresh_steps_agent_goes_at_once(self):
+        run = self.start()
+        run.pipeline["steps"][0]["fresh"] = True
+        run.phase = ""
+        self.engine.save(run)
+        self.engine._prompt_agent(run, run.current)
+        run.phase = "prompted"
+        (self.kept() / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tools.statuses[run.step_agent] = "idle"
+        self.tools.statuses[run.agent] = "gone"
+        run = self.engine.advance(run)
+        self.engine.full = lambda: True
+        before = len(self.tools.prompts)
+        run = self.engine.answer(run, "Use v2")
+        self.assertEqual(run.queued_at, 0.0)
+        self.assertEqual([name for name, _ in self.tools.prompts[before:]], [run.step_agent])
+
+    def test_a_retry_note_on_a_question_goes_at_once_with_every_slot_full(self):
+        run = self.asked()
+        self.full = True
+        before = len(self.tools.prompts)
+        self.assert_sent(self.engine.retry(run, "Use v2"), before, "Use v2")
+
+    def test_a_retry_note_on_a_parked_step_of_the_runs_agent_goes_at_once(self):
+        run = self.parked()
+        before = len(self.tools.prompts)
+        self.assert_sent(self.engine.retry(run, "Keep both sides"), before, "answers.md")
+        self.assertIn("A: Keep both sides", (self.kept() / "answers.md").read_text(encoding="utf-8"))
+
+    def test_a_note_for_a_fresh_step_with_no_agent_of_its_own_queues(self):
+        run = self.parked()
+        run.current["fresh"] = True
+        before = len(self.tools.prompts)
+        self.assert_queued(self.engine.retry(run, "Look again"), before)
+
+    def test_a_note_for_an_agent_that_will_be_replaced_queues(self):
+        run = self.parked()
+        self.tools.read_token = "key"
+        run.agent_kind = "stale"
+        before = len(self.tools.prompts)
+        self.assert_queued(self.engine.retry(run, "Look again"), before)
+
+    def test_no_answer_from_herdr_queues(self):
+        run = self.asked()
+        self.full = True
+        self.tools.unanswered = {run.step_agent or run.agent}
+        before = len(self.tools.prompts)
+        self.assert_queued(self.engine.answer(run, "Use v2"), before)
+
+    def test_an_answer_to_a_gone_agent_with_every_slot_full_is_kept_and_not_sent(self):
+        run = self.gone()
         before = len(self.tools.prompts)
         run = self.engine.answer(run, "Use v2")
         self.assertEqual(len(self.tools.prompts), before)
@@ -38,35 +120,36 @@ class AnswerWaitsForASlot(Case):
         self.assertEqual((run.queued_at, "Use v2" in self.tools.prompts[-1][1]), (0.0, True))
 
     def test_a_tick_with_a_free_slot_sends_the_answer_to_the_same_agent(self):
-        run = self.asked()
-        self.full = True
-        run = self.engine.answer(run, "Use v2")
+        run = self.engine.answer(self.gone(), "Use v2")
+        self.tools.statuses[run.step_agent or run.agent] = "idle"
         self.full = False
         resume_answers(self.engine)
         self.assertTrue(any(a == (run.step_agent or run.agent) and "Use v2" in text for a, text in self.tools.prompts))
         self.assertEqual(self.engine.store.load(run.repo, run.key).queued_at, 0.0)
 
     def test_a_tick_with_no_free_slot_leaves_it_waiting(self):
-        run = self.asked()
-        self.full = True
-        self.engine.answer(run, "Use v2")
+        run = self.engine.answer(self.gone(), "Use v2")
         resume_answers(self.engine)
         self.assertTrue(self.engine.store.load(run.repo, run.key).queued_at)
 
     def test_a_gone_agent_starts_the_step_again(self):
-        run = self.asked()
-        self.full = True
-        self.engine.answer(run, "Use v2")
-        self.tools.statuses[run.step_agent or run.agent] = "gone"
+        run = self.engine.answer(self.gone(), "Use v2")
+        started, before = len(self.tools.started), len(self.tools.prompts)
         self.full = False
         resume_answers(self.engine)
+        self.assertEqual(self.tools.started[started:], [run.agent])
+        self.assertEqual(len(self.tools.prompts), before + 1)
         self.assertEqual(self.engine.store.load(run.repo, run.key).queued_at, 0.0)
 
+    def test_status_says_a_queued_answer_waits_for_a_free_slot(self):
+        run = self.queued()
+        self.engine.throttle.hold_new = lambda running: ""
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            show_status(self.engine, {})
+        self.assertIn(f"{run.repo}/{run.key} {run.current['id']} answer queued, waiting for a free slot", out.getvalue())
 
     def queued(self):
-        run = self.asked()
-        self.full = True
-        return self.engine.answer(run, "Use v2")
+        return self.engine.answer(self.gone(), "Use v2")
 
     def test_a_queued_run_can_be_dropped(self):
         run = self.engine.drop(self.queued(), "not needed")
@@ -96,7 +179,9 @@ class AnswerWiring(Case):
         (self.engine.store.root / "runs" / f"repo--{key}").mkdir(exist_ok=True)
         (self.engine.store.root / "runs" / f"repo--{key}" / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.tools.statuses[run.step_agent or run.agent] = "idle"
-        return self.engine.advance(run)
+        run = self.engine.advance(run)
+        self.tools.statuses[run.step_agent or run.agent] = "gone"
+        return run
 
     def test_max_active_decides_whether_an_answer_waits(self):
         set_room(self.engine, {"max_active": 0})
@@ -125,6 +210,7 @@ class AnswerWiring(Case):
         self.now += 1
         self.engine.answer(first, "one")
         before = len(self.tools.prompts)
+        self.tools.statuses.update({run.step_agent or run.agent: "idle" for run in (first, second)})
         self.engine.full = lambda: len(self.tools.prompts) > before
         resume_answers(self.engine)
         sent = self.tools.prompts[before:]

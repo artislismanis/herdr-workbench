@@ -50,7 +50,8 @@ def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, 
             step = next((step for step in loaded["steps"] if step["id"] == name), None) or expand({"steps": [name]}, name)["steps"][0]
             ticket = Run(repo="", key="", repo_path="", base="main", pipeline=loaded, branch=branch, fixing=fixing)
             fills = {"{commits}": commit_rules(ticket, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), "{rubric}": str(run / "rubric.md"),
-                     "{out}": str(run / f"{name}.md"), "{queued}": NOTHING_QUEUED if step.get("queues") else "", **(values or {}), **marks}
+                     "{out}": str(run / f"{name}.md"), "{queued}": NOTHING_QUEUED if step.get("queues") else "",
+                     "{named-test}": "", **(values or {}), **marks}
             # As for an empty queue, and a source with no sizes to agree.
             sizes = estimating([]) if step.get("queues") and "section" in step else ""
             if packed and step[prompt] in PACKED:
