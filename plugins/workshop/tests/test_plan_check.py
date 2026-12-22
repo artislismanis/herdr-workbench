@@ -36,7 +36,7 @@ AFTER = {
 }
 CHANGED = [
     "a.py#EVENTS.two", "a.py#Store", "a.py#Store.added", "a.py#Store.event", "a.py#gone",
-    "blob.bin", "conf.toml", "data.yaml", "docs.md#answering", "docs.md#answering-1", "loose.py", "new.py", "old.py", "quiet.py", "run.sh",
+    "blob.bin", "conf.toml", "data.yaml", "docs.md#answering", "docs.md#answering-1", "loose.py", "new.py", "old.py", "run.sh#greet",
 ]
 
 
@@ -65,10 +65,34 @@ class Changed(unittest.TestCase):
             self.assertEqual(plan_check.changed(Path(folder), "main"), CHANGED)
 
 
-    def test_imports_and_blank_lines_change_no_part(self):
+    def test_imports_comments_and_blank_lines_outside_a_name_change_no_part(self):
+        for path, before, after in (
+            ("a.py", "import os\n\nx = 1\n", "import os\nimport re\n\n# why\n\nx = 1\n"),
+            ("a.sh", "#!/bin/sh\n# why\nsource a.sh\n", "#!/bin/sh\n# why not\n\n. \"$HOME/b.sh\"  # b\n"),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.changed(path, before, after), [])
+
+    def test_a_line_that_only_looks_like_a_comment_or_import_is_kept(self):
+        for path, code in (
+            ("a.py", "#!/usr/bin/env python{0}\n"),
+            ("a.sh", "#!/bin/{0}sh\n"),
+            ("a.py", 'print("""\n# {0}\n""")\n'),
+            ("a.sh", "cat <<-'END'\n# {0}\nEND\n"),
+            ("a.sh", "source a.sh && run {0}\n"),
+            ("a.js", "// {0}\n"),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(self.changed(path, code.format(1), code.format(2)), [path])
+
+    def test_a_shell_function_is_named_with_the_one_round_it(self):
+        code = "outer() {{\n  inner() {{\n    echo {0}\n  }}\n}}\none() {{ echo {0}; }} # why\ntwo() {{\n  :\n}}\n"
+        self.assertEqual(self.changed("a.sh", code.format(1), code.format(2)), ["a.sh#one", "a.sh#outer.inner"])
+
+    def changed(self, path, before, after):
         with tempfile.TemporaryDirectory() as folder:
-            repo(Path(folder), {"a.py": "import os\n\nx = 1\n"}, {"a.py": "import os\nimport re\n\n\nx = 1\n"})
-            self.assertEqual(plan_check.changed(Path(folder), "main"), [])
+            repo(Path(folder), {path: before}, {path: after})
+            return plan_check.changed(Path(folder), "main")
 
 
 class Opening(Case):

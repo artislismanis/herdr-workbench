@@ -334,7 +334,8 @@ def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
     return owned
 
 
-NAMED = (".py", ".md", ".mdx")  # the files whose parts can be told apart
+SHELL = (".sh", ".bash", ".zsh", ".bats")
+NAMED = (".py", ".md", ".mdx", *SHELL)  # the files whose parts can be told apart
 
 
 def _whole(entry: str) -> str:

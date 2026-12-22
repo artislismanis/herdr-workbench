@@ -1,19 +1,23 @@
 """The plan check: the parts of files each PR changed against the ones its plan named, and the clashes the file hold let through."""
 
 import ast
+import io
 import re
 import time
+import tokenize
 from pathlib import Path
 from typing import Any
 
 from .. import pack
-from ..engine_base import NAMED, STOPS, _within, delivers, files_of, shared
+from ..engine_base import NAMED, SHELL, STOPS, _within, delivers, files_of, shared
 from ..events import Event, Field
 from ..store import Run, stamp
 
 HEADING = re.compile(r" {0,3}#{1,6}\s+(.*?)(\s+#+)?\s*$")
 FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+HEREDOC = re.compile(r"""(?<!<)<<-?\s*\\?(['"]?)([A-Za-z_]\w*)\1""")
+SOURCE = re.compile(r"""\s*(source|\.)\s+("[^"]*"|'[^']*'|[^\s;&|<>"'`()]+)(\s+#.*)?\s*$""")
 
 Span = tuple[int, int, str]  # first line, last line and name
 
@@ -77,19 +81,57 @@ def names_at(spans: list[Span], line: int) -> set[str]:
     return {name for name in tied if not any(name.startswith(f"{other}.") for other in tied)}
 
 
+def shell_spans(tree: pack.Tree, lines: list[str]) -> list[Span]:
+    """The functions of a shell file, a nested one as `outer.inner`."""
+    spans: list[Span] = []
+    # a comment after `}` would hide the end of a one-line function
+    bare = [re.sub(r"\}\s+#.*", "}", line) for line in lines]
+    for at, end, name in pack.script_functions(bare, tree):
+        outer = [known for start, last, known in spans if start <= at and end + 1 <= last]
+        spans.append((at + 1, end + 1, f"{outer[-1]}.{name}" if outer else name))
+    return spans
+
+
+def python_comments(text: str) -> set[int]:
+    """The lines that hold a comment and nothing else."""
+    tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+    return {t.start[0] for t in tokens if t.type == tokenize.COMMENT and not t.line[: t.start[1]].strip()}
+
+
+def shell_skipped(lines: list[str]) -> set[int]:
+    """The comment and `source` lines of a shell file. A heredoc holds neither."""
+    found, ends = set(), ""
+    for number, line in enumerate(lines, 1):
+        if ends:
+            ends = "" if line.strip() == ends else ends
+        elif line.lstrip().startswith("#") or SOURCE.match(line):
+            found.add(number)
+        elif opened := HEREDOC.search(line):
+            ends = opened[2]
+    return found
+
+
 def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]:
-    """The parts of a Python or Markdown file the changed lines of one side fall in: `path#name`, or the bare path for a line in no name."""
+    """The parts of a `NAMED` file the changed lines of one side fall in: `path#name`, or the bare path for a line in no name.
+
+    An import, a comment or a blank line in no name is left out. A `#!` first line is no comment.
+    """
     text = tree.read([path]).get(path)
     # git ends no line at a lone `\r`, so line numbers would drift
     if text is None or re.search(r"\r(?!\n)", text):
         return {path}
-    lines, imports = re.split(r"\r?\n", text), set()
+    lines, skipped = re.split(r"\r?\n", text), set()
     if path.lower().endswith(".py"):
         if not (parsed := tree.python([path]).get(path)):
             return {path}
         spans, imports = python_spans(parsed[2])
+        skipped = imports | python_comments(text)
+    elif path.lower().endswith(SHELL):
+        spans, skipped = shell_spans(tree, lines), shell_skipped(lines)
     else:
         spans = sections(lines)
+    if lines[0].startswith("#!"):
+        skipped.discard(1)
     found = set()
     for first, count in ranges:
         for number in range(first, first + count):
@@ -98,7 +140,7 @@ def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]
                 continue
             if names := names_at(spans, number):
                 found |= {f"{path}#{name}" for name in names}
-            elif number not in imports:
+            elif number not in skipped:
                 found.add(path)
     return found
 
@@ -106,7 +148,7 @@ def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]
 def changed(work: Path, base: str) -> list[str]:
     """What the branch changes since it left `base`, both sides of each file.
 
-    A new, deleted or renamed file is its bare path. So is a submodule, and any file but Python or Markdown.
+    A new, deleted or renamed file is its bare path. So is a submodule, and any file but Python, Markdown or shell.
     """
     deadline = time.monotonic() + pack.SECONDS
     tip = pack.Tree(work, "HEAD", (), deadline)

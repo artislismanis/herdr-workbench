@@ -8,9 +8,16 @@ A changed part is one of these:
 
 - A function, class or top-level name in Python.
 - A dict entry in Python.
+- A function in a `.sh`, `.bash`, `.zsh` or `.bats` file.
 - A doc section in Markdown.
 
-A change to a class field counts as the class. Blank lines are left out, and so are Python imports outside any name. Any other line outside a name gives the bare path, comments too. So does a new, deleted, renamed or binary file, and a submodule. Every file but Python and Markdown gives its bare path. [The `FILES:` line](../../../../docs/reference/pipelines.md) says how the hold reads a name in one.
+A change to a class field counts as the class. These are left out where they sit outside any name:
+
+- Blank lines.
+- Imports in Python, and a `source` or `.` command alone on its line in shell.
+- Lines that hold only a `#` comment, in Python and shell. A `#!` first line is not one.
+
+Any other line outside a name gives the bare path. So does a new, deleted, renamed or binary file, and a submodule. So does every file of another kind, and a script with no ending. [The `FILES:` line](../../../../docs/reference/pipelines.md) says how the hold reads a name in one.
 
 ## Clashes the hold let through
 

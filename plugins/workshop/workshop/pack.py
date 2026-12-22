@@ -232,6 +232,16 @@ def wrapped_value(lines: list[str], start: int, end: int) -> bool:
     return True
 
 
+def script_functions(lines: list[str], tree: Tree) -> Iterator[tuple[int, int, str]]:
+    """The first and last index of each function outside Python, and its name."""
+    for at, line in enumerate(lines):
+        tree.in_time()
+        if name := defined(line):
+            end = body_end(lines, at)
+            if not wrapped_value(lines, at, end):
+                yield at, end, name
+
+
 def changed_lines(diff: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
     """The old and new ranges of each hunk, each as first line and count."""
     old, new = [], []
@@ -331,12 +341,8 @@ def gather(old: Tree, new: Tree, files: list[tuple[str, str, str]]) -> tuple[lis
         scripts[path] = None
         for text, spans, live in ((texts.get(now, ""), ranges[1], True), (earlier.get(was, ""), ranges[0], False)):
             lines = text.split("\n")
-            for at, line in enumerate(lines):
-                new.in_time()
-                if not (name := defined(line)):
-                    continue
-                end = body_end(lines, at)
-                if wrapped_value(lines, at, end) or not any(first <= end + 1 and first + max(count, 1) - 1 >= at + 1 for first, count in spans):
+            for at, end, name in script_functions(lines, new):
+                if not any(first <= end + 1 and first + max(count, 1) - 1 >= at + 1 for first, count in spans):
                     continue
                 if live:
                     body = "\n".join(lines[at : end + 1])
