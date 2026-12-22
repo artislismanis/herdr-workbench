@@ -13,8 +13,7 @@ from typing import Any, NamedTuple
 
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
-from .engine import FAILED_CHECKS
-from .engine_base import BASES, CHECKED, MERGE_HEADS, MERGES, PLACES, PR_BODY, SELF_REVIEW_FILES, hidden_notes
+from .engine_base import BASES, CHECKED, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, SELF_REVIEW_FILES, hidden_notes
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
