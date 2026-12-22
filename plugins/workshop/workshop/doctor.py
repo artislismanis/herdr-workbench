@@ -767,6 +767,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
         else:
             results.append(Result(f"{name} marking ready", True, note=f"warning: can't tell whether marking a draft ready can merge it, as {path} has no GitHub origin"))
     if GITHUB_HOST in missing:
+        results.append(_skip(f"{name} merged branches", GITHUB_HOST))
         results.append(_skip(f"{name} required checks", GITHUB_HOST))
     elif slugged := github_repo(path):
         results.append(red_blocks(name, slugged, path, base, repo.get("merge", "")))

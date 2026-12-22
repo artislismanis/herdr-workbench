@@ -896,6 +896,14 @@ def done(code=0, out="", err=""):
 
 
 class MergedBranches(unittest.TestCase):
+    def test_each_repo_on_github_is_asked_or_said_to_be_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".git").mkdir()
+            for missing, skipped in (([], False), (["api.github.com"], True)):
+                with self.subTest(missing=missing), mock.patch("workshop.doctor.github_repo", return_value="o/r"), mock.patch("workshop.doctor.red_blocks", return_value=Result("x", True)), mock.patch("workshop.doctor.branch_cleanup", return_value=Result("r merged branches", True)) as asked:
+                    found = {r.name: r for r in _repo("r", {"path": tmp}, {}, False, [], missing=missing)}
+                    self.assertEqual((found["r merged branches"].skipped, asked.called), (skipped, not skipped))
+
     def found(self, answer):
         with mock.patch("workshop.doctor.subprocess.run", side_effect=[answer]):
             return branch_cleanup("r", "o/r")

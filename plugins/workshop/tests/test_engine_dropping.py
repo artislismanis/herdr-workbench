@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -131,6 +132,17 @@ class OnRealGit(Case):
         self.tools.pr = {"state": "OPEN", "headRefOid": head}
         self.assert_kept(self.drop(pr=PR, fixing=True, start=start), "1 commit of this run's")
 
+    def test_a_checkout_kept_after_a_merge_outlasts_the_next_look_at_the_pr(self):
+        git(self.work, "switch", "-q", "-c", "workshop/7-after")
+        start = git(self.work, "rev-parse", "HEAD")
+        self.commit("a")
+        run = self.engine.drop(self.stopped(repo_path=str(self.repo), branch="workshop/7-after", pr=PR, merged_by="ann"))
+        self.tools.pr = {"state": "MERGED", "isDraft": False, "headRefOid": start, "baseRefName": "main", "mergeCommit": {"oid": "x"}, "body": ""}
+        run = self.engine.land(run)
+        self.assertEqual((self.work.exists(), run.worktree, self.tools.closed_workspaces), (True, str(self.work), []))
+        with self.assertRaisesRegex(ToolError, "1 commit that isn't on main"):
+            self.engine.tidy(replace(run, landed="merged"))
+
     def test_another_branch_checked_out_keeps_it_all(self):
         git(self.work, "switch", "-q", "-c", "other")
         self.assert_kept(self.drop(), "it's on other, not workshop/7")
@@ -154,6 +166,23 @@ class Dropping(Case):
                 run = self.engine.drop(self.stopped(**fields))
                 self.assertEqual((run.status, run.worktree, self.tools.removed, self.tools.closed, self.tools.closed_workspaces), ("done", holds, [], [], []))
                 self.assertEqual(self.engine.store.load("r", "other").worktree, str(self.tools.work))
+
+    def test_a_clean_up_that_fails_never_stops_the_drop(self):
+        self.stopped("other")
+        with mock.patch.object(self.tools, "close_pane", side_effect=ToolError("herdr is gone")):
+            run = self.engine.drop(self.stopped(replying=True, pr=PR, pane="w5:2"))
+        self.assertEqual((run.status, run.landed), ("done", "dropped"))
+        self.assertIn("clean-up after the drop: herdr is gone", [e.get("reason") for e in self.engine.store.history()])
+
+    def test_a_run_on_an_unmerged_pr_with_no_start_recorded_is_kept(self):
+        self.tools.pr = {"state": "OPEN", "headRefOid": "one"}
+        run = self.engine.drop(self.stopped(fixing=True, pr=PR))
+        self.assertIn("didn't record where this run began", self.engine.kept_why(run))
+
+    def test_hidden_test_copies_come_out_before_the_check(self):
+        with mock.patch.object(self.tools, "unlay", return_value=[], create=True) as unlay:
+            run = self.engine.drop(self.stopped(hidden_laid=["tests/test_hidden.py"]))
+        self.assertEqual((unlay.call_count, run.hidden_laid, run.worktree), (1, [], ""))
 
     def test_a_restart_makes_a_new_worktree(self):
         self.engine.drop(self.stopped("DE-1", repo="repo"))
@@ -215,6 +244,27 @@ class Unpushed(OnAPr):
                     notice = self.tools.bodies[-1]
                     self.assertEqual(("pushed" in notice, line in notice), (bool(count), True))
                     self.assertEqual(self.engine.unpushed_left(run), line)
+
+    def test_a_drop_and_a_pr_that_ends_mid_fix_both_count_them(self):
+        for ends in ("drop", "merged"):
+            with self.subTest(ends):
+                self.setUp()
+                run = self.engine.start("r", "conflict-7", self.root, "main", load("fix-conflict"), self.source, pr=self.URL, fixing=True, resolving=True)
+                self.tools.behind = 2
+                if ends == "drop":
+                    run.status = "parked"
+                    self.engine.drop(run)
+                else:
+                    self.engine._end_fixes(self.URL, ends)
+                    self.assertIn("2 commits on their-branch", self.tools.bodies[-1])
+                self.assertEqual(self.engine.store.load("r", "conflict-7").left_unpushed, 2)
+
+    def test_the_send_clears_it_even_once_origin_loses_the_branch(self):
+        run = self.reply(2)
+        with mock.patch.object(self.engine, "source_for", return_value=mock.Mock()):
+            run = self.engine.send_replies(run)
+        with mock.patch.object(self.tools, "unpushed", side_effect=ToolError("unknown revision")):
+            self.assertEqual(self.engine.unpushed_left(run), "")
 
     def test_a_push_of_your_own_clears_it(self):
         run = self.reply(2)
