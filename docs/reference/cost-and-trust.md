@@ -81,6 +81,7 @@ override = { percentile = 3, confidence = 9 }
 
 `auto_approve = ["ticket", "deps"]` in a repo's table switches on automatic approval for those sources: `ticket`, or a sweep's name. It's off by default, `workshop doctor` fails on any other value, and it's read only from your own `config.toml`, so a repo can't switch itself on. `workshop stats` then says whether each source is eligible and why not. It takes all of:
 
+- [Denied calls](../../plugins/workshop/workshop/features/denied.md), by kind of rule, tool and step, most first. A rule high on the list may block harmless work.
 - 20 judged shadow handovers, or 60 days in shadow with at least 10 judged
 - false approvals in no more than 5% of them, counted as `stats` counts them
 - no reverted PR

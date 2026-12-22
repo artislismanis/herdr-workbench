@@ -626,7 +626,7 @@ def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
     """The environment of this process, less any GitHub token, with env laid over it. A Lead's token is for its own commands, so an agent or a repo command that sets none gets none."""
     return {k: v for k, v in os.environ.items() if k not in TOKEN_KEYS} | (env or {})
 SESSION_HOOK = "workshop session-token"
-GUARD_HOOK = "workshop acting-guard"
+GUARD_HOOK = transcripts.GUARD_HOOK
 
 
 def with_session_hook(settings: dict[str, Any], on: bool) -> dict[str, Any]:
@@ -1575,6 +1575,9 @@ class Tools:
 
     def refused(self, work: Path, since: float) -> list[str]:
         return transcripts.refused(transcripts.transcripts(work), since)
+
+    def denied_calls(self, work: Path, since: float, until: float) -> list[tuple[str, str, str]]:
+        return transcripts.denials(transcripts.transcripts(work), since, until)
 
     def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
         """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
