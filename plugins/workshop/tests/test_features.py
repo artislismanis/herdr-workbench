@@ -51,7 +51,7 @@ EVENTS = {
     "live_check": "d7195b45", "merge_order": "f0bfef4f", "merge_updated": "aa346c1b", "merge_held": "f6f37175", "merge_refused": "d6451b11", "merged": "600a46bb", "move_failed": "86ab8d5e", "not_asked": "75dfc334",
     "hidden_touched": "36a504c7", "noticed": "ade23a44", "offline": "a4a7f906", "stalled": "799ca5dd", "unanswered": "bfbeb03a", "parked": "4d6d122f", "passed": "419af777", "posted": "089f7a68",
     "pr_body_updated": "a268f0dd", "premise_checked": "d2dde0de", "premise_compared": "82ed382d", "placed": "e585b8a8", "published": "0c3ae386", "prepared": "16d97e93", "pushed": "64bb87f6", "quarantined": "3086c187",
-    "profiled": "cb18a9e6", "proof": "d7e1ac28", "queued": "87eeee42", "ready": "fdb2521f", "rejected": "9f7dcc9d", "released": "25774dc2", "replied": "38aa809d", "report_failed": "47af6271",
+    "profiled": "cb18a9e6", "proof": "86160f56", "queued": "87eeee42", "ready": "fdb2521f", "rejected": "9f7dcc9d", "released": "25774dc2", "replied": "38aa809d", "report_failed": "47af6271",
     "rerequest_failed": "4bc15c6a", "rerequested": "ab3bab77", "reconciled": "a129b759", "reconcile_answered": "beaec4be", "reopened": "ba90618f", "rated": "95bcf38f", "restacked": "472dbc59", "resumed": "28178f1b",
     "retried": "1323f0c4", "review": "6455fb61", "review_failed": "b5d2db0c", "reverted": "c0c6d3cf", "refused": "fa60d6f1", "rework": "a1049782", "review_skipped": "77a5bcde", "rule_retried": "72957a88",
     "send_back_cause": "103e4cd2", "sent_back": "1118273a", "scored": "e2ab46ed", "settings_restored": "14c0112c", "shadow": "d0189cbd", "signed_off": "e2472129", "sized": "6f0f5800", "skipped": "8b94566f",

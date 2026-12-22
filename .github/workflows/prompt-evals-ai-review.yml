@@ -24,6 +24,7 @@ on:
       - "plugins/workshop/steps.toml"
       - "plugins/workshop/pipelines/**"
       - "plugins/workshop/workshop/pipeline.py"
+      - "plugins/workshop/workshop/pack.py"
       - "plugins/workshop/workshop/engine_base.py"
       - ".github/workflows/prompt-evals.yml"
       - ".github/workflows/prompt-evals-ai-review.yml"

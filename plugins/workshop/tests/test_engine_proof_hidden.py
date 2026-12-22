@@ -246,6 +246,125 @@ class Proved(Hidden):
         self.assert_unverified(self.build(run), "their manifest is missing or unusable.")
 
 
+class PassedByHand(Hidden):
+    def stopped_red(self, bug="no", note="The test is stale."):
+        """Stopped at proof's cap with line 1's test red, then passed."""
+        run = self.round(self.to_implement(bug=bug))
+        for _ in range(2):
+            run = self.round(run)
+        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        return self.engine.accept(run, note)
+
+    def round(self, run, first=1, second=0):
+        run = self.build(run, built(regression=TEST) if run.bug else None)
+        if run.bug:
+            run = self.ran(self.ran(run, "base", 1), "head", 0)
+        return self.both(run, first, second)
+
+    def again(self, run):
+        run.status, run.reason = "parked", "The review stopped."
+        self.engine.save(run)
+        return self.engine.retry(run, to="implement")
+
+    def last_proof(self):
+        return [e for e in self.engine.store.history() if e["type"] == "proof"][-1]
+
+    def test_a_passed_line_that_fails_again_goes_on_and_is_recorded(self):
+        for bug in ("no", "yes"):
+            with self.subTest(bug=bug):
+                self.setUp()
+                run = self.round(self.again(self.stopped_red(bug)))
+                self.assertEqual(run.current["id"], "ai-review")
+                proof = self.file("proof.md")
+                self.assertIn("## Failed on lines you passed by hand", proof)
+                self.assertIn("Done line 1, 'A locked account is refused.': its hidden test fails, with exit code 1.", proof)
+                self.assertIn("VERDICT: PASS", proof)
+                self.assertNotIn(CODE.strip(), proof)
+                self.assertEqual((self.last_proof()["hidden_failed"], self.last_proof()["passed_failed"]), (0, 1))
+                self.finish_agent(run, run.step_agent, "ai-review", REVIEW)
+                self.assertIn("You passed that line by hand", self.file("ai-review.md"))
+
+    def test_a_line_not_passed_still_sends_the_run_back(self):
+        run = self.round(self.again(self.stopped_red()), second=1)
+        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual((self.last_proof()["hidden_failed"], self.last_proof()["passed_failed"]), (1, 1))
+
+    def test_a_new_done_line_that_fails_sends_the_run_back(self):
+        run = self.stopped_red()
+        (self.kept() / "tasks.md").write_text(TASKS.replace("- It stays", "- A new rule.\n- It stays"), encoding="utf-8")
+        self.write_tests([ENTRIES[0], {**ENTRIES[1], "line": 2}, {"line": 3, "reason": "No test."}, {"line": 4, "reason": "No test."}])
+        run = self.round(self.again(run), second=1)
+        self.assertEqual(run.current["id"], "implement")
+        self.assertIn("Done line 2, 'A new rule.': its hidden test fails", self.file("proof.md"))
+
+    def test_sending_the_tests_back_keeps_passed_lines_and_a_restart_drops_them(self):
+        run = self.stopped_red()
+        before = run.passed_lines
+        run.status, run.reason = "parked", "The review stopped."
+        self.engine.save(run)
+        run = self.engine.retry(run, to="acceptance-tests")
+        self.assertEqual(run.passed_lines, before)
+        run = self.engine.start("repo", "DE-1", self.root, "main", run.pipeline, self.source, commands=run.commands, restart=True)
+        self.assertEqual(run.passed_lines, [])
+
+    def test_a_rewritten_test_file_or_command_or_line_sends_the_run_back(self):
+        tree = lambda: self.kept() / "hidden-tests" / "tree" / "tests" / "test_lock.py"
+        rewrites = {
+            "file": lambda: tree().write_text("def test_it():\n    assert False\n", encoding="utf-8"),
+            "command": lambda: self.write_tests([{**ENTRIES[0], "test": "tests/test_lock.py"}, *ENTRIES[1:]]),
+            "line": lambda: (self.kept() / "tasks.md").write_text(TASKS.replace("is refused", "is turned away"), encoding="utf-8"),
+        }
+        for what, rewrite in rewrites.items():
+            with self.subTest(what):
+                self.setUp()
+                run = self.stopped_red()
+                rewrite()
+                self.assertEqual(self.round(self.again(run)).current["id"], "implement")
+
+    def test_a_renumbered_line_stays_passed(self):
+        run = self.stopped_red()
+        (self.kept() / "tasks.md").write_text(TASKS.replace("- A locked", "- New first.\n- A locked"), encoding="utf-8")
+        self.write_tests([{**ENTRIES[0], "line": 2}, {**ENTRIES[1], "line": 3}, {"line": 1, "reason": "No test."}])
+        self.assertEqual(self.round(self.again(run)).current["id"], "ai-review")
+
+    def test_a_proof_that_stopped_partway_passes_what_had_failed(self):
+        run = self.ran(self.to_proof(), "hidden-0", 1)
+        self.tools.work.joinpath("made-by-the-test").write_text("x", encoding="utf-8")
+        self.tools.proof_trees = ["changed"]
+        run = self.ran(run, "hidden-1", 1)
+        self.assertEqual(run.status, "parked")
+        self.assertEqual([line["line"] for line in self.engine.accept(run).passed_lines], ["A locked account is refused."])
+
+    def test_a_pass_ignores_an_earlier_rounds_failures(self):
+        run = self.round(self.to_implement())
+        self.copy().parent.mkdir(exist_ok=True)
+        self.copy().write_text("someone else's\n", encoding="utf-8")
+        run = self.build(run)
+        self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
+        self.assertEqual(self.engine.accept(run).passed_lines, [])
+
+    def test_a_pass_at_another_step_passes_no_line(self):
+        run = self.round(self.to_implement())
+        run.status, run.reason = "parked", "The build stopped."
+        self.assertEqual(self.engine.accept(run).passed_lines, [])
+
+    def test_explain_lists_the_passed_lines_with_the_note(self):
+        for note, said in (("The test is stale.", "The test is stale."), ("", "none")):
+            with self.subTest(note):
+                self.setUp()
+                run = self.stopped_red(note=note)
+                self.assertEqual(self.engine.facts(run)["passed_lines"], [{"line": "A locked account is refused.", "note": note}])
+                self.assertIn(f"Passed by hand: A locked account is refused. Note: {said}", self.engine.explain(run))
+
+    def test_a_run_saved_before_passed_lines_loads_with_none(self):
+        run = self.to_proof()
+        path = self.engine.store.path(run.repo, run.key)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        del saved["passed_lines"], saved["hidden_red"]
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        self.assertEqual(self.engine.store.load(run.repo, run.key).passed_lines, [])
+
+
 class RetriedBack(Hidden):
     def stopped(self):
         run = self.to_proof()
