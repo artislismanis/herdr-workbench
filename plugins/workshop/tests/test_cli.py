@@ -107,6 +107,10 @@ class Merge(unittest.TestCase):
                 self.assertIn("checks pending", self.requiring(required, test="SUCCESS", evals="IN_PROGRESS")[1])
                 self.requiring(required, test="SUCCESS", evals="SUCCESS")[0].tools.merge.assert_called_once_with(self.URL, True, "head")
 
+    def test_with_no_rules_readable_and_no_check_reported_it_refuses_and_says_why(self):
+        self.assertRegex(self.requiring(ToolError("403"))[1], "can't read which checks main requires, and none has reported")
+        self.requiring([])[0].tools.merge.assert_called_once_with(self.URL, True, "head")
+
     def test_an_open_thread_stops_even_an_admin_merge(self):
         self.threads = 2
         with self.assertRaisesRegex(ToolError, "2 open threads"):
@@ -389,8 +393,15 @@ class BaseTools(unittest.TestCase):
     def test_required_checks_that_cannot_be_told_are_an_error(self):
         with self.assertRaises(KeyError):
             self.required([], {"protected": True})
-        with mock.patch("workshop.tools.run_json", return_value=[{"type": "workflows"}]), self.assertRaisesRegex(ToolError, "whole workflows"):
-            self.tools().required_checks(self.URL, "main")
+        for kind, said in (("workflows", "whole workflows"), ("code_scanning", "code scanning")):
+            with mock.patch("workshop.tools.run_json", return_value=[{"type": kind}]), self.assertRaisesRegex(ToolError, said):
+                self.tools().required_checks(self.URL, "main")
+
+    def test_a_private_repo_on_a_plan_with_no_rules_requires_nothing(self):
+        no_plan = ToolError("gh api failed: gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)")
+        self.assertEqual(self.required(no_plan, {"protected": False}), [])
+        with self.assertRaises(ToolError):
+            self.required(ToolError("gh api failed: gh: Resource not accessible (HTTP 403)"), {"protected": False})
 
     def test_a_conflict_and_a_moved_head_are_told_apart(self):
         from workshop.tools import MergeConflict

@@ -1178,9 +1178,15 @@ class Tools:
         """
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
-        rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
-        if any(rule["type"] == "workflows" for rule in rules):
-            raise ToolError(f"{branch} requires whole workflows, whose checks can't be named before they start")
+        try:
+            rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        except ToolError as refused:
+            if "to enable this feature" not in str(refused):  # a private repo on a plan with no rules has none to enforce
+                raise
+            rules = []
+        for kind, what in (("workflows", "whole workflows"), ("code_scanning", "code scanning")):
+            if any(rule["type"] == kind for rule in rules):
+                raise ToolError(f"{branch} requires {what}, whose checks can't be named before they start")
         found = run_json("gh", "api", f"{path}/branches/{name}")
         classic = found["protection"]["required_status_checks"]["contexts"] if found["protected"] else []
         return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + classic
