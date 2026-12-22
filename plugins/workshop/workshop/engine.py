@@ -75,6 +75,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 prompt_text(name, repo_path, repo)
             except PipelineError as missing:
                 raise Park(str(missing)) from missing
+        kinds = {s["id"]: s["kind"] for s in pipeline["steps"]}
+        if (commands or {}).get("touched") and not pr and "qa" in kinds and "ci" not in list(kinds.values())[list(kinds).index("qa") :]:
+            raise Park(f"{repo} sets `touched`, so qa leaves the full suite to CI, and pipeline {pipeline['name']} has no `ci` step after `qa` to wait for it. Add one, or take `touched` out.")
         # Read now, as origin's base moving on while the fix is checked mustn't stop it.
         base_tip = self.tools.tip(repo_path, base) if resolving else ""
         old = self.store.load(repo, key) if restart and self.store.exists(repo, key) else None
