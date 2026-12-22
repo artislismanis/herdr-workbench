@@ -158,6 +158,7 @@ class Logged(unittest.TestCase):
         self.board.enter(("#file", __file__))
         self.board.press(ord("g"))
         self.board.runs[0] = self.board.runs[0].__class__(**{**self.board.runs[0].__dict__, "pr": "https://example.test/pull/1"})
+        self.board.engine.tools.open_link.return_value = ""
         self.board.press(ord("o"))
         self.board.press(27)
         self.board.press(27)

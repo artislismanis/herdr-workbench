@@ -35,11 +35,11 @@ Each run works in a linked worktree, grouped under its repo's workspace in herdr
 
 A stop's card numbers its rows. A number picks a row and `enter` sends it. With no draft, `enter` alone takes the recommendation. An agent's rows keep the numbers the agent gave them, as its report cites those. The recommended row stays first, so the numbers can be out of order. Once you're writing your own answer, a digit types. To start an answer with a digit, move down to the row for your own answer first. `tab` moves to the next stopped run's card, in the order of Needs you, and `shift+tab` goes back. Your draft and your place in a set of cards are kept. A new question drops the answers given to the old one.
 
-A card stays until you close it or answer it. The next question of a run you answered waits for that. So does the offer to keep an answer. The recommended row ends in `(recommended)`, where there is one. The mark is never sent.
+A card stays until you close it or answer it. While a card is open, the next question of a run you answered waits. So does the offer to keep an answer. A recommended row ends in `(recommended)`. The mark is never sent.
 
-A key on a stop's card sends only while the run is still at that stop. Your answer waits its turn while another command runs. The board checks the stop again before it sends. If the run has moved on, the board sends nothing and says so. The message holds the words you typed, so you can copy them. Where the run has stopped again, the new card opens empty. It shows those words until it closes.
+`enter` sends your answer only while the run is still at that stop. Your answer waits its turn while another command runs. The board checks the stop again before it sends. If the run has moved on, the board sends nothing and says so. The message holds the words you typed, so you can copy them. If the run has stopped again, the new card opens with nothing typed. A `You typed:` line shows your old words until the card closes.
 
-That message and a failure message stay until you press a key. Resizing the window leaves them up. A later message joins an unread one of these.
+That message and a failure message stay until you press a key. Resizing the window leaves them up. Until you press a key, any later message is added to it. So you don't lose one you haven't read.
 
 A stop's card also has links, each only where it has something to open. Each takes a click or a key, and the card stays.
 

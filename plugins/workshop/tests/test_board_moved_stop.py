@@ -262,6 +262,17 @@ class MovedStop(unittest.TestCase):
         self.board.press(curses.KEY_DOWN)
         self.assertIn("You typed: mind the gap", self.card())
 
+    def test_words_with_no_card_to_show_them_are_not_kept_for_a_later_one(self):
+        self.gate()
+        self.queued()
+        self.type_in("mind the gap")
+        self.enter()
+        self.saved(status="running")
+        self.drain()
+        self.board.press(curses.KEY_DOWN)
+        self.gate(step=1)
+        self.assertNotIn("You typed", self.card())
+
     def test_long_typed_words_give_up_rows_before_the_one_you_type_on(self):
         self.go_stale("mind the gap " * 80)
         self.board.press(curses.KEY_DOWN)

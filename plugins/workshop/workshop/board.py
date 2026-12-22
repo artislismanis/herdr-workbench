@@ -1289,7 +1289,7 @@ class Board:
         kept = self.unread if self.failed and self.message else []  # an unread failure is never replaced
         if text not in kept:
             kept = [text, *kept] if first else [*kept, text]
-        self.unread, self.message, self.said = kept, " ".join(map(str, kept)), self.clock()
+        self.unread, self.message, self.said = kept, " ".join(kept), self.clock()
 
     def jump(self, target: tuple[str, str] | None, diff: bool = False) -> None:
         run = self.run_of(target)
