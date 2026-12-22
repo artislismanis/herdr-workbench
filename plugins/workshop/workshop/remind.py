@@ -2,10 +2,11 @@
 
 from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
 from .boardview import WORK, Standing, Waiting, Work, heading, working
 from .review import decisions
-from .store import FOCUS, Store, stamp
+from .store import FOCUS, Run, Store, stamp
 from .throttle import in_hours
 
 REMINDED = "reminded.json"
@@ -15,26 +16,44 @@ NOTICE_AFTER = 1800  # seconds by the clock, as runs also stop out of working ho
 UNSEEN = "out of hours"  # no day, so the first working look still reminds, as nobody was there for the notice
 
 
+def wait_of(run: Run, stops: dict[tuple[str, str, bool], tuple[int, str]]) -> tuple[list[Any], float] | None:
+    """What marks this wait on you, and when it began. None where the run waits on no one, or its start was never logged."""
+    if heading(run) != "Needs you":
+        return None
+    if run.status == "running":
+        return ([run.current["id"], run.turn_at], run.turn_at) if run.current and run.turn_at else None
+    found = stops.get((run.repo, run.key, run.status == "done"))
+    return (list(found), stamp(found[1])) if found else None
+
+
+def asked(run: Run) -> str:
+    if run.status == "running":
+        return f"Your turn on {run.current['id']}: g on the board goes there."
+    if run.status == "done":
+        return f"{run.pr} g on the board goes there, and prefix+shift+u there {'posts' if run.on_a_pr else 'finishes'} it."
+    return " ".join(one["Ask"] for one in decisions(run.reason)[1] if "Ask" in one) or run.reason
+
+
 def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, str], None], work: Work = WORK) -> dict[str, str]:
-    """One notification for each stop that has waited on you half an hour, at any hour. Gives the rows that had theirs, as `remind` keys them, each with the day that counts as reminded."""
-    stops = {}
+    """One notification for each wait on you that has lasted half an hour, at any hour. Gives the rows that had theirs, as `remind` keys them, each with the day that counts as reminded."""
+    stops: dict[tuple[str, str, bool], tuple[int, str]] = {}
     for e in store.history():
-        if e["type"] in ("parked", "waiting"):
-            key = f"{e['repo']}/{e['key']}"
+        if e["type"] in ("parked", "waiting", "finished"):
+            key = e["repo"], e["key"], e["type"] == "finished"
             stops[key] = (stops.get(key, (0, ""))[0] + 1, e["at"])
     seen = store.read(NOTICED)
-    kept, rows, due = {}, {}, []
-    for run in (r for r in store.all() if r.status in ("parked", "waiting")):
-        key = f"{run.repo}/{run.key}"
-        if key in stops and seen.get(key, [])[:2] == list(stops[key]):
-            kept[key] = seen[key]  # snoozed or not, so waking it sends no second one
+    # Every run that hasn't landed keeps its mark, snoozed or running too, so none gets a second notice.
+    kept = {key: seen[key] for run in store.all() if not run.landed and (key := f"{run.repo}/{run.key}") in seen}
+    rows, due = {}, []
     for row, run in ((row, run) for row in standing.asks() for run in row.people):
-        if run.status not in ("parked", "waiting") or heading(run) != "Needs you" or (key := f"{run.repo}/{run.key}") not in stops:
+        if not (wait := wait_of(run, stops)):
             continue
-        if key not in kept:
-            if now - stamp(stops[key][1]) < NOTICE_AFTER:
+        mark, began = wait
+        key = f"{run.repo}/{run.key}"
+        if kept.get(key, [])[:2] != mark:
+            if now - began < NOTICE_AFTER:
                 continue
-            kept[key] = [*stops[key], now]
+            kept[key] = [*mark, now]
             due.append((row.ref, run))
         if run is row.run:  # the reminder is for the row, under the run it names
             sent = datetime.fromtimestamp(kept[key][2])
@@ -42,8 +61,7 @@ def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, 
     store.write(NOTICED, kept)  # first, so a notification that fails isn't sent every 5 minutes
     for ref, run in due:
         store.write(FOCUS, {"ref": list(ref), "at": now})
-        asks = " ".join(one["Ask"] for one in decisions(run.reason)[1] if "Ask" in one)
-        notify(f"{run.key} is waiting on you", asks or run.reason)
+        notify(f"{run.key} is waiting on you", asked(run))
     return rows
 
 

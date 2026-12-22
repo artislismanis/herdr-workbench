@@ -143,6 +143,74 @@ class Notices(unittest.TestCase):
                 self.look(monday.replace(hour=16).timestamp())
                 self.assertEqual(len(self.sent), 1 + again)
 
+    PR = "https://github.com/o/r/pull/7"
+    TITLE = "7 is waiting on you"
+
+    def notices(self):
+        return [body for title, body in self.sent if title == self.TITLE]
+
+    def waits(self, at, before=0):
+        """Looks just short of half an hour, at it and after it, and wants one more notice from the second look on."""
+        for after, more in ((1799, 0), (1800, 1), (2100, 1)):
+            self.look(at + after)
+            self.assertEqual(len(self.notices()), before + more, after)
+
+    def talk(self, run, at):
+        run.status, run.your_turn, run.turn_at = "running", True, at
+        self.store.save(run)
+
+    def done(self, **fields):
+        run = make("7", "done", pr=self.PR, **fields)
+        self.store.save(run)
+        self.store.event(run, "finished", pr=run.pr)
+        return run, stamp(self.store.history()[-1]["at"])
+
+    def test_a_talk_on_your_turn_sends_one_that_names_its_step(self):
+        run = make("7")
+        self.talk(run, MONDAY_NINE)
+        self.waits(MONDAY_NINE)
+        self.assertEqual(self.notices(), [f"Your turn on {run.current['id']}: g on the board goes there."])
+
+    def test_a_talk_counts_from_its_turn_and_not_from_an_old_stop(self):
+        run, at = self.stop()
+        self.talk(run, at + 10000)
+        self.waits(at + 10000)
+
+    def test_a_second_turn_in_the_same_step_sends_a_second(self):
+        run = make("7")
+        self.talk(run, MONDAY_NINE)
+        self.waits(MONDAY_NINE)
+        self.talk(run, MONDAY_NINE + 5000)
+        self.waits(MONDAY_NINE + 5000, before=1)
+
+    def test_finished_work_you_havent_sent_sends_one_with_its_pr(self):
+        for name, fields, does in (("draft", {}, "finishes"), ("review", {"reviewing": True}, "posts"), ("replies", {"replying": True}, "posts")):
+            with self.subTest(name):
+                self.setUp()
+                _, at = self.done(**fields)
+                self.waits(at)
+                self.assertEqual(self.notices(), [f"{self.PR} g on the board goes there, and prefix+shift+u there {does} it."])
+
+    def test_work_already_sent_sends_none(self):
+        for name, fields in (("ready", {"opened": True}), ("review", {"reviewing": True, "posted": "abc", "reviewed": "abc"}), ("replies", {"replying": True, "replied": True})):
+            with self.subTest(name):
+                self.setUp()
+                _, at = self.done(**fields)
+                for after in (1799, 1800, 2100):
+                    self.look(at + after)
+                self.assertEqual(self.notices(), [])
+
+    def test_a_restacked_draft_sends_no_second(self):
+        run, at = self.done()
+        self.waits(at)
+        run.status = "running"
+        self.store.save(run)
+        self.look(at + 2400)
+        run.status = "done"
+        self.store.save(run)
+        self.look(at + 2700)
+        self.assertEqual(len(self.notices()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
