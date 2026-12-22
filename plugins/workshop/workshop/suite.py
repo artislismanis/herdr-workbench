@@ -26,13 +26,13 @@ def line_root() -> Path:
 
 def refused(argv: list[str]) -> str:
     """The word that stops `argv` going through the wrapper, or an empty string. Only a word in the place of a program is read."""
-    shell, python, launcher = "", False, ""
+    shell, python, env, launcher = "", False, False, ""
     after = False  # an option came last, so the next word may be its value
     for at, arg in enumerate(argv):
         if arg.startswith("-"):
             if shell and re.fullmatch(r"-\w*c\w*", arg):
                 return f"{shell} -c"
-            if launcher == "env" and re.match(r"-[i0v]*S|--s", arg):  # holds the program inside one string
+            if env and re.match(r"-[i0v]*S|--s(p|=|$)", arg):  # holds the program inside one string
                 return "env -S"
             held = "=" in arg or (launcher == "stdbuf" and re.match(r"-[ioe].", arg))  # the option holds its value
             after = not held and arg != "--" and not (python and re.fullmatch(r"-\w*m", arg))  # the program follows these two
@@ -49,6 +49,7 @@ def refused(argv: list[str]) -> str:
             python = True
         elif word in LAUNCHERS:
             launcher = word
+            env = env or word == "env"
         elif not after:
             break  # the program, so the rest are its own arguments
         after = False
