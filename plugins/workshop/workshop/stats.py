@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
 
+from . import features
 from .boardview import WORK, Work, working
 from .engine_base import OUTLINE
 from .engine_planning import DEPTHS, TOPIC_STEP
@@ -649,13 +650,15 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "corrections": _corrections(events),
         "scores": _score_figures(events),
         "risk_review": _risk_figures(events),
+        **{name: found for module in features.having("stats_figures").values() for name, found in module.stats_figures(events).items()},
     }
 
 
 def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
     spent = [e for e in events if e["type"] == "spent"]
+    added = [line for module in features.having("stats_lines").values() for line in module.stats_lines(events)]
     if not spent:
-        return "\n".join(_board(events)) or "Nothing recorded yet."
+        return "\n".join(_board(events) + added) or "Nothing recorded yet."
     head, ticket_rounds, done = _headline(events, spent)
     lines = [f"Tickets finished: {head['finished']}"]
     if done:
@@ -673,7 +676,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
     if found := _causes(events):
         lines += ["Sent back, by cause:", *(f"  {source}: " + ", ".join(f"{cause} {n}" for cause, n in counts.items()) for source, counts in found.items())]
-    lines += _interventions(events, work) + _board(events) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events) + _send_backs(events)
+    lines += added + _interventions(events, work) + _board(events) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events) + _send_backs(events)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]

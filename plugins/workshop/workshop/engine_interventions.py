@@ -694,7 +694,8 @@ class Interventions:
             return "In preprod. It lands when it reaches prod"
         if run.on_a_pr and not run.fixing:
             if run.status == "done":
-                return "Post it with prefix+shift+u in the workspace"
+                left = self.unpushed_left(run) if run.replying else ""
+                return f"{left} Post it with prefix+shift+u in the workspace".strip()
         if self.reviewable(run):
             return "Finish with prefix+shift+u in the workspace"
         if self.delivered(run):
