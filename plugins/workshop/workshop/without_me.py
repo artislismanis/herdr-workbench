@@ -1,6 +1,5 @@
 """Who a merge is for, and what each repo lets workshop merge without a person: features/without_me.md."""
 
-import os
 import sys
 from collections.abc import Mapping
 from typing import Any
