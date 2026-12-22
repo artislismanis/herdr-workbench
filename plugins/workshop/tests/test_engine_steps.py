@@ -1151,6 +1151,24 @@ class PriorityHolds(Case):
         run = self.look(run)
         self.assertEqual((run.current["id"], run.waits_on), ("implement", ""))
 
+    def test_a_build_sent_back_from_a_step_that_never_started_waits(self):
+        pipeline = expand({"steps": ["tasks", "implement", "ai-review"]}, "short")  # no `qa` to move past in between
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+
+        def failed(*args, **kwargs):
+            raise ToolError("no pane")
+
+        real, self.engine._prompt_agent = self.engine._prompt_agent, failed
+        run = self.built(run)
+        self.assertEqual((run.current["id"], run.status, run.phase), ("ai-review", "parked", ""))
+        self.engine._prompt_agent = real
+        self.other()
+        self.labelled.add("DE-0")
+        self.now += 61
+        run = self.engine.retry(run, to="implement")
+        self.assertEqual((run.current["id"], run.waits_on), ("implement", "DE-0"))
+
     def test_it_goes_on_once_the_priority_pr_merges_or_with_pr_opens(self):
         for until, done in (("merge", {"landed": "merged", "merged_by": "me"}), ("pr", {"pr": "https://x/pull/9"})):
             with self.subTest(until=until):

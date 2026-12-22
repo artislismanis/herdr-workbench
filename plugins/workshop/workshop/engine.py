@@ -156,6 +156,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._park(run, str(stop))
                     self.save(run)
                 break
+            if run.underway != run.step:
+                run.underway = -1  # or a send-back to that step would pass as a restart of it
             if run.phase == "" and (self._held_for_prod(run, step) or self._held_for_files(run)):
                 self.save(run)
                 break
@@ -211,7 +213,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                     self._stopped(run, step, f"{step['id']} failed: {stop}")
             except STOPS as stop:
                 self._stopped(run, step, self._prompt_failed(run, step, stop))
-            if before[1] or run.phase or run.step != before[0]:
+            if before[1] or run.phase:
                 run.underway = before[0]  # not for a start the usage limits held or that failed, so a priority run can still hold it
             if (run.step, run.phase) != before or run.status != "running":
                 run.open_checked = -1  # a step that starts again asks again
