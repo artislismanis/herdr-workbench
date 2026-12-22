@@ -16,11 +16,11 @@ from typing import Any, NamedTuple, Protocol
 from . import hidden
 from .backlog import SNAPSHOT
 from .boardlog import Record
-from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .lead import left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .engine_base import MERGES, MERGING, listed_prs, merge_heads
+from .engine_base import BASES, MERGES, MERGING, listed_prs, merge_heads
 from .pipeline import RISKS
 from .where import WHERE
 from .prs import FAILING
@@ -167,7 +167,7 @@ class Board:
         self.looked = self.piles()  # what each tab held when you last looked, so what's arrived since gets a dot
 
     def stamp(self) -> tuple[int, ...]:
-        paths = (self.store.root / "runs", self.store.root / "events.jsonl", self.store.root / SNAPSHOT, self.store.root / SKIPPED, self.store.root / FOCUS, self.store.root / APPROVALS, self.store.root / MERGING, self.store.root / SETTLED, self.store.root / SNOOZED)
+        paths = (self.store.root / "runs", self.store.root / "events.jsonl", self.store.root / SNAPSHOT, self.store.root / SKIPPED, self.store.root / FOCUS, self.store.root / APPROVALS, self.store.root / MERGING, self.store.root / SETTLED, self.store.root / SNOOZED, self.store.root / BASES)
         return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in paths)
 
     def reload(self) -> None:
@@ -180,6 +180,7 @@ class Board:
             self.snapshot, self.skipped = self.store.read(SNAPSHOT), self.store.read(SKIPPED)
             self.approvals = self.store.read(APPROVALS)
             self.merging = self.store.read(MERGING)
+            self.bases = self.store.read(BASES)
             self.hold = settle.load(self.store)
             if waiting and self.picked not in self.your_pile():  # dealt with, so the next one is ready
                 self.picked, self.viewing, self.side, self.earlier = None, "", 0, False
@@ -207,7 +208,7 @@ class Board:
         """What waits on you, settled and put aside, as of now. A settle it finds is kept, so it stays settled when the PR leaves the snapshot."""
         if self.stood and self.framed is not None:
             return self.stood
-        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS, last=self.last)
+        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS, last=self.last, bases=self.bases)
         if found.fresh or found.lapsed or found.woke:
             unchanged = self.stamp() == self.seen
             found.keep(self.store)
@@ -275,6 +276,8 @@ class Board:
     def detail(self, ref: tuple[str, str] | None, width: int) -> list[Line]:
         if (item := self.ticket(ref)) and ref:
             return ticket_view(ref[1], item, self.skipped, width)
+        if ref and ref[0] == "#pr" and (entry := red_merges(self.bases).get(ref[1])):
+            return [*wrapped(red_advice(entry), width, "red"), plain(), plain(ref[1], "dim")]
         if pr := next((p for p in self.pr_items() if ("#pr", p["url"]) == ref), None):
             return pull(pr, width, [*merging_line(self.merging.get(pr["url"]), width), *self.pull_context(pr, width)], self.linked(pr))
         run = next((r for r in self.runs if (r.repo, r.key) == ref), None)

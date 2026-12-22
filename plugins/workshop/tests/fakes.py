@@ -482,8 +482,23 @@ class FakeTools:
     def required_checks(self, url, branch):
         return list(self.required)
 
+    def behind(self, url, base, head):
+        return self.stale
+
+    def strict(self, url, branch):
+        return False
+
+    def commit_checks(self, repo, sha):
+        return []
+
+    def commit_sha(self, repo, ref):
+        return "tip"
+
     def stale_below(self, url):
         return None
+
+    def stack_base(self, url):
+        return "main"
 
     stacked = False  # whether GitHub lists the PR in an open stack, or the error its read raises
 
