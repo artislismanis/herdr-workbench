@@ -32,6 +32,12 @@ def _kept_verdict(step: dict[str, Any]) -> str:
     return "PASS" if "PASS" in verdicts else "READY" if list(verdicts) == ["READY"] else ""
 
 
+def _armed(run: Run, step: dict[str, Any]) -> dict[str, Any]:
+    """The step on the model its run drew for it, where that is the trial one."""
+    drawn = run.arms.get(step.get("id", ""), {})
+    return step | {"model": drawn["model"]} if drawn.get("arm") == "trial" else step
+
+
 def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
     """Step last: a handed-over worktree's local settings swap it for self-review."""
     return {"repo": run.repo, "ticket": run.key, "cell": run.cell or "none", "round": str(run.rounds), "role": "run", "step": step.get("id", "")}
@@ -41,6 +47,7 @@ class Steps:
     """The part of the engine that runs one step of a run."""
 
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
+        step = _armed(run, step)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
@@ -674,6 +681,10 @@ class Steps:
             suffix = f"-{step['id']}-{attempt}"
             run.step_agent = run.agent[: AGENT_NAME - len(suffix)] + suffix
             run.step_pane = "" if run.solo else self.tools.split(run.pane, work)
+            if "trial" in step and step["id"] not in run.arms:
+                from .features import trial  # here, as `workshop update` loads no feature file
+
+                run.arms[step["id"]] = trial.draw(step)
             self._start_agent(run, run.step_agent, run.step_pane or run.pane, step)
             agent = run.step_agent
         else:
@@ -1327,6 +1338,7 @@ class Steps:
     def _keep(self, run: Run, step: dict[str, Any], read_only: bool, handover: bool = False, own: bool = False) -> None:
         """Puts this step's model, base, launch profile and the token of this kind in the local settings, as a resume of its agent would need them."""
         self._restore_settings(run)
+        step = _armed(run, step)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))

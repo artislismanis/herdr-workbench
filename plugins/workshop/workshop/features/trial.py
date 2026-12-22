@@ -1,0 +1,95 @@
+"""A step's trial of a second model: the draw, the figures by arm and when a result is overdue a read. See trial.md."""
+
+import re
+from collections import Counter
+from collections.abc import Callable, Iterable
+from typing import Any
+
+from .. import scoring
+from ..events import Event
+from ..learn import ASKED
+from ..shadow import claims
+from ..stats import _totals
+
+RUNS = 50  # runs of a step since the last read before the doctor warns, for a trial that sets no `runs`
+EVENTS = {"trial_read": Event("2026-12-22", "`workshop stats --by-arm` printed the result of the trials, which is logged under `workshop` and `trial`.")}
+PASSED = ("PASS", "READY")
+ASKED_HERE = re.compile(ASKED)  # a wait that asks you something, not one at a gate or for the budget
+NO_ARM = "No run has an arm yet. Set `trial` on a step: see docs/reference/pipelines.md."
+
+
+def draw(step: dict[str, Any]) -> dict[str, Any]:
+    """The arm a step of a run keeps, as its step events carry it."""
+    trial = step["trial"]
+    arm = "trial" if scoring.RNG.random() * 100 < trial["share"] else "main"
+    return {"arm": arm, "model": trial["model"] if arm == "trial" else step.get("model", ""), "share": trial["share"]}
+
+
+def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, str], tuple[str, str]] = lambda step, model: (step, model)) -> list[dict[str, Any]]:
+    """Sums for each step, arm and model, over the runs that drew an arm. `named` renames a step and model, and rows that then match are added up."""
+    found: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for attempts in claims(events).values():
+        for attempt in attempts:
+            arms = {e["step"]: (e["arm"], e["model"]) for e in attempt if e["type"] == "step" and "arm" in e}
+            mine: dict[str, list[dict[str, Any]]] = {}
+            skipped: set[str] = set()
+            for e in attempt:
+                step = e.get("step", "")
+                if step not in arms:
+                    continue
+                if e["type"] == "review_skipped":
+                    skipped.add(step)  # the `done` after it ran no round
+                elif e["type"] == "step" and e["state"] == "done" and step in skipped:
+                    skipped.discard(step)
+                elif e["type"] in ("step", "spent", "parked", "waiting") and e["at"][:10] >= since:
+                    mine.setdefault(step, []).append(e)
+            for step, some in mine.items():
+                arm, model = arms[step]
+                label, model = named(step, model)
+                row = found.setdefault((label, arm, model), {"runs": 0, "verdicts": 0, "passed": 0, "stops": 0, "spent": []})
+                ended = [e["verdict"] for e in some if e["type"] == "step" and e.get("verdict") not in (None, "", "SKIPPED")]
+                row["runs"] += 1
+                row["verdicts"] += len(ended)
+                row["passed"] += sum(verdict in PASSED for verdict in ended)
+                row["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and bool(ASKED_HERE.match(e["reason"])) for e in some)
+                row["spent"] += [e for e in some if e["type"] == "spent"]
+    return [_row(*key, row) for key, row in sorted(found.items())]
+
+
+def _row(step: str, arm: str, model: str, row: dict[str, Any]) -> dict[str, Any]:
+    total = _totals(row.pop("spent"))
+    rate = round(row["passed"] / row["verdicts"], 4) if row["verdicts"] else None
+    return {"step": step, "arm": arm, "model": model, **row, "pass_rate": rate, "rounds": total["rounds"], "usd": round(total["usd"], 4), "minutes": round(total["minutes"], 1), "unpriced": total["unpriced"]}
+
+
+def render(found: Iterable[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    last = ""
+    for row in found:
+        if row["step"] != last:
+            last = row["step"]
+            lines.append(last)
+        runs = row["runs"]
+        rate = "none" if row["pass_rate"] is None else f"{row['pass_rate']:.0%} of {row['verdicts']}"
+        unpriced = " plus unpriced" if row["unpriced"] else ""
+        lines.append(f"  {row['arm']} {row['model'] or 'default'}: {runs} runs, pass rate {rate}, {row['stops']} stops for you, {row['rounds'] / runs:.2f} rounds, ${row['usd'] / runs:.2f}{unpriced} and {row['minutes'] / runs:.1f} min a run")
+    return "\n".join(lines) or NO_ARM
+
+
+def overdue(pipelines: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, int]:
+    """The runs since the last read of each step still on trial that has passed its number."""
+    limits: dict[str, int] = {}
+    for step in (step for pipeline in pipelines for step in pipeline["steps"] if "trial" in step):
+        limit = step["trial"].get("runs", RUNS)
+        limits[step["id"]] = min(limit, limits.get(step["id"], limit))
+    read = max((n for n, e in enumerate(events) if e["type"] == "trial_read"), default=-1)
+    first: dict[tuple[str, str, int, str], int] = {}  # where each attempt at a run drew each step's arm
+    attempt: Counter[tuple[str, str]] = Counter()
+    for n, e in enumerate(events):
+        run = (e["repo"], e["key"])
+        if e["type"] == "claimed":
+            attempt[run] += 1
+        elif e["type"] == "step" and "arm" in e:
+            first.setdefault((*run, attempt[run], e["step"]), n)
+    runs = Counter(step for (*_, step), n in first.items() if n > read)
+    return {step: runs[step] for step, limit in limits.items() if runs[step] > limit}

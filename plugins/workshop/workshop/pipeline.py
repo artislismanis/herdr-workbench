@@ -31,7 +31,7 @@ ACTING = {
     "workstream": (" on*", " off*", " open*"),
     "cause": " * *",
 }
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -219,6 +219,21 @@ def _check_rule(where: str, rule: Any, ids: set[str]) -> None:
         _check_prompt(where, rule["prompt"])
 
 
+def _check_trial(where: str, step: dict[str, Any]) -> None:
+    trial = step["trial"]
+    if not step.get("fresh"):
+        raise PipelineError(f"{where}: trial needs fresh = true, as steps that aren't fresh share an agent, which has one model")
+    if not isinstance(trial, dict) or not {"model", "share"} <= set(trial) <= {"model", "share", "runs"}:
+        raise PipelineError(f"{where}: trial takes model, share and optionally runs")
+    if not isinstance(trial["model"], str) or not trial["model"]:
+        raise PipelineError(f"{where}: trial.model is a model name")
+    share = trial["share"]
+    if isinstance(share, bool) or not isinstance(share, int | float) or not 0 < share < 100:
+        raise PipelineError(f"{where}: trial.share is a percentage above 0 and below 100")
+    if "runs" in trial and not whole(trial["runs"], 1):
+        raise PipelineError(f"{where}: trial.runs must be 1 or more")
+
+
 def validate(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict) or not {"name", "steps"} <= set(raw) <= {"name", "ticket_stage", "steps", "skips"}:
         raise PipelineError("a pipeline has name, steps and optionally ticket_stage and skips")
@@ -268,6 +283,8 @@ def validate(raw: Any) -> dict[str, Any]:
                 raise PipelineError(f"{where}: rubric must be one of {RUBRICS}")
             if "subagent_model" in step and (not isinstance(step["subagent_model"], str) or not step["subagent_model"]):
                 raise PipelineError(f"{where}: subagent_model is a model name")
+            if "trial" in step:
+                _check_trial(where, step)
             if "mcp" in step:
                 if not isinstance(step["mcp"], list) or not all(isinstance(s, str) and s for s in step["mcp"]):
                     raise PipelineError(f"{where}: mcp is a list of server names or URLs")

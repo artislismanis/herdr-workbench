@@ -1,0 +1,167 @@
+import isolation  # noqa: F401
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workshop import events, profiles, scoring  # noqa: E402
+from workshop.__main__ import main  # noqa: E402
+from workshop.doctor import models, trials  # noqa: E402
+from workshop.features import trial  # noqa: E402
+from workshop.pipeline import PipelineError, expand, validate  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
+from fakes import Case  # noqa: E402
+
+TRIAL = {"model": "sonnet", "share": 30}
+
+
+def reviewed(**settings):
+    step = {"ai-review": {"model": "opus", "trial": TRIAL, **settings}}
+    return validate(expand({"steps": ["implement", "ai-review"], "step": step}, "mine"))
+
+
+def drawing(arm):
+    return mock.patch.object(scoring.RNG, "random", return_value={"trial": 0.1, "main": 0.9}[arm])
+
+
+class Loading(unittest.TestCase):
+    def test_a_bad_trial_is_refused_with_its_step_named(self):
+        for bad in ({"model": "sonnet", "share": 0}, {"model": "sonnet", "share": 100}, {"model": "sonnet", "share": True}, {"share": 30}, {**TRIAL, "effort": "low"}, {**TRIAL, "runs": 0}, "sonnet"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(PipelineError, r"mine\.ai-review: trial"):
+                reviewed(trial=bad)
+        with self.assertRaisesRegex(PipelineError, r"mine\.ai-review: trial needs fresh"):
+            reviewed(fresh=False)
+
+    def test_a_profile_cell_can_set_one(self):
+        built = profiles.build("M-low", {"step": {"ai-review": {"trial": TRIAL}}})
+        self.assertEqual(next(s for s in built["steps"] if s["id"] == "ai-review")["trial"], TRIAL)
+
+    def test_the_draw_splits_by_the_share(self):
+        scoring.RNG.seed(846)
+        drawn = [trial.draw({"model": "opus", "trial": TRIAL})["arm"] for _ in range(10000)]
+        self.assertAlmostEqual(drawn.count("trial") / len(drawn), 0.3, delta=0.02)
+
+    def test_the_step_fields_are_marked_safe_to_send(self):
+        step = events.table()["step"]
+        self.assertEqual({name for name, one in {**step.required, **step.optional}.items() if one.safe}, {"arm", "model", "share"})
+
+
+class Running(Case):
+    def setUp(self):
+        super().setUp()
+        none = str(self.root / "none")
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": none, "WORKSHOP_REPOS": none, "WORKSHOP_PROMPTS": none})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def to_review(self, arm, **settings):
+        run = self.engine.start("repo", "DE-1", self.root, "main", reviewed(**settings), self.source)
+        with drawing(arm):
+            return self.finish_agent(run, run.step_agent, "implement")
+
+    def kept_model(self, run):
+        self.engine._keep(run, run.current, True)
+        return self.tools.kept[-1][1]
+
+    def logged(self, step):
+        return [{k: e[k] for k in ("arm", "model", "share") if k in e} for e in self.engine.store.history() if e["type"] == "step" and e["step"] == step]
+
+    def test_each_arm_starts_and_resumes_on_its_model(self):
+        for arm, model in (("trial", "sonnet"), ("main", "opus")):
+            with self.subTest(arm=arm):
+                self.setUp()
+                run = self.to_review(arm)
+                self.assertEqual((self.tools.models[run.step_agent], self.kept_model(run)), (model, model))
+                self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+                self.assertEqual(self.logged("ai-review"), [{"arm": arm, "model": model, "share": 30}] * 2)
+                self.assertEqual(set(map(len, self.logged("implement"))), {0})
+
+    def test_the_arm_holds_through_a_retry_and_a_rework_round(self):
+        run = self.to_review("trial")
+        with drawing("main"):
+            run = self.park_gone(run)
+            self.assertEqual(self.engine.store.history()[-1]["step"], "ai-review")
+            run = self.engine.retry(run)
+            self.assertEqual(self.tools.models[run.step_agent], "sonnet")
+            run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: CHANGES_NEEDED\n")
+            run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual((run.current["id"], self.tools.models[run.step_agent]), ("ai-review", "sonnet"))
+        self.assertEqual({row["arm"] for row in self.logged("ai-review")}, {"trial"})
+
+
+def ev(kind, key="1", day=10, **fields):
+    return {"at": f"2026-12-{day:02d}T00:00:00Z", "type": kind, "repo": "alpha", "key": key, **fields}
+
+
+def step(state, arm="", key="1", verdict="", name="ai-review", **more):
+    drawn = {"arm": arm, "model": {"main": "opus", "trial": "sonnet"}[arm], "share": 30} if arm else {}
+    return ev("step", key, step=name, state=state, **({"verdict": verdict} if state == "done" else {}), **drawn, **more)
+
+
+def spent(key="1", usd=1.0, **fields):
+    return ev("spent", key, step="ai-review", turns=1, model="claude-opus-5-5", tokens_in=1, tokens_out=1, minutes=2.0, usd=usd, **fields)
+
+
+LOG = [
+    # Before the trial, so in no arm.
+    ev("claimed", "0"), step("running", key="0"), spent("0", 50.0), step("done", key="0", verdict="PASS"),
+    # On the main arm: sent back once, then skipped as nothing changed.
+    ev("claimed"), step("running", "main"), spent(), spent(usd=0.5, check=True), step("done", "main", verdict="CHANGES_NEEDED"),
+    step("running", "main"), spent(), step("done", "main", verdict="PASS"), ev("review_skipped", step="ai-review"), step("done", "main", verdict="PASS"),
+    # Restarted onto the trial arm, where it asks, parks and then passes.
+    ev("claimed"), step("running", "trial"), spent(usd=0.25), ev("waiting", step="ai-review", reason="ai-review asks: which?"), ev("waiting", step="ai-review", reason="It needs your approval."),
+    ev("parked", step="ai-review", reason="ai-review still says CHANGES_NEEDED after 2 rounds."), spent(usd=None), step("done", "trial", verdict="PASS"),
+]
+
+
+class Figures(unittest.TestCase):
+    def test_each_arm_adds_up_its_own_attempts(self):
+        both = {"step": "ai-review", "runs": 1}
+        self.assertEqual(trial.rows(LOG), [
+            {**both, "arm": "main", "model": "opus", "verdicts": 2, "passed": 1, "stops": 0, "pass_rate": 0.5, "rounds": 2, "usd": 2.5, "minutes": 6.0, "unpriced": False},
+            {**both, "arm": "trial", "model": "sonnet", "verdicts": 1, "passed": 1, "stops": 2, "pass_rate": 1.0, "rounds": 2, "usd": 0.25, "minutes": 4.0, "unpriced": True},
+        ])
+
+    def test_stats_by_arm_prints_the_text_or_the_same_figures_as_json_and_logs_the_read(self):
+        def printed(*args):
+            out, engine = io.StringIO(), mock.Mock()
+            engine.store.history.return_value = LOG
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": f"{tmp}/config.toml", "XDG_STATE_HOME": tmp}), cli_patch("Engine", return_value=engine), contextlib.redirect_stdout(out):
+                Path(tmp, "config.toml").write_text("[repos]\n", encoding="utf-8")
+                self.assertEqual(main(["stats", *args]), 0)
+            engine.store.note.assert_called_once_with("workshop", "trial", "trial_read")
+            return out.getvalue()
+
+        self.assertEqual(json.loads(printed("--by-arm", "--json"))["arms"], trial.rows(LOG))
+        self.assertIn("  trial sonnet: 1 runs, pass rate 100% of 1, 2 stops for you, 2.00 rounds, $0.25 plus unpriced and 4.0 min a run", printed("--by-arm"))
+
+
+class Doctor(unittest.TestCase):
+    def test_it_warns_past_the_number_of_runs_until_a_read(self):
+        used = [reviewed(trial={**TRIAL, "runs": 1})]
+        log = [ev("claimed"), step("running", "main"), ev("claimed", "2"), step("running", "trial", key="2")]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "events.jsonl"
+            for more, warned in ((log, True), ([ev("trial_read")], False)):
+                with path.open("a", encoding="utf-8") as file:
+                    file.writelines(json.dumps(e) + "\n" for e in more)
+                before = path.read_bytes()
+                self.assertEqual([(r.name, "workshop stats --by-arm" in r.note) for r in trials(used, path)], [("trial ai-review", True)] if warned else [])
+                self.assertEqual(path.read_bytes(), before)
+
+    def test_it_checks_the_trial_model_as_it_does_a_steps(self):
+        with mock.patch("workshop.doctor.probe", side_effect=lambda model, steps, token: model):
+            found = models([reviewed(advisor="sonnet", trial={"model": "fable", "share": 30})], True)
+            same = models([reviewed(trial={"model": "opus", "share": 30})], False)
+        self.assertIn("fable", found)
+        notes = {r.name: r.note for r in [*found, *same] if not isinstance(r, str)}
+        self.assertIn("ranks below the trial's model fable", notes["advisor mine.ai-review trial"])
+        self.assertIn("measures nothing", notes["trial mine.ai-review"])

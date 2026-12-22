@@ -30,7 +30,7 @@ from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
 from .shell import GITHUB_HOST, ToolError, dns_failure, herdr_run, herdr_socket, hosts, jira_host, on_screen, run, run_json, unresolved
 from .sources import JiraSource, MultiSource, PrepareSource, bad_sources, folder_gone, make_source, owner
-from .store import Store
+from .store import Store, read_jsonl
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, clean_env, script, slug, temp_folder, token_env, token_vars
 
 TOOLS = ("git", "claude")
@@ -402,21 +402,34 @@ def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> list[
     """That each model and advisor a step names is yours to use, and that no advisor is weaker than its step's model."""
     named: dict[str, dict[str, None]] = {}
     weaker: dict[str, str] = {}
+    same: dict[str, None] = {}
     for pipeline in [*loaded, {"name": "workshop", "steps": [RESTACK_STEP, AFTER_MERGE_STEP, LIVE_CHECK_STEP]}]:
         for step in pipeline["steps"]:
             if step["kind"] != "agent":
                 continue
             where = f"{pipeline['name']}.{step['id']}"
-            for key in ("model", "advisor"):
-                if step.get(key):
-                    named.setdefault(step[key], {})[where] = None
-            model, advisor = (str(step.get(key, "")).removesuffix("[1m]") for key in ("model", "advisor"))
-            if model in RANK and advisor in RANK and RANK.index(advisor) < RANK.index(model):
-                weaker[where] = f"warning: advisor {advisor} ranks below the step's model {model}, so Claude Code drops it without a word"
+            trial = step.get("trial", {}).get("model", "")
+            for used_model in (step.get("model"), step.get("advisor"), trial):
+                if used_model:
+                    named.setdefault(used_model, {})[where] = None
+            model, advisor, trial = (str(found).removesuffix("[1m]") for found in (step.get("model", ""), step.get("advisor", ""), trial))
+            for label, asked, whose in ((where, model, "step's"), (f"{where} trial", trial, "trial's")):
+                if asked in RANK and advisor in RANK and RANK.index(advisor) < RANK.index(asked):
+                    weaker[label] = f"warning: advisor {advisor} ranks below the {whose} model {asked}, so Claude Code drops it without a word"
+            if trial and trial == model:
+                same[where] = None
     results = [Result(f"advisor {where}", True, note=note) for where, note in weaker.items()]
+    results += [Result(f"trial {where}", True, note="warning: the trial model is the step's own, so both arms run on it and the trial measures nothing") for where in same]
     if not launch:
         return [*results, Result("models", True, note="not probed under --no-launch")]
     return [*results, *(probe(model, list(steps), token) for model, steps in named.items())]
+
+
+def trials(used: list[dict[str, Any]], log: Path) -> list[Result]:
+    """A warning for each trial that has run on past its number with no one reading the result."""
+    from .features.trial import overdue  # here, as `workshop update` loads no feature file
+
+    return [Result(f"trial {step}", True, note=f"warning: {runs} runs since the result was last read. Run `workshop stats --by-arm`") for step, runs in overdue(used, read_jsonl(log)).items()]
 
 
 def probe(model: str, steps: list[str], token: str = "") -> Result:
@@ -978,6 +991,8 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
             results.append(Result(f"{name} auto_approve", not wrong, wrong))
         results += _repo(name, repo, cfg.get("jira", {}), launch, used, token, missing, read, lead, names=cfg.get("backlog"))
     results += models(used, launch, token)
+    if runs:
+        results += trials(used, runs.parent / "events.jsonl")
     results += [Result(f"scorer {name}", False, why) for name, why in scorers(cfg)[1].items()]
     found, bad = publishers(cfg)
     results += [Result(f"publisher {name}", False, why) for name, why in bad.items()]

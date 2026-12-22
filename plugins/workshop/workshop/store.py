@@ -56,6 +56,7 @@ class Run:
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
     heed_note: bool = False  # you sent the work back to a step you chose, so prompts point at your note until an agent's step passes
     loops: dict[str, int] = field(default_factory=dict)
+    arms: dict[str, dict[str, Any]] = field(default_factory=dict)  # by step id, the arm, model and share of its trial, kept for the whole run
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
     reworking: list[str] = field(default_factory=list)  # the [sender, step, round] of a send-back, until that step ends, for where.md
@@ -383,6 +384,10 @@ class Store:
     def event(self, run: Run, kind: str, /, **fields: Any) -> None:
         if kind == "step" and fields.get("state") == "done":  # saved with the run, which every step end does next
             run.ended(fields["step"], fields.get("verdict") or "done")
+        if kind == "step":
+            fields |= run.arms.get(fields["step"], {})
+        elif kind in ("parked", "waiting") and run.current and run.current["id"] in run.arms:
+            fields["step"] = run.current["id"]  # so a stop counts against its arm
         self.note(run.repo, run.key, kind, **fields)
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:
