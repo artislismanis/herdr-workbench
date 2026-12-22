@@ -255,6 +255,31 @@ class OnRealGit(Case):
         git(self.repo, "worktree", "add", "-q", "--detach", str(other), "origin/main")
         self.assertEqual(self.tools.unseen_work(other, self.repo), "")
 
+    def test_a_detached_commit_that_no_branch_holds_keeps_a_merged_runs_worktree(self):
+        def on_a_remote():
+            git(self.work, "push", "-q", "origin", "HEAD:refs/heads/kept")
+
+        for held, why in ((lambda: None, "detached at [0-9a-f]+, a commit no branch holds"), (on_a_remote, ""), (lambda: git(self.work, "branch", "kept"), "")):
+            with self.subTest(why=why):
+                self.setUp()
+                git(self.work, "switch", "-q", "--detach")
+                self.commit("a")
+                held()
+                run = self.stopped(repo_path=str(self.repo), branch="workshop/7-after-merge", pr=PR, status="done", landed="merged", merged_by="ann")
+                with self.assertRaisesRegex(ToolError, why) if why else contextlib.nullcontext():
+                    self.engine.tidy(run)
+                self.assertEqual((self.work.exists(), self.tools.notes), (bool(why), ["Workshop: 7 kept its worktree"] if why else []))
+
+    def test_a_pr_closed_without_a_merge_checks_for_unseen_work_too(self):
+        for there, why in ((None, r"git ignores \.env"), ("a", "")):
+            with self.subTest(why=why):
+                self.setUp()
+                self.ignore(".env", "a", there)
+                self.tools.pr = {"state": "CLOSED", "isDraft": False, "reviewDecision": "", "headRefOid": git(self.work, "rev-parse", "HEAD")}
+                run = self.engine.land(self.stopped(repo_path=str(self.repo), pr=PR, status="done"))
+                self.assertEqual((run.landed, self.work.exists()), ("closed", bool(why)))
+                self.assertRegex(self.engine.kept_why(run), why or "^$")
+
     def test_a_worktree_workshop_has_no_record_of_making_stays(self):
         def theirs():
             git(self.work, "switch", "-q", "-c", "their-branch")

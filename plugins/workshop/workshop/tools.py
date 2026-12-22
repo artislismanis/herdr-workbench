@@ -1644,6 +1644,8 @@ class Tools:
 
     def unseen_work(self, work: Path, main: Path) -> str:
         """Why a worktree holding what `git status` leaves out must stay, or nothing. Raises where git can't say."""
+        if not self.current_branch(work) and not run("git", "for-each-ref", "--count=1", "--contains", "HEAD", "refs/heads", "refs/remotes", cwd=work).strip():
+            return f"its HEAD is detached at {self.head(work)[:12]}, a commit no branch holds"
         found = run("git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ":(glob)**/.env*", ":(glob)**/*.db", ":(glob)**/*.sqlite*", cwd=work)
         for path in filter(None, found.split("\0")):
             if set(GENERATED) & set(Path(path).parts[:-1]):
