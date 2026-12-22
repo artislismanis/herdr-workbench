@@ -208,11 +208,11 @@ def reasons(card: Ask) -> list[str]:
 
 def choices_of(card: Ask) -> list[tuple[int, str, str, str]]:
     """The rows a card has that one command sends, by the card's own numbers."""
-    return [(n, label, command, words) for n, (label, command, words) in zip(numbered(card), card.options) if command not in (TALK, SEND_BACK, DROP_IT)]
+    return [(n, unmarked(label, words), command, words) for n, (label, command, words) in zip(numbered(card), card.options) if command not in (TALK, SEND_BACK, DROP_IT)]
 
 
 def unmarked(label: str, words: str) -> str:
-    """An agent's option without the board's mark, for a line that already says `Recommendation`."""
+    """An agent's option without the board's mark, as the list gives the pick on its own."""
     return words if label == f"{words} (recommended)" else label
 
 
@@ -235,7 +235,7 @@ def fill(one: Found, asked: list[Ask]) -> None:
 
 
 def text_of(one: Found) -> str:
-    picked = next((unmarked(text, words) for n, text, _, words in one.options if n == one.picked), "")
+    picked = next((text for n, text, _, _ in one.options if n == one.picked), "")
     advice = f"{one.picked}. {picked}. {one.why}" if one.picked else one.why or "none"
     lines = [f"  {one.number}. {one.ask}", f"     Holds up: {one.holds_up}", f"     Recommendation: {advice}", f"     Age: {ago(time.time() - stamp(one.since))}"]
     return "\n".join(lines + ([f"     You chose {one.choice}. Press {one.your_key}."] if one.your_key else []))

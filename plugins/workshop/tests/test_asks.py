@@ -427,14 +427,21 @@ class Listed(unittest.TestCase):
             card = stopcards.cards(engine, run)[0]
             one = found[f"r/{run.key}"]
             self.assertEqual(one["ask"], card.question)
-            self.assertEqual([o["text"] for o in one["options"]], [label for label, command, _ in card.options if command not in ("send-back", "drop-it")])
+            self.assertEqual([o["text"] for o in one["options"]], [label.removesuffix(" (recommended)") for label, command, _ in card.options if command not in ("send-back", "drop-it")])
             self.assertEqual(one["why_now"], [line.removeprefix("Why now: ") for line in card.context if not line.startswith("Recommendation: ")])
         self.assertEqual(found["r/1"]["recommendation"], {"option": 2, "why": "it keeps them apart."})
+        self.assertEqual([(o["number"], o["text"]) for o in found["r/1"]["options"]], [(2, "Add a new table."), (1, "Use the existing table.")])
 
     def test_an_option_by_its_number_sends_that_option(self):
         self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}")
         number = str(self.only()["number"])
         self.assertEqual(self.answering("retry", argv=("decide", number, "1"))[0], "Use the existing table.")
+        self.assertEqual([e["choice"] for e in self.decided()], ["Use the existing table."])
+
+    def test_the_log_leaves_the_mark_off_the_choice(self):
+        self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}")
+        self.answering("retry", argv=("decide", str(self.only()["number"]), "yes"))
+        self.assertEqual([e["choice"] for e in self.decided()], ["Add a new table."])
 
     def test_own_words_at_a_gate_are_the_change(self):
         self.stop("1", status="waiting", step=1, reason="Accept the plan?")
