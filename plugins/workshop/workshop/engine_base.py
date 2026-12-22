@@ -21,6 +21,7 @@ PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops f
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
 BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
+COMMITTED_SECRET = "committed what looks like a secret"
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
 AGENT_NAME = 32  # herdr's limit
 CHECK_MODEL = "sonnet"  # reads code across files, where a wrong drop ships a bug, and still costs far less than a rework

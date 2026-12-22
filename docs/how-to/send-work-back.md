@@ -17,6 +17,7 @@ A run that stopped, such as at `proof`, goes back the same way with `workshop re
 - The one choice of the stop is `Run it again`.
 - There is an earlier step to go to.
 - No changed hooks wait for a yes.
+- The stop is not for a secret an agent committed.
 
 ## Saying why it came back
 

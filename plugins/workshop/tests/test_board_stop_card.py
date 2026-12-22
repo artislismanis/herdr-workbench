@@ -43,6 +43,11 @@ class Stops(Keys):
         self.board.press(ord("a"))
         self.assertEqual(self.labels(), ["Run it again (recommended)", "Drop it", "Talk it through with Claude first"])
 
+    def test_a_stop_for_a_committed_secret_gets_no_send_back(self):
+        self.stopped_at(reason="implement committed what looks like a secret: .env. A retry or pass without that keeps it.")
+        self.board.press(ord("a"))
+        self.assertEqual(self.labels(), ["Run it again (recommended)", "Drop it", "Talk it through with Claude first"])
+
     def test_run_it_again_sends_retry_and_logs_the_recommendation(self):
         self.stopped_at()
         self.board.press(ord("a"))
