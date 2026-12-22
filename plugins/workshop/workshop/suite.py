@@ -3,8 +3,8 @@
 import math
 import os
 import re
+import select
 import signal
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -23,9 +23,26 @@ def line_root() -> Path:
     return Path.home() / ".local" / "state" / "workshop-suite"
 
 
+def _unfiltered(argv: list[str]) -> list[str]:
+    """`argv` with each test filter blanked, as it names tests and never a command."""
+    kept, flags = list(argv), ()
+    for at, arg in enumerate(argv):
+        name = arg.rsplit("/", 1)[-1]
+        flag, equals, _ = arg.partition("=")
+        if name.startswith(("pytest", "py.test")):
+            flags = ("-k", "-m")
+        elif name in ("npm", "npx", "pnpm", "yarn", "jest", "vitest", "mocha", "playwright"):
+            flags = ("--grep",)
+        elif equals and flag in flags:
+            kept[at] = ""
+        elif at and argv[at - 1] in flags:
+            kept[at] = ""
+    return kept
+
+
 def refused(argv: list[str]) -> str:
     """The word that stops `argv` going through the wrapper, or an empty string."""
-    paths = [word for arg in argv for word in re.split(r"[\s;&|()'\"`$<>=]+", arg)]
+    paths = [word for arg in _unfiltered(argv) for word in re.split(r"[\s;&|()'\"`$<>=]+", arg)]
     # A folder can share a command's name, such as plugins/workshop, so a path counts only where it starts `argv` or sits in a bin folder.
     words = [path.rsplit("/", 1)[-1].split(".")[0] if at == 0 or path.rsplit("/", 2)[-2:-1] in ([], ["bin"]) else "" for at, path in enumerate(paths)]
     for at, word in enumerate(words):
@@ -37,7 +54,7 @@ def refused(argv: list[str]) -> str:
 
 
 def run(argv: list[str], started: str = "") -> int:
-    """Runs `argv` once the line is this process's, and gives its exit code. `started` is a file that gets the time the line was taken."""
+    """Becomes `argv` once the line is this process's, so it returns only if `argv` can't run. `started` is a file that gets the time the line was taken."""
     root = line_root()
     root.mkdir(parents=True, exist_ok=True)
     turn = Turn(root, " ".join(argv)[:80])
@@ -47,40 +64,46 @@ def run(argv: list[str], started: str = "") -> int:
         # saving, as a suite runs whatever workshop's own code has become while it waited.
         turn.take(math.inf, lambda said: print(f"Waiting in line to run a full test suite. {said}", file=sys.stderr, flush=True), saving=True)
         os.environ[HELD] = f"{root}:{os.getpid()}"
+        _keep(turn.lock.fileno())
+    if started:
+        # Whole or not at all, as a part of the number would read as a time long past.
+        Path(f"{started}.new").write_text(str(time.time()), encoding="utf-8")
+        os.replace(f"{started}.new", started)
+    # An exec keeps the ignored signals, and Python ignores these two itself.
+    for number in (signal.SIGPIPE, signal.SIGXFSZ):
+        signal.signal(number, signal.SIG_DFL)
     try:
-        if started:
-            Path(started).write_text(str(time.time()), encoding="utf-8")
-        return _child(argv)
-    finally:
-        turn.release()
+        os.execvp(argv[0], argv)
+    except OSError as failed:
+        print(f"workshop suite: can't run {argv[0]}: {failed}", file=sys.stderr)
+        return 127
 
 
 def _holds(root: Path, pid: int) -> bool:
     return holder(root).get("pid") == pid
 
 
-def _child(argv: list[str]) -> int:
-    """A child rather than an exec, so the lock's file stays here and nothing the suite leaves behind holds the line."""
-    child: subprocess.Popen[bytes] | None = None
-    early: list[int] = []
-
-    def forward(number: int, frame: object) -> None:
-        if child:
-            child.send_signal(number)
-        else:
-            early.append(number)
-
-    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(number, forward)
-    try:
-        child = subprocess.Popen(argv)
-    except OSError as failed:
-        print(f"workshop suite: can't run {argv[0]}: {failed}", file=sys.stderr)
-        return 127
-    for number in early:
-        child.send_signal(number)
-    code = child.wait()
-    return 128 - code if code < 0 else code
+def _keep(lock: int) -> None:
+    """Leaves a process holding the lock until this one ends. The suite can then be this very process, and nothing it leaves behind holds the line."""
+    suite = os.pidfd_open(os.getpid())
+    if middle := os.fork():
+        os.close(suite)
+        os.waitpid(middle, 0)
+        return
+    # Forked twice, so the suite gets no child it never started. Its own session, so no signal to the suite's group frees the line early.
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    null = os.open(os.devnull, os.O_RDWR)
+    for stream in (0, 1, 2):
+        os.dup2(null, stream)
+    # The caller's pipes must close when the suite ends, so nothing else stays open here.
+    low, high = sorted((lock, suite))
+    os.closerange(3, low)
+    os.closerange(low + 1, high)
+    os.closerange(high + 1, os.sysconf("SC_OPEN_MAX"))
+    select.select([suite], [], [])
+    os._exit(0)
 
 
 def cli(args: list[str]) -> int:

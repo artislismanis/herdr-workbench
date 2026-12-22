@@ -511,10 +511,12 @@ class Steps:
         return True
 
     def _line_taken(self, run: Run, report: Path) -> float | None:
-        """When qa got the line for full test suites, as its time limit starts there. None while it waits."""
+        """When qa's time limit starts: when it got the line for full test suites. None while it waits."""
         try:
             taken = float(report.with_suffix(".line").read_text(encoding="utf-8"))
-        except (FileNotFoundError, ValueError):  # not written yet, or half written
+        except FileNotFoundError:  # started by a workshop with no line
+            return run.started_at
+        except ValueError:  # still waiting
             return None
         return max(taken, run.started_at)
 
@@ -529,7 +531,7 @@ class Steps:
         stack_dump = max(1, min(300, int(limit / 4))) if step["id"] == "qa" else 0
         line = {}
         if step["id"] == "qa":
-            report.with_suffix(".line").unlink(missing_ok=True)
+            report.with_suffix(".line").write_text("", encoding="utf-8")  # empty while it waits, and no file means a qa with no line
             line = {"line": report.with_suffix(".line")}
         # No agent event will wake the run.
         run.command_pid = self.tools.start_command(run.commands[step["id"]], Path(run.worktree), report, finished, "workshop advance", limit=limit, stack_dump=stack_dump, **line)

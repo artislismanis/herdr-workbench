@@ -106,7 +106,7 @@ class Line(unittest.TestCase):
         self.assertEqual(self.wrap("true").wait(PATIENCE), 0)
 
     def test_a_stopped_or_killed_suite_frees_the_line(self):
-        for number, code in ((signal.SIGTERM, 128 + signal.SIGTERM), (signal.SIGKILL, -signal.SIGKILL)):
+        for number in (signal.SIGTERM, signal.SIGKILL):
             with self.subTest(signal=number.name):
                 (self.tmp / "order").unlink(missing_ok=True)
                 first = self.spawn([WORKSHOP, "suite", "--", sys.executable, str(self.tmp / "stand_in.py"), str(self.tmp / "a")], start_new_session=True)
@@ -115,8 +115,20 @@ class Line(unittest.TestCase):
                     os.killpg(first.pid, number)  # the group this test just made, so no other process
                 else:
                     first.send_signal(number)
-                self.assertEqual(first.wait(PATIENCE), code)
+                self.assertEqual(first.wait(PATIENCE), -number)
                 self.assertEqual(self.wrap("true").wait(PATIENCE), 0)
+
+    def test_an_ignored_signal_stays_ignored(self):
+        got = self.spawn(["nohup", WORKSHOP, "suite", "--", sys.executable, "-c", "import os, signal; os.kill(os.getpid(), signal.SIGHUP); print('alive')"])
+        self.assertEqual(got.communicate(timeout=PATIENCE)[0], "alive\n")
+
+    def test_only_a_filter_of_a_test_runner_goes_unread(self):
+        for argv in (["python", "-m", "pytest", "-m", "not rm"], ["npm", "test", "--", "--grep", "kill"], ["npx", "playwright", "test", "--grep=rm"]):
+            with self.subTest(argv=argv):
+                self.assertEqual(suite.refused(argv), "")
+        for argv in (["python", "-m", "pkill"], ["env", "-k", "git"], ["pytest", "-k", "x", "git"]):
+            with self.subTest(argv=argv):
+                self.assertNotEqual(suite.refused(argv), "")
 
     def test_the_environment_of_the_caller_reaches_the_suite(self):
         self.env["PYTHONPATH"] = "mine"

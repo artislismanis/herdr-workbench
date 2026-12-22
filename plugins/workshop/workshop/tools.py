@@ -41,6 +41,8 @@ PREFLIGHT_SECONDS = 120  # a login check that takes longer is waiting for someon
 KILL_GRACE = 30  # seconds a stopped command has to clean up before it's killed
 # Wakes workshop once a command is past its limit. The finished file counts too, as an exited wrapper nobody has waited for still answers kill -0.
 WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ "$(date +%s)" -ge "$3" ] && { sh -c "$4" >/dev/null 2>&1; exit; }; sleep 1; done'
+# The same for a command that waits in a line first: $3 is its limit, counted from the time in $5 once that is written.
+LINE_WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ -s "$5" ] && [ "$(date +%s)" -ge "$(( $(cut -d. -f1 "$5") + $3 ))" ] && { sh -c "$4" >/dev/null 2>&1; exit; }; sleep 1; done'
 # Running a repo's checks leaves these behind, even where it doesn't ignore them.
 USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
@@ -1841,8 +1843,8 @@ class Tools:
             pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then, drop, *held], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
         if limit and then:
             # A second past the limit, so the check has passed when it wakes. In its own session, as stopping the command would otherwise stop the wake part-way.
-            deadline = math.ceil(time.time() + limit) + 1
-            subprocess.Popen(["sh", "-c", WATCH, "sh", str(pid), str(finished), str(deadline), then], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            watch = [LINE_WATCH, "sh", str(pid), str(finished), str(math.ceil(limit) + 1), then, str(line)] if line else [WATCH, "sh", str(pid), str(finished), str(math.ceil(time.time() + limit) + 1), then]
+            subprocess.Popen(["sh", "-c", *watch], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return pid
 
     def running(self, pid: int) -> bool:

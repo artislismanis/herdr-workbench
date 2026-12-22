@@ -60,7 +60,7 @@ class Commands(unittest.TestCase):
 
     def test_waiting_in_line_is_not_time_against_the_limit(self):
         run = self.at_qa({"qa": "x"})
-        (self.engine.store.files(run) / "qa.line").unlink()  # another suite has the line
+        (self.engine.store.files(run) / "qa.line").write_text("", encoding="utf-8")  # another suite has the line
         self.now += 3600
         self.assertEqual(self.engine.advance(run).status, "running")
         (self.engine.store.files(run) / "qa.line").write_text(str(self.now), encoding="utf-8")
