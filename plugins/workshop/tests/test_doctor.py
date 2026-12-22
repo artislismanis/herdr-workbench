@@ -330,7 +330,7 @@ class ProbeWiring(unittest.TestCase):
 
     def run_doctor(self, **kwargs):
         with mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._try", side_effect=lambda name, *a: Result(name, True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run", return_value=Result("probe a", True)) as probed:
-            found = doctor(self.cfg, launch=False, **kwargs)
+            found = [r for r in doctor(self.cfg, launch=False, **kwargs) if "without you" not in r.name]
         return found, probed
 
     def test_the_probe_runs_once_for_the_first_repo_only_when_asked(self):
@@ -342,7 +342,7 @@ class ProbeWiring(unittest.TestCase):
 
     def test_it_waits_for_the_tool_checks(self):
         with mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[Result("tool x", False)]), mock.patch("workshop.doctor.settings_check", return_value=Result("s", True)), mock.patch("workshop.doctor._repo", return_value=[]), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.probe_run") as probed:
-            found = doctor(self.cfg, launch=False, probe=True)
+            found = [r for r in doctor(self.cfg, launch=False, probe=True) if "without you" not in r.name]
         probed.assert_not_called()
         self.assertFalse(found[-1].ok)
         self.assertIn("tool x", found[-1].detail)
@@ -1432,7 +1432,7 @@ class Order(unittest.TestCase):
                      "prose_skill_check": result("prose skill"), "_repo": lambda name, *_, **__: [Result(f"{name} repo", True)], "models": result_list("models"), "probe_run": result("probe")}
             with mock.patch.multiple("workshop.doctor", **stubs):
                 found = doctor({"repos": {"a": {"path": "/a", "auto_approve": []}, "b": {"path": "/b"}}}, launch=False, runs=Path(tmp), probe=True)
-        self.assertEqual([r.name for r in found], ["tools", "scanners", "claude settings", "temp", "run folder", "name resolution", "gh login", "herdr server", "other server", "workshop version", "ticket writes", "quarantined", "prose skill", "a auto_approve", "a repo", "b repo", "models", "probe"])
+        self.assertEqual([r.name for r in found if "without you" not in r.name], ["tools", "scanners", "claude settings", "temp", "run folder", "name resolution", "gh login", "herdr server", "other server", "workshop version", "ticket writes", "quarantined", "prose skill", "a auto_approve", "a repo", "b repo", "models", "probe"])
 
 
 def result_list(name):

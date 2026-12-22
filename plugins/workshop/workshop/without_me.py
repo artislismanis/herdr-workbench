@@ -1,0 +1,174 @@
+"""Who a merge is for, and what each repo lets workshop merge without a person: features/without_me.md."""
+
+import json
+import re
+import sys
+from collections.abc import Mapping
+from typing import Any
+
+from .engine import STOPS, Engine, Park, ci_state
+from .launch import acts_of, prepare_source
+from .pipeline import RISKS, SIZES
+from .shell import Offline, ToolError
+
+
+def by_person(command: str, via: str, environ: Mapping[str, str]) -> bool:
+    """Whether a person ran this command: a key on the board, or a terminal that no Claude session runs in. Anything else, the tick included, counts as the lead."""
+    if command in ("tick", "advance"):
+        return False
+    return via == "board" or not environ.get("CLAUDECODE") and sys.stdin is not None and sys.stdin.isatty()
+
+
+def allowed(cfg: Mapping[str, Any], name: str, act: str) -> list[str]:
+    return cfg["repos"][name].get("without_me", {}).get(act, [])
+
+
+def cell_now(engine: Engine, cfg: dict[str, Any], name: str, tickets: dict[str, list[str]], began: str = "") -> str:
+    """The cell of the tickets a PR is for, given each one's labels: the highest size and risk in them, chosen at prepare or in the cell a run started with. Empty where a ticket has no size or no risk from a label or prepare."""
+    source = prepare_source(cfg, name)
+    start = set(began.split("-"))
+    sizes, risks = start & set(SIZES), start & set(RISKS)
+    for key, labels in tickets.items():
+        held = {label.lower() for label in labels}
+        its = {size for size in SIZES if source._size_label(size).lower() in held} | {engine.store.sized(name, key)} - {""}
+        own = {risk for risk in RISKS if source._risk_label(risk).lower() in held} | {engine.store.rated(name, key)} - {""}
+        if not its or not own:
+            return ""
+        sizes, risks = sizes | its, risks | own
+    return f"{max(sizes, key=SIZES.index)}-{max(risks, key=RISKS.index)}" if tickets else ""
+
+
+def pr_cell(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, str]:
+    """What the PR is for, in words, and its cell: from the ticket of the run that opened it, or else from the tickets GitHub says it closes."""
+    if run := next((run for run in engine.store.all() if run.pr == url and not (run.on_a_pr or run.solo or run.independent)), None):
+        return run.key, cell_now(engine, cfg, name, {run.key: prepare_source(cfg, name).ticket.labels(run.key)}, run.cell)
+    tickets = engine.tools.closes(url)
+    return f"{url} closes {' and '.join(tickets) or 'no ticket'}, which", cell_now(engine, cfg, name, tickets)
+
+
+def landing(engine: Engine, url: str) -> list[str]:
+    """The open PRs a merge of this one lands, the foot of its stack first."""
+    return [*(layer["html_url"] for layer in engine.tools.open_below(url)), url]
+
+
+def merge_check(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, list[str]]:
+    """Why this PR can't merge without a person, or nothing where the repo allows it, and the cell of each PR that would land with it."""
+    if not (listed := allowed(cfg, name, "merge")):
+        return f"repos.{name}.without_me allows no merge", []
+    if "merge" not in acts_of(cfg):
+        return "`[lead] act` leaves out merge", []
+    cells = []
+    for layer in landing(engine, url):
+        what, cell = pr_cell(engine, cfg, name, layer)
+        if not cell:
+            return f"{what} has no size or no risk", []
+        if cell not in listed:
+            return f"{what} is {cell}, which repos.{name}.without_me.merge leaves out", []
+        cells.append(cell)
+    return "", cells
+
+
+def merge_refusal(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> str:
+    return merge_check(engine, cfg, name, url)[0]
+
+
+def not_ready(engine: Engine, url: str, admin: bool) -> str:
+    """What a merge with no person still waits for: a review that asks for changes, one the branch rules ask for unless `admin` skips it, and whatever would stop a layer below it."""
+    states = {layer: engine.tools.pr_state(layer, fresh=True) for layer in landing(engine, url)}
+    for layer, pr in states.items():
+        if pr["reviewDecision"] == "CHANGES_REQUESTED" or engine.tools.blockers(layer):
+            return f"{layer} has changes requested"
+        if layer == url:
+            continue
+        if pr["isDraft"]:
+            return f"{layer} is a draft"
+        if ci_state(engine.tools.checks(layer)[1]) == "failed":
+            return f"{layer} has checks failed"
+        if engine.tools.open_threads(layer):
+            return f"{layer} has an open thread"
+    if admin or not (missing := [layer for layer, pr in states.items() if pr["reviewDecision"] != "APPROVED"]):
+        return ""
+    if any(states[layer]["reviewDecision"] for layer in missing):
+        return f"{missing[0]} isn't approved"
+    base = engine.tools.stack_base(url) if len(states) > 1 else states[url]["baseRefName"]
+    try:
+        return f"{missing[0]} isn't approved" if engine.tools.review_asked(url, base) else ""
+    except Offline:
+        raise
+    except STOPS as failed:
+        return f"workshop can't read whether {base} asks for a review: {failed}"
+
+
+def alone(engine: Engine, pending: dict[str, Any] | None) -> bool:
+    """Whether no person's go covers this code: none gave one, or theirs was for the code before a conflict fix."""
+    return not engine.person and not (pending and not pending.get("lead") and not pending.get("fixed"))
+
+
+def skips_review(engine: Engine, cfg: dict[str, Any], name: str, url: str, pending: dict[str, Any] | None) -> bool:
+    """Whether the merge uses the admin override. Raises where it needs a person and has none."""
+    if not alone(engine, pending):
+        return cfg["repos"][name].get("merge") == "admin"
+    why, cells = merge_check(engine, cfg, name, url)
+    if why:
+        raise ToolError(f"{url} waits for you: {why}. Press M on the board, or run workshop merge in your own terminal.")
+    return set(cells) <= set(allowed(cfg, name, "admin"))
+
+
+def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size: str = "", risk: str = "") -> str:
+    """Why the lead can't queue this ticket or start one that isn't queued, or nothing."""
+    if engine.person:
+        return ""
+    source = prepare_source(cfg, name)
+    given = [label for label in (size and source._size_label(size), risk and source._risk_label(risk)) if label]
+    if not (cells := allowed(cfg, name, "queue")):
+        why = f"repos.{name}.without_me allows no queueing"
+    elif not (cell := cell_now(engine, cfg, name, {key: [*source.ticket.labels(key), *given]})):
+        why = "it has no size or no risk"
+    elif cell not in cells:
+        why = f"it is {cell}, which repos.{name}.without_me.queue leaves out"
+    else:
+        return ""
+    return f"{key} waits for you: {why}. Press p on the Backlog tab, or add the delivery label yourself."
+
+
+def start_check(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> None:
+    """A start needs no queue, so the lead may start what is in it, what already ran and what it may queue."""
+    if engine.person or engine.store.exists(name, key) or key in prepare_source(cfg, name).queued():
+        return
+    if why := queue_refusal(engine, cfg, name, key):
+        raise Park(why)
+
+
+QUOTES = re.compile(r"""["'\\]""")
+FLAGS = r"(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+"  # those between two words of a command
+WRITES = re.compile(r"\b(?:issue|pr)\b(?:.*\b(?:create|new|edit)\b|\s+\S*[$`{])", re.S)
+LABELS = re.compile(r"(?:--(?:add-)?label(?![\w-])|(?<!\S)-[a-z]*l)[=\s]*(.*?)(?=\s-|[;|&\n()<>]|$)", re.S)
+PLAIN = re.compile(r"[\w\s,.:/#+-]*[^\W_][\w\s,.:/#+-]*")
+TEXTS = re.compile(r"""(?<!\S)(?:--(?:title|body)|-[tb])[\s=]*(?:"(?:\\.|[^"\\])*"|'[^']*')""")
+RENAMES = re.compile(rf"\bgh{FLAGS}label{FLAGS}(?:edit\b|clone\b|\S*[$`{{])")
+API_WRITES = re.compile(r"\bapi\b.*(?:\s-[a-z]*[fx]|--(?:raw-)?field|--input|--method|graphql)", re.S)
+
+
+def labels_in(cfg: Mapping[str, Any]) -> set[str]:
+    return {str(entry.get("label", repo.get("label", "ai"))).lower() for repo in cfg.get("repos", {}).values() for entry in repo.get("sources", [repo])}
+
+
+def adds_label(command: str, labels: set[str]) -> bool:
+    """Whether a Bash command puts a delivery label on a ticket through `gh`. One that can't be read plainly counts, such as one with a variable outside its title and body."""
+    text = QUOTES.sub("", command.lower())
+    if not re.search(r"\bgh\b", text):
+        return False
+    if RENAMES.search(text) or API_WRITES.search(text) and "label" in text:
+        return True
+    if not WRITES.search(text):
+        return False
+    bare = WRITES.search(QUOTES.sub("", TEXTS.sub(" ", command.lower())))
+    if bare and re.search(r"[$`{]", bare.string[bare.start():]):  # what the shell puts there could be a flag
+        return True
+    return any(not PLAIN.fullmatch(value) or labels & set(re.split(r"[,\s]+", value)) for value in LABELS.findall(text))
+
+
+def label_guard(stdin: str, cfg: Mapping[str, Any]) -> str:
+    """The PreToolUse hook of the Lead tab. A deny rule can't do this, as GitHub reads a label in any case and `gh` takes it in many forms."""
+    command = (json.loads(stdin or "{}").get("tool_input") or {}).get("command", "")
+    return "Refused: queue a ticket with `workshop queue <repo>/<key>`, which holds it to the settings of the repo. Write any other `gh issue` or `gh pr` command with no variable outside its title and body." if adds_label(command, labels_in(cfg)) else ""

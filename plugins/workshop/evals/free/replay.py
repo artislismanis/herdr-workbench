@@ -245,6 +245,7 @@ class Case:
         elif "tick" in action:
             check_tickets(self.engine)
         elif "merge_listed" in action:
+            self.engine.person = True  # the case is a go you gave
             cli.merge_listed(self.engine, {"repos": {REPO: {"path": str(self.root / "checkout")}}}, self.load(action["merge_listed"]))
         elif "expect" in action:
             return self.check(action["expect"], log)

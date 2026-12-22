@@ -144,6 +144,12 @@ SETUP_CHECK_STARTS = ("coverage:", "mypy", "pylint", "testenv")
 CHECK_FOLDERS = (".github/workflows/", ".circleci/")
 TICKET_PHRASES = ("gh issue close", "gh issue comment", "gh pr comment", "gh pr close")  # what `[lead] act = ["tickets"]` lifts, for the Lead tab alone
 TICKET_KEEPS = ("Bash(gh pr close*-d*)", "Bash(gh pr close*--delete-branch*)", "Bash(gh * comment *--delete-last*)", "Bash(gh * comment *--edit-last*)")  # flags that delete or rewrite, kept refused when `tickets` lifts the four
+# A merge by the Lead tab goes through `workshop merge`, which holds it to `without_me`. The last two words are how that command knows a person. features/without_me.md
+LEAD_MERGES = (
+    *(f"Bash({wrap}gh {form}{end})" for wrap in WORKSHOP_WRAPS for form in (f"{before}{noun}{between} merge" for noun in ("pr", "stack") for before in ("", "-* ") for between in ("", " -*")) for end in ("", " *")),
+    *(f"Bash({wrap}gh api {form}*)" for wrap in WORKSHOP_WRAPS[1:] for form in ("*/merge", "graphql")),
+    "Bash(gh -* api *)", "Bash(*WORKSHOP_VIA*)", "Bash(*CLAUDECODE*)",
+)
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
@@ -538,7 +544,12 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
     deny = [rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
-    return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
+    return {"permissions": {"deny": deny}, "hooks": hide_hooks(), "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
+
+
+def hide_hooks() -> dict[str, Any]:
+    """The hook that hides tokens in every tool's output. On a failed call it can only say that one got through."""
+    return {event: [{"hooks": [{"type": "command", "command": leaks.HIDE_HOOK, "timeout": HIDE_TIMEOUT}]}] for event in ("PostToolUse", "PostToolUseFailure")}
 
 
 def lead_brief(tickets: str = "") -> str:
@@ -550,7 +561,7 @@ def lead_brief(tickets: str = "") -> str:
     assert refused in text
     return text.replace(refused, "the `gh` commands that merge, review or delete") + (
         "\n## Tickets\n\n"
-        "- Close and comment on tickets and PRs without asking, with `gh issue close`, `gh issue comment`, `gh pr comment` and `gh pr close`. Never delete a branch or a comment, or edit one, with `-d`, `--delete-branch`, `--delete-last` or `--edit-last`. Merge, approve and every other post still need the person's yes.\n"
+        "- Close and comment on tickets and PRs without asking, with `gh issue close`, `gh issue comment`, `gh pr comment` and `gh pr close`. Never delete a branch or a comment, or edit one, with `-d`, `--delete-branch`, `--delete-last` or `--edit-last`. Approvals and every other post still need the person's yes.\n"
         f"- Start every comment with `{tickets}`. That covers the text after `--comment` on a close too. A comment without it reads as the person's own.\n"
     )
 
@@ -627,15 +638,19 @@ def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in TOKEN_KEYS} | (env or {})
 SESSION_HOOK = "workshop session-token"
 GUARD_HOOK = "workshop acting-guard"
+LEAD_HOOK = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "workshop acting-guard lead || exit 2"}]}]}
+HIDE_TIMEOUT = 30  # seconds, far over what a large output takes, as one that times out goes through unhidden
 
 
 def with_session_hook(settings: dict[str, Any], on: bool) -> dict[str, Any]:
-    """Settings with the hooks that give a resumed agent the token of its own kind and refuse it the acting commands, or without them. A hook of someone else's stays."""
+    """Settings with the hooks that give a resumed agent the token of its own kind and refuse it the acting commands, and the one that hides tokens, or without them. A hook of someone else's stays."""
     hooks = dict(settings.get("hooks", {}))
-    for event, command, matcher in (("SessionStart", SESSION_HOOK, {}), ("PreToolUse", GUARD_HOOK, {"matcher": "Bash"})):
-        kept = [group for group in hooks.get(event, []) if all(h.get("command") != command for h in group.get("hooks", []))]
+    session = {"SessionStart": [{"hooks": [{"type": "command", "command": SESSION_HOOK}]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD_HOOK}]}]}
+    for event, (group,) in (session | hide_hooks()).items():
+        command = group["hooks"][0]["command"]
+        kept = [other for other in hooks.get(event, []) if all(h.get("command") != command for h in other.get("hooks", []))]
         if on:
-            kept.append({**matcher, "hooks": [{"type": "command", "command": command}]})
+            kept.append(group)
         hooks[event] = kept
     return {**{k: v for k, v in settings.items() if k != "hooks"}, **({"hooks": {k: v for k, v in hooks.items() if v}} if any(hooks.values()) else {})}
 
@@ -967,7 +982,8 @@ class Tools:
         settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
-        settings["permissions"]["deny"] = [*(rule for rule in settings["permissions"]["deny"] if not any(phrase in rule for phrase in allow or [])), *keep]
+        settings["permissions"]["deny"] = [*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep]
+        settings["hooks"] |= LEAD_HOOK if resume else {}
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
@@ -1015,18 +1031,27 @@ class Tools:
     def api_error(self, work: Path, since: float) -> tuple[str, bool]:
         return transcripts.api_error(work, since)
 
+    def model_refused(self, work: Path, since: float) -> str:
+        return transcripts.model_refused(work, since)
+
     def spent(self, work: Path, since: float, until: float) -> dict[str, Any]:
         return cost.spent(work, since, until)
 
     def approvers(self, url: str) -> list[str]:
-        """Whose approval stands on the PR. Read by GraphQL, as gh pr view doesn't say which reviewers are bots."""
-        if (hit := self._warmed("approvers", url)) is not None:
-            return hit
+        """Whose approval stands on the PR."""
+        return hit if (hit := self._warmed("approvers", url)) is not None else _approved(self._reviewed(url))
+
+    def blockers(self, url: str) -> list[str]:
+        """Who asked for changes and still does. GitHub's own decision is blank where the rules ask for no review."""
+        return [who for who, review in prs.latest_reviews(self._reviewed(url)).items() if review["state"] == "CHANGES_REQUESTED"]
+
+    def _reviewed(self, url: str) -> dict[str, Any]:
+        """The PR's reviews. Read by GraphQL, as gh pr view doesn't say which reviewers are bots."""
         self.reads[owner_repo(url)] += 1
         pr = run_json("gh", "api", "graphql", "-f", f"url={url}", "-f", f"query={APPROVALS_QUERY}")["data"]["resource"]
         if not pr:
             raise ToolError(f"GitHub has no PR at {url}")
-        return _approved(pr)
+        return pr
 
     def rerequest(self, repo: Path, number: str, also: Sequence[str] = ()) -> None:
         """Those who asked for changes, as nobody else is holding the PR, and also those a push cost an approval."""
@@ -1184,6 +1209,14 @@ class Tools:
     def commit_sha(self, repo: str, ref: str) -> str:
         return run_json("gh", "api", f"repos/{repo}/commits/{quote(ref)}")["sha"]
 
+    def _rules(self, path: str, name: str) -> list[dict[str, Any]]:
+        try:
+            return run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
+        except ToolError as refused:
+            if "to enable this feature" not in str(refused):  # a private repo on a plan with no rules has none to enforce
+                raise
+            return []
+
     def required_checks(self, url: str, branch: str) -> list[str]:
         """The names of the checks the base requires, by its rulesets and its classic protection. Raises where it can't tell, so that never reads as none.
 
@@ -1191,18 +1224,35 @@ class Tools:
         """
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
-        try:
-            rules = run_json("gh", "api", f"{path}/rules/branches/{name}?per_page=100")
-        except ToolError as refused:
-            if "to enable this feature" not in str(refused):  # a private repo on a plan with no rules has none to enforce
-                raise
-            rules = []
+        rules = self._rules(path, name)
         if any(rule["type"] == "workflows" for rule in rules):
             raise ToolError(f"{branch} requires whole workflows, whose checks can't be named before they start")
         scans = [scan["tool"] for rule in rules if rule["type"] == "code_scanning" for scan in rule["parameters"]["code_scanning_tools"]]  # GitHub names the check of each after its tool
         found = run_json("gh", "api", f"{path}/branches/{name}")
         classic = found["protection"]["required_status_checks"]["contexts"] if found["protected"] else []
         return [check["context"] for rule in rules if rule["type"] == "required_status_checks" for check in rule["parameters"]["required_status_checks"]] + scans + classic
+
+    def review_asked(self, url: str, branch: str) -> bool:
+        """Whether the base's rules ask for a review. Raises where it can't tell, as required_checks does. Classic protection says so only to an admin."""
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        path, name = f"repos/{owner}/{repo}", quote(branch, safe="")
+        rules = self._rules(path, name)
+        asks = [rule["parameters"] for rule in rules if rule["type"] == "pull_request"]
+        if any(ask["required_approving_review_count"] or ask.get("require_code_owner_review") or ask.get("require_last_push_approval") or ask.get("required_reviewers") for ask in asks):
+            return True
+        found = run_json("gh", "api", f"{path}/branches/{name}")
+        return bool(found["protected"] and found["protection"].get("enabled", True) and "required_pull_request_reviews" in run_json("gh", "api", f"{path}/branches/{name}/protection"))
+
+    def closes(self, url: str) -> dict[str, list[str]]:
+        """The tickets GitHub says the PR closes, by number, with the labels of each. Raises where one is in another repo, there are more than it lists, or the PR comes from someone with no part in the repo, as anyone can write "closes" on theirs."""
+        query = "query($url:URI!){resource(url:$url){...on PullRequest{authorAssociation baseRepository{nameWithOwner} closingIssuesReferences(first:50){totalCount nodes{number repository{nameWithOwner} labels(first:100){nodes{name}}}}}}}"
+        pr = run_json("gh", "api", "graphql", "-f", f"url={url}", "-f", f"query={query}")["data"]["resource"]
+        if pr["authorAssociation"] not in ("OWNER", "MEMBER", "COLLABORATOR"):
+            raise ToolError(f"{url} waits for you: its author has no part in the repo.")
+        issues = pr["closingIssuesReferences"]
+        if issues["totalCount"] > len(issues["nodes"]) or any(issue["repository"] != pr["baseRepository"] for issue in issues["nodes"]):
+            raise ToolError(f"{url} waits for you: workshop can't read every ticket it closes.")
+        return {str(issue["number"]): [label["name"] for label in issue["labels"]["nodes"]] for issue in issues["nodes"]}
 
     def _compare(self, url: str, base: str, head: str) -> dict[str, Any]:
         owner, repo = url.rstrip("/").split("/")[-4:-2]
@@ -1844,7 +1894,7 @@ class Tools:
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
         settings = agent_settings()
         if any(t.startswith("mcp__") for t in tools):
-            settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}}
+            settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}, "hooks": settings["hooks"]}
         # Through the environment, as settings given here go on the command line, where ps shows them.
         env = token_env(self.agent_token) if writes else self.env_for(True)  # a publisher writes, so it keeps the builder's
         env = clean_env(env)

@@ -159,8 +159,6 @@ class Several(unittest.TestCase):
         tag.assert_called_once_with("7", "ai")
         self.assertEqual(prepare.queued(), ["gh:7", "md:dark-mode"])
         self.assertEqual(prepare.estimate_choices("prep-gh:7"), [])
-        with self.assertRaisesRegex(ToolError, "hand work"):
-            prepare.hand_on("prep-md:dark-mode", "md:other", "what")
 
     def test_quarantine_labels_the_ticket_in_its_own_source_and_a_folder_gets_none(self):
         runs, _ = self.start_ready()
@@ -185,6 +183,15 @@ class Several(unittest.TestCase):
         hand_on.assert_called_once_with("7", "9", "Do the rest.")
         with self.assertRaisesRegex(Park, "neither a ticket key nor new"):
             self.engine._hand_on(runs["gh:7"], PrepareSource(mock.Mock(), {}), ["abc:12 | Do it."])
+
+    def test_a_handoff_from_a_folder_names_a_file_there(self):
+        runs, _ = self.start_ready()
+        (self.intents / "other.md").write_text("# Other\n")
+        source = PrepareSource(make_source("r", self.repo, {}), {})
+        self.engine._hand_on(runs["md:dark-mode"], source, ["md:other | Do the rest."])
+        self.assertIn("Do the rest.", (self.intents / "other.md").read_text())
+        with self.assertRaisesRegex(Park, "neither a ticket key nor new"):
+            self.engine._hand_on(runs["md:dark-mode"], source, ["md:absent | Do it."])
 
     def test_list_shows_what_it_can_read_and_says_which_source_failed(self):
         self.github["ready"].side_effect = ToolError("no network")

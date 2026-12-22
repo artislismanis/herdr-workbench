@@ -62,6 +62,7 @@ class Logged(unittest.TestCase):
             self.board.press(key)
         with mock.patch("workshop.board.threading.Thread"):
             self.board.press(10)
+        self.board.pending, self.board.refreshing = [], False  # the fake thread never runs it
         return self.logged("board_ask")[-1]
 
     def test_an_ask_is_shown_once_however_often_it_redraws(self):
@@ -157,6 +158,7 @@ class Logged(unittest.TestCase):
         self.board.enter(("#file", __file__))
         self.board.press(ord("g"))
         self.board.runs[0] = self.board.runs[0].__class__(**{**self.board.runs[0].__dict__, "pr": "https://example.test/pull/1"})
+        self.board.engine.tools.open_link.return_value = ""
         self.board.press(ord("o"))
         self.board.press(27)
         self.board.press(27)

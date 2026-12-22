@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import __main__ as cli, tools, workstreams  # noqa: E402
-from fakes import FakeThrottle, FakeTools  # noqa: E402
+from fakes import ALONE, FakeThrottle, FakeTools, allow_merges  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
 from workshop.merging import cancel, finish_merges, fix_first, forget_updates, merge  # noqa: E402
@@ -35,6 +35,7 @@ class FinishMerges(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        allow_merges(self)
         self.engine = mock.Mock()
         self.engine.store = Store(Path(tmp.name))
         self.engine.clock.side_effect = lambda: self.now
@@ -53,7 +54,7 @@ class FinishMerges(unittest.TestCase):
 
     def finish(self, table=None, act=("merge",)):
         with cli_patch("repo_of", return_value=("r", "9")):
-            finish_merges(self.engine, {"lead": {"act": list(act)}, "repos": {"r": {"merge": "admin", "path": "/clone"} if table is None else table}})
+            finish_merges(self.engine, {"lead": {"act": list(act)}, "repos": {"r": {"merge": "admin", "path": "/clone", "without_me": ALONE} if table is None else table}})
         return self.engine.store.read(MERGING)
 
     def logged(self):
@@ -177,7 +178,7 @@ class FinishMerges(unittest.TestCase):
         if how == "found":
             self.tools.update_branch.side_effect = tools.MergeConflict("conflict")
         with cli_patch("repo_of", return_value=("r", "9")), cli_patch("begin_fix_conflict", return_value=mock.Mock(key="conflict-9")) as begun:
-            said = merge(self.engine, {"lead": {"act": sorted(acts)}, "repos": {"r": {"merge": "admin", "path": "/clone"}}}, self.URL)
+            said = merge(self.engine, {"lead": {"act": sorted(acts)}, "repos": {"r": {"merge": "admin", "path": "/clone", "without_me": ALONE}}}, self.URL)
         return said, begun
 
     def test_with_fix_and_merge_in_act_a_conflict_on_your_go_starts_the_fix_and_keeps_the_go(self):
@@ -536,7 +537,7 @@ class FinishMerges(unittest.TestCase):
         self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
         self.engine.store.all = mock.Mock(return_value=[])
         with cli_patch("repo_of", return_value=("r", "9")):
-            merge(self.engine, {"repos": {"r": {"merge": "admin", "path": "/clone"}}}, self.URL)
+            merge(self.engine, {"repos": {"r": {"merge": "admin", "path": "/clone", "without_me": ALONE}}}, self.URL)
         self.assertEqual(self.notices(), {})
 
     def test_cancelling_ends_the_go_and_answers_the_run_without_a_notice(self):

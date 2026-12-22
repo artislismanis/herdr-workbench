@@ -75,6 +75,9 @@ class Events(unittest.TestCase):
         self.assertEqual(spread, {"spent", "finding", "step"}, "log what a new ** passes here too")
         logged["finding"].add("reason")  # spread in only where something was said
         logged["step"].add("peak_context")  # spread in only where a round recorded one
+        logged["step"] |= {"arm", "model", "share"}  # the store adds these, and `step` below, for a step on trial
+        logged["parked"].add("step")
+        logged["waiting"].add("step")
         self.store.event(self.run_, "spent", step="plan", asked=False, **self.spent_by_a_step())
         for line in (self.store.history()[-1], self.spent_by_one_call()):
             logged["spent"] |= line.keys() - events.COMMON.keys()
