@@ -9,44 +9,27 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  checks:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install bats + shellcheck
+      - &apt
+        name: Install bats + shellcheck
         run: |
           # Ubuntu's sources only: a third-party list such as packages.microsoft.com can answer 403.
           .github/apt-install.sh bats shellcheck
 
       # Puts uv on the PATH for the docs check in lint.sh, uvx ruff and uvx pytest.
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - &uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Lint
         run: ./lint.sh
 
       - name: workshop undefined names
         run: uvx ruff@0.17.6 check --select F821 plugins/workshop
-
-      - name: start a sleep outside the suites
-        run: |
-          setsid sleep 6543 > /dev/null 2>&1 &
-          echo $! > "$RUNNER_TEMP/outside.pid"
-
-      - name: bats
-        run: bats --print-output-on-failure tests/
-
-      - name: workshop
-        run: uvx --with pytest-xdist==3.9.0 pytest@9.2.0 -n auto --dist worksteal --durations=30 plugins/workshop/tests
-
-      - name: the suites left the outside sleep alone
-        run: |
-          pid=$(cat "$RUNNER_TEMP/outside.pid")
-          if [ "$(ps -o comm= -p "$pid")" != sleep ]; then
-            echo "A test killed a process it did not start: sleep, id $pid"
-            exit 1
-          fi
-          kill "$pid"
 
       # No secrets and no network: stand-in agents and recorded gh answers. See plugins/workshop/evals/README.md.
       - name: free evals
@@ -55,3 +38,79 @@ jobs:
           (cd plugins/workshop && PYTHONPATH=. python3 evals/free/replay.py --out "$RUNNER_TEMP/free-evals") || status=$?
           cat "$RUNNER_TEMP/free-evals/report.md" >> "$GITHUB_STEP_SUMMARY" || true
           exit "$status"
+
+  # The split follows the matrix: to change the number of parts, change `part`.
+  bats:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    env: &part
+      PART: ${{ strategy.job-index }}
+      PARTS: ${{ strategy.job-total }}
+    steps:
+      - *checkout
+      - *apt
+      - *uv
+
+      - name: the parts hold each bats file once
+        run: .github/ci-part.sh bats check "$PARTS"
+
+      - &start-sleep
+        name: start a sleep outside the suites
+        run: |
+          setsid sleep 6543 > /dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/outside.pid"
+
+      - name: bats
+        run: |
+          files="$(.github/ci-part.sh bats "$PART" "$PARTS")"
+          bats --print-output-on-failure $files
+
+      - &check-sleep
+        name: the suites left the outside sleep alone
+        run: |
+          pid=$(cat "$RUNNER_TEMP/outside.pid")
+          if [ "$(ps -o comm= -p "$pid")" != sleep ]; then
+            echo "A test killed a process it did not start: sleep, id $pid"
+            exit 1
+          fi
+          kill "$pid"
+
+  workshop:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    env: *part
+    steps:
+      - *checkout
+      - *apt
+      - *uv
+
+      - name: the parts hold each workshop test file once
+        run: .github/ci-part.sh workshop check "$PARTS"
+
+      - *start-sleep
+
+      - name: workshop
+        run: |
+          files="$(.github/ci-part.sh workshop "$PART" "$PARTS")"
+          uvx --with pytest-xdist==3.9.0 pytest@9.2.0 -n auto --dist worksteal --durations=30 $files
+
+      - *check-sleep
+
+  # The one check that main requires. GitHub counts a skipped one as passed, hence `always()`.
+  test:
+    if: always()
+    needs: [checks, bats, workshop]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: every part passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results of the parts: $RESULTS"
+          [ "$RESULTS" = "success success success" ]

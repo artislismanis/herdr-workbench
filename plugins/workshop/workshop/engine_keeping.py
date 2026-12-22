@@ -75,6 +75,32 @@ class Keeping:
         """Whether another live run is on this one's PR, perhaps in the same checkout. A merge offer isn't at work on it: a push ends the offer."""
         return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" and not r.offered for r in self.store.all())
 
+    def writer_on(self, run: Run) -> bool:
+        """Whether a fix or a reply holds the checkout of this run's PR. Finished replies hold it until you send them, as the send commits."""
+        return any(r.repo == run.repo and r.pr == run.pr and r.key != run.key and not r.landed and (r.replying and not r.replied or r.fixing and r.status != "done") for r in self.store.all())
+
+    def _end_review(self, repo: str, pr: str, delivery: Run | None = None) -> None:
+        """A run about to write ends the independent review in its checkout, and the tick starts it again on the head the writer leaves. One that changed a file stops for you instead."""
+        for review in self.store.all():
+            if not review.independent or (review.repo, review.pr) != (repo, pr) or review.landed or review.offered or review.status not in ("running", "waiting"):
+                continue
+            step = review.current
+            self._let_go(review, keep=False)
+            if step and review.phase == "prompted" and self._kept_edits(review, step):
+                review.phase = ""
+                self._park(review, f"{step['id']} is read-only but changed files.")
+                self.save(review)
+                continue
+            self._end_wait(review)
+            review.status, review.landed, review.reason, review.phase = "done", "dropped", "", ""
+            review.held, review.blocked_at, review.queued_at, review.queued_prompt, review.wake_at = "", 0.0, 0.0, "", 0.0
+            self.store.event(review, "dropped", reason="Another run is changing the PR. The review starts again after it.")
+            self.save(review)
+            self._release(review)
+            for owner in [delivery] if delivery else [r for r in self.store.all() if r.repo == repo and r.reviewed_by == review.key]:
+                owner.reviewed_by = ""
+                self.save(owner)
+
     def _hold_approvals(self, repo: str, key: str, pr: str) -> None:
         """Notes who approves a PR that's about to be pushed, and each one stacked above it, as GitHub may dismiss those once its base moves. A later tick compares."""
         above = [r for r in self.store.all() if r.repo == repo and r.below and r.pr and not r.landed]

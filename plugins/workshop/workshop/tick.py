@@ -97,7 +97,8 @@ def advance_talks(engine: Engine) -> None:
 
 def advance_all(engine: Engine) -> None:
     engine.tools.begin_tick()
-    for run in engine.store.all():
+    for found in engine.store.all():
+        run = engine.store.load(found.repo, found.key)  # a rework ends its review, which an older copy would undo
         run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the self-review agent goes idle once it has written the plan
         if run.status == "running":
             engine.live_tick(run)  # a live check's own step: the runs inside move, and the check can end here
@@ -452,7 +453,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
 def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
     """One independent review for each drafted PR whose cell asks for one, then a reply run for each blocking verdict. Both obey max_active and the usage limits, and neither needs the watch."""
     for run in engine.store.all():
-        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)):
+        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)) or engine.writer_on(run):
             continue
         if no_room(engine, cfg):
             return
