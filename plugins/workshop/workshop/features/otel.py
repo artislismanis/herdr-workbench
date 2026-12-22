@@ -182,7 +182,7 @@ def _refused(status: int, answer: bytes, count: int) -> int:
         return 0  # it took them, whatever it wrote back
 
 
-def deliver(to: Target, log: Path, start: int, end: int, stream: str, left: Callable[[], float], save: Callable[[int, int], None]) -> None:
+def deliver(to: Target, log: Path, start: int, end: int, stream: str, left: Callable[[], float], save: Callable[[int, int], None], answered: set[str]) -> None:
     """Sends oldest first, saving how far it got and how many were refused after each request. A backlog's requests each get a `service.namespace` of their own: the collector sends them on in any order, and Loki drops what comes late to a stream."""
     size = BATCH
     while (wait := left()) > 0:
@@ -201,7 +201,8 @@ def deliver(to: Target, log: Path, start: int, end: int, stream: str, left: Call
             if status in REFUSED and len(records) > 1:
                 size = len(batch) // 2  # down to the one it won't take
                 continue
-            refused = _refused(status, answer, len(records))
+            if refused := _refused(status, answer, len(records)):
+                answered.add(f"it answered {status}" if status in REFUSED else "its answer counted them as refused")
         start, size = batch[-1][0], BATCH
         save(start, refused)
 
@@ -228,19 +229,22 @@ def _started(engine: Engine, log: Path) -> dict[str, Any]:
     return state
 
 
-def _send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: int, left: Callable[[], float]) -> None:
-    """From the offset under `cursor` to `end`. What the store refused is said once, whether or not the rest landed."""
-    before = state.get("refused", 0)
+def _send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: int, left: Callable[[], float]) -> str:
+    """From the offset under `cursor` to `end`. What the store refused is said once, whether or not the rest landed, and returned."""
+    before, answered = state.get("refused", 0), set[str]()
 
     def save(at: int, refused: int) -> None:
         state[cursor], state["refused"] = at, state.get("refused", 0) + refused
         engine.store.write(STATE, state)
 
     try:
-        deliver(to, engine.store.root / "events.jsonl", state[cursor], end, cursor, left, save)
+        deliver(to, engine.store.root / "events.jsonl", state[cursor], end, cursor, left, save, answered)
     finally:
-        if lost := state.get("refused", 0) - before:
-            print(f"Telemetry: the store refused {lost} of the events, so they're skipped")
+        lost = state.get("refused", 0) - before
+        said = f"the store refused {lost} of the events, as {' and '.join(sorted(answered))}, so they're skipped" if lost else ""
+        if said:
+            print(f"Telemetry: {said}")
+    return said
 
 
 def consult(engine: Engine, cfg: dict[str, Any]) -> None:
@@ -275,9 +279,11 @@ def send_past(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Call
             raise ToolError("Another send of events is running, so try again in a moment.")
         state = _started(engine, log)
         try:
-            _send(engine, to, state, "past", state["start"], lambda: PAST_LIMIT)
+            refused = _send(engine, to, state, "past", state["start"], lambda: PAST_LIMIT)
         except Failed as bad:
             raise ToolError(f"The send stopped, as {bad}. Run it again to carry on from where it got to.") from None
+    if refused:
+        raise ToolError(f"Sent, but {refused}.")
     print("The past events are sent.")
 
 

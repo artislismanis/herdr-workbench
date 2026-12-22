@@ -234,7 +234,7 @@ class Outage(Telemetry):
         for _ in range(5):
             self.note("resumed")
         self.server.reply = lambda body: (400, {})
-        self.assertEqual(self.tick().splitlines(), ["Telemetry: the store refused 5 of the events, so they're skipped"])
+        self.assertEqual(self.tick().splitlines(), ["Telemetry: the store refused 5 of the events, as it answered 400, so they're skipped"])
 
     def test_refused_records_counted_in_a_200_are_said(self):
         self.on()
@@ -296,6 +296,17 @@ class Past(Telemetry):
             self.tick()
         streams = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, _ in self.server.got]
         self.assertEqual((len(set(streams)), streams[-1]), (3, "live"))
+
+    def test_an_event_the_store_refuses_fails_the_command_and_is_not_sent_again(self):
+        self.note("resumed")
+        self.note("ready")
+        self.set_up()
+        self.server.reply = lambda body: (400 if "ready" in json.dumps(body) else 200, {})
+        with self.assertRaisesRegex(ToolError, "refused 1 .* answered 400"):
+            self.past()
+        self.server.reply = lambda body: (200, {})
+        self.past()
+        self.assertEqual(self.types(), ["resumed"])
 
     def test_a_run_that_fails_carries_on_where_it_stopped(self):
         for kind in ("resumed", "ready", "approved"):
