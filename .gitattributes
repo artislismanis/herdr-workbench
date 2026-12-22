@@ -1,0 +1,4 @@
+# A local merge keeps both sides of a clash here, as each feature adds a row and the row order means nothing.
+# It also keeps both versions of a row that both sides edit, and tests/docs-lint.bats fails on that.
+# Leave out docs/reference/workflow.md, where the order of the rows matters, and events.md, which events.py writes in sorted order.
+docs/reference/commands.md merge=union

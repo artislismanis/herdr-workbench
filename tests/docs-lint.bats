@@ -108,3 +108,33 @@ tracked() {
   [[ "$output" == *"uv not found"* ]]
   [[ "$output" != *"lint: ok"* ]]
 }
+
+# add_row BRANCH: a branch off main whose new row sits right under the last command.
+add_row() {
+  git switch -qc "$1" main
+  sed -i "/^| \`workshop doctor/a | \`workshop $1\` | Does $1 |" docs/reference/commands.md
+  git commit -qam "$1"
+}
+
+@test "two branches that each add a command merge with both rows, and the docs check passes" {
+  cp "$REPO_ROOT/.gitattributes" "$REPO/.gitattributes"
+  cp "$REPO_ROOT/docs/reference/commands.md" "$REPO/docs/reference/commands.md"
+  printf '* [Commands](commands.md) - A page.\n' >>"$REPO/docs/reference/index.md"
+  cd "$REPO"
+  git init -qb main && git add -A && git commit -qm base
+  add_row one
+  add_row two
+  run git merge --no-edit one
+  [ "$status" -eq 0 ]
+  # The page as it was, plus the two rows and nothing else.
+  [ "$(git diff --numstat main HEAD | cut -f1,2)" = $'2\t0' ]
+  [ "$(grep -cE '^\| `workshop (one|two)` \| Does (one|two) \|$' docs/reference/commands.md)" -eq 2 ]
+  run check
+  [ "$status" -eq 0 ]
+}
+
+@test "no command has two rows, as a merge that keeps both edits of one would leave" {
+  run awk -F ' \\| ' '/^\| `/ && seen[$1]++ { print $1 }' "$REPO_ROOT/docs/reference/commands.md"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
