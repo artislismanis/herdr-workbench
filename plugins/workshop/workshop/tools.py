@@ -98,6 +98,12 @@ DENY = (
     *(f"Bash(gh api {before}{flag}*)" for flag in GH_WRITES for before in ("", "* ")),
     "Bash(gh api graphql *)",
 )
+# `gh api -iXPUT` is -i and then -X PUT. Outside DENY, as an earlier agent's file is recognised by holding all of that.
+GH_GROUPED = tuple(
+    f"Bash(gh {command})"
+    for flag in (f"{group}{letter}" for group in ("-i", "-ii*") for letter in "XfF")
+    for command in (f"api {flag}*", f"api * {flag}*", f"{flag}* api *", f"-* {flag}* api *")
+)
 # Outside DENY, as an earlier agent's file is recognised by holding all of that. The Lead tab alone is spared them.
 ISSUE_WRITES = tuple(f"Bash(gh issue {verb} *)" for verb in ("create", "new", "edit"))
 # Outside DENY too. A kill by name or pattern, or of process id 0 or a negative id, ends other runs on the machine. A kill of one positive id stays open. The Lead tab is spared them.
@@ -485,7 +491,7 @@ def read_only_rules() -> list[str]:
         *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", *(f"workshop {name}" for name in ("ci", "size", "sample", "refresh", "doctor", "lead", "pr-context", "open-board", "session-token", "stats* --share")), "herdr agent send-keys", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
         *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
         *_gh_rules(),
-        *(f"Bash(gh{middle}*)" for middle in ("* --show-token", *(m for flag in ("-t", "-at") for m in (f" auth* {flag}", f" {flag}", f" -* {flag}* auth", f" -* auth* {flag}")), "* auth* git-credential")),  # each prints the token, and gh takes a flag before `auth` too
+        *(f"Bash(gh{middle}*)" for middle in ("* --show-token", *(m for flag in ("-t", "-at", "-aa", "-ah") for m in (f" auth* {flag}", f" {flag}", f" -* {flag}* auth", f" -* auth* {flag}")), "* auth* git-credential")),  # each prints the token, and gh takes a flag before `auth` too
         "Bash(gh -* api *)",  # the `gh api` rules in DENY need `api` straight after `gh`
         *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
     ]
@@ -506,7 +512,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
         *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
     ]
-    deny = [rule for rule in [*DENY, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = [rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
