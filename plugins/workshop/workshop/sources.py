@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
 from .chat import Chat
-from .engine_base import STOPS
+from .engine_base import PRIORITY, STOPS
 from .prs import FAILING
 from .guard import Change, check
 from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
@@ -1276,7 +1276,7 @@ class PrepareSource:
     def hand_on_new(self, key: str, repo: str, title: str, what: str, **fields: Any) -> str:
         if not (hand_on_new := getattr(self.ticket, "hand_on_new", None)):
             raise ToolError("this source can't file a ticket for work handed on")
-        drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES), *(self._risk_label(risk) for risk in RISKS)]
+        drop = [*(self._label(stage) for stage in STAGES), *(self._size_label(size) for size in SIZES), *(self._risk_label(risk) for risk in RISKS), PRIORITY]  # or it spreads to work nobody put first
         return hand_on_new(self._key(key), repo, title, what, drop, **fields)
 
     def upstream(self, key: str) -> list[tuple[str, str]]:

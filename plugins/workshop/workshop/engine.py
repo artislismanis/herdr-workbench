@@ -175,7 +175,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 run.step += 1  # its move is done, and a rework round comes back past it
                 self.save(run)
                 continue
-            before = (run.step, run.phase)
+            before, run.underway = (run.step, run.phase), run.step
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)

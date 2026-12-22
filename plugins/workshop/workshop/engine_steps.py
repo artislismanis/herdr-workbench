@@ -10,7 +10,7 @@ from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, holding, listed, listed_prs, refused_note, step_prompt, waits_for
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, refused_note, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -18,7 +18,6 @@ from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_
 from .store import Run
 from .tools import PREFLIGHT_SECONDS, launch_profile
 
-HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 
 
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
@@ -942,19 +941,52 @@ class Steps:
             run.files_at = run.files_at or (self.clock() if run.files_due else 0.0)  # a run with a talk list had it from its start
 
     def _held_for_files(self, run: Run) -> bool:
-        """A run with no talk learns its files at tasks, so it waits there for a run that is building one, or planned to first. It goes on by itself once that one lets go."""
-        if not awaits_files(run):
+        """A run with no talk learns its files at tasks, so it waits there for a run that is building one, or planned to first. A run with the `priority` label waits for none, and the others wait for it at their next step. A held run goes on by itself once the other lets go."""
+        holder, reason = self._file_hold(run)
+        if not holder:
+            if run.waits_on or awaits_files(run):
+                run.reason = ""
+            if awaits_files(run):
+                run.files_due = False
+            run.end_hold()
             return False
+        if reason != run.reason:
+            self.store.event(run, "files_held", reason=reason)
+        run.waits_on, run.reason, run.wake_at = holder, reason, self.clock() + HELD_CHECK
+        run.held_since = run.held_since or self.clock()
+        return True
+
+    def _file_hold(self, run: Run) -> tuple[str, str]:
+        """The run this one waits for and why, or two blanks."""
+        due, starting = awaits_files(run), run.underway != run.step
+        planned = any(s["id"] == "tasks" for s in run.pipeline["steps"]) and run.step > run.index_of("tasks")
+        if not (planned and delivers(run) and not (run.landed or run.merged_by) and (due or starting)):
+            return "", ""
         until = self.overlap_waits_for(run)
         others = holding(self.store, run.repo, until)
         stack = {run.key, *(layer.key for layer in self.store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in self.store.stacked_on(r)})}
-        if reason := waits_for(self.store, others, run.files_planned, until, stack, run.files_at):
-            if reason != run.reason:
-                self.store.event(run, "files_held", reason=reason)
-            run.reason, run.wake_at = reason, self.clock() + HELD_CHECK
-            return True
-        run.files_due, run.reason = False, ""
-        return False
+        if all(r.key in stack for r in others):
+            return "", ""
+        try:
+            ours = files_of(self.store, run)
+            found = list(sharing(self.store, others, ours, stack))
+        except STOPS as failed:  # a record that can't be read must not end a tick at any later step
+            if due:
+                raise
+            self.store.event(run, "check_failed", reason=f"file holds: {failed}")
+            return "", ""
+        if not found or self._priority(run):
+            return "", ""
+        for other, path in found:
+            if starting and other.key not in run.waived and self._priority(other):
+                return other.key, waits_reason(other.key, path, until)
+        if due:
+            for other, path in sharing(self.store, others, ours, stack | set(run.waived), run.files_at):
+                return other.key, waits_reason(other.key, path, until)
+        return "", ""
+
+    def _priority(self, run: Run) -> bool:
+        return has_priority(self.store, lambda: self.source_for(run), run.repo, run.key, self.clock())
 
     def _brief_missing(self, run: Run, step: dict[str, Any]) -> str:
         """A prompt's last lines are easily missed, so a gate's report is checked, and sent back once. After that the card makes do. Says what to put right, or nothing."""
