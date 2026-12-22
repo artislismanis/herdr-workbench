@@ -20,7 +20,7 @@ from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
 from workshop.merging import cancel, finish_merges, fix_first, forget_updates, merge  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
-from workshop.shell import ToolError  # noqa: E402
+from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
@@ -246,6 +246,26 @@ class FinishMerges(unittest.TestCase):
         self.tools.merge.assert_not_called()
         self.assertEqual(self.logged(), ["check_failed"])
         self.checks = self.evals("SUCCESS")
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+
+    def test_with_no_rules_readable_a_waiting_merge_waits_for_a_first_check(self):
+        entry = self.engine.store.read(MERGING)[self.URL]
+        self.engine.store.write(MERGING, {self.URL: entry | {"checks": []}})
+        self.tools.required_checks.side_effect = ToolError("403")
+        self.checks = []
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+
+    def test_an_offline_or_5xx_read_of_the_rules_keeps_a_waiting_merge_for_the_next_tick(self):
+        self.checks = self.evals("IN_PROGRESS")
+        passing = Offline("no network"), ToolError("gh api failed: gh: Bad Gateway (HTTP 502)")
+        for reads in [[*before, failed] for failed in passing for before in ([], [["ci"], ["ci"]])]:  # as it settles, then past both looks at that, as it merges
+            self.tools.required_checks.side_effect = reads
+            self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.tools.notify.assert_not_called()
+        self.tools.required_checks.side_effect = lambda url, branch: ["ci"]
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_called_once_with(self.URL, True, "update1")
 

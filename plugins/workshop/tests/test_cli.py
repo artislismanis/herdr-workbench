@@ -107,6 +107,10 @@ class Merge(unittest.TestCase):
                 self.assertIn("checks pending", self.requiring(required, test="SUCCESS", evals="IN_PROGRESS")[1])
                 self.requiring(required, test="SUCCESS", evals="SUCCESS")[0].tools.merge.assert_called_once_with(self.URL, True, "head")
 
+    def test_with_no_rules_readable_and_no_check_reported_it_refuses_and_says_why(self):
+        self.assertRegex(self.requiring(ToolError("403"))[1], "can't read which checks main requires, and none has reported")
+        self.requiring([])[0].tools.merge.assert_called_once_with(self.URL, True, "head")
+
     def test_an_open_thread_stops_even_an_admin_merge(self):
         self.threads = 2
         with self.assertRaisesRegex(ToolError, "2 open threads"):
@@ -391,6 +395,16 @@ class BaseTools(unittest.TestCase):
             self.required([], {"protected": True})
         with mock.patch("workshop.tools.run_json", return_value=[{"type": "workflows"}]), self.assertRaisesRegex(ToolError, "whole workflows"):
             self.tools().required_checks(self.URL, "main")
+
+    def test_a_code_scanning_rule_requires_the_check_named_after_each_tool(self):
+        rules = [{"type": "code_scanning", "parameters": {"code_scanning_tools": [{"tool": "CodeQL", "alerts_threshold": "errors", "security_alerts_threshold": "high_or_higher"}, {"tool": "zizmor", "alerts_threshold": "all", "security_alerts_threshold": "all"}]}}]
+        self.assertEqual(self.required(rules, {"protected": False}), ["CodeQL", "zizmor"])
+
+    def test_a_private_repo_on_a_plan_with_no_rules_requires_nothing(self):
+        no_plan = ToolError("gh api failed: gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)")
+        self.assertEqual(self.required(no_plan, {"protected": False}), [])
+        with self.assertRaises(ToolError):
+            self.required(ToolError("gh api failed: gh: Resource not accessible (HTTP 403)"), {"protected": False})
 
     def test_a_conflict_and_a_moved_head_are_told_apart(self):
         from workshop.tools import MergeConflict
@@ -782,7 +796,7 @@ class Status(unittest.TestCase):
         self.assertEqual(shown["held"], "5h pace")
         self.assertEqual(shown["skipped"], {"r/9": "blocked by #3."})
         self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
-        self.assertEqual(set(shown), {"runs", "held", "skipped"})
+        self.assertEqual(set(shown), {"runs", "held", "skipped", "suite"})
         self.assertEqual(set(shown["runs"][0]), RUN_KEYS)
 
     def test_a_held_run_is_listed_as_held_with_the_run_it_waits_on_and_for_how_long(self):
