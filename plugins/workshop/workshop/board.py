@@ -937,7 +937,9 @@ class Board:
                 self.begin_note(self.merge_ask(url, head, again=True))
         if self.refreshing:
             return
-        while self.refused:
+        if self.asking:  # its new card is already up
+            self.refused = [key for key in self.refused if key != self.asking.key]
+        while self.refused and not self.asking:
             self.draw_current(self.refused.pop(0))
         self.follow_up()
         if self.sizing and not self.asking and not (self.failed and self.message):  # never over a question, and an unread message would drop it
