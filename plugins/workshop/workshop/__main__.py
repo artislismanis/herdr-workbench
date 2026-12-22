@@ -19,7 +19,7 @@ from typing import Any
 from . import answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, where, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
-from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
+from .boardview import DONE_HOURS, Standing, Work, ago, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor
 from .engine_base import BASES, DATA_WAIT, DROPPED
@@ -166,6 +166,9 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
+        if run.on_hold:
+            print(f"{'held':9} {run.repo}/{run.key} {step} {run.reason} Held for {ago(engine.clock() - run.held_since)}.")
+            continue
         queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
         print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
     if held:
