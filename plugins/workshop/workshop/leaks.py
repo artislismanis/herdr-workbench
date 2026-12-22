@@ -18,8 +18,9 @@ SHAPES = (
     ("a private key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----")),
 )
 # A name like token, secret or password, an optional type, then the whole of what's assigned to it: a call or an index after it means code, not a value.
+# The name and the value have a bound, as a long line that repeats a name takes minutes without one.
 ASSIGNED = re.compile(
-    r"(?i)(?:token|secret|passw(?:or)?d|api[_-]?key)[\w-]*[\"'\]]*\s*(?::\s*\w+\s*)?(?::=|=>|[:=])\s*([\"']?)([\w+/=.!@#%^&*-]{16,})(?![^\s\"',;)}\]])"
+    r"(?i)(?:token|secret|passw(?:or)?d|api[_-]?key)[\w-]{0,64}[\"'\]]*\s*(?::\s*\w+\s*)?(?::=|=>|[:=])\s*([\"']?)([\w+/=.!@#%^&*-]{16,1024}+)(?![^\s\"',;)}\]])"
 )
 CODE_NAME = re.compile(r"[A-Za-z_]\w{0,15}(?:[._]\w{1,15})+")  # unquoted, such as self.tools.agent_token
 HIDE_HOOK = "workshop hide-tokens"  # here, as features/hide_tokens.py must load without tools.py

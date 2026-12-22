@@ -11,6 +11,7 @@ from ..leaks import ASSIGNED, HIDE_HOOK as HOOK, SHAPES, is_value
 
 HIDDEN = "<hidden secret>"
 FAILED_CALL = "a failed call printed what looks like a token, and a hook can't change that output"
+MANAGED = Path("/etc/claude-code/managed-settings.json")
 SEEN = "hide-tokens.json"  # how far each transcript was read
 WHY = {"failed call": FAILED_CALL, "broke": "the hook that hides tokens broke", "stopped": "a hook after a tool call was stopped before it ended"}
 
@@ -18,19 +19,34 @@ HEADER = dict(SHAPES)["a private key"].pattern
 # Looser than the commit scan: no word boundary, and the whole of the token.
 SECRET = re.compile("|".join([
     *(rf"(?:{shape.pattern})[\w-]*".replace(r"\b", "") for kind, shape in SHAPES if kind != "a private key"),
-    rf"(?s:{HEADER}(?=.{{0,400}}?[A-Za-z0-9+/]{{60}}).*?(?:{HEADER.replace('BEGIN', 'END')}|\Z))",
-    r"eyJ[\w-]{15,4000}\.[\w-]{10,}\.[\w-]+",  # a JWT
     r"gl(?:pat-|sa_)[\w-]{20,}",  # GitLab and Grafana
 ]))
+# These two match the start alone as well, and the code then decides, as a pattern that retries from each start takes minutes on a long line.
+JWT = re.compile(r"eyJ[\w-]{15,}+(\.[\w-]{10,}+\.[\w-]++)?")
+KEY = re.compile(rf"{HEADER}((?:[^-]|-(?!----))*+)({HEADER.replace('BEGIN', 'END')})?")
+KEY_LINE = re.compile(r"(?![0-9a-f]{60}|[0-9A-F]{60})[A-Za-z0-9+/]{60}")  # and not a hash
+LONGEST_KEY = 16_000
+NOT_SECRET = re.compile(r"(?i)[_-](?:id|hash)[\"'\]]*\s*[:=]")  # the name of an id or a hash
+UUID = re.compile(r"(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 NAMED = re.compile(r"(?i)token|secret|passw|api[_-]?key")
 
 
 def _value(found: re.Match[str]) -> str:
-    return found[0][: -len(found[2])] + HIDDEN if is_value(found[1], found[2]) else found[0]
+    name, value = found[0][: -len(found[2])], found[2]
+    return name + HIDDEN if is_value(found[1], value) and not NOT_SECRET.search(name) and not UUID.fullmatch(value) else found[0]
+
+
+def _key(found: re.Match[str]) -> str:
+    """A key goes from its header to its footer. With no footer in reach, a set length goes where a line of a key follows the header."""
+    body = found[1]
+    if found[2] and len(body) <= LONGEST_KEY:
+        return HIDDEN if KEY_LINE.search(body) else found[0]
+    return HIDDEN + body[LONGEST_KEY:] + (found[2] or "") if KEY_LINE.search(body[:300]) else found[0]
 
 
 def hide(text: str) -> str:
-    text = SECRET.sub(HIDDEN, text)
+    text = KEY.sub(_key, SECRET.sub(HIDDEN, text))
+    text = JWT.sub(lambda found: HIDDEN if found[1] else found[0], text)
     return "\n".join(ASSIGNED.sub(_value, line) if NAMED.search(line) else line for line in text.split("\n"))
 
 
@@ -58,6 +74,27 @@ def main() -> int:
         print(f"workshop hide-tokens broke: {type(failed).__name__}", file=sys.stderr)
         return 1
     return 0
+
+
+def doctor(cfg: dict[str, Any]) -> list[Any]:
+    """Warns, and never fails, where the settings an agent loads hold another hook after a tool call. It names files alone, as a command can hold a secret."""
+    from ..doctor import Result, _commands
+    from ..tools import LOCAL_SETTINGS, SHARED_SETTINGS
+    from ..transcripts import claude_config, fields
+
+    repos = [Path(repo["path"]).expanduser() for repo in cfg["repos"].values() if "path" in repo]
+    others = []
+    for path in dict.fromkeys([MANAGED, claude_config() / "settings.json", *(repo / name for repo in repos for name in (SHARED_SETTINGS, LOCAL_SETTINGS))]):
+        try:
+            groups = fields(fields(json.loads(path.read_text(encoding="utf-8"))).get("hooks")).get("PostToolUse")
+        except (OSError, ValueError):
+            continue
+        if isinstance(groups, list) and any(hook and _commands(hook) != [HOOK] for group in groups for hook in fields(group).get("hooks") or []):
+            others.append(str(path))
+    if not others:
+        return []
+    note = f"warning: {', '.join(others)} holds another PostToolUse hook. Check whether it returns updatedToolOutput. If it does and ends after workshop's, Claude reads its version, so a token that workshop hid can come back"
+    return [Result("hooks after a tool call", True, note=note)]
 
 
 def _unhidden(line: bytes) -> str:

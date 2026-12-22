@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -78,6 +79,54 @@ class Hides(unittest.TestCase):
         text = 'max_tokens = 4096\ntoken = os.environ["GITHUB_TOKEN"]\nghp_short\nit starts with -----BEGIN ' + "PRIVATE KEY-----, then base64\n"
         for response in (bash(text), read(text), mcp(text), text, None, 3):
             self.assertIsNone(replaced(response))
+
+
+class Bounds(unittest.TestCase):
+    def test_no_long_line_built_to_hurt_a_pattern_holds_the_hook_up(self):
+        header = "-----BEGIN " + "PRIVATE KEY-----"
+        pieces = ("token", "token=", "token:", "token: a ", "token'", "token ", "secret-", "password=a$", "ey" + "J", "ey" + "J" + "a" * 15 + ".", "-----BEGIN ", header, header + "a" * 60, header + "a" * 59 + ".", "gh" + "p_", "sk-" + "ant-", "xox" + "b-", "glp" + "at-", "ATA" + "TT3", "A", "a1", "-", " ", '"')
+        for piece in pieces:
+            for end in ("", "$", "."):
+                with self.subTest(piece=piece, end=end):
+                    began = time.monotonic()
+                    self.assertNotIn(SECRETS["GitHub"], hide_tokens.hide((piece * 300_000)[:300_000] + end + "\n" + SECRETS["GitHub"]))
+                    self.assertLess(time.monotonic() - began, 5)  # a tenth of this is usual, and the hook has 30
+
+    def test_a_key_header_near_a_hash_and_an_id_or_a_hash_of_a_token_stay(self):
+        uuid, sha = "6f1c2a9e-" + "3b4d-4c5e-8f70-1a2b3c4d5e6f", "9f86d081884c7d65" * 4
+        header, footer = ("-----" + word + " PRIVATE KEY-----" for word in ("BEGIN", "END"))
+        for text in (f"{header}\nsha256 {sha}\nrest", f"{header} {sha} {footer} rest", f"token_id: {uuid}", f"token: {uuid}", f'token_hash = "{sha}"', f'"secret-id": "{VALUE}"'):
+            with self.subTest(text=text):
+                self.assertEqual(hide_tokens.hide(text), text)
+
+    def test_a_key_takes_no_more_with_it_than_its_footer_or_a_set_length(self):
+        rest = "plain words\n" * 5000
+        self.assertEqual(hide_tokens.hide(SECRETS["private key"] + rest), "<hidden secret>" + rest)
+        cut = hide_tokens.hide(SECRETS["cut private key"] + "\n" + rest)
+        self.assertNotIn(BODY[:64], cut)
+        self.assertGreater(len(cut), len(rest) - hide_tokens.LONGEST_KEY)
+
+
+class Doctor(unittest.TestCase):
+    def test_it_warns_and_passes_where_another_hook_can_rewrite_the_output(self):
+        home, checkout = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (checkout / ".claude").mkdir()
+        mine = {"hooks": [{"type": "command", "command": "mine S3CRET"}]}
+
+        def look(yours, repos):
+            (home / "settings.json").write_text(json.dumps(yours))
+            (checkout / ".claude" / "settings.json").write_text(json.dumps(repos))
+            with mock.patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": str(home)}):
+                found = hide_tokens.doctor({"repos": {"r": {"path": str(checkout)}}})
+            self.assertTrue(all(one.ok for one in found))
+            return "".join(one.note for one in found)
+
+        for quiet in ({}, [], {"hooks": 3}, {"hooks": {"PostToolUse": 3, "Stop": [mine]}}, {"hooks": agent_settings()["hooks"]}):
+            self.assertEqual(look(quiet, quiet), "")
+        note = look({"hooks": {"PostToolUse": [mine]}}, {"hooks": {"PostToolUse": [{"hooks": [{"type": "http", "url": "x"}]}]}})
+        for said in ("warning: ", str(home / "settings.json"), str(checkout / ".claude" / "settings.json"), "updatedToolOutput"):
+            self.assertIn(said, note)
+        self.assertNotIn("S3CRET", note)
 
 
 class SaysSo(unittest.TestCase):
