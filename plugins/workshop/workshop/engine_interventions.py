@@ -549,11 +549,25 @@ class Interventions:
         run.status, run.reason, run.blocked_at = "running", "", 0.0
         self.store.event(run, "answered")
         prompt = f"You asked:\n\n{asked}\n\n{who} answered:\n\n{text}\n\nIt's also in `{self.store.files(run)}/answers.md`. Carry on with the same step."
-        if self.full():  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
+        if self.full() and not self._open_to_a_note(run, step):  # the run takes no slot until a tick finds one: the answer is in answers.md and the agent hears it then
             run.queued_at, run.queued_prompt = self.clock(), prompt
             self.save(run)
             return run
         return self._send_answer(run, prompt)
+
+    def _open_to_a_note(self, run: Run, step: dict[str, Any]) -> bool:
+        """Whether the agent `_send_answer` would reach is alive now. A step that starts again in a new agent has none."""
+        if run.phase == "prompted":
+            agent = run.step_agent or run.agent
+        elif step.get("fresh"):
+            return False
+        else:
+            agent = run.agent
+        try:
+            status = self.tools.agent_status(agent)
+            return status != "gone" and (run.phase == "prompted" or not self._replaces(run, step, status))
+        except Unanswered:  # no answer isn't a yes
+            return False
 
     def resume_answer(self, run: Run) -> Run:
         """An answer that waited for a slot goes to the agent now."""
