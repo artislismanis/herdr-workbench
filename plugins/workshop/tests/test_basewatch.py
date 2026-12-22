@@ -517,6 +517,16 @@ class Unread(Base):
         self.tick(LAG)
         self.assertEqual((self.updates, self.merged), (["head2"], [TWO]))
 
+    def test_a_level_head_that_never_moves_merges_when_the_commit_is_read(self):
+        self.engine.tools.update_branch.side_effect = None
+        self.assertIsInstance(self.merge(TWO), Updating)
+        self.tick(CI_SETTLE)
+        self.assertEqual(self.merged, [])
+        self.commit = {"oid": "merge1"}
+        self.engine.tools.behind.return_value = 0
+        self.tick(1)
+        self.assertEqual(self.merged, [TWO])
+
     def test_a_listed_run_approves_once_while_it_waits(self):
         folder = self.engine.store.root
         (folder / "merges.md").write_text(TWO, encoding="utf-8")
