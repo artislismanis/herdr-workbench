@@ -8,7 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import digest  # noqa: E402
+from workshop.features import digest  # noqa: E402
 from workshop.store import Store  # noqa: E402
 
 

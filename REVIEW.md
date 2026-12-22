@@ -8,5 +8,5 @@ Failure here means workshop acts for a person without their yes, or loses their 
 - A change to state on disk must still read the runs that exist today.
 - A claim about behaviour needs a file and a line as proof.
 - If a bug is part of a pattern, say so, so each case gets fixed.
-- Skip `docs/reference/events.md`, which a tool writes, and anything CI checks.
+- Skip anything CI checks.
 - Style and naming are a Nit. Report five of those at most.

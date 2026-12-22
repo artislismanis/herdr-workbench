@@ -51,9 +51,10 @@ class Rendered(unittest.TestCase):
                 run = engine.start("r", "7", root, "main", pipeline, source, at=at)
                 files = engine.store.files(run)
                 written = (files / f"prompt-{name}-1.md").read_text(encoding="utf-8")
-                ours = render.render(name, Path("/case/run"), "base123", run.branch, shipped)
+                ours = render.render(name, Path("/case/run"), "base123", run.branch, shipped, packed="pack.txt")
+                written = re.sub(r"pack-[\w-]+\.txt", "pack.txt", written)
                 if shipped.startswith("prepare"):  # render.py knows these steps' pipeline
-                    self.assertEqual(render.render(name, Path("/case/run"), "base123", run.branch), ours)
+                    self.assertEqual(render.render(name, Path("/case/run"), "base123", run.branch, packed="pack.txt"), ours)
                 self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
                 self.assertIsNone(re.search(r"\{[a-z]+\}", ours))
 
@@ -80,7 +81,8 @@ class Rendered(unittest.TestCase):
         (mine / "ai-re-review.md").write_text("My own review.\n")
         (mine / "workflow.md").write_text("My own choices.\n")
         with mock.patch.dict("os.environ", {"WORKSHOP_PROMPTS": str(mine), "WORKSHOP_REPOS": str(mine)}):
-            ours = render.render_again("ai-review", Path("/case/run"), "base123", "since123", "now123", run.branch)
+            ours = render.render_again("ai-review", Path("/case/run"), "base123", "since123", "now123", run.branch, packed="pack.txt")
+        written = re.sub(r"pack-[\w-]+\.txt", "pack.txt", written)
         for theirs, mark in ((str(files), "/case/run"), ("abc123", "base123"), (run.reviewed, "since123"), (run.checking, "now123")):
             written = written.replace(theirs, mark)
         self.assertEqual(ours, written)
@@ -111,7 +113,7 @@ class Rendered(unittest.TestCase):
         """The newest prompt the engine wrote is `ours`."""
         files = engine.store.files(run)
         written = max(files.glob(f"prompt-{name}-*.md"), key=lambda path: int(path.stem.rsplit("-", 1)[1])).read_text(encoding="utf-8")
-        self.assertEqual(ours, written.replace(str(files), "/case/run").replace("abc123", "base123"))
+        self.assertEqual(ours, re.sub(r"pack-[\w-]+\.txt", "pack.txt", written.replace(str(files), "/case/run").replace("abc123", "base123")))
 
     def test_the_assembly_needs_no_engine_store_or_tools(self):
         run = Run(repo="", key="", repo_path="", base="main", pipeline={"steps": []})
@@ -124,7 +126,7 @@ class Rendered(unittest.TestCase):
                 root, engine = self.engine()
                 pipeline = profiles.build("L-high", profiles.shipped()["L-high"])
                 run = self.start(engine, root, pipeline, name)
-                ours = render.render(name, Path("/case/run"), "base123", run.branch, pipeline)
+                ours = render.render(name, Path("/case/run"), "base123", run.branch, pipeline, packed="pack.txt")
                 self.same(engine, run, name, ours)
                 self.assertIn("/case/run/rubric.md", ours)
 
@@ -225,6 +227,18 @@ class Fixtures(unittest.TestCase):
                     text = path.read_text(encoding="utf-8").replace(str(work), "")
                     self.assertNotRegex(text, inside, path.name)
 
+    def test_each_review_case_has_the_pack_its_prompt_names(self):
+        for case in sorted([*CASES.glob("*/place-files.sh"), *(EVALS / "security").glob("*/place-files.sh")]):
+            with self.subTest(case=str(case.parent.relative_to(EVALS))):
+                work = Path(tempfile.mkdtemp())
+                subprocess.run(["bash", str(case)], cwd=work, check=True, capture_output=True)
+                (pack,) = (work / "run").glob("pack-*.txt")
+                (prompt,) = (work / "run").glob("prompt-*.md")
+                self.assertIn(str(pack), prompt.read_text(encoding="utf-8"))
+                text = pack.read_text(encoding="utf-8")
+                self.assertIn("## The diff", text)
+                self.assertNotIn(str(work), text)
+
     def test_the_old_bug_is_in_the_base_and_not_in_the_diff(self):
         work = self.build("old-bug")
         def git(*args):
@@ -262,7 +276,7 @@ class Fixtures(unittest.TestCase):
                 self.assertEqual(git("status", "--short"), "")
                 self.assertEqual(sorted(git("diff", "--name-only", "HEAD~1", "HEAD").splitlines()), ["tests/test_cost.py", "workshop/cost.py"])
                 run = work / "run"
-                self.assertEqual(sorted(p.name for p in run.iterdir()), ["ai-review-1.md", "brief.md", "notes-1.json", "prompt-ai-review-2.md", "qa.md", "standards.md"])
+                self.assertEqual(sorted(p.name for p in run.iterdir() if not p.name.startswith("pack-")), ["ai-review-1.md", "brief.md", "notes-1.json", "prompt-ai-review-2.md", "qa.md", "standards.md"])
                 prompt = (run / "prompt-ai-review-2.md").read_text()
                 self.assertIn(f"git diff {git('rev-parse', 'HEAD~1')} {git('rev-parse', 'HEAD')}`", prompt)
                 self.assertIn(f"against `{git('rev-parse', 'HEAD~2')}` with git", prompt)
@@ -1274,6 +1288,17 @@ class Cached(unittest.TestCase):
         self.assertIn("workshop-eval-cache", done.stderr)
 
 
+class PackedKey(unittest.TestCase):
+    def test_what_the_prompt_says_of_its_pack_is_in_the_key(self):
+        for step in ("ai-review", "security"):
+            for case in sorted(p.parent for p in (EVALS / step).glob("*/place-files.sh")):
+                with self.subTest(step=step, case=case.name):
+                    given = (step, case.name, "m", "high", 1, "v", [])
+                    was = cache.key(*given)
+                    with mock.patch.object(cache.render, "pack_note", lambda path: "Another note."):
+                        self.assertNotEqual(cache.key(*given), was)
+
+
 class ScoringReused(unittest.TestCase):
     def reused(self, scored, kept):
         given = result([], cost=0)
@@ -2053,6 +2078,14 @@ class EvalTriggers(unittest.TestCase):
             with self.subTest(caller.name):
                 listed = set(re.findall(r'^\s+- "([^"]+)"$', caller.read_text(encoding="utf-8"), re.MULTILINE))
                 self.assertEqual(sorted(set(self.SHARED) - listed), [])
+
+
+class PackTrigger(unittest.TestCase):
+    def test_a_change_to_the_pack_starts_both_review_evals(self):
+        workflows = Path(__file__).resolve().parents[3] / ".github" / "workflows"
+        for name in ("prompt-evals-ai-review.yml", "prompt-evals-security.yml"):
+            with self.subTest(name):
+                self.assertIn('- "plugins/workshop/workshop/pack.py"', (workflows / name).read_text(encoding="utf-8"))
 
 
 class PlantedHoles(unittest.TestCase):

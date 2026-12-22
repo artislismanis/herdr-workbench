@@ -2,15 +2,18 @@
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import tempfile
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from . import adr, app_evidence, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, holding, listed, listed_prs, refused_note, step_prompt, waits_for
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, LIVE_CHECK_STEP, MERGE_HEADS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, holding, listed, listed_prs, pack_note, refused_note, step_prompt, waits_for
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -573,6 +576,34 @@ class Steps:
         write_standards(target, *high_risk(Path(run.repo_path) if run.repo_path else None, f"origin/{self._root_base(run)}", self.tools.file_at), what="High-risk rubric")
         return target
 
+    def _pack(self, run: Run, step: dict[str, Any], prompt: str, start: Callable[[], str]) -> str:
+        """Points a review at the pack of the diff its prompt names, built once for each pair of trees. Nothing where the build fails."""
+        work, files = Path(run.worktree), self.store.files(run)
+        try:
+            if prompt == "re-review-pr.md":
+                before, after = self._last_seen(run, step), "HEAD"
+            elif prompt == "review-pr.md":
+                before, after = self.tools.fork_point(work, run.base), "HEAD"
+            elif prompt.endswith("-re-review.md"):
+                before, after = self._last_seen(run, step), run.checking
+            else:
+                before, after = start(), run.checking if step.get("again") and not run.on_a_pr else self.tools.snapshot(work)
+            before, after = self.tools.tree_id(work, before), self.tools.tree_id(work, after)
+            target = files / f"pack-{before[:12]}-{after[:12]}.txt"
+            if target.is_symlink() or not target.is_file() or run.packs.get(target.name) != hashlib.sha256(target.read_bytes()).hexdigest():
+                tests = files / hidden.FOLDER / hidden.TREE
+                skip = [path.relative_to(tests).as_posix() for path in tests.rglob("*") if path.is_file()]
+                text = self.tools.pack(work, before, after, skip).encode(errors="replace")
+                made, part = tempfile.mkstemp(dir=files, suffix=".part")  # renamed over, so a planted link is never written through
+                with open(made, "wb") as file:
+                    file.write(text)
+                os.replace(part, target)
+                run.packs[target.name] = hashlib.sha256(text).hexdigest()
+        except Exception as failed:  # any fault at all, as a review must go ahead without its pack
+            self.store.event(run, "check_failed", reason=f"review pack: {failed}")
+            return ""
+        return pack_note(str(target))
+
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
         work = Path(run.worktree)
         # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
@@ -675,7 +706,8 @@ class Steps:
         draft = step_prompt(run, step, method, {}, notes=notes, told=told)  # keeps every mark, so only what it asks for is gathered
         tests = self._asked_tests(run) if "{tests}" in draft else ""
         asked = draft + tests
-        since = "" if "{from}" not in asked else f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)
+        start = lambda: f"origin/{run.branch}" if run.on_a_pr and not run.reviewing else self.tools.fork_point(work, run.base)  # noqa: E731
+        since = start() if "{from}" in asked else ""
         if _is_security(step):
             run.scanned = self.tools.scan(work, since or self.tools.fork_point(work, run.base))
             (self.store.files(run) / "scanners.md").write_text(f"## Scanners\n\n{run.scanned}\n", encoding="utf-8")
@@ -699,6 +731,8 @@ class Steps:
             fills["{open}"] = (self.store.files(run) / RETHINK_OPEN).read_text(encoding="utf-8")
         # A path in an ADR could hold a mark, so these go in after the fills.
         records = adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
+        if prompt in PACKED:
+            records += self._pack(run, step, prompt, lambda: since or start())
         text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)

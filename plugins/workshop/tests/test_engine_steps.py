@@ -1026,6 +1026,7 @@ class SharedFilesAfterTasks(Case):
         return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", f"{line}\nVERDICT: READY\n")
 
     def test_two_tickets_with_no_talk_build_one_file_one_at_a_time(self):
+        self.engine.overlap_waits_for = lambda run: "merge"
         other = self.earlier(["src/"])
         run = self.tasks_ends()
         self.assertEqual((run.status, run.current["id"], run.phase), ("running", "implement", ""))

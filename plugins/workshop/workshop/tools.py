@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, livecheck, prs, scanners, system, transcripts, workstreams
+from . import cost, hidden, leaks, livecheck, pack, prs, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -1771,6 +1771,13 @@ class Tools:
         if done.returncode != 0:
             raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout.decode(errors="replace")
+
+    def tree_id(self, work: Path, ref: str) -> str:
+        """The tree a commit holds, or the tree itself."""
+        return run("git", "rev-parse", "--verify", f"{ref}^{{tree}}", cwd=work).strip()
+
+    def pack(self, work: Path, before: str, after: str, skip: Sequence[str] = ()) -> str:
+        return pack.build(work, before, after, skip)
 
     def stage(self, work: Path) -> None:
         excludes = [f":(exclude,glob)**/{g}/**" for g in GENERATED]
