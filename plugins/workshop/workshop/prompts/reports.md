@@ -1,0 +1,1 @@
+Only workshop and the person read the reports in `{run}`. Write them by the prose rules, but run no prose-review agent on them, no prose lint or Vale by hand and no rewrite pass. Where a hook lists style faults as you write one, leave them. The prose-review agent is for repo docs, the PR description, `{run}/pr.md` included, and commit messages.

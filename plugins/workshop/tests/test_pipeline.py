@@ -161,6 +161,19 @@ class Validate(unittest.TestCase):
             self.rejects({"name": "x", "steps": [agent(effort=effort)]}, "effort must be one of")
         self.rejects({"name": "x", "steps": [agent(), {"id": "pr", "kind": "draft_pr", "effort": "low"}]}, "takes no options")
 
+    def test_a_bad_later_round_effort_names_the_step(self):
+        with self.assertRaisesRegex(PipelineError, r"mine\.ai-review: again_effort must be one of"):
+            validate(expand({"steps": ["implement", "ai-review"], "step": {"ai-review": {"again_effort": "max"}}}, "mine"))
+
+    def test_every_agent_steps_prompt_has_the_report_rule(self):
+        steps = [step for step in blocks().values() if step["kind"] == "agent"]
+        names = {step[key] for step in steps for key in ("prompt", "again") if key in step}
+        self.assertLessEqual({"grill-plan.md", "tasks.md", "review-pr.md"}, names | {"review-pr.md"})
+        for name in sorted(names | {"review-pr.md", "re-review-pr.md"}):
+            with self.subTest(prompt=name):
+                self.assertIn("run no prose-review agent", prompt_text(name))
+                self.assertNotIn("say-less:prose-review", prompt_text(name))
+
     def test_steps_sharing_an_agent_need_one_effort_and_unset_is_medium(self):
         validate({"name": "x", "steps": [agent(effort="medium"), agent(id="more")]})
         self.rejects({"name": "x", "steps": [agent(effort="high"), agent(id="more")]}, "need the same effort")
@@ -496,7 +509,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "same-finding.md", "rethink.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "same-finding.md", "rethink.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md", "reports.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 
@@ -579,7 +592,7 @@ class StepLists(unittest.TestCase):
 
     def test_the_shared_workflow_comes_first_under_a_heading_and_the_repos_after_it_wins(self):
         shared, own = self.tmp / "workflow.md", self.repos / "r" / "workflow.md"
-        self.assertEqual(contract(self.repo, "r"), contract_text("contract.md").strip())
+        self.assertEqual(contract(self.repo, "r"), f"{contract_text('contract.md').strip()}\n\n{contract_text('reports.md').strip()}")
         shared.write_text("- Prose: /all-repos\n- Stacks: git-spice\n")
         self.assertEqual(workflow_files(self.repo, "r"), [shared])
         self.assertIn(f"from `{shared}`.", contract(self.repo, "r"))

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 PROMPTS = ROOT / "plugins" / "workshop" / "workshop" / "prompts"
 RULE = "Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result."
 RUNS = re.compile(r"the repo's own commands|run the repo's (own )?checks|otherwise run them|the failing check again|\{suite\}|(?<!or )\brun (the|its) (repo's )?(own )?(full )?(tests?|test suite|suite|lint|checks)\b|unittest|pytest|\bbats\b|lint\.sh", re.IGNORECASE)
-KNOWN = {"ai-re-review.md", "ai-review.md", "fix-ci.md", "fix-commit.md", "fix-conflict.md", "fix-copilot.md", "fix-finding-test.md", "fix-proof.md", "fix-qa.md", "fix.md", "implement.md", "independent-review.md", "premise-reset.md", "reply-rework.md", "restack.md", "rework.md"}
+KNOWN = {"ai-re-review.md", "ai-review.md", "fix-ci.md", "fix-commit.md", "fix-conflict.md", "fix-copilot.md", "fix-finding-test.md", "fix-proof.md", "fix-qa.md", "fix.md", "implement.md", "independent-review.md", "premise-reset.md", "reply-rework.md", "restack.md", "rework.md", "security.md", "security-re-review.md"}
 
 
 class OutputToFile(unittest.TestCase):

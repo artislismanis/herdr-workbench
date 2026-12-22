@@ -136,6 +136,7 @@ class Run:
     premise_round: list[str] = field(default_factory=list)  # the [prompt, sender] of the fix that diagnostic holds back, so it's asked again however the step restarts
     ruled: dict[str, int] = field(default_factory=dict)  # tries each retry rule has had, by step id and rule
     prompted_with: list[str] = field(default_factory=list)  # the last agent prompt's own prompt name, sender and earlier report, for a rule's restart
+    efforts: dict[str, str] = field(default_factory=dict)  # what each step with a later-round effort last launched at
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
     scanned: str = ""  # what the scanners found this round, held here as an agent can write in the run folder
     rerun_red: str = ""  # the head whose failed Actions checks the ci step is to rerun, as an agent asked

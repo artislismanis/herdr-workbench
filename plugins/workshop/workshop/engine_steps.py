@@ -40,7 +40,10 @@ class Steps:
 
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         before, wrote = self._keeping(run)
-        effort, ttl = _effort_and_ttl(step, run.reviewing)
+        later = "again_effort" in step and self._prompt_name(run, step) == step.get("again")
+        effort, ttl = _effort_and_ttl(step, run.reviewing, later)
+        if "again_effort" in step:
+            run.efforts[step["id"]] = effort  # a resume needs it, and the round can't be told once the prompt is sent
         mark = self._mark(run, name) if step.get("id") == app_evidence.STEP else ""
         launch = launch_profile(step | {"workshop_commands": LIVE_CHECK_STEP["workshop_commands"]} if step.get("id") == LIVE_CHECK_STEP["id"] else step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), mark=mark, tags=_tags(run, step), env=livecheck.env_of(livecheck.folder(self.store, run.repo, run.key)) if step.get("id") == "live-check" else None)
         self._guard_pane(run, pane)
@@ -631,8 +634,7 @@ class Steps:
         if step.get("again") and not run.on_a_pr:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
-        revising = step.get("proposes") and run.revised
-        prompt = "sweep-revise.md" if revising else run.next_prompt or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
+        prompt = self._prompt_name(run, step)
         if prompt == RED_CI:
             self._list_red(run)
         if step["id"] == "after-merge":
@@ -1107,6 +1109,11 @@ class Steps:
             self.store.event(run, "check_failed", reason=f"repeated finding: {failed}")
         return found
 
+    def _prompt_name(self, run: Run, step: dict[str, Any]) -> str:
+        if step.get("proposes") and run.revised:
+            return "sweep-revise.md"
+        return run.next_prompt or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
+
     def _last_seen(self, run: Run, step: dict[str, Any]) -> str:
         """The tree a step's last finished round looked at. Security has no other: the tree `ai-review` saw is one it never read."""
         mine = run.seen_by.get(step["id"], "")
@@ -1218,6 +1225,8 @@ class Steps:
         self._restore_settings(run)
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
+        if "again_effort" in step:
+            effort = run.efforts.get(step["id"], effort)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))
         wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, read_only))
         self._wrote_kind(run, self.tools.kind(read_only), own)

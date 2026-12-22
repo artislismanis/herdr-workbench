@@ -184,6 +184,48 @@ class DeliveryRounds(unittest.TestCase):
         self.engine.resume(self.run)
         self.assertIn("Check every requirement", self.tools.prompts[-1][1])
 
+class ReviewRules(unittest.TestCase):
+    def rounds(self, step, again, **extra):
+        """The prompts a reviewer of this pipeline is sent in its first round and its next."""
+        root = Path(tempfile.mkdtemp())
+        (root / ".workshop").mkdir()
+        (root / ".workshop" / "workflow.md").write_text("Always run a prose-review agent.\n")
+        tools, source = FakeTools(root), FakeSource()
+        engine = Engine(tools, Store(root / "state"), lambda run: source, FakeThrottle(), clock=lambda: 1000.0)
+        review = {"id": step, "kind": "agent", "prompt": f"{step}.md", "again": again, "fresh": True, "read_only": True, "verdict": ["PASS", "CHANGES_NEEDED"], "then": {"CHANGES_NEEDED": {"goto": "build", "max": 2, "prompt": "fix.md"}}} | extra
+        run = engine.start("r", "1", root, "main", {"name": "x", "steps": [{"id": "build", "kind": "agent", "prompt": "implement.md"}, review]}, source)
+        sent = []
+        for verdict in ("CHANGES_NEEDED", "PASS"):
+            (engine.store.files(run) / "build.md").write_text("Done\n")
+            tools.statuses[run.agent] = "idle"
+            run = engine.advance(run)
+            sent.append(tools.prompts[-1][1])
+            (engine.store.files(run) / f"{step}.md").write_text(f"VERDICT: {verdict}\n")
+            tools.statuses[run.step_agent] = "idle"
+            run = engine.advance(run)
+        return sent
+
+    def test_mutation_tests_are_for_high_risk_runs_alone(self):
+        for sent in self.rounds("ai-review", "ai-re-review.md", rubric="high-risk"):
+            self.assertIn("you may run mutation tests", sent)
+            self.assertNotIn("Run no mutation tests", sent)
+        for sent in self.rounds("ai-review", "ai-re-review.md"):
+            self.assertIn("Run no mutation tests. For each finding, name the test that covers it", sent)
+            self.assertIn("run that test alone", sent)
+            self.assertNotIn("you may run mutation tests", sent)
+
+    def test_no_review_runs_the_full_suite(self):
+        for step, again in (("ai-review", "ai-re-review.md"), ("security", "security-re-review.md")):
+            for sent in self.rounds(step, again):
+                with self.subTest(step=step):
+                    self.assertIn("Never run the full suite. Run only the tests a finding names.", sent)
+                    if step == "ai-review":
+                        self.assertIn("run only the tests the diff touches, and say in your report that no full run was seen", sent)
+
+    def test_reports_get_no_prose_agent_and_that_comes_after_your_choices(self):
+        for sent in self.rounds("ai-review", "ai-re-review.md"):
+            self.assertLess(sent.index("Always run a prose-review agent."), sent.index("run no prose-review agent on them, no prose lint or Vale by hand and no rewrite pass"))
+
 class CustomSteps(unittest.TestCase):
     STEPS = {"name": "x", "steps": [
         {"id": "build", "kind": "agent", "prompt": "implement.md"},
@@ -201,6 +243,13 @@ class CustomSteps(unittest.TestCase):
         (self.engine.store.files(self.run) / "build.md").write_text("Done\n")
         self.tools.statuses[self.run.agent] = "idle"
         self.run = self.engine.advance(self.run)
+
+    def test_a_step_of_your_own_is_told_to_run_no_prose_agent_on_its_report(self):
+        run = self.engine.start("r", "1", self.root, "main", self.STEPS, self.source)
+        (self.engine.store.files(run) / "build.md").write_text("Done\n")
+        self.tools.statuses[run.agent] = "idle"
+        self.engine.advance(run)
+        self.assertIn("run no prose-review agent", self.tools.prompts[-1][1])
 
     def test_a_step_of_your_own_gets_its_rules_from_its_settings(self):
         self.run = self.engine.start("r", "1", self.root, "main", self.STEPS, self.source)
@@ -742,7 +791,40 @@ class ModelAndEffort(Case):
         self.assertEqual(self.started("ws-fd420d-de-1"), ("opus", "high", "", "1h"))
         for round in (1, 2):
             self.assertEqual(self.started(f"ws-fd420d-de-1-implement-{round}"), ("sonnet", "medium", "opus", "5m"))
-            self.assertEqual(self.started(f"ws-fd420d-de-1-ai-review-{round}"), ("sonnet", "high", "", "5m"))
+            self.assertEqual(self.started(f"ws-fd420d-de-1-ai-review-{round}"), ("sonnet", ["high", "medium"][round - 1], "", "5m"))
+
+    def kept_effort(self, run):
+        self.engine._keep(run, run.current, True)
+        return self.tools.kept[-1][3]
+
+    def two_rounds(self, step, **tables):
+        """The efforts each round of a reviewer launched at, and those a resume would be given."""
+        run = self.run_of("implement", step, step=tables)
+        launched, kept = [], []
+        for round in (1, 2):
+            run = self.finish_agent(run, run.step_agent, "implement")
+            launched.append(self.started(run.step_agent)[1])
+            kept.append(self.kept_effort(run))
+            run = self.finish_agent(run, run.step_agent, step, "VERDICT: CHANGES_NEEDED\n" if round == 1 else "VERDICT: PASS\n")
+        return launched, kept
+
+    def test_a_resume_of_a_reviewer_gets_the_effort_its_round_launched_at(self):
+        self.assertEqual(self.two_rounds("ai-review"), (["high", "medium"], ["high", "medium"]))
+
+    def test_a_step_with_no_later_round_effort_keeps_one(self):
+        self.assertEqual(self.two_rounds("security"), (["high", "high"], ["high", "high"]))
+
+    def test_your_own_effort_holds_for_every_round(self):
+        self.assertEqual(self.two_rounds("ai-review", **{"ai-review": {"effort": "xhigh"}}), (["xhigh", "xhigh"], ["xhigh", "xhigh"]))
+
+    def test_a_first_round_that_died_and_was_retried_keeps_the_first_effort(self):
+        run = self.run_of("implement", "ai-review")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "parked")
+        self.engine.resume(run)
+        self.assertEqual((run.step_agent[-1], self.started(run.step_agent)[1]), ("2", "high"))
 
     def test_each_agent_tags_its_telemetry_with_its_own_step(self):
         with mock.patch("workshop.tools.claude_settings", return_value={}):
