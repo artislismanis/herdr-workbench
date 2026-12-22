@@ -44,7 +44,7 @@ Commands that act on a run take the lock in the order they asked, `workshop adva
 | `workshop retry <key> [note]` | Runs a stopped step again, with guidance if given |
 | `workshop rethink <key> [note]` | At a review's round cap, sends the run back to `implement` to build another way, with the open findings and what each round tried in its prompt |
 | `workshop retry <key> [note] --to <step>` | [Sends a stopped run back](../how-to/send-work-back.md#sending-work-back) to an earlier step, such as `acceptance-tests` from a `proof` stop |
-| `workshop pass <key> [note]` | Accepts a stopped agent or command step, or a `ci` step that stopped while watching checks, and moves on. At `proof` it also [passes lines](pipelines.md#passed-lines) |
+| `workshop pass <key> [note]` | Accepts a stopped agent or command step, or a `ci` step that stopped while watching checks, and moves on. At `proof` it also [passes the done lines](pipelines.md#pipelines) whose hidden test failed |
 | `workshop drop <key> [reason]` | Ends a stopped run. The worktree and branch stay |
 | `workshop tidy <key>` | Tries again to remove the worktree and workspace of a landed run that kept them, and says why if it still keeps them. If you removed the worktree yourself, it clears it from the run, a dropped one too |
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |

@@ -289,6 +289,24 @@ class PassedByHand(Hidden):
         self.assertEqual(run.current["id"], "implement")
         self.assertEqual((self.last_proof()["hidden_failed"], self.last_proof()["passed_failed"]), (1, 1))
 
+    def test_a_new_done_line_that_fails_sends_the_run_back(self):
+        run = self.stopped_red()
+        (self.kept() / "tasks.md").write_text(TASKS.replace("- It stays", "- A new rule.\n- It stays"), encoding="utf-8")
+        self.write_tests([ENTRIES[0], {**ENTRIES[1], "line": 2}, {"line": 3, "reason": "No test."}, {"line": 4, "reason": "No test."}])
+        run = self.round(self.again(run), second=1)
+        self.assertEqual(run.current["id"], "implement")
+        self.assertIn("Done line 2, 'A new rule.': its hidden test fails", self.file("proof.md"))
+
+    def test_sending_the_tests_back_keeps_passed_lines_and_a_restart_drops_them(self):
+        run = self.stopped_red()
+        before = run.passed_lines
+        run.status, run.reason = "parked", "The review stopped."
+        self.engine.save(run)
+        run = self.engine.retry(run, to="acceptance-tests")
+        self.assertEqual(run.passed_lines, before)
+        run = self.engine.start("repo", "DE-1", self.root, "main", run.pipeline, self.source, commands=run.commands, restart=True)
+        self.assertEqual(run.passed_lines, [])
+
     def test_a_rewritten_test_file_or_command_or_line_sends_the_run_back(self):
         tree = lambda: self.kept() / "hidden-tests" / "tree" / "tests" / "test_lock.py"
         rewrites = {
