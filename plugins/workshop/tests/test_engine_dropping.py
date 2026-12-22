@@ -254,7 +254,7 @@ class Unpushed(OnAPr):
                     self.engine.drop(run)
                 else:
                     self.engine._end_fixes(self.URL, ends)
-                    self.assertIn("2 commits on their-branch", self.tools.bodies[-1])
+                self.assertIn("2 commits on their-branch", self.tools.bodies[-1])
                 self.assertEqual(self.engine.store.load("r", "conflict-7").left_unpushed, 2)
 
     def test_the_send_clears_it_even_once_origin_loses_the_branch(self):
@@ -263,6 +263,11 @@ class Unpushed(OnAPr):
             run = self.engine.send_replies(run)
         with mock.patch.object(self.tools, "unpushed", side_effect=ToolError("unknown revision")):
             self.assertEqual(self.engine.unpushed_left(run), "")
+
+    def test_a_count_git_cant_make_says_what_the_run_ended_with(self):
+        run = self.reply(2)
+        with mock.patch.object(self.tools, "unpushed", side_effect=ToolError("unknown revision")):
+            self.assertIn("ended with 2 commits on their-branch", self.engine.unpushed_left(run))
 
     def test_a_push_of_your_own_clears_it(self):
         run = self.reply(2)

@@ -437,7 +437,7 @@ class Landing:
         try:
             return unpushed_line(self.tools.unpushed(Path(run.repo_path), run.branch, run.branch), run.branch)
         except STOPS:  # status only reads, so it logs nothing and says what the run ended with
-            return unpushed_line(run.left_unpushed, run.branch)
+            return f"ended with {_commits(run.left_unpushed)} on {run.branch} unpushed, and workshop can't check now."
 
     def kept_why(self, run: Run) -> str:
         """Why a finished run still has its checkout, or nothing where it has none or isn't finished with it."""

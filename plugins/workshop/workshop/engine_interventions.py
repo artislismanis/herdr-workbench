@@ -324,8 +324,13 @@ class Interventions:
         self._let_go(run, keep=False)  # nothing runs on, so a lost worktree needs no pane
         run.status, run.landed, run.reason, run.blocked_at, run.your_turn = "done", "dropped", reason, 0.0, False
         self._move(run, "dropped")
-        self._count_unpushed(run)
+        left = self._count_unpushed(run)
         self.save(run)
+        if left:  # a closed ticket drops a run with nobody watching
+            try:
+                self.tools.notify(f"Workshop: {run.key} dropped", f"{run.pr} {left}")
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"notice: {failed}")
         self._clear_dropped(run)
         return run
 
