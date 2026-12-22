@@ -9,10 +9,12 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 LISTED = """
-import unittest
+import contextlib, io, unittest
 def ids(suite):
     return [i for test in suite for i in (ids(test) if isinstance(test, unittest.TestSuite) else [test.id()])]
-print(*ids(unittest.defaultTestLoader.discover("tests")), sep="\\n")
+with contextlib.redirect_stdout(io.StringIO()):
+    found = unittest.defaultTestLoader.discover("tests")
+print(*ids(found), sep="\\n")
 """
 
 
