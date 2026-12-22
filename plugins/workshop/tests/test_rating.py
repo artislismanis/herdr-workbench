@@ -19,7 +19,7 @@ from workshop.doctor import rating_labels_made  # noqa: E402
 from workshop.engine import Park  # noqa: E402
 from workshop.launch import LockLost, begin, begin_prepare, carry_rating, rate  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.sources import MarkdownSource, MultiSource, PrepareSource, SweepSource, rating_labels  # noqa: E402
+from workshop.sources import Item, MarkdownSource, MultiSource, PrepareSource, SweepSource, rating_labels  # noqa: E402
 from workshop.stats import stats, stats_data  # noqa: E402
 from workshop.store import UNRATED, Run, Store  # noqa: E402
 from workshop.tick import clear_unrated, start_ready  # noqa: E402
@@ -50,6 +50,7 @@ class Rating(unittest.TestCase):
         self.ticket.guard.return_value = ""
         self.ticket.closed.return_value = False
         self.ticket.body.return_value = "Body"
+        self.ticket.backlog.side_effect = lambda: [] if self.ticket.closed.return_value else [Item("7", "T", list(self.held), True, "")]
         patch = cli_patch("make_source", return_value=self.ticket)
         patch.start()
         self.addCleanup(patch.stop)
@@ -277,6 +278,93 @@ class Rating(unittest.TestCase):
         carry_rating(self.engine, fix)
         carry_rating(self.engine, Run("r", "ci-9", "/x", "main", {"steps": []}, pr="other", fixing=True))
         self.assertEqual([(e["key"], e["cell"], e["size"], e["sized_by"], e["risk"], e["rated_by"]) for e in self.events("profiled")[1:]], [("ci-3", "", "S", "ai", "low", "label")])
+
+
+class Outage(unittest.TestCase):
+    """Twenty queued tickets have no labels and the last has both, while the model is down."""
+
+    CFG = Rating.CFG | {"max_active": 99}
+    setUp = Rating.setUp
+    start = Rating.start
+    unrated = Rating.unrated
+
+    def queue(self):
+        self.labels = {str(n): [] for n in range(20)} | {"20": ["size-s", "risk-low"]}
+        self.engine.in_order.side_effect = lambda repo, keys: keys
+        self.engine.throttle.hold_new.return_value = ""
+        self.engine.tools.claude.side_effect = ToolError("the model is down")
+        self.ticket.ready.side_effect = lambda: list(self.labels)
+        self.ticket.held.return_value = []
+        self.ticket.labels.side_effect = lambda key: list(self.labels[key.removeprefix("prep-")])
+        self.ticket.backlog.side_effect = lambda: [Item(key, "T", list(found), True, "") for key, found in self.labels.items()]
+
+    def tick(self, now):
+        self.engine.clock.return_value = now
+        for made in (self.engine.tools.claude, self.engine.start, self.ticket.labels, self.ticket.guard, self.ticket.backlog):
+            made.reset_mock()
+        with cli_patch("running", return_value=[]), cli_patch("save_skipped"), mock.patch("workshop.tick.ticket_pipeline"), contextlib.redirect_stdout(io.StringIO()):
+            clear_unrated(self.engine, self.CFG)
+            start_ready(self.engine, self.CFG)
+        return self.engine.tools.claude.call_count, [made.args[1] for made in self.engine.start.call_args_list]
+
+    def test_one_failed_read_stops_the_reads_and_a_waiting_ticket_costs_no_call(self):
+        self.queue()
+        self.assertEqual(self.tick(1000), (1, ["20"]))
+        self.assertEqual(list(self.unrated()), ["r/0"])
+        self.assertEqual(self.tick(1100)[0], 0)
+        asked = [made.args[0] for made in (*self.ticket.labels.call_args_list, *self.ticket.guard.call_args_list)]
+        self.assertEqual({key.removeprefix("prep-") for key in asked}, {"20"})
+        self.assertEqual(self.ticket.backlog.call_count, 2)  # one to clear rows and one for the queue
+        self.assertEqual(self.tick(1600)[0], 1)
+        self.assertEqual(list(self.unrated()), ["r/0", "r/1"])
+
+    def test_a_waiting_ticket_labelled_by_hand_starts_on_the_next_tick(self):
+        self.queue()
+        self.tick(1000)
+        self.labels["0"] = ["size-s", "risk-low"]
+        self.assertIn("0", self.tick(1100)[1])
+
+    def test_a_label_set_by_hand_just_before_the_write_is_not_removed(self):
+        reads, answered = [], []
+
+        def answer(*args, **how):
+            answered.append(how)
+            return rates(*args, **how)
+
+        def labels(key):
+            found = list(self.held)
+            if answered:
+                reads.append(key)
+            if len(reads) == 2 and "size-s" not in self.held:  # after the last check, and before the write
+                self.held.append("size-s")
+            return found
+
+        self.engine.tools.claude.side_effect = answer
+        self.ticket.labels.side_effect = labels
+        rate(self.engine, self.CFG, "r", "7")
+        self.ticket.untag.assert_not_called()
+        self.assertIn("size-s", self.held)
+
+    def test_a_label_in_another_case_is_seen(self):
+        self.held = ["Size-S", "RISK-LOW"]
+        begin(self.engine, self.CFG, "r", "7")
+        self.assertEqual(self.calls, ["claim"])
+
+    def test_a_ticket_taken_out_of_the_queue_loses_its_row(self):
+        self.queue()
+        self.tick(1000)
+        del self.labels["0"]
+        self.ticket.backlog.side_effect = lambda: [Item("0", "T", [], False, "")]
+        self.tick(1100)
+        self.assertNotIn("r/0", self.unrated())
+
+    def test_a_row_from_a_start_by_hand_on_an_unqueued_ticket_stays(self):
+        self.engine.tools.claude.side_effect = ToolError("the model is down")
+        with self.assertRaises(Park):
+            begin(self.engine, self.CFG, "r", "7")
+        self.ticket.backlog.side_effect = lambda: [Item("7", "T", [], False, "")]
+        clear_unrated(self.engine, self.CFG)
+        self.assertIn("r/7", self.unrated())
 
 
 class Filing(unittest.TestCase):

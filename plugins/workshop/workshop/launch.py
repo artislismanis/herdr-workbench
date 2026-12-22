@@ -22,9 +22,9 @@ from .engine_base import holding, waits_for
 from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
-from .rating import Unrated
+from .rating import ReadsPaused, Unrated
 from .shell import ToolError
-from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source
+from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, Item, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source
 from .store import SIZING, UNRATED, Run, Store, now
 from .throttle import hours_of
 from .tools import Tools
@@ -355,6 +355,7 @@ class Rating(NamedTuple):
 
 
 READ_AGAIN = 3600  # seconds before the tick pays for a failed read again
+READ_PAUSE = 600  # seconds the tick reads no ticket after a failed read, as the model is often down for all of them
 
 
 def size_of(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> tuple[str, str]:
@@ -382,7 +383,7 @@ def _rating_of(engine: Engine, cfg: dict[str, Any], name: str, key: str, kind: s
 def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[str, str] | None = None, patient: bool = False) -> Rating:
     """The size and risk a ticket starts with, reading and labelling what it lacks. A failed read, or two labels of a kind, raises Unrated. `given` is what your flags chose, which the caller writes. With `patient`, a read that failed lately isn't tried again."""
     source, prep, ref, given = prepare_source(cfg, name), f"prep-{key}", f"{name}/{key}", given or {}
-    kinds = {"size": (size_of, source.sizes, source.set_size), "risk": (risk_of, source.risks, source.set_risk)}
+    kinds = {"size": (size_of, source.sizes, source.add_size), "risk": (risk_of, source.risks, source.add_risk)}
     values, by = dict(given), dict.fromkeys(given, "prepare")
     asked = False
 
@@ -392,16 +393,19 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
         return found
 
     try:
-        for kind, (of, _, write) in kinds.items():
+        for kind, (of, _, add) in kinds.items():
             if kind not in given:
                 found = held_once(kind)
                 values[kind], by[kind] = of(engine, cfg, name, key)
                 if by[kind] == "prepare" and not found:
-                    write(prep, values[kind])
+                    add(prep, values[kind])
         if missing := [kind for kind in kinds if not values[kind]]:
-            saved = engine.store.read(UNRATED).get(ref, {})
-            if patient and engine.clock() < saved.get("retry_at", 0):
-                raise Unrated(f"{key} has no {' or '.join(missing)}: {saved['failed']}")
+            saved = engine.store.read(UNRATED)
+            own = saved.get(ref, {})
+            if patient and engine.clock() < own.get("retry_at", 0):
+                raise Unrated(f"{key} has no {' or '.join(missing)}: {own['failed']}", missing=tuple(missing))
+            if patient and reads_paused(engine, saved):
+                raise ReadsPaused(PAUSED)
             try:
                 ticket = source.get(prep)
                 asked = True
@@ -411,12 +415,12 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
                 finally:
                     engine.tools.cool()  # what was read before the model ran is old, whether or not it answered
                 for kind in missing:
-                    of, _, write = kinds[kind]
+                    of, _, add = kinds[kind]
                     held_once(kind)
                     values[kind], by[kind] = of(engine, cfg, name, key)
                     if values[kind]:
                         continue
-                    write(prep, answers[kind])
+                    add(prep, answers[kind])
                     if kind == "size":
                         engine.store.note(name, prep, "sized", size=answers[kind], by="ai", suggested="")
                     else:
@@ -426,17 +430,46 @@ def rate(engine: Engine, cfg: dict[str, Any], name: str, key: str, given: dict[s
                 raise  # not a failed read, and unrated.json is not ours to write
             except STOPS as failed:
                 again = max(engine.clock() + READ_AGAIN, getattr(failed, "resets", 0))
-                raise Unrated(f"{key} has no {' or '.join(missing)}: {failed}", again, str(failed)) from failed
+                paused_until = max(engine.clock() + READ_PAUSE, getattr(failed, "resets", 0))
+                raise Unrated(f"{key} has no {' or '.join(missing)}: {failed}", again, str(failed), paused_until, tuple(missing)) from failed
+    except ReadsPaused:
+        raise
     except Unrated as unrated:
         unrated.after_read = asked
         saved = engine.store.read(UNRATED)
         old = saved.get(ref, {})
-        entry = {"why": str(unrated), "since": old.get("since") or now(), "retry_at": unrated.retry_at or old.get("retry_at", 0), "failed": unrated.failed or old.get("failed", "")}
+        entry = {"why": str(unrated), "since": old.get("since") or now(), "retry_at": unrated.retry_at or old.get("retry_at", 0), "failed": unrated.failed or old.get("failed", ""), "paused_until": unrated.paused_until or old.get("paused_until", 0), "missing": unrated.missing, "queued": patient or old.get("queued", False)}
         if entry != old:
             engine.store.write(UNRATED, saved | {ref: entry})
         raise
     forget_unrated(engine, ref)
     return Rating(values["size"], by["size"], values["risk"], by["risk"], bool(missing))
+
+
+PAUSED = "Waits to be rated, as another ticket's read just failed."
+
+
+def reads_paused(engine: Engine, rows: dict[str, Any]) -> bool:
+    return any(engine.clock() < row.get("paused_until", 0) for row in rows.values())
+
+
+def still_waits(engine: Engine, cfg: dict[str, Any], name: str, key: str, listing: Callable[[], dict[str, Item]]) -> str:
+    """Why the tick leaves a ticket alone without asking the tracker about it, or nothing. `listing` is one call for the whole repo, so a label set by hand is still seen."""
+    if not (rows := engine.store.read(UNRATED)):
+        return ""
+    own = rows.get(f"{name}/{key}", {})
+    waiting = engine.clock() < own.get("retry_at", 0)
+    if not (waiting or reads_paused(engine, rows)):
+        return ""
+    source, why = prepare_source(cfg, name), own["why"] if waiting else PAUSED
+    if not source.holds_labels(f"prep-{key}"):
+        return own["why"] if waiting else ""
+    if (item := listing().get(key)) is None:
+        return ""
+    held = source.held_in(item.labels)
+    missing = [kind for kind, found in held.items() if not found]
+    changed = waiting and missing != own.get("missing")  # `rate` then says what is wrong today, with no read
+    return "" if not missing or changed or any(len(found) > 1 for found in held.values()) else why
 
 
 def forget_unrated(engine: Engine, ref: str) -> None:

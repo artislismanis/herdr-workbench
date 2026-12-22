@@ -14,10 +14,14 @@ READERS = {"size": sizing, "risk": risk}
 class Unrated(Park):
     """The ticket has no single size and risk, so it doesn't start."""
 
-    def __init__(self, why: str, retry_at: float = 0.0, failed: str = "") -> None:
+    def __init__(self, why: str, retry_at: float = 0.0, failed: str = "", paused_until: float = 0.0, missing: tuple[str, ...] = ()) -> None:
         super().__init__(why)
-        self.retry_at, self.failed = retry_at, failed
+        self.retry_at, self.failed, self.paused_until, self.missing = retry_at, failed, paused_until, list(missing)
         self.after_read = False  # the lock was let go before this was raised
+
+
+class ReadsPaused(Unrated):
+    """Another ticket's read failed a moment ago, so the tick asks for none. The ticket has not failed, so it gets no Needs you row."""
 
 
 def ask(engine: Any, name: str, key: str, logged_as: str, kind: str, ticket: Ticket, check: bool = False) -> tuple[str, str]:

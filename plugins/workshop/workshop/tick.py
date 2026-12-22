@@ -1,5 +1,6 @@
 """One tick: move every run on, look after watched PRs and merged work, and start what's ready while there's room."""
 
+import functools
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -13,10 +14,10 @@ from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, TICK_WAIT, BadFloor, LockLost, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, forget_unrated, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, rate, read_limits, repo_of, running, save_skipped, set_room, stack_on, ticket_pipeline, work_of
+from .launch import PATIENCE, TICK_WAIT, BadFloor, LockLost, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, forget_unrated, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, rate, read_limits, repo_of, running, save_skipped, set_room, stack_on, still_waits, ticket_pipeline, work_of
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
-from .rating import Unrated
+from .rating import ReadsPaused, Unrated
 from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
@@ -595,17 +596,37 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
     note_herdr(engine, whole=True)  # last, as watch_prs and the rest ask herdr too
 
 def clear_unrated(engine: Engine, cfg: dict[str, Any]) -> None:
-    """Drops the Needs you row of a ticket that has both labels, has started or has closed."""
-    for ref in engine.store.read(UNRATED):
+    """Drops the Needs you row of a ticket that has both labels, has started, has closed or has left the queue. One listing answers for all the rows of a repo."""
+    repos: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for ref, entry in engine.store.read(UNRATED).items():
         name, _, key = ref.partition("/")
+        if name in cfg["repos"] and not engine.store.exists(name, key):
+            repos.setdefault(name, []).append((key, entry))
+        else:
+            forget_unrated(engine, ref)
+    for name, rows in repos.items():
         try:
-            if name in cfg["repos"] and not engine.store.exists(name, key):
-                source, prep = prepare_source(cfg, name), f"prep-{key}"
-                if not SweepSource(source.ticket, "", []).filed_closed(key) and not (len(source.sizes(prep)) == len(source.risks(prep)) == 1):
-                    continue
+            source = prepare_source(cfg, name)
+            listed = {item.key: item for item in source.ticket.backlog()}
+            unread = bool(failures(source.ticket))  # a source that failed looks like an empty queue
         except STOPS:
             continue
-        forget_unrated(engine, ref)
+        for key, entry in rows:
+            ref, item = f"{name}/{key}", listed.get(key)
+            try:
+                if item is None and SweepSource(source.ticket, "", []).filed_closed(key):
+                    forget_unrated(engine, ref)
+                    continue
+                held = source.held_in(item.labels if item else source.ticket.labels(key))
+                if all(len(found) == 1 for found in held.values()):
+                    forget_unrated(engine, ref)
+                elif item.queued if item else key in source.ticket.ready():
+                    if not entry.get("queued"):
+                        engine.store.write(UNRATED, engine.store.read(UNRATED) | {ref: entry | {"queued": True}})
+                elif entry.get("queued") and not unread:
+                    forget_unrated(engine, ref)
+            except STOPS:
+                continue
 
 def why_unstarted(pipeline: str, failed: Exception) -> str:
     """The error, after the pipeline's name where the fault is the pipeline's and its text doesn't name it or a profile cell."""
@@ -626,6 +647,7 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
         # A repo with several sources notes each that failed, and starts from the rest.
         skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}
         checked: dict[str, str] = {}  # what's wrong with each pipeline looked at, or nothing
+        listing = functools.cache(lambda source=source: {item.key: item for item in source.backlog()})
         for key in engine.in_order(name, ready):
             if key not in ready or engine.store.exists(name, key) or being_prepared(engine, name, key):
                 continue
@@ -636,6 +658,11 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
             settings = for_key(repo, key)
             pipeline = settings.get("pipeline", "ticket")
             try:
+                if waits := still_waits(engine, cfg, name, key, listing):
+                    skipped[ticket] = waits
+                    if ticket in said:
+                        failing[ticket] = said[ticket]
+                    continue
                 if (reason := source.guard(key)) and not (below := stack_on(engine, repo, name, reason, key)):
                     skipped[ticket] = reason
                     continue
@@ -655,6 +682,9 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                     continue
                 try:  # after every other hold, so a ticket that waits costs no read
                     found = rate(engine, cfg, name, key, patient=True)
+                except ReadsPaused as paused:
+                    skipped[ticket] = str(paused)
+                    continue
                 except Unrated as unrated:
                     skipped[ticket] = failing[ticket] = str(unrated)
                     if said.get(ticket) != failing[ticket]:

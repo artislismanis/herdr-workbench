@@ -59,6 +59,14 @@ class ChangedDuringAnotherRead(unittest.TestCase):
 
         self.assertEqual(self.run_tick(read, max_active=9), ["7"])
 
+    def test_a_ticket_taken_out_during_a_failed_read_does_not_start(self):
+        def read(*args, **how):
+            if "8" in self.queue:
+                self.queue.remove("8")
+            raise ToolError("the model is down")
+
+        self.assertEqual(self.run_tick(read, max_active=9), [])
+
     def test_the_rest_still_start_after_a_failed_read(self):
         def read(*args, **how):
             raise ToolError("the model is down")

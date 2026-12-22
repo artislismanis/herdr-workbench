@@ -29,7 +29,7 @@ from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
 from .scoring import scorers
 from .shell import GITHUB_HOST, ToolError, dns_failure, herdr_run, herdr_socket, hosts, jira_host, on_screen, run, run_json, unresolved
-from .sources import JiraSource, MultiSource, bad_sources, folder_gone, make_source, owner, risk_label, size_label
+from .sources import JiraSource, MultiSource, bad_sources, folder_gone, labelled, make_source, owner, risk_label, size_label
 from .store import Store
 from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, clean_env, script, slug, temp_folder, token_env, token_vars
 
@@ -780,7 +780,7 @@ def rating_labels_made(name: str, repo: dict[str, Any], names: dict[str, str], m
         found = {label["name"] for label in run_json("gh", "label", "list", "--limit", "1000", "--json", "name", cwd=Path(repo["path"]).expanduser())}
     except (ToolError, OSError, KeyError, ValueError, TypeError) as failed:
         return [Result(title, True, note=f"warning: can't list the labels: {failed}")]
-    lacking = [label for label in (*(size_label(names, one) for one in SIZES), *(risk_label(names, one) for one in RISKS)) if label not in found]
+    lacking = [label for label in (*(size_label(names, one) for one in SIZES), *(risk_label(names, one) for one in RISKS)) if not labelled(label, found)]
     note = f"warning: no label {', '.join(lacking)}. Workshop makes one when it first needs it" if lacking else ""
     return [Result(title, True, note=note)]
 

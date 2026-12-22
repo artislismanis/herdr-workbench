@@ -273,7 +273,7 @@ class GitHubSource:
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
         """An issue for work no ticket held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
-        copied = [name for name in (self.labels(origin) if origin.isdigit() else ()) if name not in drop]
+        copied = [name for name in (self.labels(origin) if origin.isdigit() else ()) if not labelled(name, drop)]
         kept = [name for name in (*copied, *labels) if name not in (self.label, f"{self.label}-claimed", label_for(self.label))]
         for name in dict.fromkeys(kept):
             run("gh", "label", "create", name, "--force", cwd=self.repo)
@@ -1164,6 +1164,11 @@ def risk_label(names: dict[str, str], risk: str) -> str:
     return names.get(f"{risk}_risk", f"risk-{risk}")  # plain `medium` is size M's
 
 
+def labelled(name: str, labels: Sequence[str]) -> bool:
+    """A label set by hand can differ in case, as `Size-S` does."""
+    return name.casefold() in {label.casefold() for label in labels}
+
+
 def holds_labels(source: Any) -> bool:
     """Whether a label written to this source's ticket stays there."""
     return not isinstance(source, (MarkdownSource, CommandSource))
@@ -1173,9 +1178,9 @@ def rating_labels(names: dict[str, str], title: str, body: str, rate: Rate, labe
     """`labels` with one size label and one risk label, keeping any named there. Else `size` gives the size where it reads as one, else `rate` reads it."""
     made, ticket = list(labels), Ticket("", title, body)
     size = size_named(size.strip())
-    if not any(size_label(names, one) in made for one in SIZES):
+    if not any(labelled(size_label(names, one), made) for one in SIZES):
         made.append(size_label(names, size or rate("size", ticket)))
-    if not any(risk_label(names, one) in made for one in RISKS):
+    if not any(labelled(risk_label(names, one), made) for one in RISKS):
         made.append(risk_label(names, rate("risk", ticket)))
     return made
 
@@ -1236,9 +1241,22 @@ class PrepareSource:
     def risks(self, key: str) -> list[str]:
         return self._all_held(key, RISKS, self._risk_label)
 
+    def held_in(self, labels: Sequence[str]) -> dict[str, list[str]]:
+        """Every size and risk among `labels`."""
+        return {"size": self._among(labels, SIZES, self._size_label), "risk": self._among(labels, RISKS, self._risk_label)}
+
+    def add_size(self, key: str, size: str) -> None:
+        """Fills a missing label. Unlike `set_size` it removes none, as one can be set by hand meanwhile."""
+        self.ticket.tag(self._key(key), self._size_label(size))
+
+    def add_risk(self, key: str, risk: str) -> None:
+        self.ticket.tag(self._key(key), self._risk_label(risk))
+
     def _all_held(self, key: str, choices: tuple[str, ...], label: Callable[[str], str]) -> list[str]:
-        found = self.ticket.labels(self._key(key))
-        return [choice for choice in choices if label(choice) in found]
+        return self._among(self.ticket.labels(self._key(key)), choices, label)
+
+    def _among(self, found: Sequence[str], choices: tuple[str, ...], label: Callable[[str], str]) -> list[str]:
+        return [choice for choice in choices if labelled(label(choice), found)]
 
     def _held(self, key: str, choices: tuple[str, ...], label: Callable[[str], str]) -> str:
         held = self._all_held(key, choices, label)
@@ -1248,8 +1266,9 @@ class PrepareSource:
         ticket = self._key(key)
         found = self.ticket.labels(ticket)
         for other in choices:
-            if other != value and label(other) in found:
-                self.ticket.untag(ticket, label(other))
+            for name in found:
+                if other != value and name.casefold() == label(other).casefold():
+                    self.ticket.untag(ticket, name)
         self.ticket.tag(ticket, label(value))
 
     def analysis(self, key: str) -> bool:
