@@ -84,7 +84,7 @@ class Reviews:
 
     def _suite(self, run: Run) -> str:
         """What an independent review is told to run: less where CI passed on the very files it reads."""
-        full = "Run the repo's own checks yourself."
+        full = "Run the test files that cover the change yourself." if run.commands.get("touched") else "Run the repo's own checks yourself."
         if not run.pr or run.baseline:
             return full
         try:

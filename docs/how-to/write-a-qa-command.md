@@ -27,3 +27,27 @@ status: draft
 - **Decide how it fails.** One string stops where your script does. A list runs every item and fails at the end, so one report shows every problem. Items share nothing, so a `cd` or a variable in one doesn't reach the next.
 
 The `proof` step, and [tests for blocking findings](../reference/pipelines.md#tests-for-blocking-findings), need a second command, `test`, which runs one test, such as `test = "uv run pytest \"$TEST\""`. It's one string, and the builder's test id, or a hidden test's, arrives in `$TEST`. Keep the quotes, as the id comes from an agent. It must exit non-zero when the test fails, and leave the files as they were, so send any output it writes to an ignored path.
+
+## Testing only what a change touches
+
+Set `touched` where CI runs the full suite on each PR. Keep the quick checks in `qa`. In `touched`, give each pattern of test files the command that runs them:
+
+```toml
+[repos.my-app.commands]
+qa = ["./lint.sh", "uv run pytest tests/test_every_file.py"]
+touched = { "tests/*.bats" = "bats {files}", "tests/**/test_*.py" = "uv run pytest -n 4 {files}" }
+```
+
+Patterns and file names start at the repo root, and `**` crosses folders. Workshop quotes each name, so leave `{files}` bare.
+
+A changed test file always runs if a pattern finds it. Up to 30 more run because they cover changed code, closest first. A test covers a changed file if it shares its name, mentions it or imports it.
+
+If a test only imports something else that uses the file, CI alone runs it. A test that scans every file belongs in `qa`, as nothing links it to the file you changed. In workshop's own repo that is `test_isolation.py`.
+
+With `touched` set, `qa` runs outside the line for full suites. Several can run at once, so cap the workers of each, such as `-n 4`. Keep any command that takes the line itself out of it: here, `LINT_IN_LINE=1 ./lint.sh`.
+
+- `qa.md` counts the test files and names the covering ones past the 30. A command with no files is skipped, and `qa.md` says that too.
+- Prompts tell agents to run test files by name and never the full suite.
+- A ticket won't start on a pipeline with no `ci` step after `qa`.
+- The `ci` step waits for each check the base requires. A PR with no checks, or only skipped ones, stops the run.
+- `workshop merge` needs at least one required check that it can read, and a pass from each.
