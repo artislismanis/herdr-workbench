@@ -30,7 +30,7 @@ The `proof` step, and [tests for blocking findings](../reference/pipelines.md#te
 
 ## Testing only what a change touches
 
-Set `touched` where CI runs the full suite on each PR. `qa` then holds the quick checks, and `touched` says how to run the test files each pattern finds:
+Set `touched` where CI runs the full suite on each PR. Keep the quick checks in `qa`. In `touched`, give each pattern of test files the command that runs them:
 
 ```toml
 [repos.my-app.commands]
@@ -38,9 +38,13 @@ qa = ["./lint.sh"]
 touched = { "tests/*.bats" = "bats {files}", "tests/**/test_*.py" = "uv run pytest {files}" }
 ```
 
-Patterns and file names start at the repo root, and `**` crosses folders. Workshop quotes each name, so leave `{files}` bare. A changed test file always runs. Up to 30 more run because they cover changed code, closest first. Such a test is named after a changed file, names it or imports it. A test that gets there through another module is left to CI.
+Patterns and file names start at the repo root, and `**` crosses folders. Workshop quotes each name, so leave `{files}` bare.
 
-- `qa.md` counts the test files and names those left to CI. A command with no files is skipped, and `qa.md` says that too.
+A changed test file always runs if a pattern finds it. Up to 30 more run because they cover changed code, closest first. A test covers a changed file if it shares its name, mentions it or imports it.
+
+If a test only imports something else that uses the file, CI alone runs it.
+
+- `qa.md` counts the test files and names the covering ones past the 30. A command with no files is skipped, and `qa.md` says that too.
 - Prompts tell agents to run test files by name and never the full suite.
 - A ticket won't start on a pipeline with no `ci` step after `qa`.
 - The `ci` step waits for each check the base requires. A PR with no checks at all stops the run.

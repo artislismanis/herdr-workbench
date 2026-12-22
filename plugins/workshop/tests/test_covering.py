@@ -143,6 +143,9 @@ class Runs(Case):
             self.assertEqual("Never run the full test suite" in sent, touched)
             self.assertEqual("workshop suite --" in sent, not touched)
 
+    def test_the_ci_fix_is_told_how_to_read_a_failed_job_while_others_run(self):
+        self.assertIn("/actions/jobs/<job>/logs", (PROMPTS / "fix-ci.md").read_text(encoding="utf-8"))
+
     def test_every_prompt_that_speaks_of_a_full_suite_uses_the_line_that_gets_swapped(self):
         said = [path for path in PROMPTS.glob("*.md") if "workshop suite" in path.read_text(encoding="utf-8")]
         self.assertGreater(len(said), 10)
