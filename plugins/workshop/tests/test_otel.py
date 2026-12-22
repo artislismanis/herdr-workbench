@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -336,18 +337,18 @@ class Past(Telemetry):
         self.past()
         self.assertEqual(otel.doctor({})[0].note, "")
 
-    def test_events_sent_one_at_a_time_take_turns_at_a_set_number_of_streams(self):
+    def test_the_stream_names_of_lone_events_start_again_after_2000_hours(self):
         self.on()
-        for _ in range(103):
-            self.note("resumed")
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        with (self.store.root / "events.jsonl").open("a", encoding="utf-8") as log:
+            for hours in (0, 1, 2000):
+                log.write(json.dumps({"at": (start + timedelta(hours=hours)).isoformat(), "type": "resumed", "repo": "r", "key": "7"}) + "\n")
         self.server.reply = lambda body: (503, {})
         self.tick()
         self.server.reply = lambda body: (200, {})
-        with mock.patch.object(otel, "LIMIT", 60):
-            self.tick()
-        streams = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, status in self.server.got if status == 200]
-        self.assertEqual((len(streams), len(set(streams))), (103, 100))
-        self.assertEqual(streams[:2], ["live-one-0", "live-one-1"])
+        self.tick()
+        first, second, third = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, status in self.server.got if status == 200]
+        self.assertEqual((first == third, first == second), (True, False))
 
 
 if __name__ == "__main__":

@@ -187,7 +187,7 @@ def send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: in
 
     The `service.namespace` of each request keeps Loki from dropping events: otel.md.
     """
-    rejected, sent = 0, 0
+    rejected = 0
     behind = state.setdefault("behind", {})
     while state[cursor] < end and (left := deadline - time.monotonic()) >= LIMIT / 2:
         at, records, last = _batch(engine.store.root / "events.jsonl", state[cursor], end, 1 if cursor in behind else BATCH)
@@ -195,8 +195,7 @@ def send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: in
             break
         if records:
             if cursor in behind:
-                apart = f"{cursor}-one-{sent % 100}"
-                sent += 1
+                apart = f"{cursor}-one-{int(records[0]['timeUnixNano']) // 3_600_000_000_000 % 2000}"
             else:
                 apart = cursor if cursor == "live" and at >= end else f"{cursor}-{state[cursor]}"
             resource = {"service.name": "workshop", "service.namespace": apart, "service.instance.id": state["id"], **({"host": to.host} if to.host else {})}

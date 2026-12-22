@@ -24,4 +24,4 @@ If it doesn't, set `sent_as`. The `round` of a `finding` goes out as `step_round
 
 ## How the send keeps its place
 
-`otel.json` holds how far live and past events have got. Loki drops an event that comes late to a stream, and the collector may send requests on in any order. Each batch of a backlog gets its own `service.namespace`. Loki also limits how many streams it holds. Events sent one at a time take turns at 100 names.
+`otel.json` holds how far live and past events have got. Loki drops an event that comes late to a stream, and the collector may send requests on in any order. Each batch of a backlog gets its own `service.namespace`. Loki also limits how many streams it holds. An event sent alone takes a name set by its hour. The names start again every 2000 hours.
