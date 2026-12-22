@@ -66,7 +66,7 @@ class Run:
     moved: str = ""  # where the ticket last moved to
     opened: bool = False  # the PR has left draft
     reviewing: bool = False  # someone's PR under review, not a delivery, so workshop only reads it
-    replying: bool = False  # comments on your own PR: fixes and replies wait for your go
+    replying: bool = False  # comments on your own PR: replies wait for your go, and so do fixes unless it's a draft
     replied: bool = False  # those went out
     posted: str = ""  # the commit whose review went out
     landed_as: str = ""  # where the queue talk left its ticket, if it moved it

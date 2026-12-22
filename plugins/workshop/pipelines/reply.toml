@@ -1,4 +1,5 @@
-# Comments on your own PR to fixes and draft replies. Nothing is pushed or posted until your go.
+# Comments on your own PR to fixes and draft replies. Fixes go straight to a draft.
+# On a PR open to your team they wait for your go, and the replies always do.
 # Replies alone end there. A small fix runs the repo's checks. Rework waits for your yes to its plan,
 # then is built, checked and reviewed as a ticket is.
 steps = ["reply", "approve", "implement", "qa", "ai-review"]

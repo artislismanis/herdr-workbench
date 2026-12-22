@@ -737,6 +737,7 @@ class FakeTools:
         if self.tips.get(branch) in self.absent:
             raise ToolError("git push failed: non-fast-forward")
         self.pushes += 1
+        self.tips = {**self.tips, branch: self.head(work)}
 
     def current_branch(self, work):
         return getattr(self, "on_branch", getattr(self, "made_branch", ""))
