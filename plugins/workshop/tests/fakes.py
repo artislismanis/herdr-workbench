@@ -517,6 +517,9 @@ class FakeTools:
     def stale_below(self, url):
         return None
 
+    def open_below(self, url):
+        return []
+
     def stack_base(self, url):
         return "main"
 
