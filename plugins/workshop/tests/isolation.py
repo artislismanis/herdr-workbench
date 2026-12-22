@@ -9,6 +9,8 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # Ahead of an installed workshop on PYTHONPATH.
+
 DAY = 24 * 60 * 60
 
 

@@ -6,4 +6,5 @@ root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 # Cron and herdr events start with a bare PATH, and our tools live in these two.
 export PYTHONDONTWRITEBYTECODE=1
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
-PYTHONPATH="$root" exec /usr/bin/python3 -P -m workshop "$@"
+# -E, so a PYTHONPATH of the caller reaches the commands workshop runs and never its own imports.
+exec /usr/bin/python3 -E -B -P -c 'import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module("workshop", run_name="__main__", alter_sys=True)' "$root" "$@"

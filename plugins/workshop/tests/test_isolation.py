@@ -201,6 +201,16 @@ class Isolation(unittest.TestCase):
             used = {getattr(node, key, None) for node in nodes for key in ("attr", "id", "name")}
             self.assertFalse(used & {"addModuleCleanup", "enterModuleContext"}, f"{module.name}: pytest never runs it, so use tearDownModule")
 
+    def test_the_workshop_beside_the_tests_loads_ahead_of_one_on_the_python_path(self):
+        tests = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as other:
+            (Path(other) / "workshop").mkdir()
+            (Path(other) / "workshop" / "__init__.py").write_text("")
+            code = "import conftest, sys; assert 'workshop' not in sys.modules; import isolation; assert 'workshop' not in sys.modules; import workshop; print(workshop.__file__)"
+            env = {**os.environ, "PYTHONPATH": os.pathsep.join((other, str(tests)))}
+            got = subprocess.run([sys.executable, "-c", code], env=env, cwd=other, capture_output=True, text=True)
+        self.assertEqual(got.stdout.strip(), str(tests.parent / "workshop" / "__init__.py"), got.stderr)
+
     def test_every_test_module_imports_isolation_first(self):
         for module in sorted(Path(__file__).parent.glob("test_*.py")):
             first = next(line for line in module.read_text(encoding="utf-8").splitlines() if line.startswith(("import ", "from ")))
