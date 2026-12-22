@@ -211,7 +211,7 @@ class Reviews:
                     self.store.event(run, "check_failed", reason=str(failed))
                 return
             if self.tools.merging(work):  # committing now would stage the conflict markers
-                raise Park("a merge is still in progress")
+                raise Park("A merge is still in progress")
             self._commit(run, work, f"Address review comments on {run.key.removeprefix('reply-')}")
             if self._fix_checks(run, work) or self.tools.branch_secrets(work, run.base):
                 return
