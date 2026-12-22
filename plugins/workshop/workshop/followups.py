@@ -223,7 +223,9 @@ def file_one(engine: Engine, cfg: dict[str, Any], state: dict[str, Any], draft: 
             engine.store.write(STATE, state)
             return f"{draft['number']}: not filed, {draft['why']}."
     source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
-    ticket = source.hand_on_new(run.key, "", draft["title"], body_of(draft), labels=source.rating(draft["size"], draft.get("risk", "")))
+    if len(labels := source.rating(draft["size"], draft.get("risk", ""))) < 2:
+        return f"{draft['number']}: not filed, it has no size or no risk. File that ticket yourself with both labels, then skip {draft['number']}."
+    ticket = source.hand_on_new(run.key, "", draft["title"], body_of(draft), labels=labels)
     draft.update(state="filed", ticket=ticket)
     draft.pop("why", None)
     engine.store.write(STATE, state)  # first: a failure below mustn't let the same draft file twice

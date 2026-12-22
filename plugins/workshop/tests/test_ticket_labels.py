@@ -62,6 +62,13 @@ class Filed(unittest.TestCase):
             followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {}}}, {}, draft)
         self.assertEqual(made.return_value.hand_on_new.call_args.kwargs["labels"], ["size-m", "risk-high"])
 
+    def test_a_draft_with_no_risk_files_nothing(self):
+        draft = dict.fromkeys(("title", "problem", "where", "fix", "test"), "x") | {"number": 1, "repo": "r", "key": "7", "size": "M"}
+        with mock.patch("workshop.followups.make_source") as made:
+            said = followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {}}}, {}, draft)
+        self.assertIn("no size or no risk", said)
+        made.return_value.hand_on_new.assert_not_called()
+
     def test_two_labels_of_one_kind_hold_a_ticket(self):
         self.assertIn("no single size label", PrepareSource(mock.Mock(), {}).unrated(["size-s", "size-m", "risk-low"]))
 
