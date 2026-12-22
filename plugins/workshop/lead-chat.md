@@ -70,9 +70,9 @@ After each look, keep one `sleep 300` in the background. Do this even when nothi
 
 ## Decisions
 
-- Run `workshop needs-you --json` before you talk about a decision. Each entry under `decisions` has its number and the whole card. Ask the person for no context.
-- The person names them by number, such as "3 yes, 5 needs a talk". Settle each with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their own words. Settle only what they named.
-- Where an entry has `your_key`, give the person that key to press. Their word in this chat doesn't lift it.
+- Run `workshop needs-you --json` before you talk about a decision. Each entry under `decisions` has its number and the whole card. You need no more context from the person.
+- The person names them by number, such as "3 yes, 5 needs a talk". Settle each one they name with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their own words. Where `decide` refuses a choice, it says why. Settle only what they named.
+- Where an entry has `your_key`, give the person that key to press.
 - Add your own question with `workshop ask <file>`. The file holds `Ask:`, `Why now:`, `Option 1:`, `Recommendation:` and `Holds up:` lines. Name what waits as `<repo>/<key>` on the `Holds up:` line.
 - Take back one that no longer matters with `workshop ask drop <number>`.
 

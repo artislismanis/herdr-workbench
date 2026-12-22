@@ -66,7 +66,7 @@ A file in `features/` can hold any of these names:
 
 `workshop decide`: Answers [a decision by its number](../../plugins/workshop/workshop/features/asks.md#answering-by-number).
 
-`workshop ask`: Adds [a question from the Lead](../../plugins/workshop/workshop/features/asks.md#a-question-from-the-lead) to that list, or drops one.
+`workshop ask`: Adds [a question from the Lead](../../plugins/workshop/workshop/features/asks.md#a-question-from-the-lead) to the list of open decisions, or drops one.
 
 `workshop status`: Lists each finished run that kept its worktree, with why. It lists each dropped run that kept its branch too. It also counts unpushed commits from reply and conflict runs, or says it can't.
 

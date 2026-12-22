@@ -1,6 +1,6 @@
 ## The list of open decisions
 
-`workshop needs-you` lists each decision that waits for you, each with a number. `--json` gives them under `decisions`, so a session or a page reads the whole card.
+`workshop needs-you` lists each decision that waits for you, each with a number. `--json` gives them under `decisions`, so a session reads the whole card.
 
 The list holds these:
 
@@ -15,14 +15,27 @@ A number stays while its decision waits. A new stop gets a new number. Numbers r
 
 ## Answering by number
 
-`workshop decide <number> <choice>` takes `yes` for the recommendation, the number of an option, `talk` or your own words. It sends what the board sends for that row of the card. A stop with several questions takes one answer, so give it in words.
+`workshop decide <number> <choice>` sends what the board sends for that choice. What it takes depends on the entry:
 
-Some choices wait for your own key, and the entry then names it. A draft waits for `prefix+shift+u`. A merge that [`without_me`](without_me.md) keeps from the Lead waits for `M` on the board, or `a` for the PRs a run listed.
+| Entry | Choices |
+|---|---|
+| A stopped run or a gate | `yes` for the recommendation, the number of an option, `talk` or your own words |
+| A stop with several questions | `talk`, your own words, or `yes` if each question has a recommendation |
+| A run that waits for a talk | `talk` or `yes` |
+| A merge | `yes` or `1` |
+| A follow-up ticket | `1` files it and `2` skips it |
+| A question from the Lead | `yes`, a number, `talk` or your own words |
+
+Some choices wait for your own key. Once you have tried `decide`, the entry names that key in `your_key`:
+
+- A draft of a PR or of replies waits for `prefix+shift+u`.
+- A merge that [`without_me`](without_me.md) keeps from the Lead waits for `M` on the board.
+- PRs that a run listed wait for `a` on the board, under the same rule.
 
 ## A question from the Lead
 
-`workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line, as the list counts them. `workshop ask drop <number>` takes one back.
+`workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line. The list counts those names to order the entry. `workshop ask drop <number>` takes one back.
 
 ## The record
 
-Each answer to a listed decision logs a `decided` event: see `workshop events`. That covers `answer`, `approve`, `merge` and the other commands, and a key on the board. An answer in a ticket comment or in the pane of an agent clears the entry and logs nothing.
+An answer by command or by a key on the board logs a `decided` event: see `workshop events`. An answer in a ticket comment or in the pane of an agent clears the entry and logs nothing.
