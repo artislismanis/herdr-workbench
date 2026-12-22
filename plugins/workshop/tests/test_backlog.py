@@ -125,7 +125,7 @@ class Tick(unittest.TestCase):
     def test_a_full_workshop_still_polls_and_only_after_the_lock(self):
         engine = mock.Mock()
         engine.tools.reads = Counter()
-        engine.store.all.return_value = [mock.Mock(status="running", blocked_at=0)]
+        engine.store.all.return_value = [mock.Mock(status="running", blocked_at=0, worktree="")]
         engine.store.read.return_value = {}
         engine.clock.return_value = 0.0
         with tempfile.TemporaryDirectory() as tmp:
