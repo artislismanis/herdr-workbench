@@ -63,6 +63,12 @@ class Isolation(unittest.TestCase):
         code = f"import sys, tempfile; sys.path.insert(0, {str(Path(__file__).parent)!r}); real = tempfile.mkdtemp; tempfile.mkdtemp = lambda *a, **k: {root!r} if k.get('prefix') == 'workshop-tests-' else real(*a, **k); import isolation"
         subprocess.run([sys.executable, "-c", code], check=True)
 
+    def test_each_module_of_the_board_imports_first(self):
+        for name in ("backlog", "board", "boardview", "engine_reviews", "remind", "share", "stats", "updates"):
+            with self.subTest(name):
+                done = subprocess.run([sys.executable, "-c", f"import workshop.{name}"], cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stderr)
+
     def test_the_sweep_removes_roots_a_day_old_and_leaves_fresher_ones(self):
         folder = Path(tempfile.mkdtemp())
         old, fresh, other = (folder / name for name in ("workshop-tests-old", "workshop-tests-fresh", "bats-run-old"))

@@ -53,7 +53,7 @@ class Reviews:
 
     def review(self, run: Run, fresh: bool = False) -> str:
         """Opens the change in hunk with the reviewer's notes on it."""
-        if not run.pr:
+        if not run.pr and run.status not in ("parked", "waiting"):  # a stopped run's card opens its diff
             raise KeyError(f"{run.key} has no PR to review yet")
         work, kept = Path(run.worktree), self.store.files(run)
         if self.tools.review_open(work) and not fresh:  # reloading would drop what's been added since

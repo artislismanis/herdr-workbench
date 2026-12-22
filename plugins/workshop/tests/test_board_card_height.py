@@ -57,14 +57,14 @@ class CardHeight(unittest.TestCase):
             self.opened("Dev asks: " + CARD)
             text = self.drawn_at_57()
             self.assertIn("Should widgets go into the", text)
-            self.assertIn("› Use the existing table", text)
+            self.assertIn("› 1. Use the existing table", text)
             self.board.press(27)
         with self.subTest("a picked option taller than the window"):
             self.opened("Dev asks: " + CARD.replace("Add a new table, which keeps things apart but needs a migration.", "x" * 2000))
             self.board.press(curses.KEY_DOWN)
             text = self.drawn_at_57()
             self.assertIn("Should widgets go into the", text)
-            self.assertIn("› xxxx", text)
+            self.assertIn("› 2. xxxx", text)
             self.board.press(27)
             self.board.drafts.clear()
         with self.subTest("the keep offer of a long plain question"):
@@ -76,6 +76,26 @@ class CardHeight(unittest.TestCase):
             self.assertIn("Keep that as a standing", text)
             self.assertIn("Should we move the widgets", text)
             self.assertIn("Keep it", text)
+
+    def test_the_links_and_numbers_give_way_to_the_ask_and_the_picked_option(self):
+        self.opened("Dev asks: " + CARD)
+        (self.store.files(self.board.runs[0]) / "plan.md").write_text("line\n" * 100, encoding="utf-8")
+        self.board.press(27)
+        self.board.press(ord("a"))
+        self.board.press(18)
+        text = self.drawn_at_57()
+        self.assertIn("line line", text)
+        self.assertIn("Should widgets go into the", text)
+        self.assertIn("› 1. Use the existing table", text)
+
+    def test_the_links_go_before_any_option_row(self):
+        self.opened("Dev asks: " + CARD)
+        for height in range(len(self.board.note(56)), 0, -1):
+            text = " ".join(part.text for line in self.board.note(56, height) for part in line.spans)
+            if "^G run" not in text:
+                break
+        for row in ("› 1. Use the existing", "2. Add a new table", "3. Write both"):
+            self.assertIn(row, text)
 
 
 if __name__ == "__main__":
