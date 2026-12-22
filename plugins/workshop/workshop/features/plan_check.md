@@ -6,11 +6,11 @@ As a delivery opens its PR, workshop logs a `plan_checked` event. It holds the p
 
 A changed part is one of these:
 
-- A function, class or top-level name.
-- A dict entry or a doc section.
-- A function in a shell, JavaScript or TypeScript file.
+- A function, class or top-level name in Python.
+- A dict entry in Python.
+- A doc section in Markdown.
 
-A change to a class field counts as the class. Blank lines are left out. So are imports and comments outside any name. Any other line outside a name gives the bare path. So does a new, deleted, renamed or binary file. So does a file in a language workshop can't read.
+A change to a class field counts as the class. Blank lines are left out, and so are Python imports outside any name. Any other line outside a name gives the bare path, comments too. So does a new, deleted, renamed or binary file, and a submodule. Every file but Python and Markdown gives its bare path. [The `FILES:` line](../../../../docs/reference/pipelines.md) says how the hold reads a name in one.
 
 ## Clashes the hold let through
 

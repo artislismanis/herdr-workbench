@@ -1,26 +1,18 @@
 """The plan check: the parts of files each PR changed against the ones its plan named, and the clashes the file hold let through."""
 
 import ast
-import posixpath
 import re
 import time
 from pathlib import Path
 from typing import Any
 
 from .. import pack
-from ..engine_base import STOPS, _within, delivers, files_of, shared
+from ..engine_base import NAMED, STOPS, _within, delivers, files_of, shared
 from ..events import Event, Field
 from ..store import Run, stamp
 
-PYTHON = ".py"
-MARKDOWN = (".md", ".mdx")
-SCRIPTS = (".sh", ".bash", ".zsh", ".bats", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", "")
-SLASH = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".go", ".rs", ".java", ".c", ".h", ".cpp", ".css", ".swift", ".kt")
-HASH = (PYTHON, ".sh", ".bash", ".zsh", ".bats", ".toml", ".yaml", ".yml", ".rb", "")
-COMMENTS = {**dict.fromkeys(SLASH, r"//|/\*|\*\s|\*/|\*$"), **dict.fromkeys(HASH, "#"), **dict.fromkeys(MARKDOWN, "<!--.*-->$")}
-IMPORT = re.compile(r"(import|from\s+\S+\s+import|#include)\b|(source|use|\.)\s+(?![\s=:])|(const|let|var)\s.*=\s*require\(")
 HEADING = re.compile(r" {0,3}#{1,6}\s+(.*?)(\s+#+)?\s*$")
-FENCE = re.compile(r" {0,3}(```|~~~)")
+FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
 LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 Span = tuple[int, int, str]  # first line, last line and name
@@ -35,7 +27,10 @@ def sections(lines: list[str]) -> list[Span]:
     heads, fence, seen = [], "", {}
     for number, line in enumerate(lines, 1):
         if marked := FENCE.match(line):
-            fence = "" if fence == marked[1] else fence or marked[1]
+            if not fence:
+                fence = marked[1]
+            elif marked[1].startswith(fence) and not marked[2].strip():
+                fence = ""
         elif not fence and (found := HEADING.match(line)):
             name = anchor(found[1])
             seen[name] = seen.get(name, -1) + 1
@@ -83,48 +78,50 @@ def names_at(spans: list[Span], line: int) -> set[str]:
 
 
 def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]:
-    """The parts the changed lines of one side fall in: `path#name`, or the bare path for a line in no name."""
+    """The parts of a Python or Markdown file the changed lines of one side fall in: `path#name`, or the bare path for a line in no name."""
     text = tree.read([path]).get(path)
-    suffix = posixpath.splitext(path)[1].lower()
-    if text is None:
+    # git ends no line at a lone `\r`, so line numbers would drift
+    if text is None or re.search(r"\r(?!\n)", text):
         return {path}
-    lines, imports = re.split(r"\r\n|\r|\n", text), None
-    if suffix == PYTHON:
+    lines, imports = re.split(r"\r?\n", text), set()
+    if path.lower().endswith(".py"):
         if not (parsed := tree.python([path]).get(path)):
             return {path}
         spans, imports = python_spans(parsed[2])
-    elif suffix in MARKDOWN:
-        spans, imports = sections(lines), set()
     else:
-        spans = [(at + 1, end + 1, name) for at, end, name in pack.script_functions(lines, tree) if not lines[at].rstrip().endswith(";")] if suffix in SCRIPTS else []
+        spans = sections(lines)
     found = set()
     for first, count in ranges:
         for number in range(first, first + count):
             tree.in_time()
-            if not (line := lines[number - 1].strip()):
+            if not lines[number - 1].strip():
                 continue
             if names := names_at(spans, number):
                 found |= {f"{path}#{name}" for name in names}
-            elif not (suffix in COMMENTS and re.match(COMMENTS[suffix], line)) and not (number in imports if imports is not None else suffix in SCRIPTS + SLASH and IMPORT.match(line)):
+            elif number not in imports:
                 found.add(path)
     return found
 
 
 def changed(work: Path, base: str) -> list[str]:
-    """What the branch changes since it left `base`, both sides of each file. A new, deleted or renamed file is its bare path."""
+    """What the branch changes since it left `base`, both sides of each file.
+
+    A new, deleted or renamed file is its bare path. So is a submodule, and any file but Python or Markdown.
+    """
     deadline = time.monotonic() + pack.SECONDS
     tip = pack.Tree(work, "HEAD", (), deadline)
     old = pack.Tree(work, tip.git("merge-base", f"origin/{base}", "HEAD").strip(), (), deadline)
-    said = tip.git("diff", "--name-status", "-z", "-M", "--no-ext-diff", old.tree, tip.tree).split("\0")[:-1]
+    said = tip.git("diff", "--raw", "-z", "-M", "--no-ext-diff", old.tree, tip.tree).split("\0")[:-1]
     found: set[str] = set()
     at = 0
     while at < len(said):
-        status, path = said[at][0], said[at + 1]
+        head, path = said[at].split(), said[at + 1]
+        status = head[-1][0]
         at += 2
         if status in "RC":
             found |= {path, said[at]}
             at += 1
-        elif status != "M":
+        elif status != "M" or "160000" in head[1] or not path.lower().endswith(NAMED):
             found.add(path)
         else:
             diff = tip.git("diff", "-U0", "--no-ext-diff", "--no-textconv", f"{old.tree}:{path}", f"{tip.tree}:{path}")
@@ -163,7 +160,6 @@ def clashes(events: list[dict[str, Any]]) -> dict[str, int]:
         return {"total": 0, "wrong_list": 0}
     checked: dict[tuple[str, str], dict[str, Any]] = {}
     numbered: dict[tuple[str, str], tuple[str, str]] = {}
-    claimed: dict[tuple[str, str], float] = {}
     started: dict[tuple[str, str], float] = {}
     merged: dict[tuple[str, str], float] = {}
     fixed: dict[tuple[str, str], float] = {}
@@ -172,7 +168,6 @@ def clashes(events: list[dict[str, Any]]) -> dict[str, int]:
         if e["type"] == "plan_checked":
             checked[run] = e
         elif e["type"] == "claimed":
-            claimed[run] = stamp(e["at"])
             started.pop(run, None)
             if found := re.fullmatch(r"conflict-(\d+)", e["key"]):
                 fixed[e["repo"], found[1]] = stamp(e["at"])

@@ -24,6 +24,9 @@ class Sharing(unittest.TestCase):
             ("src/a.py", "src/a.py#one", "src/a.py#one"),
             ("src/", "src/a.py#one", "src/a.py#one"),
             ("src/a.py#one", "src/b.py#one", ""),
+            ("a.go#one", "a.go#two", "a.go"),
+            ("web/a.ts#one", "web/a.ts", "web/a.ts"),
+            ("c#/a.py#one", "c#/a.py#two", ""),
         ):
             with self.subTest(ours=ours, theirs=theirs):
                 self.assertEqual((shared([ours], [theirs]), shared([theirs], [ours])), (both, both))

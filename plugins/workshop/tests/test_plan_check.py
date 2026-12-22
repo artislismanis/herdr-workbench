@@ -36,7 +36,7 @@ AFTER = {
 }
 CHANGED = [
     "a.py#EVENTS.two", "a.py#Store", "a.py#Store.added", "a.py#Store.event", "a.py#gone",
-    "blob.bin", "conf.toml", "data.yaml", "docs.md#answering", "docs.md#answering-1", "loose.py", "new.py", "old.py", "run.sh#greet",
+    "blob.bin", "conf.toml", "data.yaml", "docs.md#answering", "docs.md#answering-1", "loose.py", "new.py", "old.py", "quiet.py", "run.sh",
 ]
 
 
@@ -65,6 +65,12 @@ class Changed(unittest.TestCase):
             self.assertEqual(plan_check.changed(Path(folder), "main"), CHANGED)
 
 
+    def test_imports_and_blank_lines_change_no_part(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo(Path(folder), {"a.py": "import os\n\nx = 1\n"}, {"a.py": "import os\nimport re\n\n\nx = 1\n"})
+            self.assertEqual(plan_check.changed(Path(folder), "main"), [])
+
+
 class Opening(Case):
     def opened(self, planned, before=None, after=None):
         run = self.to_verify()
@@ -83,6 +89,11 @@ class Opening(Case):
         self.engine._draft_pr(run)
         [found] = self.logged()
         self.assertEqual((found["missed"], found["unused"], found["until"]), (["a.py#three"], ["a.py#two"], "pr"))
+
+    def test_a_name_in_a_file_with_no_parts_holds_the_change_to_it(self):
+        self.opened(["a.js#x"], {"a.js": "x = 1\n"}, {"a.js": "x = 2\n"})
+        [found] = self.logged()
+        self.assertEqual((found["missed"], found["unused"]), ([], []))
 
     def test_a_run_with_no_list_misses_all_it_changed(self):
         self.opened([], {"a.py": "x = 1\n"}, {"a.py": "x = 2\n"})

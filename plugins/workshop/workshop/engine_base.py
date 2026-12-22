@@ -334,8 +334,18 @@ def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
     return owned
 
 
+NAMED = (".py", ".md", ".mdx")  # the files whose parts can be told apart
+
+
+def _whole(entry: str) -> str:
+    """The bare path, for a part of a file that isn't `NAMED`."""
+    path, _, name = entry.rpartition("#")
+    return path if path and "/" not in name and not path.lower().endswith(NAMED) else entry
+
+
 def _within(path: str, owner: str) -> bool:
     """Whether `path` is what `owner` names or lies under it. Either may be a file, a folder ending in `/` or a part such as `a.py#Store.event`."""
+    path, owner = _whole(path), _whole(owner)
     under = (owner,) if owner.endswith("/") else (f"{owner}.",) if "#" in owner else (f"{owner}#",)
     return path == owner or path.startswith(under)
 
@@ -347,7 +357,7 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
 
 def shared(ours: list[str], theirs: list[str]) -> str:
     """What both lists hold: the narrower of the two entries, as a part, a file or a folder. Nothing where they share none."""
-    return next((max(a, b, key=len) for a in ours for b in theirs if _within(a, b) or _within(b, a)), "")
+    return next((max(a, b, key=len) for a in map(_whole, ours) for b in map(_whole, theirs) if _within(a, b) or _within(b, a)), "")
 
 
 def delivers(run: Run) -> bool:
