@@ -53,7 +53,7 @@ AFTER: 3 1 2
 - `OWNS:` lists files, or folders ending in `/`. No globs, so that overlap is a simple prefix test.
 - `AFTER:` lists the parts a part depends on. Without one, today's rule applies.
 - **Overlap is a planning failure.** At sign-off, before anything is written to the ticket, workshop compares every pair of parts where neither depends on the other, directly or through others. A shared path stops the sign-off and names the two parts and the path. The person fixes the split, or makes one part depend on the other.
-- **Shared files.** `README.md`, `docs/reference/workflow.md`, `docs/reference/events.md`, `config.example.toml` and lock files have one owner like any file. Parts that both need one aren't disjoint, so they run in sequence. A separate docs part isn't the way out, since standard S4 wants `docs/reference/workflow.md` updated in the same diff as the behaviour. In this repo that will rule out many splits.
+- **Shared files.** `README.md`, `docs/reference/workflow.md`, `config.example.toml` and lock files have one owner like any file. Parts that both need one aren't disjoint, so they run in sequence. A separate docs part isn't the way out, since standard S4 wants `docs/reference/workflow.md` updated in the same diff as the behaviour. In this repo that will rule out many splits.
 
 A list of owned files is a guess, and builders touch files nobody planned. After `implement`, workshop compares the changed files with the part's `OWNS:` list:
 

@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_own_folders import refused  # noqa: E402
-from workshop import tools  # noqa: E402
+from workshop import features, tools  # noqa: E402
 from workshop.__main__ import COMMANDS  # noqa: E402
 from workshop.doctor import unguarded  # noqa: E402
 from workshop.pipeline import ACTING, PipelineError, expand, validate  # noqa: E402
@@ -20,7 +20,7 @@ from workshop.tools import agent_settings, keep_on_resume, launch_profile  # noq
 
 SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "operate-workshop" / "SKILL.md"
 # Commands that read, or that workshop's timer and the board run, or that only open something. None acts for the person.
-NOT_ACTING = {"tick", "advance", "status", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "stats", "refresh", "board", "open-board", "lead", "session-token", "acting-guard", "reset-auto"}
+NOT_ACTING = {"tick", "advance", "status", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "stats", "refresh", "board", "open-board", "lead", "session-token", "acting-guard", "reset-auto", "help", "events"}
 WORDINGS = (("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'), ("cd /w && ", ""))
 EXAMPLE = {"cause": "r/5 flaky", "finish": "", "schedule": "", "update": "", "decisions": "go 1", "digest": "no 2", "reconcile": "apply 3", "workstream": "on r/5", "follow-ups": "file 1"}
 
@@ -42,9 +42,11 @@ class Skill(unittest.TestCase):
             self.assertTrue(refused(deny(), "Bash", typed(name)), name)
 
     def test_each_command_is_acting_or_not_and_a_new_one_must_be_put_in_a_list(self):
-        self.assertEqual(set(COMMANDS) - set(ACTING) - NOT_ACTING, set())
-        self.assertEqual(set(ACTING) & NOT_ACTING, set())
-        self.assertEqual(set(ACTING) - set(COMMANDS), set())
+        added = features.gather("COMMANDS", COMMANDS, "__main__.py")
+        names, reads = {*COMMANDS, *added}, NOT_ACTING | {name for name, one in added.items() if one.reads}
+        self.assertEqual(names - set(ACTING) - reads, set())
+        self.assertEqual(set(ACTING) & reads, set())
+        self.assertEqual(set(ACTING) - names, set())
 
 
 class Wordings(unittest.TestCase):

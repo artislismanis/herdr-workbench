@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop.engine import Engine  # noqa: E402
-from workshop.events import EVENTS  # noqa: E402
+from workshop.events import EVENTS, render  # noqa: E402
 from workshop.pipeline import state_root  # noqa: E402
 from workshop.sources import Ticket  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -316,7 +316,7 @@ class Docs(unittest.TestCase):
         self.assertRegex(text, r"scratch\s*=\s*true")
 
     def test_the_events_page_lists_the_new_event(self):
-        self.assertIn("live_check", self.read("docs/reference/events.md"))
+        self.assertIn("## `live_check`", render())
 
 
 if __name__ == "__main__":
