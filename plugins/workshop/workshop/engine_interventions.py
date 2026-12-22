@@ -156,8 +156,8 @@ class Interventions:
             run.pane = self.tools.split(run.pane, Path(run.worktree))
         return False
 
-    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "") -> Run:
-        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead."""
+    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None) -> Run:
+        """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the ticket in place of the note."""
         self._check(run, "retry")
         if run.queued_at:  # the answer is in answers.md, and the step starts again below
             run.queued_at, run.queued_prompt, run.status = 0.0, "", "parked"
@@ -174,7 +174,7 @@ class Interventions:
         if accept_hooks and run.hooks_pending:
             self._accept_hooks(run)
         if not noted:
-            self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {note}".strip())
+            self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {note if posted is None else posted}".strip())
         self.store.event(run, "retried", note=note)
         self._fresh_rounds(run)
         if note and person:

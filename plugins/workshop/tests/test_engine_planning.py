@@ -800,6 +800,19 @@ class Prepare(unittest.TestCase):
             run = self.engine.advance(run)
             self.assertEqual((run.status, run.label), ("running", "your turn"))
 
+    def test_a_turn_that_goes_on_keeps_its_start(self):
+        run = self.start()
+
+        def after(status):
+            self.now[0] += 100
+            self.tools.statuses[run.step_agent] = status
+            return self.engine.advance(run).turn_at
+
+        began = after("idle")
+        self.assertEqual((after("blocked"), after("done")), (began, began))
+        after("working")
+        self.assertEqual(after("idle"), began + 400)
+
     def test_your_turn_is_announced_once(self):
         run = self.start()
         for status in ("idle", "working", "idle"):

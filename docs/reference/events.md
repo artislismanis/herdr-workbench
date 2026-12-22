@@ -411,8 +411,8 @@ The lead did a chore that `[lead] act` hands it. Since 2026-12-20.
 | Field | When it's there | Since | What it holds |
 |---|---|---|---|
 | `act` | always |  | `fix`, `merge` or `resume` |
-| `pr` | sometimes |  | the PR's URL, for a fix or a merge |
-| `step` | sometimes |  | the step it ran again, for a resume |
+| `pr` | sometimes |  | the PR's URL, for a conflict fix or a merge |
+| `step` | sometimes |  | the step it ran again, for a resume or a fix at the review cap |
 
 ## `lead_answered`
 
