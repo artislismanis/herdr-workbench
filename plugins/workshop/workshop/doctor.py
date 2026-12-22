@@ -771,7 +771,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
 
 def rating_labels_made(name: str, repo: dict[str, Any], names: dict[str, str], missing: Collection[str] = ()) -> list[Result]:
     """Warns where a repo on GitHub lacks a size or risk label. Jira's labels are free text and a folder has none."""
-    if bad_sources(name, repo) or not any(table.get("provider", table.get("source")) == "github" for table in repo.get("sources", [repo])):
+    if bad_sources(name, repo) or not repo.get("needs_labels", True) or not any(table.get("provider", table.get("source")) == "github" for table in repo.get("sources", [repo])):
         return []
     title = f"{name} size and risk labels"
     if GITHUB_HOST in missing:

@@ -10,7 +10,7 @@ import test_multi_source
 from workshop import followups, launch
 from workshop.doctor import Result, _repo
 from workshop.engine import Park
-from workshop.sources import CommandSource, GitHubSource, JiraSource, MarkdownSource, PrepareSource, SweepSource
+from workshop.sources import GitHubSource, JiraSource, PrepareSource, SweepSource, bad_sources, needs_labels
 from workshop.store import Run
 
 
@@ -38,14 +38,31 @@ class Held(unittest.TestCase):
         self.github["claim"].assert_not_called()
         self.assertEqual(self.engine.store.all(), [])
 
-    def test_a_source_that_keeps_no_rating_in_labels_is_never_held(self):
-        jira = {"base_url": "https://x", "email": "e", "token": "t"}
-        sources = (MarkdownSource(self.intents), CommandSource("r", "s", ["x"], True), JiraSource("r", "ai", [], jira | {"estimate": "T-Shirt Size"}))
-        with mock.patch.object(JiraSource, "labels", return_value=["ai"]):
-            for source in sources:
-                with self.subTest(type(source).__name__):
-                    self.assertEqual(PrepareSource(source, {}).lacks("prep-1"), "")
-            self.assertIn("no single size or risk label", PrepareSource(JiraSource("r", "ai", [], jira), {}).lacks("prep-1"))
+    def test_prepare_refuses_it_before_any_label(self):
+        self.unlabelled_first()
+        with mock.patch.object(GitHubSource, "in_queue", return_value=False, create=True), mock.patch.object(GitHubSource, "tag") as tag, self.assertRaisesRegex(Park, "no single risk label"):
+            launch.begin_prepare(self.engine, self.cfg, "r/7")
+        tag.assert_not_called()
+
+    def test_the_check_is_on_for_github_and_a_setting_beats_that(self):
+        several = {"sources": [{"provider": "github"}, {"provider": "jira"}, {"provider": "markdown"}]}
+        for repo, key, on in (
+            ({"source": "github"}, "7", True), ({"source": "jira"}, "DE-1", False), ({"source": "markdown"}, "a", False),
+            (several, "gh:7", True), (several, "jira:DE-1", False), (several, "md:a", False), (several, "", True),
+            ({"sources": [{"provider": "command"}]}, "cmd:1", False),
+            ({"source": "github", "needs_labels": False}, "7", False), ({"source": "jira", "needs_labels": True}, "DE-1", True),
+            (several | {"needs_labels": True}, "jira:DE-1", True), (several | {"needs_labels": True}, "md:a", False),
+        ):  # fmt: skip
+            with self.subTest(repo=repo, key=key):
+                self.assertIs(needs_labels(repo, key), on)
+        self.assertIn("needs_labels must be true or false", bad_sources("r", {"source": "github", "needs_labels": "yes"}))
+
+    def test_jira_switched_on_is_held_with_its_estimate_set(self):
+        jira = {"base_url": "https://x", "email": "e", "token": "t", "estimate": "T-Shirt Size"}
+        cfg = {"repos": {"r": {"path": str(self.root), "source": "jira", "needs_labels": True}}, "jira": jira}
+        with mock.patch.object(JiraSource, "labels", return_value=["ai"]), self.assertRaisesRegex(Park, "no single size or risk label"):
+            launch.begin(self.engine, cfg, "r", "DE-1")
+        self.assertEqual(self.engine.store.all(), [])
 
 
 class Filed(unittest.TestCase):
@@ -55,7 +72,7 @@ class Filed(unittest.TestCase):
             note = Path(folder) / "follow-up.md"
             note.write_text("# Tidy up\nsize: S\nrisk: low\n\nIt is untidy.\n", encoding="utf-8")
             with mock.patch("workshop.launch.make_source", return_value=GitHubSource(Path(folder), "ai")), mock.patch("workshop.sources.run", side_effect=lambda *argv, **_: made.append(argv) or "u/12"), mock.patch("workshop.sources.run_json", return_value={"labels": [{"name": "size-l"}]}):
-                launch.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
+                launch.follow_up(mock.Mock(), {"repos": {"r": {"source": "github"}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
         [create] = [argv for argv in made if argv[1:3] == ("issue", "create")]
         self.assertEqual([create[i + 1] for i, word in enumerate(create) if word == "--label"], ["size-s", "risk-low"])
 
@@ -68,13 +85,13 @@ class Filed(unittest.TestCase):
         draft = dict.fromkeys(("title", "problem", "where", "fix", "test"), "x") | {"number": 1, "repo": "r", "key": "7", "size": "M", "risk": "high"}
         with mock.patch("workshop.followups.make_source") as made:
             made.return_value.hand_on_new.return_value = "12"
-            followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {}}}, {}, draft)
+            followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {"source": "github"}}}, {}, draft)
         self.assertEqual(made.return_value.hand_on_new.call_args.kwargs["labels"], ["size-m", "risk-high"])
 
     def test_a_draft_with_no_risk_files_nothing(self):
         draft = dict.fromkeys(("title", "problem", "where", "fix", "test"), "x") | {"number": 1, "repo": "r", "key": "7", "size": "M"}
         with mock.patch("workshop.followups.make_source") as made:
-            said = followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {}}}, {}, draft)
+            said = followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {"source": "github"}}}, {}, draft)
         self.assertIn("no size or no risk", said)
         made.return_value.hand_on_new.assert_not_called()
 
@@ -86,7 +103,7 @@ class Filed(unittest.TestCase):
             note = Path(folder) / "follow-up.md"
             note.write_text("# Tidy up\nsize: S\n\nIt is untidy.\n", encoding="utf-8")
             with self.assertRaisesRegex(KeyError, "no single risk label"):
-                launch.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
+                launch.follow_up(mock.Mock(), {"repos": {"r": {"source": "github"}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
         made.return_value.hand_on_new.assert_not_called()
 
     def test_jira_with_no_estimate_takes_a_bare_size_as_the_label_alone(self):
@@ -98,7 +115,7 @@ class Filed(unittest.TestCase):
 
     def test_a_new_idea_with_no_size_or_risk_is_never_filed(self):
         with mock.patch("workshop.launch.make_source") as made, self.assertRaisesRegex(Park, "needs a size and a risk"):
-            launch.begin_prepare(mock.Mock(), {"repos": {"r": {"path": "/x"}}}, "Greet a team")
+            launch.begin_prepare(mock.Mock(), {"repos": {"r": {"path": "/x", "source": "github"}}}, "Greet a team")
         made.return_value.create.assert_not_called()
 
 

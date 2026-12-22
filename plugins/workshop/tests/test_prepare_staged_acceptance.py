@@ -27,7 +27,6 @@ class StagedByLaunch(Sized):
         return [step["id"] for step in call.args[4]["steps"][call.kwargs["at"] : call.kwargs["until"]]]
 
     def test_a_high_risk_l_ticket_and_one_with_no_size_start_the_outline(self):
-        self.inner.labels.return_value = ["size-l", "risk-low"]
         for size, risk in (("L", "high"), ("", "")):
             with self.subTest((size, risk)):
                 self.engine.start.reset_mock()
@@ -39,7 +38,7 @@ class StagedByLaunch(Sized):
         for labels in (["designed"], ["designed", "size-s"], ["planned", "designed"]):
             with self.subTest(labels):
                 self.engine.start.reset_mock()
-                self.inner.labels.return_value = [*labels, "risk-low", *([] if "size-s" in labels else ["size-l"])]
+                self.inner.labels.return_value = labels
                 self.begin(self.STAGED_CFG)
                 self.assertEqual(self.started(), ["queue"])
 

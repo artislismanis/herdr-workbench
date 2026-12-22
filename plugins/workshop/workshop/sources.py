@@ -1202,8 +1202,6 @@ class PrepareSource:
 
     def lacks(self, key: str, size: str = "", risk: str = "") -> str:
         """Why work can't start on the ticket, or nothing. A size or risk you chose counts as its label."""
-        if not rated_by_label(owner(self.ticket, self._key(key))[0]):
-            return ""
         return self.unrated(self.ticket.labels(self._key(key)), size, risk)
 
     def unrated(self, labels: Sequence[str], size: str = "", risk: str = "") -> str:
@@ -1450,6 +1448,8 @@ def _bad_command(name: str, prefix: str, entry: dict[str, Any]) -> str:
 def bad_sources(name: str, repo: dict[str, Any]) -> str:
     """What's wrong with a repo's list of sources, or nothing."""
     into = repo.get("sweep_into")
+    if not isinstance(repo.get("needs_labels", True), bool):
+        return f"repos.{name}.needs_labels must be true or false"
     if "intents" in repo and not isinstance(repo["intents"], str):  # Path() of a list or number would crash later
         return f"repos.{name}.intents must be a folder path"
     if repo.get("source") == "command":
@@ -1490,6 +1490,14 @@ def for_key(repo: dict[str, Any], key: str) -> dict[str, Any]:
     prefix = key.partition(":")[0]
     found = next((entry for entry in repo.get("sources", []) if _prefix(entry) == prefix), {})
     return repo | {"pipeline": found["pipeline"]} if "pipeline" in found else repo
+
+
+def needs_labels(repo: dict[str, Any], key: str = "") -> bool:
+    """Whether the ticket must have a size and a risk label to start. With no key, it's one not filed yet, which goes to the first source."""
+    entries = repo.get("sources", [repo])
+    entry = next((one for one in entries if "sources" in repo and _prefix(one) == key.partition(":")[0]), entries[0])
+    provider = entry.get("provider", entry.get("source"))
+    return provider != "markdown" and repo.get("needs_labels", provider == "github")  # a folder has no labels to set
 
 
 class MultiSource:
@@ -1679,11 +1687,6 @@ class MultiSource:
 def owner(source: Any, key: str) -> tuple[Any, str]:
     """For code that asks what a source is, not just calls it: the one that holds the key, and the key as it knows it."""
     return source.owner(key) if isinstance(source, MultiSource) else (source, key)
-
-
-def rated_by_label(source: Any) -> bool:
-    """Whether a ticket's size and risk must be labels. A folder or a script has none to set, and a Jira with an estimate keeps its size in that field."""
-    return not isinstance(source, (MarkdownSource, CommandSource)) and not (isinstance(source, JiraSource) and source.estimate)
 
 
 def failures(source: Any) -> dict[str, str]:

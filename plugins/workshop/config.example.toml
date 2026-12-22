@@ -46,6 +46,7 @@ path = "~/src/my-app"
 source = "github"
 label = "ai"
 # base = "main"
+# needs_labels = true        # a ticket starts only with one size label and one risk label. Default: true for github, false for the rest. A folder never needs them
 
 # The commands workshop runs itself, with no agent and no tokens. They run as you, also on PR
 # branches you review, so only set them on repos you trust.

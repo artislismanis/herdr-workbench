@@ -10,7 +10,7 @@ from .engine import STOPS, Engine
 from .engine_base import RETRY_AFTER
 from .pipeline import RISKS, SIZES
 from .shell import ToolError, run_json
-from .sources import PrepareSource, failures, make_source, together
+from .sources import PrepareSource, failures, make_source, needs_labels, together
 from .store import Run, now
 from .tools import UsageLimit
 
@@ -223,7 +223,7 @@ def file_one(engine: Engine, cfg: dict[str, Any], state: dict[str, Any], draft: 
             engine.store.write(STATE, state)
             return f"{draft['number']}: not filed, {draft['why']}."
     source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
-    if len(labels := source.rating(draft["size"], draft.get("risk", ""))) < 2:
+    if len(labels := source.rating(draft["size"], draft.get("risk", ""))) < 2 and needs_labels(cfg["repos"][run.repo], run.key):
         return f"{draft['number']}: not filed, it has no size or no risk. File that ticket yourself with both labels, then skip {draft['number']}."
     ticket = source.hand_on_new(run.key, "", draft["title"], body_of(draft), labels=labels)
     draft.update(state="filed", ticket=ticket)

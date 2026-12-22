@@ -23,7 +23,7 @@ from .keep import WATCH_DAYS
 from .pipeline import PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
-from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, rated_by_label
+from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
 from .store import SIZING, Run, Store
 from .throttle import hours_of
 from .tools import Tools
@@ -127,7 +127,7 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
     source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
     rating = source.rating(size_named(fields.get("size", "")), fields.pop("risk", "").lower())
     fields["labels"] = list(dict.fromkeys([*fields.get("labels", []), *rating]))
-    if why := source.unrated(fields["labels"]):
+    if needs_labels(cfg["repos"][run.repo], run.key) and (why := source.unrated(fields["labels"])):
         raise KeyError(f"{path} {why} Add a `size:` line, a choice of the estimate or else S, M or L, and a `risk:` line of low, medium or high. Where the estimate has no such size, name the size label on the `labels:` line.")
     key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), **fields)
     engine.store.event(run, "follow_up_filed", ticket=key)
@@ -300,7 +300,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     path = Path(repo["path"]).expanduser()
     cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
     wants_review = False
-    if why := prepare_source(cfg, name).lacks(f"prep-{key}"):  # before anything is made, and `override` doesn't skip it
+    if needs_labels(repo, key) and (why := prepare_source(cfg, name).lacks(f"prep-{key}")):  # before anything is made, and `override` doesn't skip it
         raise Park(f"{key} {why}")
     analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
     try:
@@ -437,8 +437,7 @@ def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str, create: bool =
         if found:
             key = found
         elif not (isinstance(tickets, MarkdownSource) and tickets.has(key)):
-            into = tickets.child(next(iter(tickets.tables))) if isinstance(tickets, MultiSource) else tickets  # where create files it
-            if not create and rated_by_label(into):  # or each try would file another ticket, only to hold it
+            if not create and needs_labels(cfg["repos"][name]):  # or each try would file another ticket, only to hold it
                 raise Park("A new ticket needs a size and a risk, such as --small --low-risk.")
             title = re.split(r"(?<=[.!?])\s|\n", key, maxsplit=1)[0].rstrip(".!?")[:TITLE]
             key = tickets.create(title, key)
@@ -476,7 +475,7 @@ def take_suggestion(engine: Engine, ticket: str) -> tuple[str, str]:
     return found[-1]["size"], found[-1].get("risk", "")  # one saved before risk was rated has none
 
 def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "", risk: str = "") -> Run | None:
-    """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. A ticket needs both where its source rates by label. Elsewhere no size is L and no risk is low."""
+    """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. A ticket needs both where `needs_labels` is on. Elsewhere no size is L and no risk is low."""
     name, key = find_ticket(engine, cfg, ticket, create=bool(size and risk))
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
@@ -490,7 +489,7 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
         if queued:
             raise Park(f"{key} is already queued, so {flag} changes nothing. Take it out of the queue first, or start it with `workshop start`.")
         raise Park(f"{key} is already past new, so {flag} changes nothing. Prepare it with no size or risk to go on from its stage.")
-    if why := source.lacks(prep, size, risk):
+    if needs_labels(repo, key) and (why := source.lacks(prep, size, risk)):
         raise Park(f"{key} {why}" + (" Give it a size and a risk, such as --small --low-risk." if new else ""))
     chosen, by, rated, rated_by = "", "", "", ""
     talks = repo.get("prepare_pipeline", "prepare")  # past new, whatever its size
