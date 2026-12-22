@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import transcripts  # noqa: E402
 from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
-from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
+from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, branch_cleanup, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import KILLS, ToolError, Tools, acting_rules, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
@@ -893,6 +893,24 @@ def answer(status, headers="", code=None):
 
 def done(code=0, out="", err=""):
     return subprocess.CompletedProcess([], code, out, err)
+
+
+class MergedBranches(unittest.TestCase):
+    def found(self, answer):
+        with mock.patch("workshop.doctor.subprocess.run", side_effect=[answer]):
+            return branch_cleanup("r", "o/r")
+
+    def test_it_warns_with_the_command_only_where_the_setting_is_off(self):
+        off = self.found(done(out=json.dumps({"deleteBranchOnMerge": False})))
+        self.assertEqual((off.ok, off.note.startswith("warning:")), (True, True))
+        self.assertIn("gh repo edit o/r --delete-branch-on-merge", off.note)
+        self.assertEqual(self.found(done(out=json.dumps({"deleteBranchOnMerge": True}))).note, "")
+
+    def test_no_answer_or_no_setting_is_cant_tell_and_never_fails(self):
+        for answer in (done(1, err="no network"), done(out="{}"), done(out=json.dumps({"deleteBranchOnMerge": None})), done(out="not json"), done(out="[]")):
+            with self.subTest(answer=answer.stdout or answer.stderr):
+                found = self.found(answer)
+                self.assertEqual((found.ok, "can't tell" in found.note, "gh repo edit" in found.note), (True, True, False))
 
 
 class TokenChecks(unittest.TestCase):

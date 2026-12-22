@@ -658,6 +658,21 @@ def red_blocks(name: str, found: str, path: Path, base: str, merge: str) -> Resu
     return Result(title, True, note=f"warning: {base} in {found} requires no check, so a red PR could merge. Require a check on {base}")
 
 
+def branch_cleanup(name: str, found: str) -> Result:
+    """Only warns, as an update rolls back when doctor fails. Only a plain false reads as off."""
+    title = f"{name} merged branches"
+    done = _call(["gh", "repo", "view", found, "--json", "deleteBranchOnMerge"])
+    try:
+        on = json.loads(done.stdout)["deleteBranchOnMerge"] if done.returncode == 0 else None
+    except (ValueError, TypeError, KeyError):
+        on = None
+    if on is True:
+        return Result(title, True)
+    if on is False:
+        return Result(title, True, note=f"warning: GitHub keeps a branch after its PR merges. To delete it, run: gh repo edit {found} --delete-branch-on-merge")
+    return Result(title, True, note=f"warning: can't tell whether GitHub deletes {found}'s merged branches. {_said(done) if done.returncode else ''}".strip())
+
+
 def classic_gaps(rule: dict[str, Any]) -> list[str]:
     """What classic branch protection leaves open. The token acts as you, so a rule that spares admins spares it."""
     kept = {
@@ -755,6 +770,7 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], launch: bool, u
         results.append(_skip(f"{name} required checks", GITHUB_HOST))
     elif slugged := github_repo(path):
         results.append(red_blocks(name, slugged, path, base, repo.get("merge", "")))
+        results.append(branch_cleanup(name, slugged))
     else:
         results.append(Result(f"{name} required checks", True, note=f"warning: can't tell whether {base} requires a check, as {path} has no GitHub origin"))
     if token:
