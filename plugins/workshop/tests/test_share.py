@@ -273,7 +273,7 @@ NUMBERS = {
 
 def every_event():
     found = []
-    for kind, one in event_table.EVENTS.items():
+    for kind, one in event_table.table().items():
         names = {*one.required, *one.optional, *one.retired}
         found.append({"at": "2026-12-05T10:00:00Z", "type": kind, "repo": f"zq-repo-{kind}", "key": f"zq-key-{kind}", **{name: f"zq-{kind}-{name}" for name in names}, **NUMBERS.get(kind, {})})
     return found
@@ -325,7 +325,7 @@ class Output(unittest.TestCase):
     def test_no_private_string_reaches_the_file(self):
         real = [{**e, "repo": {"alpha": "zq-acme-app", "beta": "zq-widgets"}.get(e["repo"], e["repo"]), "key": e["key"].replace("1", "ZQ-1").replace("2", "ZQ-2"), **({"pr": "https://zq.example/pull/9"} if "pr" in e else {})} for e in LOG]
         log = [*every_event(), *real]
-        self.assertEqual({e["type"] for e in log}, set(event_table.EVENTS) | {"spent", "step", "finished"})
+        self.assertEqual({e["type"] for e in log}, set(event_table.table()) | {"spent", "step", "finished"})
         config = '[repos.zq-acme-app]\npath = "/zq/private/path"\nsource = "jira"\nlogin = "zq-person"\n'
         code, _, _, files, _ = self.share(log, "--share", config=config)
         self.assertEqual((code, len(files)), (0, 1))

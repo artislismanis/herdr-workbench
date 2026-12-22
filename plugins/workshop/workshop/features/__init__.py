@@ -1,6 +1,6 @@
 """One file here is one feature. Workshop finds each by scanning this folder.
 
-Nothing is imported until asked for, as `events.py` asks and `store.py` imports it.
+Import no feature file when this module loads. `store.py` imports `events.py`, which imports this.
 """
 
 import importlib
@@ -16,7 +16,7 @@ from ..shell import ToolError
 @dataclass(frozen=True)
 class Command:
     usage: str
-    needs: int  # the arguments it needs
+    needs: int
     run: Callable[..., int | None]  # (engine, cfg, argv, locked), where locked(act) takes the lock
     reads: bool = False  # it only reads, so it needs no deny rule
 

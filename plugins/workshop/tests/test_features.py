@@ -17,7 +17,9 @@ from unittest import mock
 
 import test_acting_commands
 import test_events
+import test_share
 import test_stop_kinds
+import test_workstream_lead_commands
 from cli_patch import cli_patch
 from workshop import __main__ as cli, events, features
 from workshop.store import Store
@@ -154,6 +156,7 @@ class Added(unittest.TestCase):
             with self.assertRaisesRegex(events.Refused, "a noted event needs word"):
                 store.note("r", "1", "noted")
             self.assertIn("## `noted`", run("events")[1])
+            self.assertIn("noted", [line["type"] for line in test_share.every_event()])
         self.assertEqual([line["type"] for line in store.history()], ["noted"])
 
     def test_a_name_used_twice_names_both_files(self):
@@ -199,6 +202,10 @@ class Added(unittest.TestCase):
                 result = unittest.TestResult()
                 test_acting_commands.Skill("test_each_command_is_acting_or_not_and_a_new_one_must_be_put_in_a_list").run(result)
                 self.assertEqual(result.wasSuccessful(), passes)
+                if not rules:  # the lead's list leaves out whatever is in ACTING
+                    result = unittest.TestResult()
+                    test_workstream_lead_commands.Commands("test_each_command_that_does_not_act_is_on_a_list").run(result)
+                    self.assertEqual(result.wasSuccessful(), passes)
 
 
 class Apart(unittest.TestCase):

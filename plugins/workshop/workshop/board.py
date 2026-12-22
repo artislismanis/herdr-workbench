@@ -932,7 +932,7 @@ class Board:
                 self.opener = (opened, self.pick(asking, typing, command)) if asking.counted else None
                 since = self.record.card
                 self.begin_note(opened)
-                self.record.card = since  # `took` runs from the first card, as docs/reference/events.md says
+                self.record.card = since  # `took` runs from the first card, as `workshop events` says
                 return
             if command == TALK:  # the run stays stopped, and its card is here when you come back
                 self.log_answer(asking, typing, command)

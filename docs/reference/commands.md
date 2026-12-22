@@ -11,85 +11,71 @@ A run agent is refused each command that acts for you: those under "Acts for the
 
 Commands that act on a run take the lock in the order they asked, `workshop advance` from an agent included. A command that has to wait says on stderr which command holds the lock, the ticket or PR it acts on, and for how long. Where the holder isn't known it says only that workshop is busy. A `workshop refresh` never goes ahead of a command that waits. A tick that finds the lock busy waits its turn for up to 3 minutes, then gives up quietly.
 
-`workshop help` prints every command and its arguments. The notes below add what that does not say. A feature keeps its notes beside its file in [`features/`](../../plugins/workshop/workshop/features/).
+`workshop help` prints the commands and their arguments. It leaves out `rerequest <url>`, which asks for a review again after changes or a lost approval. The notes below add what `help` does not say. A feature keeps its notes beside its file in [`features/`](../../plugins/workshop/workshop/features/).
 
 ### Starting work
 
 `workshop tick`: Moves every run on, then starts one ready ticket if there's room. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level).
 
-`workshop start <repo> <key>... [--override] [--restart]`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check, and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.
+`workshop start`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check, and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.
 
-`workshop prepare <[repo/]key or idea>`: Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog. Yours and the Lead tab's: other agents are denied it, as it rates the ticket as yours. A script still gets past the rule.
+`workshop prepare`: Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog. Yours and the Lead tab's: other agents are denied it, as it rates the ticket as yours. A script still gets past the rule.
 
-`workshop sweep <repo> <name>`: Runs a sweep now: see Maintain.
-
-`workshop follow-up <key> <file>`: Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`) and extra `labels:`. Otherwise it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token.
-
-`workshop list [--json]`: Ready tickets.
+`workshop follow-up`: Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`) and extra `labels:`. Otherwise it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token.
 
 `workshop refresh`: Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new.
 
 ### Reading runs
 
-`workshop needs-you [--json]`: The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish, and what to do. A settled run, such as a helper waiting on a PR that has merged, is left out. Then each go on a merge that ended without you asking, with its PR and why, until the PR merges or closes or you go again. Then each [red base](../how-to/deploy.md#deploy), with the last merged PR that turned it red.
+`workshop needs-you`: The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish, and what to do. A settled run, such as a helper waiting on a PR that has merged, is left out. Then each go on a merge that ended without you asking, with its PR and why, until the PR merges or closes or you go again. Then each [red base](../how-to/deploy.md#deploy), with the last merged PR that turned it red.
 
-`workshop review <key>`: Opens a finished run in hunk, with the reviewer's notes on the diff. A run does this itself when its PR is ready.
+`workshop review`: Opens a finished run in hunk, with the reviewer's notes on the diff. A run does this itself when its PR is ready.
 
-`workshop pr-context <key>`: Writes `pr-context.md` in the run folder: the checks, CI started by hand, every review thread and whether it's resolved, and the comments. Your self-review runs it, as agents can't read threads themselves.
+`workshop pr-context`: Writes `pr-context.md` in the run folder: the checks, CI started by hand, every review thread and whether it's resolved, and the comments. Your self-review runs it, as agents can't read threads themselves.
 
 `workshop answers`: Every answer you've given a run, newest first: see [The lead agent](lead-agent.md#the-lead-agent).
-
-`workshop stats [--json | --share [--since <date>]]`: Tokens, cost, first-pass rates, send-backs, stops and interventions across all runs: see Cost.
 
 `workshop sample`: Saves one reading for the Usage tab. Its timer does this every 5 minutes, and once a day also looks whether the installed workshop is behind `main`.
 
 ### Answering a stop
 
-`workshop approve <key> [places]`, `workshop reject <key> <note>`: Answers a gate. At the gate of an [analysis report](pipelines.md#analysis-tickets), places replace where it goes, split by `;`.
+`workshop approve` and `workshop reject`: Answers a gate. At the gate of an [analysis report](pipelines.md#analysis-tickets), places replace where it goes, split by `;`.
 
-`workshop reject <key> <note> --to <step>`: [Sends the work back](../how-to/send-work-back.md#sending-work-back) to a step you choose, at a gate or in your self-review.
+`workshop reject --to`: [Sends the work back](../how-to/send-work-back.md#sending-work-back) to a step you choose, at a gate or in your self-review.
 
-`workshop answer <key> <text>`: Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that.
+`workshop answer`: Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that.
 
-`workshop retry <key> [note] --to <step>`: [Sends a stopped run back](../how-to/send-work-back.md#sending-work-back) to an earlier step, such as `acceptance-tests` from a `proof` stop.
+`workshop retry --to`: [Sends a stopped run back](../how-to/send-work-back.md#sending-work-back) to an earlier step, such as `acceptance-tests` from a `proof` stop.
 
-`workshop retry <key> [note]`: Runs a stopped step again, with guidance if given.
+`workshop rethink`: At a review's round cap, sends the run back to `implement` to build another way, with the open findings and what each round tried in its prompt.
 
-`workshop rethink <key> [note]`: At a review's round cap, sends the run back to `implement` to build another way, with the open findings and what each round tried in its prompt.
+`workshop pass`: Accepts a stopped agent or command step, or a `ci` step that stopped while watching checks, and moves on.
 
-`workshop pass <key> [note]`: Accepts a stopped agent or command step, or a `ci` step that stopped while watching checks, and moves on.
+`workshop drop`: Ends a stopped run. The worktree and branch stay.
 
-`workshop drop <key> [reason]`: Ends a stopped run. The worktree and branch stay.
+`workshop tidy`: Tries again to remove the worktree and workspace of a landed run that kept them, and says why if it still keeps them. If you removed the worktree yourself, it clears it from the run, a dropped one too.
 
-`workshop tidy <key>`: Tries again to remove the worktree and workspace of a landed run that kept them, and says why if it still keeps them. If you removed the worktree yourself, it clears it from the run, a dropped one too.
-
-`workshop cause <key> [<cause>[, <cause>]...]`: Tags why your latest self-review send-back came back, from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, one or several. A word outside the list counts as `other`. With no cause, a cheap read of your note suggests one and prints the command that confirms it. The send-back never waits on this. `stats` counts the causes.
+`workshop cause`: Tags why your latest self-review send-back came back, from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, one or several. A word outside the list counts as `other`. With no cause, a cheap read of your note suggests one and prints the command that confirms it. The send-back never waits on this. `stats` counts the causes.
 
 ### Merging and PRs
 
-`workshop ci <key>`: Starts the repo's `ci_by_hand` command, or else its `ci` command, on the pushed head of the run's branch.
+`workshop ci`: Starts the repo's `ci_by_hand` command, or else its `ci` command, on the pushed head of the run's branch.
 
-`workshop merge <url> [sha] [<url> [sha]]...`: Merges your PRs one after another, as `M` on the board does, each only at commit `sha`, or else at the one its checks are read at. A word after a link that isn't a link is the sha for that PR. Each takes its own turn at the lock. One that fails is named with its reason, the rest still run, and the command exits 1. A draft named here is marked ready first, and waits for any check that starts, with the lock free for others meanwhile. A PR behind its base that [has to catch up](../how-to/deploy.md#deploy) is brought up to date first, and merges once its checks pass. A [red base](../how-to/deploy.md#deploy) refuses the merge.
+`workshop merge`: Merges your PRs one after another, as `M` on the board does, each only at commit `sha`, or else at the one its checks are read at. A word after a link that isn't a link is the sha for that PR. Each takes its own turn at the lock. One that fails is named with its reason, the rest still run, and the command exits 1. A draft named here is marked ready first, and waits for any check that starts, with the lock free for others meanwhile. A PR behind its base that [has to catch up](../how-to/deploy.md#deploy) is brought up to date first, and merges once its checks pass. A [red base](../how-to/deploy.md#deploy) refuses the merge.
 
-`workshop merge-cancel <url>`: Ends the go that a merge is waiting on, such as a PR brought up to date and waiting for its checks. It says so, and exits 1 where the PR has none. The run that listed the PR is answered, and needs-you holds no notice, as you asked.
+`workshop merge-cancel`: Ends the go that a merge is waiting on, such as a PR brought up to date and waiting for its checks. It says so, and exits 1 where the PR has none. The run that listed the PR is answered, and needs-you holds no notice, as you asked.
 
-`workshop merge-after <key> [order]`: Sets what must be true before workshop merges the PR of the run, such as a build a design waits for. The detail on the board shows it, and `M` and `workshop merge` refuse until you clear it with no order. A merge on GitHub itself doesn't check it.
-
-`workshop fix-ci <url>`: Fixes your PR's failing CI: see Fixing CI on your PR.
-
-`workshop fix-conflict <url>`: Merges the base into your conflicting PR: see Keeping a PR green.
-
-`workshop finish`: Ends a review from its workspace, on `prefix+shift+u`: see Board.
+`workshop merge-after`: Sets what must be true before workshop merges the PR of the run, such as a build a design waits for. The detail on the board shows it, and `M` and `workshop merge` refuse until you clear it with no order. A merge on GitHub itself doesn't check it.
 
 ### The lead agent
 
-`workshop decisions [go|no <number>]`: The standing decisions the lead agent proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The lead agent](lead-agent.md#the-lead-agent).
+`workshop decisions`: The standing decisions the lead agent proposes. `go` writes one to `workflow.md`, `no` stops it being proposed: see [The lead agent](lead-agent.md#the-lead-agent).
 
-`workshop reconcile [apply|skip <number>]`: The notes proposed for the open parts of a workstream when another part merged or changed. `apply` adds the note to the ticket, `skip` leaves it: see [Reconcile on merge](lead-agent.md#reconcile-on-merge).
+`workshop reconcile`: The notes proposed for the open parts of a workstream when another part merged or changed. `apply` adds the note to the ticket, `skip` leaves it: see [Reconcile on merge](lead-agent.md#reconcile-on-merge).
 
-`workshop follow-ups [--json]`, `workshop follow-ups file|skip <number>...`: The follow-up tickets the lead agent drafted from the findings of merged runs. `file` files each pick as a ticket that no queue holds, `skip` drops it for good: see [Follow-up tickets](lead-agent.md#follow-up-tickets).
+`workshop follow-ups`: The follow-up tickets the lead agent drafted from the findings of merged runs. `file` files each pick as a ticket that no queue holds, `skip` drops it for good: see [Follow-up tickets](lead-agent.md#follow-up-tickets).
 
-`workshop workstream on|off|open <[repo/]key> [<usd>]`: The workstream lead for the workstream a ticket is in: turn it on, with a cap in dollars (default 5) or off, or open a session briefed from the record: see [The workstream lead](lead-agent.md#the-workstream-lead).
+`workshop workstream`: The workstream lead for the workstream a ticket is in: turn it on, with a cap in dollars (default 5) or off, or open a session briefed from the record: see [The workstream lead](lead-agent.md#the-workstream-lead).
 
 ### This machine
 
