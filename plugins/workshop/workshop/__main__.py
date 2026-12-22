@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, where, workstream_lead
+from . import answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, suite, tools, updates, where, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, ago, heading, red_advice, red_merges
@@ -161,8 +161,11 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     file = state_root() / "skipped.json"
     found = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
     skipped = {ticket: reason for ticket, reason in found.items() if not engine.store.exists(*ticket.split("/", 1))}
+    if line := suite.holding():
+        owner = suite.run_in(runs, line["folder"])
+        line["run"] = f"{owner.repo}/{owner.key}" if owner else ""
     if as_json:
-        print(json.dumps({"runs": [run_fields(run) for run in runs], "held": held, "skipped": skipped}, indent=2))
+        print(json.dumps({"runs": [run_fields(run) for run in runs], "held": held, "skipped": skipped, "suite": line}, indent=2))
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
@@ -173,6 +176,8 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
     if held:
         print(f"held     new tickets: {held}")
+    if line:
+        print(f"suite    {line['run'] or line['folder']} has run {line['command']} in the line for full test suites for {ago(time.time() - line['since'])}")
     if proposed := lead.pending(engine):
         print(f"proposed standing decisions: {len(proposed)}, see workshop decisions")
     if proposed := reconcile.pending(engine):
