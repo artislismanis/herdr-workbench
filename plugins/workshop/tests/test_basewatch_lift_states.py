@@ -87,6 +87,7 @@ class LiftStates(Base):
     def test_a_newer_merge_lifts_the_stop_while_another_check_on_the_red_one_runs(self):
         self.red(lint="FAILURE", test="IN_PROGRESS")
         self.engine.tools.behind.return_value = 0
+        self.engine.tools.checks.side_effect = lambda url: ("head2", checks(lint="SUCCESS"))
         self.now += 1
         self.merge(TWO)
         self.ci["merge2"] = checks(lint="SUCCESS")
