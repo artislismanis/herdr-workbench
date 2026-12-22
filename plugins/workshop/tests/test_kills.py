@@ -48,6 +48,10 @@ class Kills(unittest.TestCase):
         for command in NAMED:
             self.assertEqual(refused(self.deny(), "Bash", command), [], command)
 
+    def test_a_wrapper_after_an_assignment_hides_nothing(self):
+        for command in ("FOO=1 sudo pkill -f x", "FOO=1 exec pkill -f x", "FOO=1 setsid killall python3"):
+            self.assertTrue(refused(self.deny(), "Bash", command), command)
+
     def test_the_lead_tab_is_spared_them(self):
         self.assertFalse(refused(agent_settings(Path("/w"), kills=False)["permissions"]["deny"], "Bash", "pkill -f x"))
 

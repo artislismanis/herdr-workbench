@@ -117,6 +117,9 @@ class Rules(Folders):
         self.assert_allowed(self.deny(), 'grep -rn "workshop prepare" .', 'git commit -m "Deny agents workshop prepare"', 'grep -rn "workshop.__main__ prepare" plugins')
         self.assert_refused(self.deny(), "rg 'workshop reset-auto' docs", "git commit -m 'Deny agents workshop reset-auto'")
 
+    def test_a_wrapper_after_an_assignment_hides_no_prepare(self):
+        self.assert_refused(self.deny(), "FOO=1 sudo workshop prepare r/5", "FOO=1 exec workshop prepare r/5", "FOO=1 setsid workshop prepare r/5")
+
     def test_your_allow_phrases_lift_them(self):
         with mock.patch("workshop.tools.AGENT_ALLOW", [".config/workshop"]):
             deny = self.deny()
