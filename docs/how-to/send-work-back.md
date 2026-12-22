@@ -33,7 +33,7 @@ A stopped run always has a way out: `a` or `d` on the board, or from the termina
 |---|---|---|
 | `workshop retry` | `/ai retry [note]`, or any plain comment | Runs the step again, with your note as guidance |
 | `workshop pass` | `/ai pass [note]` | Takes the step as good enough, even over a reviewer, and moves on. Parked or waiting agent and command steps, and a `ci` step that stopped while watching checks |
-| `workshop drop` | `/ai drop [reason]`, or close the ticket | Ends the run. It moves to Done lately as `dropped`, and its [checkout goes where it holds no work](../reference/workflow.md) |
+| `workshop drop` | `/ai drop [reason]`, or close the ticket | Ends the run. It moves to Done lately as `dropped`, and [removes its checkout if it holds no work](../reference/workflow.md#answering) |
 
 At a budget stop (see Cost) the step has finished, so `pass` takes its result and the run carries on as the step's verdict says: a review that asked for changes still goes back. `retry`, or a plain comment, runs the step again with your note. Either buys the run another `max_usd`, and so does answering with `workshop answer`.
 

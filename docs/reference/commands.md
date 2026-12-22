@@ -15,7 +15,7 @@ Commands that act on a run take the lock in the order they asked, `workshop adva
 |---|---|
 | `workshop tick` | Moves every run on, then starts one ready ticket if there's room. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level) |
 | `workshop start <repo> <key>... [--override] [--restart]` | Starts the tickets you list now, in the order given. `--override` skips the last-editor check, and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1 |
-| `workshop status [--json]` | Every run, plus what's skipped or held. It lists each finished run that still has its worktree, with why. It also counts the commits a reply or conflict run ended with and nobody has pushed. `--json` for scripts, with these under `kept` and `unpushed` |
+| `workshop status [--json]` | Every run, plus what's skipped or held. It lists each finished run that still has its worktree, with why. It also counts unpushed commits from reply and conflict runs. `--json` for scripts |
 | `workshop needs-you [--json]` | The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish, and what to do. A settled run, such as a helper waiting on a PR that has merged, is left out. Then each go on a merge that ended without you asking, with its PR and why, until the PR merges or closes or you go again. Then each [red base](../how-to/deploy.md#deploy), with the last merged PR that turned it red |
 | `workshop explain [--json] <key>` | One run in detail |
 | `workshop resume <key>` | Tries a stopped run's step again |
@@ -45,7 +45,7 @@ Commands that act on a run take the lock in the order they asked, `workshop adva
 | `workshop rethink <key> [note]` | At a review's round cap, sends the run back to `implement` to build another way, with the open findings and what each round tried in its prompt |
 | `workshop retry <key> [note] --to <step>` | [Sends a stopped run back](../how-to/send-work-back.md#sending-work-back) to an earlier step, such as `acceptance-tests` from a `proof` stop |
 | `workshop pass <key> [note]` | Accepts a stopped agent or command step, or a `ci` step that stopped while watching checks, and moves on |
-| `workshop drop <key> [reason]` | Ends a stopped run. Its worktree, local branch and workspace go, unless they [hold work](workflow.md) or another run uses them |
+| `workshop drop <key> [reason]` | Ends a stopped run. Its worktree, local branch and workspace go, unless they [hold work](workflow.md#answering) or another run uses them |
 | `workshop tidy <key>` | Tries again to remove the worktree and workspace of a landed or dropped run that kept them, and says why if it still keeps them. A dropped run goes by the same rule as `drop`, its local branch included. If you removed the worktree yourself, it clears it from the run |
 | `workshop fix-ci <url>` | Fixes your PR's failing CI: see Fixing CI on your PR |
 | `workshop fix-conflict <url>` | Merges the base into your conflicting PR: see Keeping a PR green |
@@ -67,7 +67,7 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 
 | Command | Top-level keys | Each entry |
 |---|---|---|
-| `status` | `runs`, `held`, `skipped` | `runs`: the run fields. `skipped`: ticket to reason |
+| `status` | `runs`, `held`, `skipped`, `kept`, `unpushed` | `runs`: the run fields. `skipped`, `kept` and `unpushed`: ticket or run to a line of text |
 | `needs-you` | `runs`, `dropped_merges`, `red_bases` | `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why`. `red_bases`: `pr` and `why`, for the last red merge on each base |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](tickets.md#several-sources), `ready` still lists what the others have |

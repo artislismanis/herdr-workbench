@@ -47,7 +47,7 @@ Each `tick` then looks at every draft or open PR that workshop delivered in the 
 
 Both push as a CI fix does: straight to a draft, and on your go to an open PR, or where the fix changes check config. A conflict fix is held to what the resolution itself adds, so a skip or a config change the base brings in blocks nothing. A repo with no checks ends the conflict fix after 10 minutes. `workshop fix-conflict <url>` starts one by hand, watched or not. When a new fix of either kind starts on a PR, the last one's answers and reports are set aside.
 
-Dropping a fix leaves the PR as it stands: the watch starts no other fix until it has a new commit. A reply or conflict run that ends with commits you haven't pushed says how many, and on which branch, in its notice and in `workshop status`. A fix that fails to start tells you once, and isn't tried again on that commit.
+Dropping a fix leaves the PR as it stands: the watch starts no other fix until it has a new commit. A reply or conflict run can end with unpushed commits. `workshop status` counts them and names the branch. A notice does too, unless you dropped the run. A fix that fails to start tells you once, and isn't tried again on that commit.
 
 A watch starts nothing while:
 
