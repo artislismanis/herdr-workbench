@@ -452,12 +452,30 @@ class Listed(unittest.TestCase):
     def test_words_of_yes_never_reject_a_gate(self):
         self.stop("1", status="waiting", step=1, reason="Accept the plan?")
         number = str(self.only()["number"])
-        for words in ("approve", "Agree", "Yes.", "1 yes", "Yes please", "looks good", "all good", "Accept the plan", "I agree", "approve the plan", "yes, thanks", "please accept", "all accepted"):
+        for words in ("approve", "Agree", "Yes.", "1 yes", "Yes please", "looks good", "all good", "Accept the plan", "I agree", "approve the plan", "yes, thanks", "please accept", "all accepted", "perfect", "let\u2019s do it", "I'm happy with it", "start it"):
             with self.subTest(words), mock.patch("workshop.engine.Engine.reject", autospec=True) as rejected:
                 code, _, err = self.run_main("decide", number, words)
                 self.assertEqual(code, 1)
                 self.assertIn("workshop approve r/1", err)
                 rejected.assert_not_called()
+
+    def test_a_change_that_opens_like_a_yes_still_rejects(self):
+        self.stop("1", status="waiting", step=1, reason="Accept the plan?")
+        with mock.patch("workshop.engine.Engine.reject", autospec=True, return_value=None) as rejected, mock.patch("workshop.engine.Engine.explain", return_value=""):
+            self.run_main("decide", str(self.only()["number"]), "looks good to me, but split step 2")
+        rejected.assert_called_once()
+
+    def test_talk_it_through_never_answers_a_lead_question(self):
+        card = self.tmp / "ask.md"
+        card.write_text(LEAD, encoding="utf-8")
+        self.run_main("ask", str(card))
+        self.run_main("decide", "1", "Talk it through")
+        self.assertEqual(self.only()["ask"], "Which table holds widgets?")
+
+    def test_a_bad_entry_is_skipped_and_the_good_one_stays(self):
+        draft = {"state": "waiting", "number": 1, "repo": "r", "key": "1", "title": "T", "problem": "P", "fix": "F"}
+        (cli.state_root() / "follow-ups.json").write_text(json.dumps({"drafts": [{}, draft]}))
+        self.assertEqual([one["ref"] for one in self.listed()], ["r/1"])
 
     def test_the_label_of_an_option_sends_that_option(self):
         for words in ("Accept it", "accept it.", "Accept it (recommended)"):

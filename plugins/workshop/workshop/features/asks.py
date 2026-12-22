@@ -22,7 +22,7 @@ from ..finishing import here
 from ..launch import repo_of
 from ..pipeline import PipelineError
 from ..shell import ToolError
-from ..stopcards import DROP_IT, SEND_BACK, TALK, Ask, cards, numbered
+from ..stopcards import DROP_IT, SEND_BACK, TALK, TALK_ROW, Ask, cards, numbered
 from ..store import Run, Store, now, read_state, stamp
 from ..without_me import merge_refusal
 from . import Command
@@ -37,6 +37,9 @@ HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)
 UNREADABLE = (Park, PipelineError, ToolError, AttributeError, KeyError, IndexError, OSError, TypeError, ValueError)
 CLEAR_YES = frozenset("accept accepted agree agreed approve approved confirm confirmed lgtm ok okay y yeah yep yes yup".split())  # one of these first is a yes, whatever follows
 YES_WORDS = frozenset("all accept accepted agree agreed ahead approve approved as confirm confirmed correct do fine for go good great is it lgtm looks ok okay option please proceed recommendation right ship sounds sure that the this with works y yeah yep yes yup".split())
+YES_PHRASES = frozenset(("go with your recommendation", "i'm happy with it", "let's do it", "looks good to me", "perfect", "sounds good to me", "start it", "that works for me", "that's fine"))
+DRAFT = {"number": int} | dict.fromkeys(("state", "repo", "key", "title", "problem", "fix"), str)
+CARD = {"ask": str, "why_now": list, "options": list, "picked": (int, type(None)), "why": str, "holds_up": str}
 
 
 @dataclass
@@ -66,6 +69,31 @@ class Found:
         return {"number": self.number, "kind": self.kind, "ref": self.ref, "ask": self.ask, "why_now": self.why_now, "options": [{"number": n, "text": text} for n, text, _, _ in self.options], "recommendation": {"option": self.picked, "why": self.why}, "holds_up": self.holds_up, "since": self.since, "choice": self.choice, "your_key": self.your_key}
 
 
+def sound(entry: object, kinds: dict[str, Any]) -> bool:
+    """The guard on an entry of a state file: one that fails it is skipped, and the rest still shows."""
+    return isinstance(entry, dict) and all(isinstance(entry.get(key), kind) for key, kind in kinds.items())
+
+
+def sound_row(row: object) -> bool:
+    if not sound(row, {"number": int}):
+        return False
+    if "card" not in row:
+        return True
+    return sound(row, {"since": str}) and sound(row["card"], CARD) and all(isinstance(o, list) and len(o) == 2 for o in row["card"]["options"])
+
+
+def entries(engine: Engine, file: str, kinds: dict[str, Any]) -> dict[str, Any]:
+    return {key: entry for key, entry in read_state(engine.store, file).items() if sound(entry, kinds)}
+
+
+def listed(folder: Path) -> list[str]:
+    """The run's agent writes this file, so it can hold anything."""
+    try:
+        return listed_prs(folder)
+    except (OSError, ValueError):
+        return []
+
+
 @contextmanager
 def locked_state(engine: Engine) -> Iterator[dict[str, Any]]:
     """Its own lock, as `needs-you` never waits for workshop's. Written only where it changed."""
@@ -74,7 +102,10 @@ def locked_state(engine: Engine) -> Iterator[dict[str, Any]]:
         state = read_state(engine.store, STATE)
         before = json.dumps(state, sort_keys=True)
         rows = state.get("rows")
-        state["rows"] = {ident: row for ident, row in rows.items() if isinstance(row, dict) and isinstance(row.get("number"), int)} if isinstance(rows, dict) else {}
+        state["rows"] = {ident: row for ident, row in rows.items() if sound_row(row)} if isinstance(rows, dict) else {}
+        merged = state.get("merged")
+        if merged is not None:
+            state["merged"] = [url for url in merged if isinstance(url, str)] if isinstance(merged, list) else []
         state["next"] = state["next"] if isinstance(state.get("next"), int) else 1
         yield state
         if json.dumps(state, sort_keys=True) != before and (state["rows"] or before != "{}"):
@@ -133,7 +164,8 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
     """What waits on you by the files alone. The questions from the Lead are kept apart."""
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs, events = engine.store.all(), engine.store.history()
-    merging, landed, dropped = (read_state(engine.store, file) for file in (MERGING, LANDED, DROPPED))
+    landed = read_state(engine.store, LANDED)
+    merging, dropped = entries(engine, MERGING, {}), entries(engine, DROPPED, {"why": str})
     found: list[Found] = []
     covered: set[str] = set()  # PRs a run's row stands for, unless your go on one was dropped
     shown: set[str] = set()  # PRs a run's row names, so they get no row of their own
@@ -145,10 +177,10 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
                 continue
             covered.add(run.pr)
             folder = engine.store.files(run)
-            if (folder / MERGES).exists() and (urls := listed_prs(folder)) and any(merging.get(url, {}).get("run") == name(run) for url in urls):
+            if (folder / MERGES).exists() and (urls := listed(folder)) and any(merging.get(url, {}).get("run") == name(run) for url in urls):
                 continue  # your go is given, and one of them still waits for checks
             one = run_row(engine, run, events, runs, row.group == "Snoozed")
-            names = set(listed_prs(folder)) if any(command == "merge-listed" for card in one.cards for _, command, _ in card.options) else set()
+            names = set(listed(folder)) if any(command == "merge-listed" for card in one.cards for _, command, _ in card.options) else set()
             names |= {run.pr} if one.kind == "draft" else set()
             one.why_now += [f"Your go on #{url.rsplit('/', 1)[-1]} was dropped: {dropped[url]['why']}" for url in sorted(names & set(dropped))]
             shown |= names
@@ -170,7 +202,8 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
         head = pr.get("head", "")
         options = [(1, "Merge it", "merge", head)] if head else []
         found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head else None, why=why if head else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, len(waiting), rank("merge")), repo=repo, key="merge", url=url, head=head))
-    for draft in (d for d in followups.drafts_of(read_state(engine.store, followups.STATE)) if d["state"] == "waiting"):
+    drafts = followups.drafts_of(read_state(engine.store, followups.STATE))
+    for draft in (d for d in (drafts if isinstance(drafts, list) else []) if sound(d, DRAFT) and d["state"] == "waiting"):
         ref = f"{draft['repo']}/{draft['key']}"
         found.append(Found(f"follow|{draft['number']}", "draft", f"File a follow-up ticket: {draft['title']}?", ref=ref, why_now=[draft["problem"], f"Fix: {draft['fix']}"], options=[(1, "File it", "file", str(draft["number"])), (2, "Skip it", "skip", str(draft["number"]))], holds_up="Only this draft waits.", order=(False, 0, rank("check")), repo=draft["repo"], key=draft["key"]))
     return found
@@ -325,7 +358,7 @@ def option(one: Found, choice: str) -> tuple[int, str, str, str] | None:
 
 def plain(words: str) -> str:
     """As a label is matched: any case, with no end mark and no `(recommended)`."""
-    return words.replace(" (recommended)", "").strip().rstrip(".!? ").casefold()
+    return words.replace("\u2019", "'").replace(" (recommended)", "").strip().rstrip(".!? ").casefold()
 
 
 def forms(label: str) -> set[str]:
@@ -349,7 +382,7 @@ def spelled(one: Found, choice: str) -> str:
         return str(number)
     typed = [word for word in re.findall(r"\w+", choice.casefold()) if not word.isdecimal()]
     first = next((word for word in typed if word != "i"), "")
-    if one.cards and one.cards[0].command == "reject" and (hits or first in CLEAR_YES or all(word in YES_WORDS for word in typed)):
+    if one.cards and one.cards[0].command == "reject" and (hits or plain(choice) in YES_PHRASES or first in CLEAR_YES or all(word in YES_WORDS for word in typed)):
         how = f"Say `yes`, the number of an option or your change, the change first. To accept it as it is, run `workshop approve {one.ref}`."
         raise refuse(one, f"That would reject decision {one.number}. {how}")
     return choice
@@ -372,6 +405,7 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
         raise gone(number)
     choice = choice.strip()
     choice = choice.lower() if choice.lower() in ("yes", "talk") else choice
+    choice = "talk" if plain(choice) in forms(TALK_ROW) | {"talk it through"} else choice
     if not choice:
         raise ToolError("Say `yes`, the number of an option, `talk` or your own words.")
     if one.kind == "lead":

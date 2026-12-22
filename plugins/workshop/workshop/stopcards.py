@@ -13,6 +13,7 @@ from .review import decisions
 from .store import Run
 
 TALK = "talk"
+TALK_ROW = "Talk it through with Claude first"
 SEND_BACK = "send-back"  # a stop's card opens the card of steps, as drop it opens its own
 DROP_IT = "drop-it"
 PROPOSAL_LINES = ("From:", "Into:")  # what workshop adds to a proposal's brief, which its card shows too

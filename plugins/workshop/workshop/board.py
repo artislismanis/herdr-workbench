@@ -27,7 +27,7 @@ from .where import WHERE
 from .prs import FAILING
 from . import settle
 from .settle import SETTLED, SNOOZED, Hold
-from .stopcards import ACCEPTS_HOOKS, ANSWERS, BRIEF, CARRY_ON, DROP_IT, GO_ON, KEEPS_SECRET, MERGE_ROW, PROPOSAL_LINES, SEND_BACK, TALK, USUAL, WEIGHED, Ask, named, numbered, weighed  # noqa: F401  # tests import some from here
+from .stopcards import ACCEPTS_HOOKS, ANSWERS, BRIEF, CARRY_ON, DROP_IT, GO_ON, KEEPS_SECRET, MERGE_ROW, PROPOSAL_LINES, SEND_BACK, TALK, TALK_ROW, USUAL, WEIGHED, Ask, named, numbered, weighed  # noqa: F401  # tests import some from here
 from .shell import ToolError
 from .store import FOCUS, HERDR, SIZING, Log, Run
 from .system import Meter
@@ -711,7 +711,7 @@ class Board:
 
     def answers(self, run: Run) -> list[Ask]:
         """Each card can also open a talk about it, for when one answer isn't enough."""
-        talk = (("Talk it through with Claude first", TALK, ""),)
+        talk = ((TALK_ROW, TALK, ""),)
         links, stop = self.links(run), self.stop_of(run)
         return [found._replace(options=(*found.options, *talk), counted=True, links=links, stop=stop) for found in self.cards(run)]
 
