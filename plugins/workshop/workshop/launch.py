@@ -184,7 +184,7 @@ def bad_queue(cfg: dict[str, Any]) -> str:
                 return f"repos.{name}.{key} must be a whole number, 0 or more"
         if repo.get("overlap_waits_for", "pr") not in OVERLAP_WAITS:
             return f"repos.{name}.overlap_waits_for must be \"merge\" or \"pr\""
-    return ""
+    return "" if whole(cfg.get("max_load", 0), 0) else "max_load must be a whole number, 0 or more"
 
 def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
     """The repo's own time limit for qa, or 0 to keep the step's."""
@@ -589,12 +589,18 @@ def your_pile(engine: Engine, cfg: dict[str, Any]) -> str:
     limit = cfg.get("max_waiting", 0)
     return full_pile(engine.store.all(), engine.store.read(SNAPSHOT).get("prs", {}).get("items", []), limit, Standing.settled_in(engine.store, time.time(), cfg.get("done_hours", DONE_HOURS))) if limit else ""
 
+def load_held(cfg: dict[str, Any]) -> str:
+    """Why nothing new starts, if the machine's load over the last minute is above `max_load`."""
+    if not (limit := cfg.get("max_load", 0)) or (load := os.getloadavg()[0]) <= limit:
+        return ""
+    return f"The load on this machine is {load:.1f}, above max_load of {limit}."
+
 def set_room(engine: Engine, cfg: dict[str, Any]) -> None:
     engine.full = lambda: len(running(engine)) >= cfg.get("max_active", 2)
 
 def no_room(engine: Engine, cfg: dict[str, Any]) -> bool:
     active = running(engine)
-    return len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or your_pile(engine, cfg))
+    return len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or your_pile(engine, cfg) or load_held(cfg))
 
 def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
     """Why the repo starts no new ticket, if its open PRs are at max_open_prs. From the run files, so it costs no calls."""

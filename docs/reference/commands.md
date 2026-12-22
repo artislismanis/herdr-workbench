@@ -22,10 +22,12 @@ A file in `features/` can hold any of these names:
 - `doctor(cfg)`: a list of results, printed after those of workshop.
 - `consult(engine, cfg)`: work on each tick, outside the lock.
 - `settle(engine, found)`: gets what `consult` returned, inside the lock. An empty return skips it.
+- `tick_ended(engine, cfg)`: work at the end of each tick, inside the lock, once it has started what it can.
+- `stats_lines(events)` and `stats_figures(events)`: lines for `workshop stats`, and a dict to add to its `--json`.
 
 ### Starting work
 
-`workshop tick`: Moves every run on, then starts one ready ticket if there's room. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level).
+`workshop tick`: Moves every run on, then starts ready tickets while there's room. Those labelled [`priority`](tickets.md#putting-a-ticket-first) go first. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level).
 
 `workshop start`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check but not the one for [size and risk labels](tickets.md), and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.
 
@@ -51,7 +53,7 @@ A file in `features/` can hold any of these names:
 
 `workshop list`: The tickets each repo has ready.
 
-`workshop stats`: Tokens, cost, first-pass rates, send-backs, stops and the times you stepped in. It covers all runs: see [Cost and trust](cost-and-trust.md).
+`workshop stats`: Tokens, cost, first-pass rates, send-backs, stops, the times you stepped in and the [minutes a slot stood free](../../plugins/workshop/workshop/features/slots.md). It covers all runs: see [Cost and trust](cost-and-trust.md).
 
 `workshop board`: Draws [the board](board.md). `prefix+shift+b` in herdr opens it in its own workspace.
 
@@ -139,11 +141,13 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 | `needs-you` | `runs`, `dropped_merges`, `red_bases` | `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why`. `red_bases`: `pr` and `why`, for the last red merge on each base |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](tickets.md#several-sources), `ready` still lists what the others have |
-| `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `analysis`, `sent_back`, `send_back_causes`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls`, `findings`, `corrections`, `scores`, `risk_review` | `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back`. `findings`: `by_kind`, `by_model` and `by_month`, each a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share`, `noise_share`. `scores`: scorer to `by_repo`, `by_model` (the step model) and `by_week`, each a name to `scored`, `passed`, `pass_share`, `mean_score`. `risk_review`: `rated` and `by_default`, each a rated risk to `compared`, `matched`, `too_low`, `too_high`, and `not_reviewed`, a count of tickets. `send_back_causes`: source (`self-review`, `ai-review`, `copilot`) to cause to count, with `unset` for send-backs with no cause. `analysis`: `finished` and `cost_per_run`, for runs that ended in a report, which no ticket figure includes |
+| `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `analysis`, `sent_back`, `send_back_causes`, `send_backs_per_merged`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls`, `findings`, `corrections`, `scores`, `risk_review`, `free_slots` | `free_slots`: day to `empty`, in minutes, and `held`, a reason to its minutes ([free slots](../../plugins/workshop/workshop/features/slots.md)). `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back`. `findings`: `by_kind`, `by_model` and `by_month`, each a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share`, `noise_share`. `scores`: scorer to `by_repo`, `by_model` (the step model) and `by_week`, each a name to `scored`, `passed`, `pass_share`, `mean_score`. `risk_review`: `rated` and `by_default`, each a rated risk to `compared`, `matched`, `too_low`, `too_high`, and `not_reviewed`, a count of tickets. `send_back_causes`: source (`self-review`, `ai-review`, `copilot`) to cause to count, with `unset` for send-backs with no cause. `send_backs_per_merged`: the Monday of each week of merges, as `YYYY-MM-DD` in UTC, to `merged`, `send_backs` and `per_ticket` (see [Cost and trust](cost-and-trust.md)). `analysis`: `finished` and `cost_per_run`, for runs that ended in a report, which no ticket figure includes |
 
 `choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price. `stats --json` has the headline figures, the findings' outcomes, the scores and the rated risk against review's only. Shadow verdicts, outcomes by month, cache writes, setup tokens, peak context, the cost split and prepare cost by size and by sub-topic depth are text only.
 
 A `decide` run stopped as planned, at a gate, with a question or over its budget (see Cost). A `fix` run stopped because something went wrong. Neither counts towards `max_active`, so agents can keep starting tickets while your pile grows. `max_waiting` stops that: with that many items waiting on you, no new tickets or sweeps start, and the board says `held`. Reviews and replies you start yourself still run. It's off by default.
+
+While the load on the machine is above `max_load`, no new tickets or sweeps start. The PR watch starts no fixes then either. Independent reviews wait too, and so do the replies to what they find. The load is the average over the last minute. `workshop status` says so on one line, `held new tickets`, and the board on its bottom line. Runs under way and your own `workshop start` go on. It's off by default.
 
 `max_open_prs`, in a repo's table, limits the PRs rather than your pile: while that many of the repo's delivery PRs are open and unmerged, drafts included, the timer starts none of its tickets, and `workshop status` says why. It's counted from workshop's run files, so a run still on its way to a PR doesn't count yet, and as many as `max_active` can start below the limit. Sweeps, reviews, replies, fixes and your own `workshop start` still run. It's off by default.
 
@@ -151,4 +155,4 @@ A `decide` run stopped as planned, at a gate, with a question or over its budget
 
 Before a ticket starts, a tick checks the pipeline, prompts and git identity of its repo. One that can't start doesn't stop the others. Workshop tries it again each tick. `workshop status` and the Backlog say why.
 
-A ticket labelled `priority` goes ahead of shared files. See [Putting a ticket first](tickets.md#putting-a-ticket-first). `workshop status` lists a run waiting on files as `held` and says how long. In JSON, `waits_on` is the key it waits for. `held_since` is the start of the wait, in seconds since 1970. A run that waits on no files has `""` and `0.0`. The `held` field is separate.
+A ticket labelled `priority` starts before the others and goes ahead of shared files. See [Putting a ticket first](tickets.md#putting-a-ticket-first). `workshop status` lists a run waiting on files as `held` and says how long. In JSON, `waits_on` is the key it waits for. `held_since` is the start of the wait, in seconds since 1970. A run that waits on no files has `""` and `0.0`. The `held` field is separate.

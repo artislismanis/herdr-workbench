@@ -283,7 +283,7 @@ class Probe(unittest.TestCase):
         self.assertIn("wasn't seen to be refused", found.detail)
 
     def test_a_trust_prompt_when_starting_fails_with_its_text(self):
-        found = self.probe(["idle"], screen="Do you trust the files in this folder? 1. Yes, proceed", start_error=ToolError("no start"))
+        found = self.probe(["idle"], screen="Do you trust the files in this folder? 1. Yes, I trust this folder", start_error=ToolError("no start"))
         self.assertFalse(found.ok)
         self.assertIn("a folder-trust prompt", found.detail)
         self.assertIn("Do you trust the files", found.detail)
@@ -305,7 +305,7 @@ class Probe(unittest.TestCase):
         self.assert_cleaned()
 
     def test_a_blocked_turn_and_a_lost_agent_fail(self):
-        blocked = self.probe(["idle", "working", "blocked"], screen="Do you trust this folder?")
+        blocked = self.probe(["idle", "working", "blocked"], screen="1. Yes, I trust this folder")
         self.assertIn("a folder-trust prompt", blocked.detail)
         self.assert_cleaned()
         self.assertIn("lost the agent", self.probe(["idle", "working", "gone"]).detail)

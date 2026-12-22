@@ -62,6 +62,13 @@ class Wordings(unittest.TestCase):
                         'grep -rn "workshop approve" .', "rg 'workshop merge' docs", 'git commit -m "Deny workshop approve to run agents"'):
             self.assertEqual(refused(deny(), "Bash", command), [], command)
 
+    def test_an_assignment_anywhere_before_an_acting_command_is_refused(self):
+        starts = ("true & FOO=1", "do FOO=1", "if FOO=1", "! FOO=1", ">/dev/null FOO=1", "A[0]=1", "FOO=1 sudo", "FOO=1 exec", "FOO=1 setsid")
+        for command in (*(f"{start} workshop approve r/5" for start in starts), "$(FOO=1 workshop approve r/5)", "FOO=1 sudo herdr pane run 1-2 x"):
+            with self.subTest(command):
+                self.assertTrue(refused(deny(), "Bash", command))
+                self.assertTrue(tools.refuses_acting(command))
+
     def test_a_run_agent_cannot_type_into_a_pane(self):
         for command in ("herdr pane run 1-2 'workshop approve r/5'", "herdr pane send-text 1-2 hi", "herdr pane send-keys 1-2 Enter", "herdr agent prompt a hi", "uv run herdr pane run 1-2 x", "cd /w && herdr pane run 1-2 x", "sh -c 'herdr agent prompt a hi'"):
             self.assertTrue(refused(deny(), "Bash", command), command)

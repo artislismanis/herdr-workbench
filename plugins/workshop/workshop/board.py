@@ -18,6 +18,7 @@ from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
 from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
+from .launch import load_held
 from .lead import asked_of, left, question, seen_of, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
 from .engine_base import BASES, COMMITTED_SECRET, DATA_WAIT, MERGES, MERGING, listed_prs, merge_heads
@@ -1243,7 +1244,7 @@ class Board:
         times = [found.get("polled_at", 0) for found in sources.values() if found.get("polled_at")]
         age = f"updated {ago(self.clock() - min(times))} ago" if times else "not updated yet"
         failed = [name for name, found in sources.items() if found.get("error")]
-        held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or (full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), limit, set(self.standing().settled)) if (limit := self.cfg.get("max_waiting", 0)) else "")
+        held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or (full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), limit, set(self.standing().settled)) if (limit := self.cfg.get("max_waiting", 0)) else "") or load_held(self.cfg)
         return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow"), Span("   herdr isn't answering, so runs wait as they are" if self.engine.store.read(HERDR).get("reason") else "", "yellow"), Span(f"   workshop is {behind} behind: workshop update, or u" if (behind := len(self.engine.store.read(UPDATE).get("missing", []))) else "", "yellow"), Span("   workshop updated: quit and reopen the board to run it" if self.reopen else "", "yellow")])
 
     def repo_chips(self) -> list[Line]:

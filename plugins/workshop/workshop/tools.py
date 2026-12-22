@@ -21,7 +21,7 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
 from datetime import UTC, datetime
-from itertools import product
+from itertools import product, takewhile
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
@@ -1223,16 +1223,19 @@ class Tools:
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         return run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{self._stack(url)['number']}")["pull_requests"][0]["base"]["ref"]
 
-    def stale_below(self, url: str) -> dict[str, Any] | None:
-        """The lowest open PR below this one in its GitHub stack that's behind its own base, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
+    def open_below(self, url: str) -> list[dict[str, Any]]:
+        """The open PRs below this one in its GitHub stack, bottom first, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""
         owner, repo, _, number = url.rstrip("/").split("/")[-4:]
         stack = self._stack(url)
         if stack is None or stack["pull_requests"][0]["number"] == int(number):
-            return None
-        for layer in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]:  # bottom first
-            if layer["number"] == int(number):
-                break
-            if layer["state"] == "open" and (behind := self._compare(url, layer["base"]["ref"], layer["head"]["sha"])["behind_by"]):
+            return []
+        layers = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]
+        return [layer for layer in takewhile(lambda one: one["number"] != int(number), layers) if layer["state"] == "open"]
+
+    def stale_below(self, url: str) -> dict[str, Any] | None:
+        """The lowest of those that's behind its own base."""
+        for layer in self.open_below(url):
+            if (behind := self._compare(url, layer["base"]["ref"], layer["head"]["sha"])["behind_by"]):
                 return {"url": layer["html_url"], "branch": layer["base"]["ref"], "behind": behind}
         return None
 
@@ -1420,11 +1423,11 @@ class Tools:
             time.sleep(1)  # herdr shows one a second and drops the rest
 
     def screen(self, pane: str) -> str:
-        """What a pane is showing, on one line: usually the prompt that stopped its agent. Only the last 300 characters, to say in a reason."""
+        """What a pane is showing, on one line: usually the prompt that stopped its agent. The last 300 characters only."""
         return self.screen_text(pane)[-300:]
 
     def screen_text(self, pane: str) -> str:
-        """All of what `screen` reads, uncut, to tell which prompt is up."""
+        """The whole read, as the auto-mode offer is too long for `screen`."""
         if not pane:
             return ""
         done = herdr_run(["herdr", "pane", "read", pane, "--lines", "14"], capture_output=True, text=True)
