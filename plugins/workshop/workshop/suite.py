@@ -16,7 +16,7 @@ HELD = "WORKSHOP_SUITE_HELD"  # set for what runs inside the line, as <folder>:<
 # A deny rule matches the command's text, which starts with the wrapper here, so the wrapper refuses these itself.
 REFUSED = {"git", "gh", "herdr", "workshop", "kill", "pkill", "killall", "xargs", "rm", "mv", "cp", "ln", "rsync", "install", "tee", "sed", "dd", "truncate"}
 SHELLS = {"sh", "bash", "zsh", "dash"}
-LAUNCHERS = {"env", "nohup", "timeout", "sudo", "exec", "uv", "uvx", "pipx"}  # each runs a program named after it
+LAUNCHERS = {"env", "nice", "nohup", "stdbuf", "sudo", "time", "timeout", "exec", "uv", "uvx", "pipx"}  # each runs a program named after it
 
 
 def line_root() -> Path:
@@ -26,14 +26,18 @@ def line_root() -> Path:
 
 def refused(argv: list[str]) -> str:
     """The word that stops `argv` going through the wrapper, or an empty string. Only a word in the place of a program is read."""
-    shell, python, after = "", False, False  # `after` is an option, so the next word may be its value
+    shell, python, launcher = "", False, ""
+    after = False  # an option came last, so the next word may be its value
     for at, arg in enumerate(argv):
         if arg.startswith("-"):
             if shell and re.fullmatch(r"-\w*c\w*", arg):
                 return f"{shell} -c"
-            after = arg != "--" and not (python and re.fullmatch(r"-\w*m", arg))  # the program follows these two
+            if launcher == "env" and re.match(r"-[i0v]*S|--s", arg):  # holds the program inside one string
+                return "env -S"
+            held = "=" in arg or (launcher == "stdbuf" and re.match(r"-[ioe].", arg))  # the option holds its value
+            after = not held and arg != "--" and not (python and re.fullmatch(r"-\w*m", arg))  # the program follows these two
             continue
-        if "=" in arg or arg == "run" or arg[:1].isdigit():  # a variable, `uv run` or the time of `timeout`
+        if "=" in arg or arg == "run" or re.match(r"\.?\d", arg):  # a variable, `uv run` or the time of `timeout`
             after = False
             continue
         word = arg.rsplit("/", 1)[-1].split(".")[0] if at == 0 or arg.rsplit("/", 2)[-2:-1] in ([], ["bin"]) else ""  # not plugins/workshop
@@ -43,7 +47,9 @@ def refused(argv: list[str]) -> str:
             shell = word
         elif word.startswith("python"):
             python = True
-        elif word not in LAUNCHERS and not after:
+        elif word in LAUNCHERS:
+            launcher = word
+        elif not after:
             break  # the program, so the rest are its own arguments
         after = False
     return ""
@@ -106,7 +112,7 @@ def cli(args: list[str]) -> int:
         print("Usage: workshop suite -- <command> [arg...]", file=sys.stderr)
         return 2
     if word := refused(argv):
-        print(f"workshop suite: it runs a test suite, not `{word}`. Run that command on its own.", file=sys.stderr)
+        print(f"workshop suite: it runs a test suite, not `{word}`. If that word belongs to your test run, put `--` before the test program. If not, run that command on its own.", file=sys.stderr)
         return 2
     return run(argv)
 
