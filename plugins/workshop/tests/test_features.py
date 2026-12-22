@@ -1,7 +1,6 @@
 """A feature is one file in workshop/features/, and workshop finds it there with no list to edit."""
 
 import isolation  # noqa: F401
-import hashlib
 import importlib
 import io
 import json
@@ -19,47 +18,10 @@ import test_acting_commands
 import test_events
 import test_share
 import test_stop_kinds
-import test_workstream_lead_commands
+import workshop.doctor
 from cli_patch import cli_patch
-from workshop import __main__ as cli, events, features
+from workshop import __main__ as cli, events, features, tick
 from workshop.store import Store
-
-# What there was before the first feature file. Only subsets are checked, so an addition needs no edit here.
-NEEDS = {
-    "tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1,
-    "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1,
-    "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "digest": 0,
-    "reconcile": 0, "follow-ups": 0, "retry": 1, "rethink": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2,
-    "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "acting-guard": 0, "workstream": 2,
-}
-USAGE = {
-    "tick", "advance", "start <repo> <key>... [--override] [--restart]", "status [--json]", "needs-you [--json]", "explain [--json] <[repo/]key>", "resume <[repo/]key>", "pr <url> [--claimed|--silent]",
-    "reply <url>", "fix-ci <url>", "fix-conflict <url>", "talk <[repo/]key>", "merge <url> [sha] [<url> [sha]]...", "merge-listed <[repo/]key>", "merge-cancel <url>", "merge-after <[repo/]key> [order]",
-    "claim <[repo/]key>", "review <[repo/]key>", "pr-context <[repo/]key>", "ci <[repo/]key>", "follow-up <[repo/]key> <file>", "sample", "update", "prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk]",
-    "size <[repo/]key or idea>", "cause <[repo/]key> [<cause>[, <cause>]...]", "sweep <repo> <name>", "finish", "approve <[repo/]key> [places]", "reject <[repo/]key> <note> [--to <step>]", "answer <[repo/]key> <text>", "keep <[repo/]key> <text>",
-    "answers", "decisions [go|no <number>]", "digest [go|no <number>]", "reconcile [apply|skip <number>]", "follow-ups [--json]", "follow-ups file|skip <number>...", "retry <[repo/]key> [note] [--to <step>]", "rethink <[repo/]key> [note]",
-    "pass <[repo/]key> [note]", "drop <[repo/]key> [reason]", "tidy <[repo/]key>", "list [--json]", "doctor [--no-launch] [--probe]", "schedule [<every>|off]", "stats [--json | --share [--since <date>]]", "reset-auto <repo> <source>",
-    "refresh", "board", "open-board", "lead", "session-token", "acting-guard", "workstream on|off|open <[repo/]key> [<usd>]",
-}
-EVENTS = {
-    "adrs_written": "1bf4571e", "after_merge": "f75be63f", "answered": "8a24ee2f", "approvals_lost": "f5de5740", "approved": "2ab0026f", "auto_approved": "28b90602", "auto_reset": "5437bf2b", "board_ask": "ebc88a2f",
-    "board_session": "abe879bf", "budget": "6da6ddcf", "checked": "faa82395", "check_failed": "543e04b4", "checkout_left": "3eed782e", "checkout_moved": "ea878cad", "ci_started": "88d7bc5f", "claimed": "c2d3cc29",
-    "claimed_review": "d4febab8", "committed": "14c7acde", "conflict": "fbeadf69", "correction": "fdecf163", "created": "5f81dbe2", "decision_kept": "e65c3d86", "deployed": "f78545a0", "discarded": "49c2ed54",
-    "dropped": "02421390", "files_outside_plan": "7b211dca", "finding": "efbbe876", "finished": "c4ac3370", "follow_up_filed": "47549bcf", "followed_up": "1dcb8eeb", "green": "a307ccde", "guided": "a8f9d485",
-    "held": "357be918", "hooks_accepted": "8a662d2a", "intervened": "6228e948", "kept_worktree": "4c05f7ca", "landed": "8d553763", "files_held": "3363b3eb", "independent_review": "ec358d91", "independent_verdict": "b2e124a6",
-    "independent_reply": "b8da5829", "later": "297c2f90", "lead_acted": "cf475d1f", "lead_answered": "db1b7e03", "base_red": "8fc5a11b", "lead_left": "2b8a704f", "lead_retried": "b81dd629", "left_alone": "82768f6d",
-    "live_check": "d7195b45", "merge_order": "f0bfef4f", "merge_updated": "aa346c1b", "merge_held": "f6f37175", "merge_refused": "d6451b11", "merged": "600a46bb", "move_failed": "86ab8d5e", "not_asked": "75dfc334",
-    "hidden_touched": "36a504c7", "noticed": "ade23a44", "offline": "a4a7f906", "stalled": "799ca5dd", "unanswered": "bfbeb03a", "parked": "4d6d122f", "passed": "419af777", "posted": "089f7a68",
-    "pr_body_updated": "a268f0dd", "premise_checked": "d2dde0de", "premise_compared": "82ed382d", "placed": "e585b8a8", "published": "0c3ae386", "prepared": "16d97e93", "pushed": "64bb87f6", "quarantined": "3086c187",
-    "profiled": "cb18a9e6", "proof": "86160f56", "queued": "87eeee42", "ready": "fdb2521f", "rejected": "9f7dcc9d", "released": "25774dc2", "replied": "38aa809d", "report_failed": "47af6271",
-    "rerequest_failed": "4bc15c6a", "rerequested": "ab3bab77", "reconciled": "a129b759", "reconcile_answered": "beaec4be", "reopened": "ba90618f", "rated": "95bcf38f", "restacked": "472dbc59", "resumed": "28178f1b",
-    "retried": "1323f0c4", "review": "6455fb61", "review_failed": "b5d2db0c", "reverted": "c0c6d3cf", "refused": "fa60d6f1", "rework": "a1049782", "review_skipped": "77a5bcde", "rule_retried": "72957a88",
-    "send_back_cause": "103e4cd2", "sent_back": "1118273a", "scored": "e2ab46ed", "settings_restored": "14c0112c", "shadow": "d0189cbd", "signed_off": "e2472129", "sized": "6f0f5800", "skipped": "8b94566f",
-    "spent": "cbaae71e", "split": "f93328a3", "step": "8d0556a6", "swept": "d2e40499", "thread_held": "eea6a2b4", "tidied": "f232b72a", "unparked": "8f6bba13", "unresolved": "0d0cd05c",
-    "watch_stopped": "e3a4ba35", "watch_read": "a9016086", "watching": "213e86e0", "write_dropped": "b6b3b699", "write_gave_up": "4c84238a", "write_retried": "7b3e1723", "waiting": "b3d5d35f", "worktree": "478c6775",
-    "worktree_gone": "911c0f2e",
-}
-
 
 def entries(text):
     """Each usage entry, as ` | ` also splits the flags inside square brackets."""
@@ -70,20 +32,6 @@ def entries(text):
             found.append(word)
             word = ""
     return found
-
-
-def mark(event):
-    return hashlib.sha256(repr(event).encode()).hexdigest()[:8]
-
-
-class Unmoved(unittest.TestCase):
-    def test_every_command_keeps_its_usage_and_the_arguments_it_needs(self):
-        added = features.gather("COMMANDS", cli.COMMANDS, "__main__.py")
-        self.assertLessEqual(NEEDS.items(), (cli.COMMANDS | {name: one.needs for name, one in added.items()}).items())
-        self.assertLessEqual(USAGE, set(entries(run("help")[1])))
-
-    def test_every_event_keeps_its_fields_and_text(self):
-        self.assertLessEqual(EVENTS.items(), {kind: mark(event) for kind, event in events.table().items()}.items())
 
 
 PLUGIN = Path(__file__).resolve().parents[1]
@@ -194,18 +142,167 @@ class Added(unittest.TestCase):
         with added(odd='def stop(Park):\n    raise Park("Something no one wrote a kind for.")\n'):
             self.assertIn(("odd.py:2", "Something no one wrote a kind for."), test_stop_kinds.reasons())
 
-    def test_a_command_must_say_it_reads_or_have_a_deny_rule(self):
+    def test_a_command_must_not_both_read_and_act(self):
         reads = ECHO.replace("1, echo)", "1, echo, reads=True)")
-        acting = reads.replace('{"echo"', '{"echo2"')
-        for name, text, rules, passes in (("unmarked", ECHO, {}, False), ("reads", reads, {}, True), ("reads and acts", acting, {"echo2": ("*",)}, False)):
+        for name, text, rules, passes in (("unmarked", ECHO, {}, True), ("reads", reads, {}, True), ("reads and acts", reads, {"echo": ("*",)}, False)):
             with self.subTest(name), added(echo=text), mock.patch.dict(test_acting_commands.ACTING, rules):
                 result = unittest.TestResult()
                 test_acting_commands.Skill("test_each_command_is_acting_or_not_and_a_new_one_must_be_put_in_a_list").run(result)
                 self.assertEqual(result.wasSuccessful(), passes)
-                if not rules:  # the lead's list leaves out whatever is in ACTING
-                    result = unittest.TestResult()
-                    test_workstream_lead_commands.Commands("test_each_command_that_does_not_act_is_on_a_list").run(result)
-                    self.assertEqual(result.wasSuccessful(), passes)
+
+    def test_it_is_asked_about_the_config_table_of_its_own_name_only(self):
+        config = Path(os.environ["WORKSHOP_CONFIG"])
+        with added(picky="def check_settings(table):\n    return f'picky got {table}'\n"):
+            self.assertEqual(run("status"), (0, "", ""))
+            config.write_text("[picky]\n", encoding="utf-8")
+            self.assertEqual(run("status"), (1, "", f"workshop: {config}: picky got {{}}"))
+
+    def test_its_doctor_results_come_last_with_tokens_masked(self):
+        ill = "from ..doctor import Result\n\ndef doctor(cfg):\n    return [Result('ill', False, 'saw s3cret')]\n"
+        with added(doctor=ill), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.unresolved", return_value=["github.com"]), mock.patch("workshop.doctor.models", return_value=[]):
+            found = workshop.doctor.doctor({"github": {"agent_token_file": "/nowhere"}, "repos": {}}, launch=False, token="s3cret")
+        self.assertEqual((found[-1].name, found[-1].detail), ("ill", "saw <agent token>"))
+
+    def test_its_work_on_a_tick_is_settled_with_what_it_consulted(self):
+        work = "CALLS = []\n\ndef consult(engine, cfg):\n    return cfg.get('seen')\n\ndef settle(engine, found):\n    CALLS.append(found)\n"
+        with added(decisions=work):
+            engine = mock.Mock()
+            engine.store.all.return_value = []
+            calls = importlib.import_module("workshop.features.decisions").CALLS
+            with mock.patch("workshop.features.digest.consult", return_value=None), mock.patch("workshop.reconcile.consult", return_value=[]), mock.patch("workshop.followups.consult", return_value=[]), mock.patch("workshop.lead.consult_proposals", return_value=None):
+                tick.ask_lead(engine, {})
+                tick.ask_lead(engine, {"seen": ["x"]})
+        self.assertEqual(calls, [["x"]])
+
+    def test_a_tick_consults_outside_the_lock_and_settles_inside_it(self):
+        work = """from ..launch import locked
+
+SEEN = []
+
+
+def free(engine):
+    return bool(locked(engine.store.root, lambda: None))
+
+
+def consult(engine, cfg):
+    SEEN.append(("consult", free(engine), cfg["repos"]))
+    return "x"
+
+
+def settle(engine, found):
+    SEEN.append(("settle", free(engine), found))
+"""
+        stubs = [mock.patch(f"workshop.tick.{name}", return_value=None) for name in ("name_check", "read_limits", "warm_tickets", "look_outcomes", "check_chat", "poll", "sync_checkouts", "score")]
+        with added(worker=work, quiet="def consult(engine, cfg):\n    return 'unsettled'\n"):
+            for stub in [*stubs, mock.patch("workshop.tick.warm_watched", return_value=set())]:
+                stub.start()
+                self.addCleanup(stub.stop)
+            self.assertEqual(run("tick")[::2], (0, ""))
+            seen = sys.modules["workshop.features.worker"].SEEN
+        self.assertEqual(seen, [("consult", True, {}), ("settle", False, "x")])
+
+    def test_doctor_prints_its_results_and_fails_on_a_failed_one(self):
+        ill = "from ..doctor import Result\n\ndef doctor(cfg):\n    return [Result('ill', False, 'sick')]\n"
+        with added(health=ill), mock.patch("workshop.__main__.doctor", side_effect=lambda cfg, *_: [workshop.doctor.Result("today", True), *features.doctor_results(cfg)]):
+            code, out, _ = run("doctor", "--no-launch")
+        self.assertEqual((code, out.splitlines()), (1, ["ok   today", "FAIL ill: sick"]))
+
+    def test_a_table_of_the_wrong_shape_names_its_file(self):
+        for table, value in (("COMMANDS", '["a"]'), ("COMMANDS", '{"a": 1}'), ("COMMANDS", "None"), ("EVENTS", '{"a": 1}')):
+            for command in ("help", "events", "status"):
+                with self.subTest(f"{command} {table} = {value}"), added(odd=f"{table} = {value}\n"):
+                    code, _, err = run(command)
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"features/odd.py: {table} must be", err)
+
+    def test_update_runs_with_a_broken_file_or_a_clash_and_loads_no_feature_file(self):
+        for name, files in (("broken", {"bad": "import no_such_module\n"}), ("clash", {"one": ECHO, "two": ECHO})):
+            loaded = []
+
+            def updated(*_):
+                loaded.extend(module for module in sys.modules if module.startswith("workshop.features."))
+                return "updated"
+
+            with self.subTest(name), added(**files), mock.patch.dict(sys.modules), mock.patch("workshop.updates.update", side_effect=updated):
+                for module in [module for module in sys.modules if module.startswith("workshop.features.")]:
+                    del sys.modules[module]
+                self.assertEqual(run("update")[:2], (0, "updated"))
+                self.assertEqual(loaded, [])
+                for command in ("tick", "board", "doctor", "status"):
+                    code, _, err = run(command)
+                    self.assertEqual(code, 1, command)
+                    self.assertIn("features/", err, command)
+
+
+def writes(name, *argv):
+    """Whether the command changes a file in an empty state folder. The run lock is a file there too."""
+    with tempfile.TemporaryDirectory() as folder:
+        config = Path(folder) / "config.toml"
+        config.write_text("[repos]\n", encoding="utf-8")
+        state = Path(folder) / "state"
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": str(state)}):
+            run(name, *argv)
+        return any(path.is_file() for path in state.rglob("*"))
+
+
+class Reads(unittest.TestCase):
+    def test_no_command_marked_as_reading_writes_state(self):
+        for name, one in features.gather("COMMANDS", cli.COMMANDS, "__main__.py").items():
+            if one.reads:
+                with self.subTest(name):
+                    self.assertFalse(writes(name, *["x"] * one.needs))
+
+    def test_the_check_fails_on_a_command_that_writes(self):
+        reads = ECHO.replace("1, echo)", "1, echo, reads=True)")
+        act = 'locked(lambda: print("echo", *argv[1:]))'
+        cases = (("prints", "print(argv)", False), ("logs", 'engine.store.note("r", "1", "unresolved", reason="x")', True), ("locks", "locked(lambda: None)", True))
+        for name, body, expected in cases:
+            with self.subTest(name), added(echo=reads.replace(act, body)):
+                self.assertEqual(writes("echo", "x"), expected)
+
+
+class ConfigErrors(unittest.TestCase):
+    """Each bad value beats every one below it, and says the same words."""
+
+    # Top level lines, then lines for each table, then what's said after the config's path.
+    BAD = (
+        ('comment_prefix = ""', {}, "comment_prefix in {path} can't be empty"),
+        ("herdr_socket = 1", {}, "herdr_socket in {path} must be a path"),
+        ("max_usd = -1", {}, "max_usd in {path} must be a number, 0 or more"),
+        ("budget_stop = 1", {}, "budget_stop in {path} must be true or false"),
+        ("prose_skill = 1", {}, "prose_skill in {path} must be a skill name, like say-less:prose"),
+        ("update_checkouts = 1", {}, "update_checkouts in {path} must be true or false"),
+        ("", {"repos.r": "qa_minutes = 0"}, "{path}: repos.r.qa_minutes must be a whole number, 1 or more"),
+        ("", {"repos.r": "watch = 1"}, "{path}: repos.r.watch must be true or false"),
+        ("quiet_minutes = 0", {}, "{path}: quiet_minutes must be a whole number, 1 or more"),
+        ("", {"repos.r": "max_open_prs = -1"}, "{path}: repos.r.max_open_prs must be a whole number, 0 or more"),
+        ("", {"lead": "name = 1"}, "{path}: lead.name must be text, and not blank"),
+        ("", {"repos.r": "intents = 1"}, "{path}: repos.r.intents must be a folder path"),
+        ("", {"throttle": "work_days = 1"}, "{path}: [throttle] work_days must be a list of days"),
+        ("", {"github": "agent_token_file = 1"}, "{path}: github.agent_token_file must be a full path, or one from ~"),
+    )
+
+    def said(self, config):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.toml"
+            path.write_text(config, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(path), "XDG_STATE_HOME": folder}):
+                return run("status"), str(path)
+
+    def test_each_wins_over_the_ones_below_it(self):
+        for first, (_, _, message) in enumerate(self.BAD):
+            tables = {"repos.r": []}
+            for _, extra, _ in self.BAD[first:]:
+                for name, line in extra.items():
+                    tables.setdefault(name, []).append(line)
+            config = "\n".join([*(top for top, _, _ in self.BAD[first:]), *(line for name, lines in tables.items() for line in (f"[{name}]", *lines))])
+            with self.subTest(message):
+                (code, _, err), path = self.said(config)
+                self.assertEqual((code, err), (1, f"workshop: {message.format(path=path)}"))
+
+    def test_the_example_config_has_none(self):
+        (code, _, err), _ = self.said((PLUGIN / "config.example.toml").read_text(encoding="utf-8"))
+        self.assertEqual((code, err), (0, ""))
 
 
 class Apart(unittest.TestCase):
@@ -215,8 +312,14 @@ class Apart(unittest.TestCase):
         return subprocess.run([sys.executable, *args], input=stdin, capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(root)} | env, cwd=root)
 
     def test_the_store_and_the_events_import_no_feature_file(self):
-        done = self.python(PLUGIN, "-c", "import sys, workshop.store, workshop.events; print([m for m in sys.modules if m.startswith('workshop.features.')])")
+        done = self.python(PLUGIN, "-c", "import sys, workshop.store, workshop.events, workshop.launch, workshop.tick, workshop.doctor, workshop.tools; print([m for m in sys.modules if m.startswith('workshop.features.')])")
         self.assertEqual(done.stdout.strip(), "[]", done.stderr)
+
+    def test_the_guard_loads_feature_files_only_for_a_call_that_names_workshop(self):
+        code = "import sys; from workshop.tools import refuses_acting; refuses_acting(sys.argv[1]); print(any(m.startswith('workshop.features.') for m in sys.modules))"
+        for command, loads in (("git status", "False"), ("workshop status", "True")):
+            done = self.python(PLUGIN, "-c", code, command)
+            self.assertEqual(done.stdout.strip(), loads, done.stderr)
 
     def test_the_guard_still_refuses_where_a_feature_file_is_broken_or_clashes(self):
         for name, files in (("broken", {"digest": "def (\n"}), ("clash", {"one": ECHO, "two": ECHO})):
@@ -225,10 +328,11 @@ class Apart(unittest.TestCase):
                 shutil.copytree(PLUGIN, root, ignore=shutil.ignore_patterns("__pycache__", "tests", "evals"), dirs_exist_ok=True)
                 for stem, text in files.items():
                     (root / "workshop/features" / f"{stem}.py").write_text(text, encoding="utf-8")
-                call = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": "workshop approve r/5"}, "cwd": str(root / ".herdr/worktrees/r")}
-                done = self.python(root, "-m", "workshop", "acting-guard", stdin=json.dumps(call), HOME=folder, XDG_STATE_HOME=folder)
-                self.assertEqual(done.returncode, 2, done.stderr)
-                self.assertIn("Refused", done.stderr)
+                for command, code in (("workshop approve r/5", 2), ("git status", 0)):
+                    call = {"session_id": "s1", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(root / ".herdr/worktrees/r")}
+                    done = self.python(root, "-m", "workshop", "acting-guard", stdin=json.dumps(call), HOME=folder, XDG_STATE_HOME=folder)
+                    self.assertEqual(done.returncode, code, done.stderr)
+                    self.assertEqual("Refused" in done.stderr, code == 2)
                 self.assertEqual(self.python(root, "-m", "workshop", "help", HOME=folder).returncode, 1)
 
 

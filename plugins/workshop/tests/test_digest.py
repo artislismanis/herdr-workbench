@@ -38,7 +38,7 @@ class Digest(unittest.TestCase):
             out.writelines(json.dumps(e) + "\n" for e in events)
 
     def week(self):
-        found = digest.consult(self.engine, mock.ANY)
+        found = digest.consult(self.engine, {})
         if found:
             digest.settle(self.engine, found)
         return found

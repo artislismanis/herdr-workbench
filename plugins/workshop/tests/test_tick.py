@@ -533,6 +533,29 @@ class FinishMerges(unittest.TestCase):
             cancel(self.engine, {"repos": {"r": {}}}, self.URL)
 
 
+class Order(unittest.TestCase):
+    def test_a_tick_consults_then_settles_each_part_in_one_order(self):
+        called = []
+
+        def step(name, found):
+            return lambda *_: called.append(name) or found
+
+        engine = mock.Mock()
+        engine.store.all.return_value = []
+        with (
+            mock.patch("workshop.lead.consult_proposals", step("consult lead", {"a": 1})),
+            mock.patch("workshop.lead.settle_proposals", step("settle lead", None)),
+            mock.patch("workshop.features.digest.consult", step("consult digest", {"b": 1})),
+            mock.patch("workshop.features.digest.settle", step("settle digest", None)),
+            mock.patch("workshop.reconcile.consult", step("consult reconcile", [{"c": 1}])),
+            mock.patch("workshop.reconcile.settle", step("settle reconcile", None)),
+            mock.patch("workshop.followups.consult", step("consult follow-ups", [{"d": 1}])),
+            mock.patch("workshop.followups.settle", step("settle follow-ups", None)),
+        ):
+            cli.ask_lead(engine, {})
+        self.assertEqual(called, [f"{kind} {part}" for kind in ("consult", "settle") for part in ("lead", "digest", "reconcile", "follow-ups")])
+
+
 class Filling(unittest.TestCase):
     def tick(self, ready, max_active=2, held=lambda active: "", max_waiting=0, pile=(), repos=None, check=lambda *_: None, skipped=None):
         started = []

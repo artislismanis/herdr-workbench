@@ -1395,6 +1395,24 @@ class Preflight(unittest.TestCase):
         self.assertEqual([r.ok for r in found if r.name == "r preflight"], [False])
 
 
+class Order(unittest.TestCase):
+    def test_the_results_keep_their_names_and_order(self):
+        def result(name):
+            return lambda *_, **__: Result(name, True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            stubs = {"unresolved": mock.Mock(return_value=[]), "_tools": result_list("tools"), "_scanners": result_list("scanners"), "settings_check": result("claude settings"), "temp_space": result("temp"), "temp_folder": mock.Mock(return_value=""),
+                     "_try": lambda name, *_: Result(name, True), "other_server": result("other server"), "up_to_date": result("workshop version"), "pending_writes": result("ticket writes"), "quarantined": result("quarantined"), "run_folder": result("run folder"),
+                     "prose_skill_check": result("prose skill"), "_repo": lambda name, *_: [Result(f"{name} repo", True)], "models": result_list("models"), "probe_run": result("probe")}
+            with mock.patch.multiple("workshop.doctor", **stubs):
+                found = doctor({"repos": {"a": {"path": "/a", "auto_approve": []}, "b": {"path": "/b"}}}, launch=False, runs=Path(tmp), probe=True)
+        self.assertEqual([r.name for r in found], ["tools", "scanners", "claude settings", "temp", "run folder", "name resolution", "gh login", "herdr server", "other server", "workshop version", "ticket writes", "quarantined", "prose skill", "a auto_approve", "a repo", "b repo", "models", "probe"])
+
+
+def result_list(name):
+    return lambda *_, **__: [Result(name, True)]
+
+
 class NameResolution(unittest.TestCase):
     CFG = {"jira": {"base_url": "https://x.test"}}
 

@@ -26,9 +26,23 @@ def modules() -> list[ModuleType]:
     for name in sorted(info.name for info in pkgutil.iter_modules(__path__)):
         try:
             found.append(importlib.import_module(f"{__name__}.{name}"))
-        except Exception as bad:
+        except (Exception, SystemExit) as bad:
             raise ToolError(f"features/{name}.py won't import: {type(bad).__name__}: {bad}") from bad
     return found
+
+
+def having(hook: str) -> dict[str, ModuleType]:
+    """Each feature file that has `hook`, by name, in order of name."""
+    return {module.__name__.rpartition(".")[2]: module for module in modules() if hasattr(module, hook)}
+
+
+def bad_settings(cfg: Mapping[str, Any]) -> str:
+    """What the first feature file that objects says about the config table of its own name."""
+    return next((bad for name, module in having("check_settings").items() if name in cfg and (bad := module.check_settings(cfg[name]))), "")
+
+
+def doctor_results(cfg: dict[str, Any]) -> list[Any]:
+    return [result for module in having("doctor").values() for result in module.doctor(cfg)]
 
 
 def gather(table: str, old: Mapping[str, Any], old_file: str) -> dict[str, Any]:
@@ -37,8 +51,17 @@ def gather(table: str, old: Mapping[str, Any], old_file: str) -> dict[str, Any]:
     files = dict.fromkeys(old, old_file)
     for module in modules():
         file = f"features/{module.__name__.rpartition('.')[2]}.py"
-        for name, one in getattr(module, table, {}).items():
+        added = getattr(module, table, {})
+        if not isinstance(added, dict) or not all(isinstance(one, _kind(table)) for one in added.values()):
+            raise ToolError(f"{file}: {table} must be a dict of name to {_kind(table).__name__}")
+        for name, one in added.items():
             if name in files:
                 raise ToolError(f"`{name}` is in both {files[name]} and {file}")
             files[name], found[name] = file, one
     return found
+
+
+def _kind(table: str) -> type:
+    from ..events import Event  # events.py imports this file
+
+    return {"COMMANDS": Command, "EVENTS": Event}[table]
