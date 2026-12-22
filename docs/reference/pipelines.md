@@ -116,7 +116,7 @@ For each way, the planner says what breaks it. That means a crash halfway, two r
 
 The planner picks one way and says what would prove it wrong. The builder can choose another, with a reason under `## Departures`.
 
-A ticket in cell `S-low` has no such section. It gets one where the plan touches a lock, a deletion, permissions or money. So does a ticket that a [`profile-floor`](#a-floor-for-one-ticket) line raises. An [analysis](#analysis-tickets) run never has one.
+Cell `S-low` holds low-risk XS and S tickets, and has no such section. A ticket there gets one where the plan touches a lock, a deletion, permissions or money. So does a ticket that a [`profile-floor`](#a-floor-for-one-ticket) line raises. An [analysis](#analysis-tickets) run never has one.
 
 #### Tests for blocking findings
 
