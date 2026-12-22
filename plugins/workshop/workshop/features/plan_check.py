@@ -218,7 +218,7 @@ def pr_opened(engine: Any, run: Run, work: Path) -> None:
 
 
 def files(entries: list[str]) -> set[str]:
-    return {entry.partition("#")[0] for entry in entries}
+    return {bare(entry) for entry in entries}
 
 
 def merged_at(event: dict[str, Any]) -> float:
