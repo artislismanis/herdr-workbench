@@ -157,7 +157,8 @@ class Where(Telemetry):
         path, headers, body, _ = self.server.got[0]
         self.assertEqual((path, headers["Authorization"]), ("/v1/logs", f"Bearer {TOKEN}"))
         resource = attributes(body["resourceLogs"][0]["resource"])
-        self.assertEqual(resource, {"service.name": "workshop", "service.namespace": "live", "host": "box"})
+        own = self.store.read(otel.STATE)["id"]
+        self.assertEqual(resource, {"service.name": "workshop", "service.namespace": "live", "service.instance.id": own, "host": "box"})
 
     def test_an_endpoint_for_logs_is_used_as_it_is(self):
         self.on(OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=f"{self.url}/own", OTEL_EXPORTER_OTLP_ENDPOINT="")
@@ -220,27 +221,13 @@ class Outage(Telemetry):
         self.assertIn("isn't valid", said)
         self.assertNotIn(TOKEN, said + otel.doctor({})[0].note)
 
-    def test_a_record_the_store_wont_take_is_skipped_and_said(self):
-        self.on()
-        for kind in ("resumed", "ready", "approved"):
-            self.note(kind)
-        self.server.reply = lambda body: (400 if "ready" in json.dumps(body) else 200, {})
-        self.assertIn("refused 1", self.tick())
-        self.assertEqual(self.types(), ["resumed", "approved"])
-        self.assertIn("refused 1", otel.doctor({})[0].note)
-
-    def test_many_refused_events_are_said_in_one_line(self):
-        self.on()
-        for _ in range(5):
-            self.note("resumed")
-        self.server.reply = lambda body: (400, {})
-        self.assertEqual(self.tick().splitlines(), ["Telemetry: the store refused 5 of the events, as it answered 400, so they're skipped"])
-
-    def test_refused_records_counted_in_a_200_are_said(self):
+    def test_records_rejected_in_a_200_are_said_and_not_sent_again(self):
         self.on()
         self.note("resumed")
         self.server.reply = lambda body: (200, {"partialSuccess": {"rejectedLogRecords": "1"}})
-        self.assertIn("refused 1", self.tick())
+        self.assertIn("rejected 1", self.tick())
+        self.assertEqual(self.tick(), "")
+        self.assertEqual(len(self.server.got), 1)
 
     def test_a_dead_store_costs_a_tick_no_more_than_the_limit(self):
         def drip(taken):
@@ -275,6 +262,21 @@ class Lines(Telemetry):
         self.assertEqual(self.types(), ["resumed"])
 
 
+class Ids(Telemetry):
+    def test_a_state_folder_keeps_its_id_and_another_at_the_same_path_gets_its_own(self):
+        self.on()
+        for _ in range(2):
+            self.note("resumed")
+            self.tick()
+        (self.store.root / otel.STATE).unlink()  # the same path, as on a second machine
+        self.tick()
+        self.note("resumed")
+        self.tick()
+        first, again, other = [attributes(body["resourceLogs"][0]["resource"])["service.instance.id"] for _, _, body, _ in self.server.got]
+        self.assertEqual(first, again)
+        self.assertNotEqual(first, other)
+
+
 class Past(Telemetry):
     def test_it_sends_what_was_logged_before_the_first_tick_and_only_once(self):
         self.note("resumed")
@@ -296,17 +298,6 @@ class Past(Telemetry):
             self.tick()
         streams = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, _ in self.server.got]
         self.assertEqual((len(set(streams)), streams[-1]), (3, "live"))
-
-    def test_an_event_the_store_refuses_fails_the_command_and_is_not_sent_again(self):
-        self.note("resumed")
-        self.note("ready")
-        self.set_up()
-        self.server.reply = lambda body: (400 if "ready" in json.dumps(body) else 200, {})
-        with self.assertRaisesRegex(ToolError, "refused 1 .* answered 400"):
-            self.past()
-        self.server.reply = lambda body: (200, {})
-        self.past()
-        self.assertEqual(self.types(), ["resumed"])
 
     def test_a_run_that_fails_carries_on_where_it_stopped(self):
         for kind in ("resumed", "ready", "approved"):
