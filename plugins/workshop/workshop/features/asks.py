@@ -313,10 +313,14 @@ def hold(engine: Engine, one: Found, choice: str, key: str) -> None:
             row |= {"choice": choice, "your_key": key}
 
 
+def gone(number: int | str) -> ToolError:
+    return ToolError(f"Decision {number} is gone. `workshop needs-you` lists what waits now.")
+
+
 def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int:
     one = next((found for found in listing(engine, cfg) if str(found.number) == number), None)
     if one is None:
-        raise ToolError(f"Decision {number} is gone. `workshop needs-you` lists what waits now.")
+        raise gone(number)
     choice = choice.strip()
     choice = choice.lower() if choice.lower() in ("yes", "talk") else choice
     if not choice:
@@ -391,7 +395,11 @@ def send_merge(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> 
 
 
 def send_and_record(engine: Engine, cfg: dict[str, Any], one: Found, choice: str, *args: str) -> int:
-    if code := engine.dispatch(*filter(None, args)):
+    def still_asked() -> None:
+        if all(left.ident != one.ident for left in listing(engine, cfg)):
+            raise gone(one.number)
+
+    if code := engine.dispatch(*filter(None, args), still=still_asked):
         return code
     if one.url:
         went_in(engine, [one.url])
@@ -408,7 +416,7 @@ def decide_lead(engine: Engine, one: Found, choice: str) -> int:
     said = found[1] if found else choice
     with locked_state(engine) as state:
         if not state["rows"].pop(one.ident, None):
-            raise ToolError(f"Decision {one.number} is gone.")
+            raise gone(one.number)
         record(engine, one, said, engine.via)
     print(f"{one.ask}\n{said}")
     return 0

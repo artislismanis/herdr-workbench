@@ -275,8 +275,11 @@ def main(argv: list[str]) -> int:
             record(code)
 
 
-def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None) -> int:
-    """One command. `after` takes what to run with its exit code. A command run by another gets none, so an answer is logged once."""
+def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, still: Callable[[], None] = lambda: None) -> int:
+    """One command. `after` takes what to run with its exit code. A command run by another gets none, so an answer is logged once.
+
+    `still` runs under the lock, before the command acts, and raises to stop it. `merge` skips it, as it names its commit.
+    """
     command = argv[0] if argv else ""
     via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
     as_json = command in JSON_COMMANDS and "--json" in argv[1:]
@@ -383,7 +386,11 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None) 
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
-    waited = partial(take_turn, what=f"{command} {argv[1]}" if command in NAMES_A_RUN else command)
+    what = f"{command} {argv[1]}" if command in NAMES_A_RUN else command
+
+    def waited(root: Path, work: Callable[[], None]) -> None:
+        take_turn(root, lambda: (still(), work()), what=what)
+
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg))
     engine.acts = acts_of(cfg)
@@ -391,10 +398,10 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None) 
     set_room(engine, cfg)
     engine.via, engine.environ = via, os.environ
 
-    def again(*args: str) -> int:
+    def again(*args: str, still: Callable[[], None] = still) -> int:
         if via:
             os.environ["WORKSHOP_VIA"] = via
-        return dispatch(list(args))
+        return dispatch(list(args), still=still)
 
     engine.dispatch = again
     try:
@@ -489,8 +496,8 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None) 
                     os.environ["WORKSHOP_VIA"] = via  # popped above, and the command below asks for it again
                     chosen = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), None)
                     if chosen is None:
-                        return dispatch([typed, argv[1], argv[2]])
-                    return dispatch([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])])
+                        return dispatch([typed, argv[1], argv[2]], still=still)
+                    return dispatch([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])], still=still)
                 else:
                     waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
             case "merge-listed":

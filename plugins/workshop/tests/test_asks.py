@@ -169,6 +169,54 @@ class Listed(unittest.TestCase):
         self.assertEqual(self.only()["number"], number)
         self.assertEqual(self.decided(), [])
 
+    def overtaken(self, rival, *argv):
+        """`argv`, with `rival` answering the same row while it waits for the lock."""
+        real, waiting = cli.take_turn, [rival]
+
+        def turn(*args, **kwargs):
+            if waiting:
+                self.assertEqual(self.run_main(*waiting.pop(), via="board")[0], 0)
+            real(*args, **kwargs)
+
+        with mock.patch.object(cli, "take_turn", turn):
+            return self.run_main(*argv)
+
+    def test_an_answer_that_waited_never_lands_on_the_next_question(self):
+        for command, step, reason, rival, words in (
+            ("retry", 2, "The verify step failed.", ("retry", "r/1"), "yes"),
+            ("reject", 1, "Accept the plan?", ("answer", "r/1", "Split it"), "Split it"),
+        ):
+            with self.subTest(command):
+                self.stop("1", status="parked" if command == "retry" else "waiting", step=step, reason=reason)
+                number = str(self.only()["number"])
+                before = len(self.decided())
+
+                def asks_again(engine, run, *args, **kwargs):
+                    self.store.event(run, "parked" if run.status == "parked" else "waiting", reason=run.reason)
+                    return run
+
+                with mock.patch(f"workshop.engine.Engine.{command}", autospec=True, side_effect=asks_again) as sent, mock.patch("workshop.engine.Engine.explain", return_value=""):
+                    code, _, err = self.overtaken(rival, "decide", number, words)
+                self.assertEqual(code, 1)
+                self.assertIn(f"Decision {number} is gone.", err)
+                self.assertEqual((sent.call_count, len(self.decided()) - before), (1, 1))
+
+    def test_a_go_that_waited_never_merges_a_head_nobody_saw(self):
+        run = self.stop("1", status="waiting", step=2, reason="Merge these?")
+        folder = self.store.files(run)
+        (folder / "merges.md").write_text(f"{PR}\n", encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({PR: "aaaaaaa"}), encoding="utf-8")
+        one = self.only()
+        option = str(next(o["number"] for o in one["options"] if o["text"].startswith("Approve and merge")))
+        github = FakeTools(self.tmp)
+        with cli_patch("Tools", return_value=github), mock.patch.object(github, "pr_state", return_value={"state": "OPEN"}), mock.patch.object(github, "checks", return_value=("bbbbbbb", [])), mock.patch.object(github, "approve", create=True) as approved, mock.patch.object(github, "merge", create=True) as merged, mock.patch.object(asks, "merge_refusal", return_value=""), mock.patch("workshop.merging.repo_of", return_value=("r", "9")), mock.patch.object(asks, "repo_of", return_value=("r", "9")):
+            code, _, err = self.overtaken(("merge-listed", "r/1"), "decide", str(one["number"]), option)
+        self.assertEqual(code, 1, err)
+        self.assertIn("is gone", err)
+        approved.assert_not_called()
+        merged.assert_not_called()
+        self.assertIn("bbbbbbb", self.only()["ask"])
+
     def test_several_questions_refuse_a_bare_number(self):
         self.stop("1", status="waiting", step=0, reason=f"plan asks: {CARD}{CARD.replace('widgets', 'gadgets')}")
         one = self.only()
