@@ -65,6 +65,7 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
         if entry["red"] and red != entry["red"]:
             entry["red"] = red  # before the tip read, which can fail
             note_red(engine, url, entry, red)
+            engine.store.write(BASES, records)  # first, so it's noted once
         tip = engine.tools.commit_sha(slug, entry["branch"])
         if tip != entry["commit"] and lifts(engine.tools.commit_checks(slug, tip), red):
             lift(entry, red)

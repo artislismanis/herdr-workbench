@@ -33,6 +33,12 @@ class LiftStates(Base):
         self.merge(TWO)
         self.assertEqual(self.merged, [ONE, TWO])
 
+    def test_a_newer_commit_that_ran_the_failed_check_as_neutral_lifts_the_stop(self):
+        self.red(lint="FAILURE")
+        self.newer(lint="NEUTRAL")
+        self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+
     def test_a_check_that_fails_after_the_lift_stops_merges_again(self):
         self.red(lint="FAILURE", test="IN_PROGRESS")
         self.newer(lint="SUCCESS")
