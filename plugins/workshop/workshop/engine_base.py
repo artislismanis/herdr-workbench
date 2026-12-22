@@ -221,6 +221,14 @@ def template_headings(work: Path) -> list[str]:
     return re.findall(r"^##\s+(.+?)\s*$", found.read_text(encoding="utf-8"), re.MULTILINE) if found else []
 
 
+def no_rule(run: Run, step: dict[str, Any]) -> dict[str, Any]:
+    """Where a no at a gate or a waiting merge goes. Empty means the run parks. A clash fix takes the route of its failed checks."""
+    if step["kind"] != "ci":
+        return step.get("then", {}).get("REJECTED", {})
+    routes = next((s for s in run.pipeline["steps"] if s.get("clash") and s["kind"] == "command"), step)
+    return routes.get("then", {}).get("FAILED", {})
+
+
 def _sorts_findings(step: dict[str, Any]) -> bool:
     """A delivery's review, which marks each finding by kind. A PR review has its own labels, and a run begun before the kinds has no NEEDS_YOU."""
     if step.get("prompt") == "ai-review.md":

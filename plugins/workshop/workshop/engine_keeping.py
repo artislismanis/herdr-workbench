@@ -186,8 +186,9 @@ class Keeping:
             # A new agent, as the run's own may be the planner, which can't edit.
             steps[start:start] = [s | {"clash": True} | ({"fresh": True} if s["kind"] == "agent" else {}) for s in fix]
             run.until += len(fix) if run.until else 0
-        if files:  # the step's own park doesn't name them
-            steps[start]["then"] = steps[start].get("then", {}) | {"NEEDS_YOU": {"park": f"A conflict needs your call: {', '.join(files)}."}}
+        unnamed = fix[0].get("then", {}).get("NEEDS_YOU", {"park": "A conflict needs your call."})
+        named = {"park": f"A conflict needs your call: {', '.join(files)}."} if files else unnamed  # else a step run before names old files
+        steps[start]["then"] = steps[start].get("then", {}) | {"NEEDS_YOU": named}
         for name in (self._report(run, steps[start]).name, "qa.md", "ci.md", "feedback.md"):
             self._keep_earlier(self.store.files(run) / name)
         run.base_tip, run.clash_head, run.clashes = tip, self.tools.head(work), run.clashes + 1
@@ -209,6 +210,7 @@ class Keeping:
         run.step -= before
         run.until -= added if run.until else 0
         run.base_tip = ""
+        run.loops.pop("qa", None)  # else `qa` of the build starts with rounds used
 
     def _fix_checks(self, run: Run, work: Path) -> list[str]:
         """The check config the fix itself changes. A conflict's is what differs from both sides, as the merge brings in the base's own."""
@@ -228,7 +230,7 @@ class Keeping:
                 again = ", or drop this run and run workshop fix-conflict again" if run.resolving else ""
                 raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge origin/{run.base} in {work} and commit it, then retry{again}.")
             if run.clash_head and not self.tools.contains(work, run.clash_head):
-                raise Park(f"A conflict needs your call: the fix rewrote the history of {run.branch}, so nothing was pushed. Merge origin/{run.base} in {work} without a rebase, then retry.")
+                raise Park(f"A conflict needs your call: the fix rewrote the history of {run.branch}, so nothing was pushed. Check the branch still has all its work. Then run git merge -s ours {run.clash_head} in {work} and retry.")
             what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.base_tip else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
             self._commit(run, work, message)
             unpushed = self.tools.unpushed(work, run.branch)

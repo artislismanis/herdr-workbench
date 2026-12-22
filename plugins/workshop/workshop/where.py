@@ -35,7 +35,7 @@ def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | 
     """Where one result of a step goes, as `_follow` takes it, and as the other kinds of step take it with no rule."""
     if rule is None:
         stops = step["kind"] in FAILS or (step["kind"] == "command" and verdict == "FAILED")  # these park where an agent's verdict goes on
-        return PARKS if stops else f"goes on to {_next(run, run.index_of(step['id']))}"
+        return PARKS if stops else f"goes on to {_next(run, run.step)}"
     if "park" in rule:
         return PARKS
     if "hand" in rule:
@@ -47,7 +47,7 @@ def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | 
         return f"ends the run after {rule['last']}"
     if rule["goto"] not in [s["id"] for s in run.pipeline["steps"]]:
         return f"would go to {rule['goto']}, which this pipeline doesn't have"
-    if run.index_of(rule["goto"]) <= run.index_of(step["id"]):
+    if run.index_of(rule["goto"]) <= run.step:
         if _spent(run, step, rule):
             return PARKS + f", as all {rule['max']} rounds are used"
         return f"goes back to {rule['goto']} ({_used(run, step, rule)}){ends}"
@@ -57,7 +57,7 @@ def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | 
 def _opened(run: Run, step: dict[str, Any]) -> list[str]:
     """What opening the PR does, which the engine decides in code and no rule."""
     ids = [s["id"] for s in run.pipeline["steps"]]
-    lines = [f"- the PR opens: goes on to {_next(run, run.index_of(step['id']))}"]
+    lines = [f"- the PR opens: goes on to {_next(run, run.step)}"]
     if "pr-text" in ids:
         lines.append(f"- the PR text is refused: " + (PARKS + ", as its round is used" if run.loops.get(step["id"], 0) >= 1 else "goes back to pr-text (0 of 1 used)"))
     if "implement" in ids:
@@ -67,10 +67,11 @@ def _opened(run: Run, step: dict[str, Any]) -> list[str]:
 
 
 def _sent_back(run: Run) -> str:
-    sender = next((s for s in run.pipeline["steps"] if s["id"] == run.reworking[0]), None)
-    if sender is None:
+    senders = [s for s in run.pipeline["steps"] if s["id"] == run.reworking[0]]
+    if not senders:
         return ""
-    rule = next((r for r in sender.get("then", {}).values() if r.get("goto") == run.reworking[1] and "max" in r), None)
+    sender = senders[0]
+    rule = next((r for s in senders for r in s.get("then", {}).values() if r.get("goto") == run.reworking[1] and "max" in r), None)  # a clash fix adds a second `qa`
     done = int(run.reworking[2]) if len(run.reworking) > 2 and run.reworking[2] else run.loops.get(sender["id"], 0)  # kept with the sender, as a person stepping in clears the count
     return f"Sent back by {sender['id']}" + (f", round {done} of {rule['max']}" if rule and done else "") + "."
 
