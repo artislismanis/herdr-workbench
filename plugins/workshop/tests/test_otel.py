@@ -299,6 +299,15 @@ class Past(Telemetry):
         streams = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, _ in self.server.got]
         self.assertEqual((len(set(streams)), streams[-1]), (3, "live"))
 
+    def test_rejected_events_fail_the_command_and_are_not_sent_again(self):
+        self.note("resumed")
+        self.set_up()
+        self.server.reply = lambda body: (200, {"partialSuccess": {"rejectedLogRecords": "1"}})
+        with self.assertRaisesRegex(ToolError, "rejected 1"):
+            self.past()
+        self.past()
+        self.assertEqual(len(self.server.got), 1)
+
     def test_a_run_that_fails_carries_on_where_it_stopped(self):
         for kind in ("resumed", "ready", "approved"):
             self.note(kind)

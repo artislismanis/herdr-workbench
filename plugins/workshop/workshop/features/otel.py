@@ -177,12 +177,13 @@ def _rejected(answer: bytes) -> int:
         return 0  # it took them, whatever it wrote back
 
 
-def send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: int, deadline: float = math.inf) -> None:
+def send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: int, deadline: float = math.inf) -> int:
     """Sends oldest first and moves the offset under `cursor` past what the store took. Each request of a backlog gets a `service.namespace` of its own: the collector sends them on in any order, and Loki drops what comes late to a stream."""
+    rejected = 0
     while state[cursor] < end and (left := deadline - time.monotonic()) >= LIMIT / 2:
         at, records = _batch(engine.store.root / "events.jsonl", state[cursor], end)
         if at == state[cursor]:  # the log is shorter than it was
-            return
+            break
         if records:
             apart = cursor if cursor == "live" and at >= end else f"{cursor}-{state[cursor]}"
             resource = {"service.name": "workshop", "service.namespace": apart, "service.instance.id": state["id"], **({"host": to.host} if to.host else {})}
@@ -191,9 +192,11 @@ def send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: in
             if not 200 <= status < 300:
                 raise Failed(f"it answered {status}")
             if lost := _rejected(answer):  # not sent again, as that would double the ones it took
+                rejected += lost
                 print(f"Telemetry: the store took a batch but rejected {lost} of its events")
         state[cursor] = at
         engine.store.write(STATE, state)
+    return rejected
 
 
 @contextlib.contextmanager
@@ -250,9 +253,11 @@ def send_past(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Call
             raise ToolError("Another send of events is running, so try again in a moment.")
         state = _started(engine, log)
         try:
-            send(engine, to, state, "past", state["start"])
+            lost = send(engine, to, state, "past", state["start"])
         except Failed as bad:
             raise ToolError(f"The send stopped, as {bad}. Run it again to carry on from where it got to.") from None
+    if lost:
+        raise ToolError(f"Sent, but the store rejected {lost} of the events.")
     print("The past events are sent.")
 
 

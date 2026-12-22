@@ -6,7 +6,7 @@ Workshop takes the endpoint, headers, private CA and `host` label from your Clau
 
 A send adds at most 5 seconds to a tick. After a failed send, the events wait and go out in order. The tick and `workshop doctor` say why.
 
-A batch the store won't take holds up the later ones. Fix the cause of the error that `workshop doctor` gives. A store can also accept a batch and reject some events in it. Workshop prints the count and doesn't send those again.
+A batch the store won't take holds up the later ones. Fix the cause of the error that `workshop doctor` gives. A store can also accept a batch and reject some events in it. Workshop prints the count and doesn't send those again. `workshop send-past` then fails.
 
 `workshop send-past` sends the events from before telemetry was on. [Track Claude Code spend](../../../../docs/how-to/track-claude-code-spend.md#workshops-events) has the steps.
 
