@@ -199,6 +199,11 @@ def choices_of(card: Ask) -> list[tuple[int, str, str, str]]:
     return [(n, label, command, words) for n, (label, command, words) in zip(numbered(card), card.options) if command not in (TALK, SEND_BACK, DROP_IT)]
 
 
+def unmarked(label: str, words: str) -> str:
+    """An agent's option without the board's mark, for a line that already says `Recommendation`."""
+    return words if label == f"{words} (recommended)" else label
+
+
 def why_of(card: Ask) -> str:
     return next((line.removeprefix("Recommendation: ") for line in card.context if line.startswith("Recommendation: ")), "")
 
@@ -212,13 +217,13 @@ def fill(one: Found, asked: list[Ask]) -> None:
         one.why = why_of(card)
         return
     one.ask = "; ".join(card.question for card in asked)
-    one.why = " ".join(f"{card.question} {numbered(card)[0]}. {card.options[0][0]} {why_of(card)}" for card in asked if card.recommended)
+    one.why = " ".join(f"{card.question} {numbered(card)[0]}. {unmarked(card.options[0][0], card.options[0][2])} {why_of(card)}" for card in asked if card.recommended)
     for card in asked:
         one.why_now += [card.question, *reasons(card), *(f"{n}. {text}" for n, text, _, _ in choices_of(card))]
 
 
 def text_of(one: Found) -> str:
-    picked = next((text for n, text, _, _ in one.options if n == one.picked), "")
+    picked = next((unmarked(text, words) for n, text, _, words in one.options if n == one.picked), "")
     advice = f"{one.picked}. {picked}. {one.why}" if one.picked else one.why or "none"
     lines = [f"  {one.number}. {one.ask}", f"     Holds up: {one.holds_up}", f"     Recommendation: {advice}", f"     Age: {ago(time.time() - stamp(one.since))}"]
     return "\n".join(lines + ([f"     You chose {one.choice}. Press {one.your_key}."] if one.your_key else []))

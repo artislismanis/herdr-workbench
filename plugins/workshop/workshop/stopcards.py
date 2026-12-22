@@ -75,6 +75,8 @@ class Ask(NamedTuple):
     asked: str = ""  # the agent's ask, which a series sends
     links: tuple[tuple[str, str], ...] = ()  # what lies behind a stop's card, as kind and target
     numbers: tuple[int, ...] = ()  # the agent's own numbers for its rows, which its report cites
+    stop: tuple[str, ...] = ()  # the stop it was drawn from, which its run must still be at to send. Empty sends anyway
+    wrote: tuple[str, ...] = ()  # your typed words on the cards before this one
 
 def numbered(asking: Ask) -> list[int]:
     """The number each row of a card shows and is picked by."""
@@ -181,7 +183,7 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
         lines += [] if agent else [f"- {words}" for _, words in ordered]
         if reason := shown.reason():
             lines.append(f"Recommendation: {reason}" if agent else f"Recommendation: {dict(ordered)[first].rstrip('.')}, {reason}")
-        mine = tuple((words, command, words) for _, words in ordered) if agent else ()
+        mine = tuple((f"{words} (recommended)" if first and i == 0 else words, command, words) for i, (_, words) in enumerate(ordered)) if agent else ()
         numbers = tuple(number for number, _ in ordered) if agent else ()
         lines += [f"{ANSWERS}{card.ask}"] * (shown.ask != card.ask)
         title = shown.ask if len(found) == 1 else f"{n} of {len(found)}: {shown.ask}"
