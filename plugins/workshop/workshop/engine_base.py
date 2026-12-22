@@ -311,10 +311,14 @@ def blocked_by(parts: list[tuple[str, str, bool]], n: int) -> int:
 
 def listed(words: list[str]) -> list[str]:
     """The files and folders on an `OWNS:` or `FILES:` line, split by spaces or commas. A remark in brackets, such as `(high confidence)`, is no path. Raises ValueError where the line can't be used."""
-    # `a.py#two,one` is one odd name, not the part `two` and a file `one`
-    text = re.sub(r"#[^\s#,/]*,(?=[^\s#,]+(?![^\s,]))", " ", " ".join(words))
-    text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " ", text.replace(",", " "))
-    paths = [_whole(path) for word in text.split() if (path := word.strip("`").removeprefix("./"))]
+    text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " # ", " ".join(words).replace(",", " "))
+    paths: list[str] = []
+    for word in text.replace("`", "").split():
+        word = word.removeprefix("./")
+        if paths and not _stands_alone(word) and (found := NAMED_PART.fullmatch(paths[-1])):
+            paths[-1] = found[1]
+        if word and ("/" in word or not (word.startswith("#") or "[" in word)):
+            paths.append(_whole(word))
     if not paths:
         raise ValueError("names no path")
     if any(mark in path for path in paths for mark in "*?["):
@@ -356,6 +360,11 @@ def _whole(entry: str) -> str:
     """The bare path, unless the entry is a well formed part of a `NAMED` file."""
     found = NAMED_PART.fullmatch(entry)
     return entry if found and NAME.fullmatch(found[2]) else bare(entry)
+
+
+def _stands_alone(word: str) -> bool:
+    """Whether a word is sure to be a path, not one more part name."""
+    return not word.startswith("#") and ":" not in word and ("/" in word or bare(word).lower().endswith(NAMED))
 
 
 def _within(path: str, owner: str) -> bool:

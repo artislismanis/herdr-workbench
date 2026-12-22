@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import workstreams  # noqa: E402
-from workshop.engine_base import owned_files, shared  # noqa: E402
+from workshop.engine_base import listed, owned_files, shared  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case  # noqa: E402
 from test_plan_check import repo  # noqa: E402
@@ -35,6 +35,30 @@ class Sharing(unittest.TestCase):
                 self.assertEqual((shared([ours], [theirs]), shared([theirs], [ours])), (both, both))
 
 
+class AfterAPart(unittest.TestCase):
+    def test_a_word_after_a_part_that_is_no_clear_path_holds_the_file(self):
+        for line in (
+            "src/a.py#two, one",
+            "src/a.py#two, #one",
+            "src/a.py#two #one",
+            "`src/a.py`#one",
+            "src/a.py#two, three, one",
+            "src/a.py#two (and one)",
+            'src/a.py#two, EVENTS["x"]',
+            "src/a.py#two src/a.py:one",
+        ):
+            with self.subTest(line=line):
+                self.assertTrue(shared(listed([line]), ["src/a.py#one"]))
+
+    def test_a_clear_path_after_a_part_leaves_it_a_part(self):
+        for line in ("src/a.py#two src/b.py", "src/a.py#two, src/b.go", "src/a.py#two src/a.py#Board.draw", "`src/a.py#two`, `docs/`"):
+            with self.subTest(line=line):
+                self.assertEqual(shared(listed([line]), ["src/a.py#one"]), "")
+
+    def test_a_doubtful_word_stays_on_the_list(self):
+        self.assertEqual(listed(["src/a.py#two Makefile"]), ["src/a.py", "Makefile"])
+
+
 FILES = {"src/a.py": "def one():\n    pass\n\n\ndef two():\n    pass\n\n\nclass Board:\n    def draw(self):\n        pass\n\n\nEVENTS = {\"x\": 1}\n", "docs/x.md": "## Answering\n", "long.py": "if a:\n    pass\n" + "elif a:\n    pass\n" * 6000}
 
 
@@ -58,6 +82,9 @@ class CheckedNames(Case):
 
     def test_names_joined_by_a_comma_hold_the_file(self):
         self.holds("src/a.py#one", "src/a.py#two,one")
+
+    def test_a_name_after_a_space_holds_the_file(self):
+        self.holds("src/a.py#one", "src/a.py#two, one")
 
     def test_a_method_without_its_class_holds_the_file(self):
         self.holds("src/a.py#Board.draw", "src/a.py#draw")
