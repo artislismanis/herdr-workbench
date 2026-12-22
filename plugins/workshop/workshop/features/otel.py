@@ -25,7 +25,7 @@ from ..shell import ToolError
 from ..tools import OTEL_TAGS, claude_settings
 from . import Command
 
-STATE = "otel.json"  # the byte offsets in events.jsonl sent so far, the id of this state folder and the last failure said
+STATE = "otel.json"  # the byte offsets in events.jsonl sent so far, the id of this state folder, the last failure said, what waits behind a failed send and the count of rejected events
 LIMIT = 5  # seconds a tick gives the whole send
 WAIT = 30  # seconds the command gives each request
 BATCH = 200
@@ -150,18 +150,20 @@ def post(to: Target, body: bytes, wait: float) -> tuple[int, bytes]:
     return answer[0]
 
 
-def _batch(log: Path, start: int, end: int) -> tuple[int, list[dict[str, Any]]]:
-    """Up to BATCH lines from `start` as records, and the offset after them. A line that isn't an event is passed over."""
-    table, records = events.table(), []
+def _batch(log: Path, start: int, end: int, size: int) -> tuple[int, list[dict[str, Any]], dict[str, Any]]:
+    """Up to `size` lines from `start` as records, the offset after them and the last event read. A line that isn't an event is passed over."""
+    table, records, last = events.table(), [], {}
     with log.open("rb") as lines:
         lines.seek(start)
-        for _ in range(BATCH):
+        for _ in range(size):
             if start >= end or not (raw := lines.readline()).endswith(b"\n"):
                 break
             start += len(raw)
             with contextlib.suppress(ValueError, KeyError, TypeError):
-                records.append(record(json.loads(raw), table))
-    return start, records
+                line = json.loads(raw)
+                records.append(record(line, table))
+                last = line
+    return start, records, last
 
 
 def _end(log: Path) -> int:
@@ -178,23 +180,39 @@ def _rejected(answer: bytes) -> int:
 
 
 def send(engine: Engine, to: Target, state: dict[str, Any], cursor: str, end: int, deadline: float = math.inf) -> int:
-    """Sends oldest first and moves the offset under `cursor` past what the store took. Each request of a backlog gets a `service.namespace` of its own: the collector sends them on in any order, and Loki drops what comes late to a stream."""
-    rejected = 0
+    """Sends oldest first and moves the offset under `cursor` past what the store took. A backlog gets a `service.namespace` for each batch: the collector sends them on in any order, and Loki drops what comes late to a stream. After a failed send, events go one at a time until none wait, taking turns at 100 names, as Loki limits how many streams it holds."""
+    rejected, sent = 0, 0
+    behind = state.setdefault("behind", {})  # the cursors sending one at a time, each with why its last send failed
     while state[cursor] < end and (left := deadline - time.monotonic()) >= LIMIT / 2:
-        at, records = _batch(engine.store.root / "events.jsonl", state[cursor], end)
+        at, records, last = _batch(engine.store.root / "events.jsonl", state[cursor], end, 1 if cursor in behind else BATCH)
         if at == state[cursor]:  # the log is shorter than it was
             break
         if records:
-            apart = cursor if cursor == "live" and at >= end else f"{cursor}-{state[cursor]}"
+            if cursor in behind:
+                apart = f"{cursor}-one-{sent % 100}"
+                sent += 1
+            else:
+                apart = cursor if cursor == "live" and at >= end else f"{cursor}-{state[cursor]}"
             resource = {"service.name": "workshop", "service.namespace": apart, "service.instance.id": state["id"], **({"host": to.host} if to.host else {})}
             body = {"resourceLogs": [{"resource": {"attributes": _attributes(resource)}, "scopeLogs": [{"scope": {"name": "workshop"}, "logRecords": records}]}]}
-            status, answer = post(to, json.dumps(body).encode(), min(left, WAIT))
-            if not 200 <= status < 300:
-                raise Failed(f"it answered {status}")
+            try:
+                status, answer = post(to, json.dumps(body).encode(), min(left, WAIT))
+                if not 200 <= status < 300:
+                    raise Failed(f"it answered {status}")
+            except Failed as bad:
+                waiting = f", with the `{last['type']}` event of `{last.get('repo')}` {last.get('key')} at {last['at']} waiting" if len(records) == 1 else ""
+                behind[cursor] = f"{bad}{waiting}"
+                engine.store.write(STATE, state)
+                raise
+            if cursor in behind:
+                behind[cursor] = ""
             if lost := _rejected(answer):  # not sent again, as that would double the ones it took
                 rejected += lost
+                state["rejected"] = state.get("rejected", 0) + lost
                 print(f"Telemetry: the store took a batch but rejected {lost} of its events")
         state[cursor] = at
+        if at >= end:
+            behind.pop(cursor, None)
         engine.store.write(STATE, state)
     return rejected
 
@@ -266,8 +284,15 @@ def doctor(cfg: dict[str, Any]) -> list[Result]:
         return []
     path = state_root() / STATE  # not through a Store, which makes its folder
     state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    said = f"the last send failed, as {state['said']}" if state.get("said") else ""
-    note = GRPC if to.grpc else said
+    behind = state.get("behind", {})
+    notes = []
+    if why := behind.get("live"):
+        notes.append(f"the last send failed, as {why}")
+    if why := behind.get("past"):
+        notes.append(f"the last `workshop send-past` failed, as {why}. Run it again")
+    if count := state.get("rejected"):
+        notes.append(f"the store rejected {count} of the events, which aren't sent again")
+    note = GRPC if to.grpc else ". ".join(notes)
     return [Result("events go to the telemetry store", True, note=note)]  # a store that is down must not fail an update
 
 

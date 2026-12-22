@@ -228,6 +228,10 @@ class Outage(Telemetry):
         self.assertIn("rejected 1", self.tick())
         self.assertEqual(self.tick(), "")
         self.assertEqual(len(self.server.got), 1)
+        self.server.reply = lambda body: (200, {})
+        self.note("ready")
+        self.tick()
+        self.assertIn("rejected 1", otel.doctor({})[0].note)
 
     def test_a_dead_store_costs_a_tick_no_more_than_the_limit(self):
         def drip(taken):
@@ -318,6 +322,32 @@ class Past(Telemetry):
         self.server.reply = lambda body: (200, {})
         self.past()
         self.assertEqual(self.types(), ["resumed", "ready", "approved"])
+
+    def test_doctor_names_the_past_event_that_waits_while_live_ones_go(self):
+        self.note("resumed")
+        self.on()
+        self.server.reply = lambda body: (400, {})
+        with self.assertRaisesRegex(ToolError, "400"):
+            self.past()
+        self.server.reply = lambda body: (200, {})
+        self.note("ready")
+        self.tick()
+        self.assertRegex(otel.doctor({})[0].note, "send-past.*400.*`resumed` event of `r` 7")
+        self.past()
+        self.assertEqual(otel.doctor({})[0].note, "")
+
+    def test_events_sent_one_at_a_time_take_turns_at_a_set_number_of_streams(self):
+        self.on()
+        for _ in range(103):
+            self.note("resumed")
+        self.server.reply = lambda body: (503, {})
+        self.tick()
+        self.server.reply = lambda body: (200, {})
+        with mock.patch.object(otel, "LIMIT", 60):
+            self.tick()
+        streams = [attributes(body["resourceLogs"][0]["resource"])["service.namespace"] for _, _, body, status in self.server.got if status == 200]
+        self.assertEqual((len(streams), len(set(streams))), (103, 100))
+        self.assertEqual(streams[:2], ["live-one-0", "live-one-1"])
 
 
 if __name__ == "__main__":
