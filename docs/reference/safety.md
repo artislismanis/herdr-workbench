@@ -136,6 +136,7 @@ A hook replaces each token in the output of a tool with `<hidden secret>` before
 - **A call that fails.** Claude Code lets no hook change the output of a command or an MCP tool that ends in an error. Where that output holds a token the hook knows, the run says so, if there is one.
 - **A hook that breaks or runs out of time.** The output goes through as it was. The run says so, if there is one.
 - **Another `PostToolUse` hook that rewrites output.** Where two hooks return `updatedToolOutput`, Claude reads the one that ends last. A slower hook of yours can bring a token back, and the run doesn't say so. `workshop doctor` warns where your settings or those of a repo hold one. It doesn't read the hooks of plugins.
+- **A token in another form.** The hook misses one that a line break or a colour code splits, and one in base64.
 - **`Monitor` events.** No hook sees that text, and nothing reports it. The hook does cover a `Read` of the output file of a background command.
 - **Files on disk.** The raw text stays in the output file of a background command. It stays too in the file Claude Code saves for a large output.
 - **Telemetry.** By default it gets the size of each result and no text. With tracing on and `OTEL_LOG_TOOL_CONTENT=1` it gets the raw output, token and all. Leave that off.
