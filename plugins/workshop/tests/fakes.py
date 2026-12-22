@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -92,6 +93,16 @@ class FakeTickets(FakeSource):
 
     def labels(self, key):
         return self.labelled
+
+ALONE = {"merge": ["S-low"], "admin": ["S-low"]}
+
+
+def allow_merges(case):
+    """Every PR reads as an S-low ticket's, for a test about what happens where the repo's `without_me` allows a merge."""
+    patcher = mock.patch("workshop.without_me.merge_check", return_value=("", "S-low"))
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
 
 class OnAPr(unittest.TestCase):
     """A run that fixes your own PR, whose checks a test sets."""

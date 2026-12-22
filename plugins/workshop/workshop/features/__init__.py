@@ -37,8 +37,9 @@ def having(hook: str) -> dict[str, ModuleType]:
 
 
 def bad_settings(cfg: Mapping[str, Any]) -> str:
-    """What the first feature file that objects says about the config table of its own name."""
-    return next((bad for name, module in having("check_settings").items() if name in cfg and (bad := module.check_settings(cfg[name]))), "")
+    """What the first feature file that objects says about the config table of its own name, or about the whole config."""
+    own = next((bad for name, module in having("check_settings").items() if name in cfg and (bad := module.check_settings(cfg[name]))), "")
+    return own or next((bad for module in having("check_config").values() if (bad := module.check_config(cfg))), "")
 
 
 def doctor_results(cfg: dict[str, Any]) -> list[Any]:

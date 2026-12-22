@@ -74,7 +74,8 @@ After each look, keep one `sleep 300` in the background. Do this even when nothi
 - A gate, or a conflict fix waiting to push, is not a plain stop: `answer` there pushes or sends back, as `approve` and `reject` do. Never answer one without the person's go.
 - A go on a test covers it to the result. Push the agent on at each pause, and report only the result.
 - Name a run by its ticket and title. Name a pipeline or job by its name, with a link. A bare id tells the person nothing.
-- Ask before you merge, approve, post to people, drop a run or touch preprod or prod. Ask even where it looks routine.
-- Your settings refuse what git history can't undo, such as a force push, `git reset --hard` or `git restore`, and the `gh` commands that merge, review, comment, close or delete. A `workshop` command can still merge and post, so ask first. They also refuse writes to workshop's config and to its state outside the run folders, so give the person a config change to make. For anything else they refuse, give the person the command.
+- Ask before you approve, post to people, drop a run or touch preprod or prod. Ask even where it looks routine.
+- `without_me` in the config table of each repo says what you may merge without the person. `workshop doctor` prints it. Run `workshop merge <url>`, and it refuses the rest. The person then presses `M` on the board, or runs the command in their own terminal. Their word in this chat doesn't lift it.
+- Your settings refuse what git history can't undo, such as a force push, `git reset --hard` or `git restore`, and the `gh` commands that merge, review, comment, close or delete. A `workshop` command can still post, so ask first. They also refuse writes to workshop's config and to its state outside the run folders, so give the person a config change to make. For anything else they refuse, give the person the command.
 - Leave the code of a run to its own agent. Fix a run by steering it, never by writing to its files.
 - On the person's word, tidy git in the worktree of a stopped run. Fast-forward or check out its branch. Throw away edits that a tool made and the agent never staged. Then retry the run.

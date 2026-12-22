@@ -19,6 +19,7 @@ A file in `features/` can hold any of these names:
 
 - `COMMANDS` and `EVENTS`: a dict of name to `Command` or `Event`. Mark a command `reads=True` where it changes nothing. Run agents are [refused](safety.md#safety) the rest.
 - `check_settings(table)`: checks the config table with the same name as the file. It returns what is wrong, or an empty string.
+- `check_config(cfg)`: the same for the whole config, such as a setting in the table of each repo.
 - `doctor(cfg)`: a list of results, printed after those of workshop.
 - `consult(engine, cfg)`: work on each tick, outside the lock.
 - `settle(engine, found)`: gets what `consult` returned, inside the lock. An empty return skips it.
