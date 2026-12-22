@@ -1246,7 +1246,11 @@ class Tools:
     def notify(self, title: str, body: str) -> None:
         # Best effort: a notification must never stop a run.
         # A click on a notification sent this way does nothing in herdr, so it says how to reach the board.
-        herdr_run(["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"], capture_output=True)
+        argv = ["herdr", "notification", "show", title, "--body", f"{body} {OPEN_BOARD}", "--sound", "request"]
+        for _ in range(3):
+            if '"rate_limited"' not in herdr_run(argv, capture_output=True, text=True).stdout:
+                return
+            time.sleep(1)  # herdr shows one a second and drops the rest
 
     def screen(self, pane: str) -> str:
         """What a pane is showing, on one line: usually the prompt that stopped its agent. Only the last 300 characters, to say in a reason."""

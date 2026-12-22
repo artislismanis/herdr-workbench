@@ -3,7 +3,7 @@
 from collections.abc import Callable
 from datetime import datetime
 
-from .boardview import WORK, Standing, Waiting, Work, working
+from .boardview import WORK, Standing, Waiting, Work, heading, working
 from .review import decisions
 from .store import FOCUS, Store, stamp
 from .throttle import in_hours
@@ -28,17 +28,17 @@ def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, 
         key = f"{run.repo}/{run.key}"
         if key in stops and seen.get(key, [])[:2] == list(stops[key]):
             kept[key] = seen[key]  # snoozed or not, so waking it sends no second one
-    for row in standing.asks():
-        run = row.run
-        if not run or run.status not in ("parked", "waiting") or (key := f"{run.repo}/{run.key}") not in stops:
+    for row, run in ((row, run) for row in standing.asks() for run in row.people):
+        if run.status not in ("parked", "waiting") or heading(run) != "Needs you" or (key := f"{run.repo}/{run.key}") not in stops:
             continue
         if key not in kept:
             if now - stamp(stops[key][1]) < NOTICE_AFTER:
                 continue
             kept[key] = [*stops[key], now]
             due.append((row.ref, run))
-        sent = datetime.fromtimestamp(kept[key][2])
-        rows["|".join(row.ref)] = sent.date().isoformat() if in_hours(sent, work) else UNSEEN
+        if run is row.run:  # the reminder is for the row, under the run it names
+            sent = datetime.fromtimestamp(kept[key][2])
+            rows["|".join(row.ref)] = sent.date().isoformat() if in_hours(sent, work) else UNSEEN
     store.write(NOTICED, kept)  # first, so a notification that fails isn't sent every 5 minutes
     for ref, run in due:
         store.write(FOCUS, {"ref": list(ref), "at": now})
