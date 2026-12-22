@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, hidden, leaks, livecheck, prs, system, transcripts, workstreams
+from . import cost, hidden, leaks, livecheck, prs, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -1761,6 +1761,14 @@ class Tools:
         """The commands that revert what's been committed since old, newest first. One can't cover both kinds, as a merge needs its first parent named."""
         found = run("git", "log", "--first-parent", "--format=%H %P", f"{old}..HEAD", cwd=work).splitlines()
         return [f"git revert {'-m 1 ' if len(parents) > 1 else ''}{commit[:12]}" for commit, *parents in (line.split() for line in found) if old not in parents[1:]]  # a merge of old itself brought in nothing that wasn't pushed already
+
+    def scan(self, work: Path, since: str) -> str:
+        """What the scanners find in the files changed since, uncommitted and new ones included."""
+        try:
+            changed = _names(work, "diff", "--name-only", "--no-renames", "--diff-filter=d", since, self.proof_snapshot(work), "--")
+        except (ToolError, OSError):
+            return "- Every scanner skipped, so nothing is known: git couldn't list the changed files"
+        return scanners.scan(work, changed)
 
     def secrets_committed(self, work: Path, since: str, base: str) -> list[str]:
         """Files that look like secrets, and lines that do as path:line, added or changed by a commit after since that isn't the base's. A merge counts only what differs from both its sides."""
