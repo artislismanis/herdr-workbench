@@ -67,11 +67,11 @@ Nothing but the size and risk labels reaches the ticket before your yes. Where t
 
 No work starts on a ticket until it has one size and one risk, held as labels where the tracker takes them. `workshop start`, `workshop prepare` and the timer all check first.
 
-- Where a label is missing, a model reads the ticket and workshop writes one. A label that is there stays, in any case, so `Size-S` counts.
+- Where a label is missing, a model reads the ticket and workshop writes one. A label that is there stays. Capitals don't matter, so `Size-S` counts.
 - A size or risk you chose at prepare beats the label, and goes back on a ticket that lost it.
 - Where the read fails, or a ticket has two labels of one kind, it doesn't start. It shows under Needs you with the reason.
 - After a failed read, the timer reads no ticket for 10 minutes. It waits an hour to read that ticket again. A usage limit that resets later makes both waits longer. Your `start` or `prepare` reads at once.
-- A ticket you label by hand while it waits starts on the next tick.
+- Where you give a waiting ticket both labels by hand, the next tick can start it.
 - The Needs you row goes once the ticket has both labels, starts or closes. It also goes once you take a queued ticket out of the queue.
 - Follow-ups, sweeps and `HANDOFF: new` lines put both labels on new tickets, where the tracker takes labels. Where the read fails, nothing is filed.
 
