@@ -16,6 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from board_fakes import run as saved_run  # noqa: E402
 from workshop import __main__ as cli  # noqa: E402
 from workshop import tools, updates  # noqa: E402
+from workshop.engine_base import INSTALL_DUE  # noqa: E402
+from workshop.features import land  # noqa: E402
 from workshop.shell import ToolError, Unanswered  # noqa: E402
 from workshop.doctor import up_to_date  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -201,6 +203,20 @@ class Update(unittest.TestCase):
             updates.update(self.store, self.tools, self.clone, self.link, agents=False)
         self.tools.commit_checks.return_value = GREEN
         self.assertTrue(updates.update(self.store, self.tools, self.clone, self.link, agents=False).startswith(updates.INSTALLED))
+
+    def due(self):
+        self.store.write(INSTALL_DUE, {"due": True})
+        engine = mock.Mock(store=self.store, tools=self.tools)
+        return engine, lambda: land.tick_last(engine, {"lead": {"act": ["merge"]}, "repos": {}})
+
+    def test_the_tick_installs_once_main_passes_and_tells_a_failure_once(self):
+        engine, last = self.due()
+        with mock.patch.object(updates, "git", return_value="c1"), mock.patch.object(updates, "update", side_effect=updates.Waiting("running")) as update:
+            self.assertFalse(last())
+            update.side_effect = ToolError("install failed")
+            self.assertTrue(last())
+            self.assertFalse(last())
+        self.assertEqual((update.call_count, update.call_args.kwargs, engine.tools.notify.call_count), (2, {"agents": False}, 1))
 
     def test_a_finished_run_has_no_agent_to_ask_about(self):
         self.merge()

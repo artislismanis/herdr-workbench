@@ -1229,6 +1229,18 @@ class CheckOutcomes(unittest.TestCase):
         self.assertEqual(calls, ["poll", "sync"])
         self.assertEqual(free, [True])
 
+    def test_an_install_runs_last_with_the_lock_held_and_ends_the_tick(self):
+        calls = []
+
+        def install(engine, cfg):
+            calls.append(("install", cli.locked(self.root, lambda: None)))
+            return True
+
+        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps")
+        with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("poll", side_effect=lambda *a: calls.append("poll")), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False), mock.patch("workshop.features.land.tick_last", install):
+            cli.timed_tick(self.engine, self.cfg, self.root)
+        self.assertEqual(calls, [("install", False)])
+
     def test_a_dead_telemetry_store_holds_no_lock_and_the_ticks_work_goes_on(self):
         env = {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1"}
         (self.root / "settings.json").write_text(json.dumps({"env": env}), encoding="utf-8")

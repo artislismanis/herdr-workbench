@@ -10,13 +10,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import updates  # noqa: E402
 from workshop.engine_base import DROPPED, INSTALL_DUE, MERGING  # noqa: E402
 from workshop.features import land  # noqa: E402
 from workshop.merging import cancel, finish_merges, merge  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
-from workshop.tools import _checks  # noqa: E402
+from workshop.tools import Tools, _checks  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case  # noqa: E402
 
@@ -166,6 +165,33 @@ class Lands(Case):
         self.engine.store.write(MERGING, {TOP: {}})
         self.assertEqual(self.tick(), [])
 
+    def test_another_repo_goes_ahead_and_owes_no_install(self):
+        self.engine.store.write(MERGING, {TOP: {}})
+        with cli_patch("repo_of", side_effect=lambda cfg, url: ("other" if url == TOP else "repo", "9")), mock.patch("workshop.merging.github_repo", return_value="o/elsewhere"):
+            self.assertEqual(self.tick(), [(URL, "a1")])
+        self.assertEqual(self.engine.store.read(INSTALL_DUE), {})
+
+    def test_a_base_that_starts_running_holds_a_waiting_merge(self):
+        self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", RUNNING))
+        self.tick()
+        self.tools.ci, self.tip, self.now = GREEN, RUNNING, self.now + 200
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual((self.merged, list(self.engine.store.read(MERGING)), self.tools.notes), ([], [URL], []))
+        self.tip = GREEN
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual(self.merged, [(URL, "a1")])
+
+    def test_an_open_thread_leaves_the_draft_as_it_is(self):
+        self.tools.open_threads = lambda url: 1
+        self.tick()
+        self.assertEqual((self.tools.pr["isDraft"], len(self.tools.notes), self.merged), (True, 1, []))
+
+    def test_a_change_during_the_wait_after_leaving_draft_stops_it(self):
+        self.tools.mark_ready = lambda work, url: self.tools.pr.update(isDraft=False)
+        self.engine.wait = lambda seconds: self.verdict("CHANGES_NEEDED")
+        self.assertEqual(self.tick(), [])
+        self.assertEqual(self.tools.notes, [])
+
     def test_a_stack_lands_whole_from_its_top_or_not_at_all(self):
         self.engine.store.save(type(self.run_)(**{**self.run_.__dict__, "key": "DE-2", "pr": TOP}))
         self.tools.stacked, self.tools.below = True, ()
@@ -179,18 +205,25 @@ class Lands(Case):
         self.files = [".github/x"]
         self.assertEqual(self.tick(), [])
         self.files = ["a.py"]
+        self.tools.open_threads = lambda url: int(url == TOP)
+        self.tick()
+        self.tick()
+        self.assertEqual((self.merged, ready, len(self.tools.notes)), ([], [URL, TOP], 1))  # one bad layer, told once
+        self.tools.open_threads = lambda url: 0
+        self.engine.store.write("landing.json", {})
         self.assertEqual(self.tick(), [])  # marked ready, so it waits a tick
         self.assertEqual((self.tick(), ready), ([3], []))
         self.assertEqual({e["pr"] for e in self.kinds("landed_by_tick")}, {URL, TOP})
 
-    def test_it_installs_once_main_passes_and_tells_a_failure_once(self):
-        self.engine.store.write(INSTALL_DUE, {"due": True})
-        with mock.patch.object(updates, "git", return_value="c1"), mock.patch.object(updates, "update", side_effect=updates.Waiting("running")) as update:
-            self.assertFalse(land.tick_last(self.engine, self.cfg()))
-            update.side_effect = ToolError("install failed")
-            self.assertTrue(land.tick_last(self.engine, self.cfg()))
-            self.assertFalse(land.tick_last(self.engine, self.cfg()))
-        self.assertEqual((update.call_count, update.call_args.kwargs, len(self.tools.notes)), (2, {"agents": False}, 1))
+
+class StackCalls(unittest.TestCase):
+    def test_it_reads_the_open_layers_and_merges_by_the_stacks_number(self):
+        layers = {"pull_requests": [{"html_url": "a", "state": "merged"}, {"html_url": URL, "state": "open"}]}
+        with mock.patch.object(Tools, "_stack", return_value={"number": 3}), mock.patch("workshop.tools.run_json", return_value=layers):
+            self.assertEqual(Tools().stack_layers(URL), (3, [URL]))
+        with mock.patch.object(Tools, "_method", return_value="--squash"), mock.patch("workshop.tools.run") as ran:
+            Tools().stack_merge(Path("/w"), 3, URL)
+        ran.assert_called_once_with("gh", "stack", "merge", "3", "--yes", "--squash", cwd=Path("/w"))
 
 
 class ListedTwice(unittest.TestCase):

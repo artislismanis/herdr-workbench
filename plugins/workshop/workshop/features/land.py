@@ -4,7 +4,7 @@ from typing import Any
 
 from .. import updates
 from ..engine import STOPS, Engine
-from ..engine_base import INSTALL_DUE, LANDING, MERGING, unfinished
+from ..engine_base import INSTALL_DUE, LANDING, MERGING, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
 from ..merging import give_up, in_the_way, merge_stack, note_landing, tick_merge
@@ -44,13 +44,18 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
     if not (pr["isDraft"] or entry):  # a person marked it ready
         return False
     head, checks = engine.tools.checks(url)
-    if entry and not entry["head"] and unfinished(checks):  # it set out, and its checks are running
-        return True
     number, urls = engine.tools.stack_layers(url) if engine.tools.in_stack(url) else (0, [url])
     if urls[-1] != url:  # a stack lands from its top
         return False
     seen = {layer: (head, checks) if layer == url else engine.tools.checks(layer) for layer in urls}
     heads = ",".join(found for found, _ in seen.values())
+    if entry and not entry["head"]:  # it set out
+        if any(unfinished(found) for _, found in seen.values()):
+            return True
+        if number and any(ci_state(found) == "failed" for _, found in seen.values()):  # marked ready, so nothing else tells
+            give_up(engine, cfg, url, {"run": ""}, "Checks failed on the stack once it was marked ready.")
+            note_landing(engine, url, heads)
+            return False
     if entry and entry["head"] == heads:
         return False
     why, cells = merge_check(engine, cfg, name, url)
@@ -62,7 +67,7 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
             if not merge_stack(engine, cfg, url, number, {layer: found for layer, (found, _) in seen.items()}):
                 note_landing(engine, url, "")
         else:
-            tick_merge(engine, cfg, url, head)
+            tick_merge(engine, cfg, url, head, lambda: "" if delivered(engine, name, url) and not review_hold(engine, name, url, cells[0], head) else "its run or its reviews changed")
     except STOPS as failed:
         note_landing(engine, url, "")  # first, so a read that fails below leaves it to be tried again
         now = engine.tools.pr_state(url, fresh=True)
