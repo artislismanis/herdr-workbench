@@ -11,7 +11,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine_base import DROPPED, INSTALL_DUE, MERGING  # noqa: E402
-from workshop.features import land  # noqa: E402
+from workshop import merging  # noqa: E402
+from workshop.features import asks, land  # noqa: E402
 from workshop.merging import cancel, finish_merges, merge  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
@@ -29,7 +30,7 @@ class Lands(Case):
     def setUp(self):
         super().setUp()
         self.run_ = self.to_verify()
-        self.run_.pr, self.run_.cell, self.run_.status = URL, "S-low", "done"
+        self.run_.pr, self.run_.cell, self.run_.status, self.run_.pushed, self.run_.opened = URL, "S-low", "done", "a1", False
         self.engine.save(self.run_)
         self.tools.pr = {"isDraft": True, "reviewDecision": "", "baseRefName": "main"}
         self.tools.heads, self.tools.ci_head, self.tools.ci, self.tools.required = ["a1"], "a1", GREEN, ("ci",)
@@ -45,7 +46,7 @@ class Lands(Case):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def cfg(self, act=("merge",)):
+    def cfg(self, act=("land", "merge")):
         return {"lead": {"act": list(act)}, "repos": {"repo": {"path": str(self.root), "without_me": {"merge": ["S-low", "M-medium"], "admin": ["S-low", "M-medium"]}}}}
 
     def tick(self, **how):
@@ -73,6 +74,82 @@ class Lands(Case):
         self.tools.pr_state = self.tools.checks = mock.Mock(side_effect=AssertionError)
         self.assertEqual(self.tick(act=()), [])
         self.tools.pr_state.assert_not_called()
+
+    def test_no_land_in_act_makes_no_call_to_github(self):
+        self.tools.pr_state = self.tools.checks = mock.Mock(side_effect=AssertionError)
+        self.assertEqual(self.tick(act=("merge",)), [])
+        self.tools.pr_state.assert_not_called()
+
+    def test_doctor_says_whether_landing_is_on(self):
+        self.assertEqual(land.doctor(self.cfg(act=("merge",)))[0].note, "off, as `[lead] act` leaves out land")
+        self.assertTrue(land.doctor(self.cfg())[0].note.startswith("on:"))
+
+    def other(self, key, **fields):
+        run = type(self.run_)(**{**self.run_.__dict__, "key": key, **fields})
+        self.engine.save(run)
+        return run
+
+    def test_a_push_by_someone_else_waits_for_the_lead_at_low_risk(self):
+        self.change(pushed="a0")
+        self.assertEqual(self.tick(), [])
+        self.verdict("PASS")
+        self.assertEqual(self.tick(), [(URL, "a1")])
+
+    def test_a_run_that_is_not_finished_holds_it(self):
+        for why, fields in (
+            ("at work", {"status": "running", "fixing": True}),
+            ("parked", {"status": "parked", "replying": True}),
+            ("waiting on you", {"status": "waiting", "replying": True}),
+            ("an unsent reply", {"status": "done", "replying": True}),
+            ("commits not pushed", {"status": "done", "fixing": True, "replied": True, "left_unpushed": 1}),
+            ("a review started again", {"status": "running", "independent": True, "offered": True, "read_head": "a1"}),
+        ):
+            with self.subTest(why), mock.patch.object(self.engine.store, "all", return_value=[self.run_, self.other("DE-7", **fields)]):
+                self.assertEqual((self.tick(), self.tools.notes), ([], []))
+
+    def test_an_open_decision_that_names_it_holds_it(self):
+        for named in ("DE-1", URL, "#9"):
+            with self.subTest(named), mock.patch("workshop.features.asks.listing", return_value=[asks.Found("x", "lead", f"Is {named} safe to merge?")]):
+                self.assertEqual(self.tick(), [])
+        with mock.patch("workshop.features.asks.listing", return_value=[asks.Found("x", "lead", "Is DE-12 or #90 safe?")]):
+            self.assertEqual(self.tick(), [(URL, "a1")])
+
+    def test_each_condition_is_checked_again_after_leaving_draft_and_before_the_merge(self):
+        def thread():
+            self.tools.open_threads = lambda url: 1
+
+        changes = (
+            ("main goes red", lambda: setattr(self, "tip", RED)),
+            ("main starts CI", lambda: setattr(self, "tip", RUNNING)),
+            ("the label turns high", lambda: setattr(self, "labels", ["size-s", "risk-high"])),
+            ("changes are requested", lambda: self.tools.pr.update(reviewDecision="CHANGES_REQUESTED")),
+            ("a thread opens", thread),
+            ("merge-after is set", lambda: self.change(merge_after="DE-0 ships")),
+            ("a run starts", lambda: self.other("DE-7", status="running", fixing=True)),
+            ("release steps appear", lambda: self.tools.pr.update(body="## Release steps\n\n- Refresh it.\n")),
+        )
+        for when in ("the wait after leaving draft", "the last read before the merge"):
+            for why, change in changes:
+                with self.subTest(why=why, when=when):
+                    self.setUp()
+                    if when.startswith("the wait"):
+                        self.engine.wait = lambda seconds, change=change: change()
+                    else:
+                        self.tools.pr["isDraft"] = False
+                        self.engine.store.write("landing.json", {URL: {"head": ""}})
+                        self.tools.against_base = self.changing_at_the_last_read(change)
+                    self.assertEqual(self.tick(), [])
+
+    def changing_at_the_last_read(self, change):
+        read, seen = self.tools.against_base, []
+
+        def against_base(url, head):
+            seen.append(url)
+            if len(seen) == 3:  # the check before the turn, merge()'s first and merge()'s own read
+                change()
+            return read(url, head)
+
+        return against_base
 
     def test_what_the_lead_is_left(self):
         for why, attr, value in (
@@ -158,6 +235,7 @@ class Lands(Case):
         self.tick()
         self.assertEqual((self.tools.merge.call_count, len(self.tools.notes)), (1, 1))
         self.tools.heads, self.tools.ci_head = ["a2"], "a2"
+        self.change(pushed="a2")
         self.tick()  # no longer a draft, and still the tick's to try
         self.assertEqual((self.tools.merge.call_count, len(self.tools.notes)), (2, 2))
 
@@ -214,6 +292,28 @@ class Lands(Case):
         self.assertEqual(self.tick(), [])  # marked ready, so it waits a tick
         self.assertEqual((self.tick(), ready), ([3], []))
         self.assertEqual({e["pr"] for e in self.kinds("landed_by_tick")}, {URL, TOP})
+
+    def test_a_stack_head_that_moves_after_its_checks_stops_the_merge(self):
+        self.engine.store.save(type(self.run_)(**{**self.run_.__dict__, "key": "DE-2", "pr": TOP}))
+        self.tools.stacked, self.tools.below = True, ()
+        self.tools.pr["isDraft"] = False
+        self.engine.store.write("landing.json", {TOP: {"head": ""}})
+        self.tools.open_below = lambda url: [{"html_url": URL, "base": {"ref": "main"}}] if url == TOP else []
+        self.tools.stack_layers = lambda url: (3, [URL, TOP])
+        self.tools.stack_merge = lambda work, number, url: self.merged.append(number)
+        self.tools.stack_base = lambda url: "main"
+        real, held = merging.hold, []
+
+        def moves_after_the_last_hold(*args, **kwargs):
+            found = real(*args, **kwargs)
+            held.append(found)
+            if len(held) == 4:  # both layers, before marking ready and again before the merge
+                self.tools.heads, self.tools.ci_head = ["a2"], "a2"
+            return found
+
+        with mock.patch("workshop.merging.hold", moves_after_the_last_hold):
+            self.assertEqual(self.tick(), [])
+        self.assertEqual(len(self.kinds("merge_refused")), 1)
 
 
 class StackCalls(unittest.TestCase):

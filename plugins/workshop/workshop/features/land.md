@@ -1,14 +1,19 @@
 ## Landing from the tick
 
-The tick merges the draft of a finished run, so it doesn't wait for you or the Lead. It needs `merge` in `[lead] act` and the size and risk in [`without_me.merge`](without_me.md). Without `merge`, the tick lands nothing and asks GitHub nothing for this. Your own waiting merges still finish.
+The tick merges the draft of a finished run, so it doesn't wait for you or the Lead. It needs `land` and `merge` in `[lead] act`, and the size and risk in [`without_me.merge`](without_me.md). Without both words, the tick lands nothing and asks GitHub nothing for this. `workshop doctor` says whether it is on. Your own waiting merges still finish.
 
 Each merge goes through [the rules for a merge without you](without_me.md). The tick also needs these:
 
 - Each check on the PR and on the tip of the base has passed, and none the base requires is missing.
+- At low risk, the head is the commit the run pushed, or an AI review passed on it.
 - At medium or high risk, an AI review passed on that exact commit. That is `ai-review` in a run on the PR, or an independent review.
 - No independent review of that commit says `CHANGES_NEEDED`.
 - Any independent review the run asks for has ended.
 - No PR it lands has an open thread.
+- Every other run on the PR has finished, with nothing unsent or unpushed.
+- No [open decision](asks.md) names the ticket or the PR.
+
+The tick checks all of this before the PR leaves draft. It checks all of it again right before the merge. An open offer to merge after a clean independent review holds nothing. Nor does the offer to review the draft yourself.
 
 A review stays good where the tick's waiting merge brings in the base cleanly. A base merged in before the tick starts needs a new review. So does a conflict fix.
 
@@ -20,7 +25,8 @@ The tick waits, tells nobody and tries again while:
 
 - A check on the PR or the base has not passed.
 - The PR sits on a lower layer or has a `merge-after` order.
-- A run is at work on the PR.
+- Another run on the PR has not finished.
+- An open decision names the ticket or the PR.
 - GitHub is offline.
 
 These are left to the Lead, also without a notice:
@@ -31,10 +37,11 @@ These are left to the Lead, also without a notice:
 - A PR whose list of files can't be read in full.
 - A PR that conflicts.
 - A PR whose `ai-review` you passed by hand.
+- A PR someone else pushed to, with no review of that commit.
 - A PR you marked ready yourself.
 - A PR no finished run delivered.
 
-A merge that fails is told once, with its reason. The tick leaves that PR alone until its head changes.
+An open thread, asked changes or a missing review is a failed merge. A failed merge is told once, with its reason. The tick leaves that PR alone until its head changes. Where one of the rules for the Lead turns true while a merge waits for checks, you are told that too.
 
 ### A stack
 

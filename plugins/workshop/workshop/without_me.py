@@ -72,7 +72,7 @@ def merge_refusal(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> s
     return merge_check(engine, cfg, name, url)[0]
 
 
-def not_ready(engine: Engine, url: str, admin: bool) -> str:
+def not_ready(engine: Engine, url: str, admin: bool, drafts: bool = False) -> str:
     """What a merge with no person still waits for: a review that asks for changes, one the branch rules ask for unless `admin` skips it, and whatever would stop a layer below it."""
     states = {layer: engine.tools.pr_state(layer, fresh=True) for layer in landing(engine, url)}
     for layer, pr in states.items():
@@ -80,7 +80,7 @@ def not_ready(engine: Engine, url: str, admin: bool) -> str:
             return f"{layer} has changes requested"
         if layer == url:
             continue
-        if pr["isDraft"]:
+        if pr["isDraft"] and not drafts:
             return f"{layer} is a draft"
         if ci_state(engine.tools.checks(layer)[1]) == "failed":
             return f"{layer} has checks failed"
@@ -114,10 +114,10 @@ def skips_review(engine: Engine, cfg: dict[str, Any], name: str, url: str, pendi
     return set(cells) <= set(allowed(cfg, name, "admin"))
 
 
-def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: str = "") -> str:
-    """Why the reviews hold a merge the tick starts: features/land.md. head is the commit reviewed, and now the one an update left."""
+def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: str, left: str) -> str:
+    """Why the reviews hold a merge the tick starts: features/land.md. head is the commit reviewed, now the one an update left and left the one the run pushed."""
     history = [e for e in engine.store.history() if e["repo"] == name]
-    said = [e["verdict"] for e in history if e["type"] == "independent_verdict" and e.get("head") in (head, now or head)]
+    said = [e["verdict"] for e in history if e["type"] == "independent_verdict" and e.get("head") in (head, now)]
     if said[-1:] == ["CHANGES_NEEDED"]:
         return "an independent review of this commit asks for changes"
     runs = [r for r in engine.store.all() if r.repo == name and r.pr == url]
@@ -129,7 +129,9 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
     if any(e["type"] == "passed" and e.get("step") == "ai-review" and e["key"] in {r.key for r in runs} for e in history):
         return "its ai-review was passed by hand"
     reviewed = said[-1:] == ["PASS"] or any(r.passed.get("ai-review", ["", ""])[1] == head for r in runs)
-    return "" if cell.endswith("-low") or reviewed else "no AI review passed on this commit"
+    if reviewed or cell.endswith("-low") and head == left:
+        return ""
+    return "someone else pushed to it, and no AI review passed on that commit" if cell.endswith("-low") else "no AI review passed on this commit"
 
 
 def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size: str = "", risk: str = "") -> str:

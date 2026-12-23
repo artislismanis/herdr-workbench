@@ -3,36 +3,17 @@
 from typing import Any
 
 from .. import updates
+from ..doctor import Result
 from ..engine import STOPS, Engine
 from ..engine_base import INSTALL_DUE, LANDING, MERGING, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
-from ..merging import give_up, in_the_way, merge_stack, note_landing, tick_merge
+from ..merging import delivered, give_up, hold, landing_on, merge_stack, note_landing, tick_merge
 from ..shell import Offline, ToolError
-from ..store import Run
-from ..tools import HeadMoved, sets_checks
-from ..without_me import allowed, merge_check, review_hold
+from ..tools import HeadMoved
+from ..without_me import allowed
 
 EVENTS = {"landed_by_tick": Event("2026-12-23", "The tick merged the PR of a finished run.", {"pr": Field("the PR's URL", mark=ID)})}
-
-
-def delivered(engine: Engine, name: str, url: str) -> Run | None:
-    """The finished run that delivered the PR."""
-    return next((r for r in engine.store.all() if r.repo == name and r.pr == url and r.status == "done" and not (r.landed or r.held or r.on_a_pr or r.independent or r.preparing)), None)
-
-
-def unfit(engine: Engine, cfg: dict[str, Any], name: str, url: str, head: str, checks: list[dict[str, str]], cell: str) -> bool:
-    """Whether this PR waits, or is left to the Lead. Nothing is said of it."""
-    run, pr = delivered(engine, name, url), engine.tools.pr_state(url)
-    if not run or in_the_way(engine, cfg, url, pr, head, checks) or review_hold(engine, name, url, cell, head):
-        return True
-    if "dependabot" in (pr.get("author") or {}).get("login", ""):
-        return True
-    gap = engine.tools.against_base(url, head)
-    files = gap.get("files")
-    if files is None or gap["mergeable"] == "CONFLICTING" or any(sets_checks(path) or path.startswith(".github/") for path in files):
-        return True
-    return bool(engine._release_steps(run, pr)[0])
 
 
 def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
@@ -58,20 +39,19 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
             return False
     if entry and entry["head"] == heads:
         return False
-    why, cells = merge_check(engine, cfg, name, url)
-    if why or any(unfit(engine, cfg, name, layer, *seen[layer], cell) for layer, cell in zip(urls, cells, strict=True)):
-        return False
+    if any(hold(engine, cfg, layer, seen[layer][0], stacked=bool(number))[0] in ("wait", "held", "leave") for layer in urls):
+        return False  # a refusal goes on, so the merge tells it
     note_landing(engine, url, heads)
     try:
         if number:
             if not merge_stack(engine, cfg, url, number, {layer: found for layer, (found, _) in seen.items()}):
                 note_landing(engine, url, "")
         else:
-            tick_merge(engine, cfg, url, head, lambda: "" if delivered(engine, name, url) and not review_hold(engine, name, url, cells[0], head) else "its run or its reviews changed")
+            tick_merge(engine, cfg, url, head)
     except STOPS as failed:
         note_landing(engine, url, "")  # first, so a read that fails below leaves it to be tried again
         now = engine.tools.pr_state(url, fresh=True)
-        if isinstance(failed, (HeadMoved, Offline)) or in_the_way(engine, cfg, url, now, *engine.tools.checks(url)):
+        if isinstance(failed, (HeadMoved, Offline)) or hold(engine, cfg, url, engine.tools.checks(url)[0], stacked=bool(number))[0] in ("wait", "held"):
             note_landing(engine, url, None if now["isDraft"] else "")
         else:
             give_up(engine, cfg, url, {"run": ""}, " ".join(str(failed).split()))
@@ -79,9 +59,16 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
     return True
 
 
+def doctor(cfg: dict[str, Any]) -> list[Result]:
+    if "land" not in acts_of(cfg) and not any(allowed(cfg, name, "merge") for name in cfg.get("repos", {})):
+        return []
+    off = " and ".join(sorted({"land", "merge"} - acts_of(cfg)))
+    return [Result("landing from the tick", True, note=f"off, as `[lead] act` leaves out {off}" if off else "on: the tick merges finished drafts where without_me allows")]
+
+
 def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
     """At most one new merge in each repo. GitHub is read only for runs that pass on local state."""
-    if "merge" not in acts_of(cfg):
+    if not landing_on(cfg):
         return
     engine.tools.cool()
     tried = engine.store.read(LANDING)
@@ -100,7 +87,7 @@ def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
 def tick_last(engine: Engine, cfg: dict[str, Any]) -> bool:
     """Installs what the tick merged, once `main` passes. Whether it ran an install, so the tick does nothing after it."""
     state = engine.store.read(INSTALL_DUE)
-    if not state.get("due") or "merge" not in acts_of(cfg):
+    if not state.get("due") or not landing_on(cfg):
         return False
     try:
         updates.git(updates.CHECKOUT, "fetch", "--quiet", "origin", "main")

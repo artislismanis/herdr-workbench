@@ -207,7 +207,7 @@ class Update(unittest.TestCase):
     def due(self):
         self.store.write(INSTALL_DUE, {"due": True})
         engine = mock.Mock(store=self.store, tools=self.tools)
-        return engine, lambda: land.tick_last(engine, {"lead": {"act": ["merge"]}, "repos": {}})
+        return engine, lambda: land.tick_last(engine, {"lead": {"act": ["land", "merge"]}, "repos": {}})
 
     def test_the_tick_installs_once_main_passes_and_tells_a_failure_once(self):
         engine, last = self.due()
