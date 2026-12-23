@@ -151,7 +151,7 @@ def installed_commit(store: Store, checkout: Path, head: str) -> str:
 def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = LINK, clock: Callable[[], float] = time.time, by_tick: Callable[[], None] | None = None, tip: str = "") -> str:
     """Moves the installed clone to the tip of `main`, and installs it. Needs the lock held: no tick may start an agent meanwhile. Before the merge the record keeps the commit to go back to and the one being tried, so a cut-off install leaves both.
 
-    `by_tick` is set for the tick's own install, which skips the fetch and lets agents work on. `update` calls it just before the clone moves. `tip` holds the commit to try, as another fetch can move `origin/main`.
+    `by_tick` is set for the tick's own install, which skips the fetch and lets agents work on. `update` calls it before the clone moves. `tip` holds the commit to try, as another fetch can move `origin/main`.
     """
     guard_clone(checkout, link)
     if not by_tick:
@@ -161,6 +161,8 @@ def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = L
     if installed == new and head == new:
         return f"Nothing to update: the installed workshop is at main, {new[:7]}."
     if not ancestor(checkout, head, new):
+        if tip and ancestor(checkout, new, head) and ancestor(checkout, head, "origin/main"):
+            raise Waiting(f"{checkout} is already past {new[:7]}, so nothing was updated.")
         raise ToolError(f"{checkout} has commits of its own on main, so nothing was updated.")
     cut_off = head == new or head == store.read(INSTALLED_STATE).get("trying")
     old = installed if installed and cut_off and ancestor(checkout, installed, head) else head
