@@ -388,12 +388,18 @@ class Lands(Case):
         self.assertEqual(self.engine.store.read(CANCELLED), {})
 
     def test_status_drops_old_reasons_while_another_merge_goes_first_or_landing_is_off(self):
-        for why, merging, how in (("another merge", {TOP: {}}, {}), ("landing off", {}, {"act": ("merge",)})):
+        for why, merging, how, said in (("another merge", {TOP: {}}, {}, {URL: "another merge in this repo goes first"}), ("landing off", {}, {"act": ("merge",)}, {})):
             with self.subTest(why):
                 self.engine.store.write(LANDING_HELD, {URL: "its checks haven't passed"})
                 self.engine.store.write(MERGING, merging)
                 self.tick(**how)
-                self.assertEqual(self.engine.store.read(LANDING_HELD), {})
+                self.assertEqual(self.engine.store.read(LANDING_HELD), said)
+
+    def test_a_cancel_is_said_behind_another_merge(self):
+        self.engine.store.write(CANCELLED, {URL: "it waits for a new go"})
+        self.engine.store.write(MERGING, {TOP: {}})
+        self.tick()
+        self.assertEqual(self.engine.store.read(LANDING_HELD), {URL: "it waits for a new go"})
 
     def test_a_failed_merge_is_told_once_until_the_head_moves(self):
         self.tools.merge = mock.Mock(side_effect=ToolError("GitHub said no"))

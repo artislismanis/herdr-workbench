@@ -89,18 +89,24 @@ def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
     engine.tools.cool()
     tried, cancelled = engine.store.read(LANDING), engine.store.read(CANCELLED)
     for name in cfg["repos"]:
-        if not allowed(cfg, name, "merge") or any(repo_of(cfg, url)[0] == name for url in engine.store.read(MERGING)):
+        if not allowed(cfg, name, "merge"):
             continue
+        waiting = {url for url in engine.store.read(MERGING) if repo_of(cfg, url)[0] == name}
         runs = [r for r in engine.store.all() if r.repo == name and r.pr and delivered(engine, name, r.pr) == r]
         for run in [r for r in runs if r.below or r.merge_after or r.pr in cancelled]:  # said from local state, so it costs no call
             engine.holds[run.pr] = cancelled.get(run.pr) or (f"it sits on {run.below}" if run.below else f"it merges only after: {run.merge_after}")
             runs.remove(run)
-        for run in sorted(runs, key=lambda r: r.pr not in tried):  # one already set out on goes first
+        runs.sort(key=lambda r: r.pr not in tried)  # one already set out on goes first
+        while runs and not waiting:
+            run = runs.pop(0)
             try:
                 if land(engine, cfg, name, run.pr):
                     break
             except STOPS as failed:  # one PR that can't be read holds up no other
                 engine.store.event(run, "check_failed", reason=f"landing {run.pr}: {failed}")
+        for run in runs:  # those the tick didn't get to
+            if run.pr not in waiting:
+                engine.holds[run.pr] = "another merge in this repo goes first"
 
 
 def tick_last(engine: Engine, cfg: dict[str, Any]) -> bool:
