@@ -235,6 +235,23 @@ def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]], before: dic
     return found
 
 
+def in_classes(tree: pack.Tree, path: str) -> dict[str, list[str]]:
+    """The code of each method and class that sits straight in a class, by dotted name. A property and its setter share one."""
+    found: dict[str, list[str]] = {}
+    if parsed := tree.python([path]).get(path):
+        for node, name, owner in pack.definitions(parsed[2]):
+            if owner:
+                found.setdefault(name, []).append(ast.dump(node))
+    return found
+
+
+def taken_from(old: pack.Tree, tip: pack.Tree, path: str, found: set[str]) -> set[str]:
+    """The old methods and nested classes that differ though no part in `found` is in them, as where a new method takes the decorator of one."""
+    after = in_classes(tip, path)
+    differ = {f"{path}#{name}" for name, code in in_classes(old, path).items() if after.get(name) != code}
+    return {part for part in differ if not any(_within(unmarked(one), part) for one in found)}
+
+
 def changed(work: Path, base: str, ref: str = "HEAD") -> list[str]:
     """What the branch at `ref` changes since it left `base`, both sides of each file.
 
@@ -261,8 +278,12 @@ def changed(work: Path, base: str, ref: str = "HEAD") -> list[str]:
             diff = tip.git("diff", "-U0", "--no-ext-diff", "--no-textconv", f"{old.tree}:{path}", f"{tip.tree}:{path}")
             if not pack.HUNK.search(diff):
                 found.add(path)
+            here: set[str] = set()
             for tree, ranges, before in zip((old, tip), pack.changed_lines(diff), ({}, python_names(old, path))):
-                found |= parts(tree, path, ranges, before)
+                here |= parts(tree, path, ranges, before)
+            if any(part != unmarked(part) for part in here):
+                here |= taken_from(old, tip, path, here)
+            found |= here
     return sorted(found)
 
 

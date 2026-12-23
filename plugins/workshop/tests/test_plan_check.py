@@ -150,6 +150,19 @@ class Changed(unittest.TestCase):
             with self.subTest(old=old, new=new):
                 self.assertEqual(self.changed("a.py", code, code.replace(old, new)), found)
 
+    def test_what_a_new_method_takes_lines_from_is_named_too(self):
+        new = "    def new(self):\n"
+        for before, after, found in (
+            ("    @cached\n    def old(self):\n        a()\n", f"    @cached\n{new}        b()\n\n    def old(self):\n        a()\n", ["a.py#Run.new+", "a.py#Run.old"]),
+            ("    def old(self):\n        a()\n        b()\n", f"    def old(self):\n        a()\n\n{new}        b()\n", ["a.py#Run.new+", "a.py#Run.old"]),
+            ("    @cached\n    class Old:\n        a = 1\n", f"    @cached\n{new}        b()\n\n    class Old:\n        a = 1\n", ["a.py#Run.Old", "a.py#Run.new+"]),
+            ("    class Old:\n        a = 1\n\n        def f(self):\n            b()\n", f"    class Old:\n        a = 1\n\n{new}        def f(self):\n            b()\n", ["a.py#Run.Old", "a.py#Run.Old.f", "a.py#Run.new+"]),
+            ("    class Old:\n        a = 1\n", f"    class Old:\n        a = 1\n\n    {new}            b()\n", ["a.py#Run.Old.new+"]),
+            ("    @property\n    def old(self):\n        a()\n", f"    @property\n    def old(self):\n        a()\n\n{new}        b()\n", ["a.py#Run.new+"]),
+        ):
+            with self.subTest(after=after):
+                self.assertEqual(self.changed("a.py", f"class Run:\n{before}", f"class Run:\n{after}"), found)
+
     def test_a_new_class_or_dict_is_named_whole(self):
         self.assertEqual(self.changed("a.py", "x = 1\n", "x = 1\n\n\nclass Run:\n    a = 1\n\n\nROWS = {\n    \"x\": 1,\n}\n"), ["a.py#ROWS", "a.py#ROWS.x", "a.py#Run"])
 
