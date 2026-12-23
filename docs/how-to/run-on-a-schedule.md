@@ -16,7 +16,9 @@ workshop schedule       # shows on or off, and how often
 journalctl --user -u workshop-tick.service
 ```
 
-The frequency takes a number and `s`, `m`, `min` or `h`. A tick costs no tokens, so shorter only means tickets start, and held runs carry on, sooner. It's kept in a systemd drop-in, so reinstalling doesn't reset it. `off` clears it.
+The frequency takes a number and `s`, `m`, `min` or `h`. A shorter time means tickets start, and held runs carry on, sooner. It's kept in a systemd drop-in, so reinstalling doesn't reset it. `off` clears it.
+
+A tick by itself costs no tokens. Where `needs_labels` is on, it may start [an AI read for a missing label](../../plugins/workshop/workshop/features/rate.md). That read costs tokens.
 
 It only runs while the distro is up.
 

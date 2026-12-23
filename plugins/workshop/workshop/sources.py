@@ -22,7 +22,7 @@ from .guard import Change, check
 from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
 from .quarantine import label_for, refusal
 from .shell import ToolError, run, run_json
-from .tools import Tools
+from .tools import WRITERS, Tools
 from .store import stamp
 
 
@@ -329,11 +329,14 @@ class GitHubSource:
     def labels(self, key: str) -> list[str]:
         return [n["name"] for n in run_json("gh", "issue", "view", key, "--json", "labels", cwd=self.repo)["labels"]]
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str, writers_only: bool = False) -> Ticket:
         i = run_json("gh", "issue", "view", key, "--json", "title,body,url,comments,labels", cwd=self.repo)
-        comments = [f"{c['author']['login']}: {c['body']}" for c in i["comments"]]
+        comments = [f"{c['author']['login']}: {c['body']}" for c in i["comments"] if not writers_only or c["authorAssociation"] in WRITERS]
         body = "\n\n".join([i["body"], *comments])
         return Ticket(key, i["title"], body, i["url"], bug=any(n["name"].lower() == "bug" for n in i.get("labels", [])), description=i["body"])
+
+    def opened_by_writer(self, key: str) -> bool:
+        return run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{key}", cwd=self.repo)["author_association"] in WRITERS
 
     def claim(self, key: str) -> None:
         # The claimed label is what stops the next tick picking it up again.
@@ -380,6 +383,10 @@ class GitHubSource:
         """Everything GitHub lists on the issue's page, as a later fix may mention the ticket rather than its PR."""
         pages = run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{key}/timeline", "--paginate", "--slurp", cwd=self.repo)
         return [event for page in pages for event in page]
+
+    def label_history(self, key: str) -> list[str]:
+        """Every label ever put on the issue or taken off it."""
+        return [event["label"]["name"] for event in self.timeline(key) if event.get("event") in ("labeled", "unlabeled")]
 
     def queued_at(self, key: str) -> float | None:
         """When the ticket last got your label, as labelling by hand is also a way into the queue."""
@@ -743,6 +750,10 @@ class JiraSource:
             start += len(page["values"])
             if page.get("isLast", True) or not page["values"]:
                 return entries
+
+    def label_history(self, key: str) -> list[str]:
+        """Every label the changelog has on either side of a change."""
+        return [name for entry in self._history(key) for item in entry["items"] if item["field"] == "labels" for side in ("fromString", "toString") for name in (item.get(side) or "").split()]
 
     def queued_at(self, key: str) -> float | None:
         """When the ticket last got your label, as labelling by hand is also a way into the queue."""
@@ -1246,6 +1257,16 @@ class PrepareSource:
     def closed(self, key: str) -> bool:
         return self.ticket.closed(self._key(key))
 
+    def vetted(self, key: str) -> Ticket:
+        """The ticket as a rating reads it. On GitHub, only comments by people with a part in the repo are in it."""
+        source, bare = owner(self.ticket, self._key(key))
+        return source.get(bare, writers_only=True) if isinstance(source, GitHubSource) else source.get(bare)
+
+    def from_outside(self, key: str) -> bool:
+        """Whether someone with no part in the repo opened it, which only GitHub says."""
+        source, bare = owner(self.ticket, self._key(key))
+        return isinstance(source, GitHubSource) and not source.opened_by_writer(bare)
+
     def stages(self, key: str) -> list[str]:
         """How far the ticket has been signed off, in the plain names pipelines use."""
         found = self.ticket.labels(self._key(key))
@@ -1253,14 +1274,14 @@ class PrepareSource:
 
     def size(self, key: str) -> str:
         """The size the ticket is labelled, or none where it has no size label or several."""
-        return self._held(key, SIZES, self._size_label)
+        return self._one(key, "size")
 
     def set_size(self, key: str, size: str) -> None:
         self._set(key, size, SIZES, self._size_label)
 
     def risk(self, key: str) -> str:
         """The risk the ticket is labelled, or none, as with size."""
-        return self._held(key, RISKS, self._risk_label)
+        return self._one(key, "risk")
 
     def set_risk(self, key: str, risk: str) -> None:
         self._set(key, risk, RISKS, self._risk_label)
@@ -1270,25 +1291,42 @@ class PrepareSource:
         return self.unrated(self.ticket.labels(self._key(key)), size, risk)
 
     def unrated(self, labels: Sequence[str], size: str = "", risk: str = "") -> str:
-        kinds = (("size", size, SIZES, self._size_label), ("risk", risk, RISKS, self._risk_label))
-        wrong = [kind for kind, chosen, choices, label in kinds if not chosen and sum(label(choice) in labels for choice in choices) != 1]
+        chosen = {"size": size, "risk": risk}
+        wrong = [kind for kind, found in self.held(labels).items() if not chosen[kind] and len(found) != 1]
         return f"needs one size label and one risk label, and has no single {' or '.join(wrong)} label." if wrong else ""
 
     def rating(self, size: str, risk: str) -> list[str]:
         """The labels for a size and a risk, leaving out one that isn't a choice."""
         return [*([self._size_label(size)] if size in SIZES else []), *([self._risk_label(risk)] if risk in RISKS else [])]
 
-    def _held(self, key: str, choices: tuple[str, ...], label: Callable[[str], str]) -> str:
-        found = self.ticket.labels(self._key(key))
-        held = [choice for choice in choices if label(choice) in found]
+    def held(self, labels: Sequence[str]) -> dict[str, list[str]]:
+        """The sizes and the risks these labels name. Case is ignored, as GitHub ignores it."""
+        found = {name.lower() for name in labels}
+        kinds = (("size", SIZES, self._size_label), ("risk", RISKS, self._risk_label))
+        return {kind: [choice for choice in choices if label(choice).lower() in found] for kind, choices, label in kinds}
+
+    def missing(self, labels: Sequence[str]) -> list[str]:
+        """The kinds with no label. None where a kind has two, as adding a label can't fix that."""
+        held = self.held(labels)
+        return [] if any(len(found) > 1 for found in held.values()) else [kind for kind, found in held.items() if not found]
+
+    def once_labelled(self, key: str) -> set[str] | None:
+        """Size, risk or both, where such a label was ever put on or taken off. None with no history of labels."""
+        source, bare = owner(self.ticket, self._key(key))
+        if not (read := getattr(source, "label_history", None)):
+            return None
+        return {kind for kind, found in self.held(read(bare)).items() if found}
+
+    def _one(self, key: str, kind: str) -> str:
+        held = self.held(self.ticket.labels(self._key(key)))[kind]
         return held[0] if len(held) == 1 else ""
 
     def _set(self, key: str, value: str, choices: tuple[str, ...], label: Callable[[str], str]) -> None:
         ticket = self._key(key)
-        found = self.ticket.labels(ticket)
-        for other in choices:
-            if other != value and label(other) in found:
-                self.ticket.untag(ticket, label(other))
+        others = {label(other).lower() for other in choices if other != value}
+        for name in self.ticket.labels(ticket):
+            if name.lower() in others:
+                self.ticket.untag(ticket, name)
         self.ticket.tag(ticket, label(value))
 
     def analysis(self, key: str) -> bool:
@@ -1774,6 +1812,11 @@ class MultiSource:
 def owner(source: Any, key: str) -> tuple[Any, str]:
     """For code that asks what a source is, not just calls it: the one that holds the key, and the key as it knows it."""
     return source.owner(key) if isinstance(source, MultiSource) else (source, key)
+
+
+def takes_labels(source: Any, key: str) -> bool:
+    """Whether workshop can label the ticket. It can't in a Markdown folder or from a `command` source."""
+    return not isinstance(owner(source, key)[0], (MarkdownSource, CommandSource))
 
 
 def failures(source: Any) -> dict[str, str]:
