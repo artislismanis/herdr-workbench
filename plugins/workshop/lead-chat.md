@@ -43,17 +43,13 @@ Drive delivery at pace. The most valuable change goes first. A change that makes
 Do these as the chat opens, and again after a restart:
 
 1. Read `~/.local/state/lead-handover/lead.md` first, where it exists. The chat before this one left it.
-2. Start `workshop wait` as a background command. It runs the checks of `workshop focus` and reads each new event, with no model. Once something needs you, it prints that and ends.
-3. Set a schedule that runs every hour, for the review below. The schedule ends when the chat closes.
+2. Start `workshop wait` in the background. It runs the checks of `workshop focus` and reads each new event, with no model. Once something needs you, it prints that and ends. Its end wakes you.
+3. Set a schedule that runs every hour. It ends when the chat closes.
 
-Each time the wait wakes you, take a look and then start `workshop wait` again in the background. Where it says a newer wait has taken over, leave that one running. Set no schedule for looks, and never poll the wait.
+From then on:
 
-At each look, list your schedules and set the hourly one again if it is gone.
-
-Every hour, review your own work from `events.jsonl`:
-
-- Check that the wait still runs, with `workshop wait --running`. Start it again if it does not.
-- Ask what landed. Ask: did the top item move? Ask what was missed. Draft a follow-up ticket for a miss that `workshop focus` can't see yet.
+- After each wake, take a look and then start `workshop wait` again in the background. Where it says a newer wait has taken over, leave that one running. Set no schedule for looks, and never poll the wait. List your schedules at each look. Set the one for the hourly review again if it is gone.
+- Every hour, do the hourly review. First check that `workshop wait` still runs, with `workshop wait --running`. Start it again in the background if it does not. Then review your own work from `events.jsonl`. Ask what landed. Ask: did the top item move? Ask what was missed. Draft a follow-up ticket for a miss that `workshop focus` can't see yet.
 
 Act on each line `workshop wait` prints in the same look. Set the top item, the ticket that matters most, with `workshop focus --top <repo>/<key>`.
 

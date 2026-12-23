@@ -112,8 +112,15 @@ class Briefs(Lead):
 
     def test_the_lead_keeps_a_wait_in_the_background_and_sets_no_schedule_for_looks(self):
         job = section(lead_brief(""), "Drive delivery", "##")
-        for wanted in ("`workshop wait` as a background command", "start `workshop wait` again", "Set no schedule for looks", "`workshop wait --running`", "Check that the wait still runs", "a schedule that runs every hour", "Every hour, review your own work", "even when nothing is building"):
-            self.assertIn(wanted, job)
+        opens, wake, hour = (next((line for line in job.splitlines() if line.startswith(start)), "") for start in ("2. ", "- After each wake", "- Every hour"))
+        for said, wanted in (
+            (opens, ("Start `workshop wait` in the background",)),
+            (wake, ("start `workshop wait` again in the background", "Set no schedule for looks", "Set the one for the hourly review again if it is gone")),
+            (hour, ("do the hourly review", "check that `workshop wait` still runs", "`workshop wait --running`", "Start it again in the background", "review your own work", "what landed")),
+            (job, ("a schedule that runs every hour", "even when nothing is building")),
+        ):
+            for words in wanted:
+                self.assertIn(words, said)
         self.assertNotRegex(lead_brief(""), r"\b5[ -]minute")
 
     def test_the_lead_knows_when_and_how_to_start_a_fresh_chat(self):
