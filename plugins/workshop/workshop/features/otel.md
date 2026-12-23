@@ -32,8 +32,10 @@ The `at` field has whole seconds. The time of each record holds the offset of it
 
 ## A damaged `otel.json` or a short log
 
-Workshop calls `otel.json` damaged when it can't read the saved places in it. It stops the send and leaves the file alone. The tick does the rest of its work. The tick, `workshop send-past` and `workshop doctor` tell you about the damage.
+Workshop calls `otel.json` damaged when it can't read what a send needs. The send stops and the file stays as it is. The tick, `workshop send-past` and `workshop doctor` tell you.
 
-To send again, delete the file. You lose the events not sent yet. After that, don't run `workshop send-past`. It sends the older events again under a new id. An old copy of the file sends events twice too.
+To start sending again, delete the file. You lose the events not sent yet. Don't run `workshop send-past` afterwards or put back an old copy. Both send events twice.
 
-`workshop doctor` also tells you when `events.jsonl` is missing or too short. Too short means it ends before the saved place. Put the whole file back, or delete `otel.json`. Workshop can't spot a new log that is longer than the saved place. Sends then carry on from there, and skip the lines before it.
+`workshop doctor` also tells you when `events.jsonl` is missing or too short. Put the whole file back, or delete `otel.json`. After that delete, don't run `workshop send-past` either.
+
+A new log can grow longer than the old one had got. Workshop can't spot that, so it skips the first lines of the new log.
