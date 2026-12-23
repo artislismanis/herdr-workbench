@@ -78,12 +78,17 @@ class Reviews:
         lines = [f"Loaded {len(placed)} note(s) into hunk. Full report: {self._last_report(run)}"]
         return "\n".join(lines + [f"  {n['file']}:{n['line']} {n['note']}" for n in outside])
 
-    def blocking(self, run: Run) -> dict[str, str]:
-        """An independent review's blocking findings, by id with their whole text, as its report has them."""
+    def _independent_report(self, run: Run) -> str:
         report = self.store.files(run) / "independent-review.md"
-        text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
-        mine = {f["id"] for f in findings(text) or [] if f["kind"] in ("blocking", "needs you")}
-        return {id: block for id, block in finding_blocks(text).items() if id in mine}
+        return report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+
+    def blocking(self, run: Run) -> list[str]:
+        """The ids of an independent review's blocking findings."""
+        return [f["id"] for f in findings(self._independent_report(run)) or [] if f["kind"] in ("blocking", "needs you")]
+
+    def all_found(self, run: Run) -> str:
+        """The whole text of each finding of an independent review, notes too, as its report has them."""
+        return "\n\n".join(finding_blocks(self._independent_report(run)).values())
 
     def _suite(self, run: Run) -> str:
         """What an independent review is told to run: less where CI passed on the very files it reads."""
@@ -106,12 +111,11 @@ class Reviews:
         if run.check_of:
             self._finish_check(run)
             return
-        report = self.store.files(run) / "independent-review.md"
-        text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+        report, text = self.store.files(run) / "independent-review.md", self._independent_report(run)
         found, said = findings(text), (verdicts(text) or [""])[-1]
         if found is None or not run.read_head:
             raise Park(f"{report} has no readable `## Findings` section, so its verdict isn't acted on.")
-        blocking = list(self.blocking(run))
+        blocking = self.blocking(run)
         if said != "PASS" and not blocking:
             raise Park(f"{report} says {said or 'nothing'} with no blocking finding.")
         self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED" if blocking else "PASS", blocking=blocking, head=run.read_head)

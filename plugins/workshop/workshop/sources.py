@@ -1172,14 +1172,14 @@ class ReplySource(PullRequestSource):
         trusted, others = self.said(key)
         says = lambda node: _who(node) + (BOT_CLAIM if (node["author"] or {}).get("__typename") == "Bot" else "")  # noqa: E731
         parts = [pr["body"]]
+        if self.found:  # never posted on the PR, so there is no thread to answer. Ahead of what people said, which learn.py reads to the end
+            parts += [f"## Findings {REVIEW_CLAIM}", self.found]
         reviews = [f"{says(r)} ({r['state'].lower()}): {r['body']}" for r in trusted["reviews"]]
         comments = [f"{says(c)}: {c['body']}" for c in trusted["comments"]]
         if reviews or comments:
             parts += ["## On the PR, answered with comment null", *reviews, *comments]
         for thread in trusted["threads"]:
             parts += [f"## Thread on {thread['path']}:{thread['line'] or 'outdated'}, answered with comment {thread['answer']}", *(f"{says(n)}: {n['body']}" for n in thread["notes"])]
-        if self.found:  # never posted on the PR, so there is no thread to answer
-            parts += [f"## A finding {REVIEW_CLAIM}", self.found]
         context = [f"{_who(n)} on the PR: {n['body']}" for n in [*others["reviews"], *others["comments"]]]
         context += [f"{_who(n)} on {t['path']}:{t['line'] or 'outdated'}: {n['body']}" for t in others["threads"] for n in t["notes"]]
         return Ticket(key, pr["title"], "\n\n".join(parts), pr["url"], "\n\n".join(context))

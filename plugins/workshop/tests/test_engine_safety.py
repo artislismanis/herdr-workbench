@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import hashlib
 import json
 import subprocess
 import sys
@@ -11,7 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.__main__ import advance_all  # noqa: E402
-from workshop.engine import Engine, Park, commit_rules  # noqa: E402
+from workshop.engine import Engine, Park, commit_rules, hooks_of  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -186,6 +187,11 @@ class Budget(Case):
         old = Run(repo="repo", key="DE-1", repo_path=str(self.root), base="main", pipeline=to_draft())
         self.engine.store.event(old, "spent", step="tasks", usd=100.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=1.0)
         self.assertEqual(self.stopped().status, "running")
+
+def short(settings):
+    return hashlib.sha256(hooks_of(settings).encode()).hexdigest()[:32]
+
+CHANGED_SINCE = "The hooks changed since the last stop."
 
 class RealCommit(unittest.TestCase):
     """Workshop's commit and push, on real git with a bare remote."""
@@ -536,6 +542,16 @@ class RealCommit(unittest.TestCase):
         with self.assertRaisesRegex(Park, "settings.json in HEAD adds or changes hooks"):
             self.guard()
 
+    def test_two_places_each_give_their_own_hash(self):
+        self.branch()
+        self.write(".claude/settings.json", self.hooked("x"))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "hooks")
+        self.write(".claude/settings.json", self.hooked("y"))
+        with self.assertRaises(Park) as stop:
+            self.guard()
+        self.assertIn(f"Short hash: {short(self.hooked('y'))} for .claude/settings.json; {short(self.hooked('x'))} for .claude/settings.json in HEAD.", str(stop.exception))
+
     def test_a_file_that_cant_be_read_parks(self):
         self.write(".claude/settings.json", "{half")
         with self.assertRaisesRegex(Park, "adds or changes hooks"):
@@ -708,6 +724,8 @@ class RealChangedSince(unittest.TestCase):
         self.commit("binary")
         self.assertEqual(self.since(), 1)
 
+OTHER_HOOKS = '{"hooks": {"Stop": ["y"]}}'
+
 class HooksGuard(Case):
     def parked(self):
         self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = HOOKS
@@ -731,15 +749,75 @@ class HooksGuard(Case):
 
     def test_different_hooks_park_again(self):
         run = self.engine.retry(self.parked(), accept_hooks=True)
-        self.change('{"hooks": {"Stop": ["y"]}}')
+        self.change(OTHER_HOOKS)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+        self.assertNotIn(CHANGED_SINCE, run.reason)
 
     def test_hooks_changed_since_the_park_arent_accepted_with_it(self):
+        for note in ("", "They're fine"):
+            with self.subTest(note=note):
+                self.setUp()
+                run = self.parked()
+                self.assertIn(f"Short hash: {short(HOOKS)} for .claude/settings.json.", run.reason)
+                self.assertNotIn(CHANGED_SINCE, run.reason)
+                self.change(OTHER_HOOKS)
+                run = self.engine.retry(run, note, accept_hooks=True)
+                self.assertEqual((run.status, run.hooks_accepted, self.tools.started), ("parked", [], []))
+                self.assertIn(f"{CHANGED_SINCE} Short hash: {short(OTHER_HOOKS)} for .claude/settings.json.", run.reason)
+                run = self.engine.retry(run, accept_hooks=True)
+                self.assertEqual((run.status, self.tools.started), ("running", ["ws-fd420d-de-1"]))
+
+    def test_the_stop_shows_32_characters_of_the_hash(self):
+        self.assertRegex(self.parked().reason, r"Short hash: [0-9a-f]{32} for ")
+
+    def test_hooks_swapped_during_your_retry_give_a_stop_that_says_they_changed(self):
+        for before in (HOOKS, "{}"):
+            with self.subTest(before=before):
+                self.setUp()
+                run, accept = self.parked(), self.engine._accept_hooks
+                self.change(before)
+
+                def then_swap(run):
+                    accept(run)
+                    self.change(OTHER_HOOKS)
+
+                with mock.patch.object(self.engine, "_accept_hooks", then_swap):
+                    run = self.engine.retry(run, accept_hooks=True)
+                self.assertEqual((run.status, self.tools.started), ("parked", []))
+                self.assertIn(f"{CHANGED_SINCE} Short hash: {short(OTHER_HOOKS)}", run.reason)
+
+    def test_the_stop_says_they_changed_through_retries_that_accept_nothing(self):
         run = self.parked()
-        self.change('{"hooks": {"Stop": ["y"]}}')
+        self.change(OTHER_HOOKS)
+        for again in (lambda run: self.engine.retry(run, person=False), self.engine.resume, lambda run: self.engine.retry(run, person=False)):
+            run = again(run)
+            self.assertIn(f"{CHANGED_SINCE} Short hash: {short(OTHER_HOOKS)}", run.reason)
+
+    def test_unchanged_hooks_arent_said_to_have_changed(self):
+        run = self.parked()
+        said = run.reason
+        self.assertEqual(self.engine.retry(run, person=False).reason, said)
+
+    def test_restoring_the_file_forgets_that_they_changed(self):
+        run = self.parked()
+        self.change(OTHER_HOOKS)
+        run = self.engine.resume(run)
+        self.change("{}")
+        run = self.engine.resume(run)
+        self.change(HOOKS)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        self.assertEqual(run.status, "parked")
+        self.assertNotIn(CHANGED_SINCE, run.reason)
+
+    def test_your_retry_accepts_the_place_that_stayed_and_says_the_other_changed(self):
+        self.tools.files_at[("HEAD", ".claude/settings.json")] = HOOKS
+        self.change(OTHER_HOOKS)
+        run = self.start()
+        self.change('{"hooks": {"Stop": ["z"]}}')
         run = self.engine.retry(run, accept_hooks=True)
-        self.assertEqual((run.status, run.hooks_accepted), ("parked", []))
+        self.assertEqual((run.status, run.hooks_accepted), ("parked", [hashlib.sha256(hooks_of(HOOKS).encode()).hexdigest()]))
+        self.assertIn(CHANGED_SINCE, run.reason)
 
     def test_restoring_the_file_accepts_nothing(self):
         run = self.parked()

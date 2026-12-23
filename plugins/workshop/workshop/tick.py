@@ -472,17 +472,17 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             engine.store.event(run, "check_failed", reason=f"The independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")
     for run in engine.store.all():
-        found = engine.blocking(run) if run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed else {}
-        if not found:
+        blocking = engine.blocking(run) if run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed else []
+        if not blocking:
             continue
         if no_room(engine, cfg):
             return
         run.handed = True  # first, so a start that fails isn't tried again every tick
         engine.save(run)
-        print(f"{run.repo}: starting a reply on {run.pr} for the independent review's finding")
+        print(f"{run.repo}: starting a reply on {run.pr} for the independent review's findings")
         try:
-            begin_reply(engine, cfg, run.pr, "\n\n".join(found.values()))
-            engine.store.event(run, "independent_reply", pr=run.pr, findings=list(found))
+            begin_reply(engine, cfg, run.pr, engine.all_found(run))
+            engine.store.event(run, "independent_reply", pr=run.pr, findings=blocking)
         except (Park, PipelineError, *STOPS) as failed:
             engine.store.event(run, "check_failed", reason=f"The reply to the independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the reply to {run.key} didn't start", f"{failed} {run.pr}")

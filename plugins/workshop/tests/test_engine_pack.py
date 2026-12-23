@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import hidden, profiles  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop.pack import Partial  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.sources import PullRequestSource  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -133,6 +134,18 @@ class Delivery(Prompts):
         self.assertEqual((self.run.current["id"], self.run.status), ("ai-review", "running"))
         self.assertNotIn("pack-", (self.engine.store.files(self.run) / "prompt-ai-review-2.md").read_text())
         self.assertIn("review pack: git went away", [e.get("reason") for e in self.engine.store.events(self.run)])
+
+    def test_a_partial_pack_is_delivered_logged_and_built_again(self):
+        self.tools.tree = "same"
+        self.tools.pack_fails = Partial("the parts built so far", "building the pack ran past 10 seconds")
+        self.start()
+        self.finish("implement", "Done\n")
+        pack = self.engine.store.files(self.run) / self.packed("ai-review")
+        self.assertEqual(pack.read_text(), "the parts built so far")
+        self.assertIn("review pack: building the pack ran past 10 seconds", [e.get("reason") for e in self.engine.store.events(self.run)])
+        self.tools.pack_fails = None
+        self.finish("ai-review")
+        self.assertEqual(pack.read_text(), "pack of abc123 same")
 
     def test_no_hidden_test_goes_into_a_pack(self):
         self.start()

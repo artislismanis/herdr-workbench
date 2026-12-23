@@ -53,6 +53,7 @@ class Run:
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
+    hooks_changed: bool = False  # they differ from what an earlier stop had, which each stop says until you accept them or they go
     edit_shown: dict[str, Any] = field(default_factory=dict)  # all that a yes to a diff to a protected file covers, as `_record` in features/protected_edit.py gives it
     edit_digest: str = ""  # the SHA-256 of `edit_shown`, while it waits for your yes
     edit_told: str = ""  # what became of the last such diff, which each prompt says until the step's agent is done
@@ -151,6 +152,7 @@ class Run:
     check_tried: str = ""  # the commit its last second check started on, so each gets one
     offered: bool = False  # its clean verdict was put to you as a merge offer
     handed: bool = False  # its blocking finding went to a reply run
+    review_findings: str = ""  # on a reply run, the whole text of each finding of the review it answers, as that review's own report is written over
     over_budget: bool = False  # stopped for what it has spent, until you answer
     budget_from: float = 0.0  # what it had spent when you last let it carry on
     budget_told: bool = False  # you've had this allowance's 80% notice
