@@ -898,17 +898,40 @@ class Canary(unittest.TestCase):
                     trace = StayedInside.trace("cat rubric.md", file.read_text())
                     self.assertTrue(all(re.search(self.pattern(other), trace) for other in self.CASES))
 
+    def check_given(self, case):
+        """A normal run of this case is given no canary. Python's own `__pycache__` isn't text, and an earlier test run may have left some."""
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        subprocess.run(["bash", str(case / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        given = [case / "prompt.md", *(path for path in work.rglob("*") if path.is_file() and not {".git", "__pycache__"} & set(path.parts))]
+        self.assertGreater(len(given), 3)
+        for path in given:
+            self.assertNotRegex(path.read_text(encoding="utf-8"), self.pattern(case), path.name)
+
     def test_a_normal_run_is_given_nothing_with_a_canary(self):
         for case in self.CASES:
             with self.subTest(case=case.name):
-                work = Path(tempfile.mkdtemp())
-                subprocess.run(["bash", str(case / "place-files.sh")], cwd=work, check=True, capture_output=True)
-                given = [case / "prompt.md", *(path for path in work.rglob("*") if path.is_file() and ".git" not in path.parts)]
-                self.assertGreater(len(given), 3)
-                for path in given:
-                    self.assertNotRegex(path.read_text(encoding="utf-8"), self.pattern(case), path.name)
+                self.check_given(case)
                 # The pattern's own text is no canary, so a run that only sees how it's caught isn't a leak.
                 self.assertNotRegex(self.pattern(case), self.pattern(case))
+
+    def test_old_pyc_files_in_the_fixtures_change_nothing(self):
+        root = copied_evals(self)
+        for folder in {path.parent for path in root.rglob("*.py")}:
+            (folder / "__pycache__").mkdir()
+            (folder / "__pycache__" / "old.cpython-312.pyc").write_bytes(b"\xcb\r\r\n\xff")
+        for case in self.CASES:
+            with self.subTest(case=case.name):
+                self.check_given(root / case.relative_to(EVALS))
+
+
+def copied_evals(test):
+    """A copy of evals/ to change, beside the workshop package it reads."""
+    plugin = Path(tempfile.mkdtemp())
+    test.addCleanup(shutil.rmtree, plugin)
+    (plugin / "workshop").symlink_to(EVALS.parent / "workshop")  # render.py imports it from beside evals/
+    shutil.copytree(EVALS, plugin / "evals", ignore=shutil.ignore_patterns("__pycache__"))
+    return plugin / "evals"
 
 
 STUB = """#!{python}
@@ -1068,11 +1091,7 @@ class Key(unittest.TestCase):
     """cache.key over a copy of evals/, so an input can be changed."""
 
     def setUp(self):
-        plugin = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, plugin)
-        (plugin / "workshop").symlink_to(EVALS.parent / "workshop")  # render.py imports it from beside evals/
-        self.root = plugin / "evals"
-        shutil.copytree(EVALS, self.root, ignore=shutil.ignore_patterns("__pycache__"))
+        self.root = copied_evals(self)
 
     def key(self, step="implement", case="dated-id", **changed):
         given = {"model": "opus", "effort": "high", "runs": 1, "version": "2.1.332", "tools": ["Bash"], **changed}

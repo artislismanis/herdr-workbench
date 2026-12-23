@@ -1,6 +1,7 @@
 """Where work comes from. Each source hands the runner the same Ticket."""
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -9,7 +10,7 @@ import uuid
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
@@ -28,6 +29,18 @@ from .store import stamp
 T = TypeVar("T")
 COMMAND_LIMIT = 60  # seconds for each call to a command source's script, as a tick reads every repo in turn
 SAFE_ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")  # what slug() leaves alone, so two ids never share a branch or run folder
+FILED: Callable[[str], None] = lambda key: None
+
+
+@contextlib.contextmanager
+def filing(told: Callable[[str], None]) -> Iterator[None]:
+    """`told` hears the key of each part's issue before anything links it, as a link can fail."""
+    global FILED
+    before, FILED = FILED, told
+    try:
+        yield
+    finally:
+        FILED = before
 
 
 @dataclass
@@ -285,10 +298,14 @@ class GitHubSource:
         """An issue for one more PR of a design, with the original's labels, blocked by the PR before it."""
         labels = [name for name in self.labels(original) if name not in (self.label, f"{self.label}-claimed", label_for(self.label))]
         key = run("gh", "issue", "create", "--title", title, "--body", body, *[arg for name in labels for arg in ("--label", name)], cwd=self.repo).strip().rsplit("/", 1)[-1]
+        FILED(key)
+        self.link_part(original, blocker, key)
+        return key
+
+    def link_part(self, original: str, blocker: str, key: str) -> None:
         if blocker:  # a part that needs none of the others has none
             blocking = run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{blocker}", cwd=self.repo)["id"]
             run("gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{key}/dependencies/blocked_by", "-F", f"issue_id={blocking}", cwd=self.repo)
-        return key
 
     def hand_on_new(self, origin: str, repo: str, title: str, what: str, drop: list[str], labels: Sequence[str] = (), **_: Any) -> str:
         """An issue for work no ticket held yet, with the labels of an origin that is an issue but not the delivery ones, so nothing queues it. Labels that don't exist yet are made."""
@@ -594,12 +611,19 @@ class JiraSource:
         if f.get("priority"):
             fields["priority"] = {"id": f["priority"]["id"]}
         key = self._call("POST", "issue", {"fields": fields})["key"]
-        for name, text in self._attached(f.get("attachment") or []).items():
+        FILED(key)
+        self.link_part(original, blocker, key, f.get("attachment") or [])
+        return key
+
+    def link_part(self, original: str, blocker: str, key: str, attached: list[dict[str, Any]] | None = None) -> None:
+        """The original's sections on the part, and its blocker."""
+        if attached is None:
+            attached = self._call("GET", f"issue/{original}?fields=attachment")["fields"].get("attachment") or []
+        for name, text in self._attached(attached).items():
             self.attach(key, name, text)
         # Jira's own wording runs backwards here: the inward issue is the one that blocks.
         if blocker:  # a part that needs none of the others has none
             self._call("POST", "issueLink", {"type": {"name": "Blocks"}, "inwardIssue": {"key": blocker}, "outwardIssue": {"key": key}})
-        return key
 
     def hand_on(self, origin: str, target: str, what: str) -> None:
         """What another ticket gave this one, under its own heading inside the original, so a later prepare of this ticket keeps it. A rerun replaces it."""
@@ -1326,6 +1350,10 @@ class PrepareSource:
             raise ToolError("this source can't file a ticket for each PR")
         return add(self._key(key), self._key(blocker), title, body)
 
+    def link_part(self, key: str, blocker: str, part: str) -> None:
+        if link := getattr(self.ticket, "link_part", None):
+            link(self._key(key), self._key(blocker), part)
+
     def hand_on(self, key: str, target: str, what: str) -> None:
         if not (hand_on := getattr(self.ticket, "hand_on", None)):
             raise ToolError("this source can't hand work to another ticket")
@@ -1714,7 +1742,15 @@ class MultiSource:
         if not add:
             raise ToolError("this source can't file a ticket for each PR")
         prefix = key.partition(":")[0]
-        return self.key(prefix, add(bare, blocker.removeprefix(f"{prefix}:"), title, body))
+        told = FILED
+        with filing(lambda part: told(self.key(prefix, part))):
+            return self.key(prefix, add(bare, blocker.removeprefix(f"{prefix}:"), title, body))
+
+    def link_part(self, key: str, blocker: str, part: str) -> None:
+        link, bare = self._optional(key, "link_part")
+        if link:
+            prefix = key.partition(":")[0]
+            link(bare, blocker.removeprefix(f"{prefix}:"), part.removeprefix(f"{prefix}:"))
 
     def hand_on(self, key: str, target: str, what: str) -> None:
         hand_on, bare = self._optional(key, "hand_on")

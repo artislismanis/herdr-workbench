@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import findings as ledger  # noqa: E402
 from workshop import lead, profiles  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop.features import note  # noqa: E402
 from workshop.proof import disputed  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -501,6 +502,14 @@ class Restacked(Case):
         self.moved()
         self.assertIn(told, self.sent("implement"))
 
+    def test_what_became_of_a_protected_diff_is_still_told_after_restack(self):
+        self.sent_back(held="usage")
+        self.run.edit_told = "The diff was not applied."
+        self.engine.throttle.held = ""
+        self.run = self.engine.advance(self.run)
+        self.moved()
+        self.assertIn("The diff was not applied.", self.sent("implement"))
+
     def test_the_saved_prompt_waits_until_restack_is_done(self):
         self.sent_back(held="usage")
         self.assertEqual((self.count("restack"), self.saved()), (0, self.SAVED))
@@ -546,6 +555,15 @@ class Restacked(Case):
         self.failed()
         self.run = self.engine.retry(self.run)
         self.assertNotIn("ai-review.md", self.sent("restack"))
+        self.moved()
+        self.fixes("ai-review", "security")
+
+    def test_a_restack_stopped_with_a_note_keeps_the_findings(self):
+        self.sent_back()
+        note.note(self.engine, ["note", "1", "Take their side.", "--stop", "--no-done-line"])
+        self.run = self.engine.store.load("r", "1")
+        self.assertEqual((self.run.status, self.at(), self.saved()), ("parked", "restack", self.SAVED))
+        self.run = self.engine.retry(self.run)
         self.moved()
         self.fixes("ai-review", "security")
 

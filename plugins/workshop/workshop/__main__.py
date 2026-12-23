@@ -188,12 +188,13 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
+        unread = " Has a note no build step has read." if run.unread_note else ""
         if run.on_hold:
-            print(f"{'held':9} {run.repo}/{run.key} {step} {run.reason} Held for {ago(engine.clock() - run.held_since)}.")
+            print(f"{'held':9} {run.repo}/{run.key} {step} {run.reason} Held for {ago(engine.clock() - run.held_since)}.{unread}")
             continue
         queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
         aside = f" On hold: {run.hold_reason}" if run.hold_reason else ""
-        print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}{aside}")
+        print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}{aside}{unread}")
     for run in runs:
         if run.status == "done" and not (run.landed or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
             print(f"unlanded {run.repo}/{run.key} {' '.join(why.split())}")
@@ -281,7 +282,7 @@ def run_update(engine: Engine, root: Path) -> None:
 
 
 ADVANCE_WAIT = 180  # seconds, longer than a tick takes, the lead agent's look included
-NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "merge-after", "reply", "fix-ci", "fix-conflict", "claim", "review", "ci", "approve", "reject", "cause", "answer", "keep", "retry", "rethink", "pass", "drop", "tidy", "sweep"}  # their first word is a ticket or a PR, never text a person wrote
+NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "merge-after", "reply", "fix-ci", "fix-conflict", "claim", "review", "ci", "approve", "reject", "cause", "answer", "apply-edit", "keep", "retry", "rethink", "pass", "drop", "tidy", "sweep"}  # their first word is a ticket or a PR, never text a person wrote
 
 
 def main(argv: list[str]) -> int:
@@ -425,6 +426,10 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
+    if scans:
+        from .features import github_limit  # here, as `workshop update` loads no feature file
+
+        github_limit.start(root, via, command)
     what = f"{command} {argv[1]}" if command in NAMES_A_RUN else command
 
     def waited(root: Path, work: Callable[[], None]) -> None:

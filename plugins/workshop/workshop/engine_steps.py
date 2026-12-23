@@ -16,9 +16,9 @@ from . import adr, app_evidence, covering, features, findings as ledger, hidden,
 from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
-from .proof import bug_flag
+from .proof import bug_flag, form_problems
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
-from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
 from .sources import Source, Ticket
 from .store import Run
 from .tools import HUNG, PREFLIGHT_SECONDS, denied_label, launch_profile
@@ -256,6 +256,15 @@ class Steps:
             return wrong, told, f"{step['id']} left a report that can't be used: {' '.join(wrong)} See {report}."
         return [], "", ""
 
+    def _table_told(self, run: Run, step: dict[str, Any]) -> str:
+        """What to tell the builder where only the form of its table is wrong. It never stops the run, as `proof` sends back what's still wrong."""
+        report = self._report(run, step)
+        if step["id"] != "implement" or not report.exists() or not any(s["kind"] == "proof" for s in run.pipeline["steps"]):
+            return ""
+        wrong = form_problems(report.read_text(encoding="utf-8", errors="replace"))
+        listed = "\n".join(f"- {line}" for line in wrong)
+        return f"Workshop checked your report and its acceptance criteria table can't be used yet:\n{listed}\nPut the table right in `{report}`, keep the rest as it is, and change no code. The table is under `## Acceptance criteria`, with the columns `| Criterion | Status | Evidence |`. Each line of another table there counts as a row too, its header included. A line is left out only where its table has a `Finding` column and none of its cells says `fail`, `failed` or `unverified`. Status is `pass`, `fail` or `unverified`, and a `pass` needs evidence. Where you can't tell the status, write `unverified`." if wrong else ""
+
     def _evidence_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
         """What's wrong with the report the evidence step left."""
         report = self._report(run, step)
@@ -348,7 +357,9 @@ class Steps:
         ) if line)
 
     def _agent(self, run: Run, step: dict[str, Any]) -> None:
-        if run.phase == "finished":  # the agent is done and you said yes: only the write to the ticket is left
+        from .features import note as guidance  # here, as `workshop update` loads no feature file
+
+        if run.phase in ("finished", "signed"):  # the agent is done and you said yes: only the write to the ticket is left
             self._agent_finished(run, step)
             return
         if run.phase == "":
@@ -387,6 +398,7 @@ class Steps:
             if self.clock() - run.started_at > limit:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
             if said == "working":  # one waiting on its own background work holds still by design
+                guidance.deliver(self, run, step)
                 self._quiet(run, agent)
                 self._stall(run, step)
             self._wrap_up(run, step, agent, said, seen)
@@ -401,7 +413,7 @@ class Steps:
                 return
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
             raise Park(f"Agent {agent} {WAITING}. It had said blocked for {int(waited // 60)} minutes. Look in its pane for what it asks.")
-        if status == "unknown" and not self._reported(run, step) and not self._ask_file(run).exists() and not self._diagnosed(run, step):
+        if status == "unknown" and not self._reported(run, step) and not self._asks(run) and not self._diagnosed(run, step):
             return  # only the report, or a question, proves a turn ended
         if status == "gone":
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
@@ -410,7 +422,7 @@ class Steps:
 
     def _wrap_up(self, run: Run, step: dict[str, Any], agent: str, said: str, seen: float) -> None:
         """Tells a step's agent to finish, once, at its soft limit. It never stops the run."""
-        if said not in ("working", "idle", "done") or self._reported(run, step) or self._ask_file(run).exists() or run.diagnosis.get(step["id"]) == "asked":
+        if said not in ("working", "idle", "done") or self._reported(run, step) or self._asks(run) or run.diagnosis.get(step["id"]) == "asked":
             return
         # Time counts only between two looks in a row that both find it here, so no way out of a wait has to take time off.
         run.soft_seen = self.clock()
@@ -487,7 +499,7 @@ class Steps:
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
         report = self._report(run, step)
-        if self._ask_file(run).exists() or self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
+        if self._asks(run) or self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
             self._end_wait(run)
             return False
         if run.resumes_at:
@@ -795,6 +807,8 @@ class Steps:
         return run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
+        from .features import note as guidance  # here, as `workshop update` loads no feature file
+
         work = Path(run.worktree)
         # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
         gone, status = False, ""
@@ -828,6 +842,7 @@ class Steps:
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
         run.loops.pop(f"{step['id']}~", None)  # and what's wrong with what it left is said once more
+        run.loops.pop(f"{step['id']}=", None)  # and its bad diffs are counted afresh
         run.loops.pop(f"{step['id']}^", None)  # and a missing verdict line is asked for once more
         if step["id"] == hidden.STEP:
             self._clear_for_writer(run)
@@ -944,6 +959,7 @@ class Steps:
             text = self._before_fix(run, step, text)
         if run.commands.get("touched"):
             text = text.replace(FULL_SUITE, NAMED_TESTS)
+        text += f"\n\n{run.edit_told}" if run.edit_told else ""
         run.prompted_with = ["" if waits else run.next_prompt, "" if waits else run.sent_back, str(last or "")]
         if not waits:
             run.next_prompt, run.sent_back = "", ""
@@ -954,6 +970,7 @@ class Steps:
         skill = first if SKILL_LINE.fullmatch(first) else ""
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
+        guidance.got(run, step, text)
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running", usage=self.throttle.snapshot())
 
@@ -1004,7 +1021,8 @@ class Steps:
         return lines
 
     def _agent_finished(self, run: Run, step: dict[str, Any]) -> None:
-        if run.phase != "finished":
+        signed = run.phase == "signed"
+        if not signed and run.phase != "finished":
             self._agent_done(run, step)
             if run.phase:  # it asked something, or was sent back for its brief
                 return
@@ -1044,19 +1062,24 @@ class Steps:
         elif step["id"] == OUTLINE:  # nothing reaches the ticket until the join
             run.phase = "finished"  # an outline fixed by hand resumes here, not with a fresh agent
             self._add_topics(run)
-        elif step.get("interactive") and "section" in step:  # your yes was in the talk, and it only writes one once you've given it
+        elif step.get("interactive") and "section" in step and not signed:  # your yes was in the talk, and it only writes one once you've given it
             run.phase = "finished"  # a failed write resumes here, not with a fresh agent
             self._sign_off(run, step)
+            signed = True
         run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
         # A step sent back for red CI has no verdicts of its own, so the report is read for it.
         if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI and verdicts(report.read_text(encoding="utf-8"))[-1:] == ["RERUN"]:
             run.rerun_red = self.tools.head(Path(run.worktree))
-        if step["id"] == "after-merge":
-            self._open_fix_pr(run, report)
-        for name, module in features.having("step_finished").items():
-            self._feature_hook(run, name, "step_finished", partial(module.step_finished, self, run, step))
-        self._record_attempt(run, step)
-        self._step_done(run, step, report, verdict)
+        try:
+            if step["id"] == "after-merge":
+                self._open_fix_pr(run, report)
+            for name, module in features.having("step_finished").items():
+                self._feature_hook(run, name, "step_finished", partial(module.step_finished, self, run, step))
+            self._record_attempt(run, step)
+            self._step_done(run, step, report, verdict)
+        except Limited:
+            run.phase = "signed" if signed else "finished"  # its agent has gone, so the wait resumes from its report
+            raise
 
     def _check_left(self, run: Run, step: dict[str, Any]) -> None:
         """Stops the run where a step changed a lockfile or left a process running. Before its agent is let go, as that can end what it started."""
@@ -1092,11 +1115,18 @@ class Steps:
         return self.tools.changes(work) != run.baseline
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
+        from .features import note as guidance  # here, as `workshop update` loads no feature file
+
         self._log_spent(run, step)
         run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
         if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}) and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
             run.model_refused[step["id"]] = said  # read when the step next starts
         # The agent going quiet only triggers the check. The report decides.
+        if self._edit_file(run).exists():
+            from .features import protected_edit  # here, as workshop update loads no feature file
+
+            protected_edit.asked(self, run, step)
+            return
         ask = self._ask_file(run)
         if ask.exists() and (told := self._card_back(run, step, ask)):
             run.started_at = self.clock()
@@ -1137,15 +1167,18 @@ class Steps:
             if told := self._feature_hook(run, name, "turn_ended", partial(module.turn_ended, self, run, step)):
                 run.started_at = self.clock()
                 self.tools.prompt(run.step_agent or run.agent, told)
+                guidance.got(run, step, told)
                 return
-        wrong, told, _ = self._left_problems(run, step)
-        if wrong and not run.loops.get(f"{step['id']}~"):
+        told = self._left_problems(run, step)[1] or self._table_told(run, step)
+        if told and not run.loops.get(f"{step['id']}~"):
             run.loops[f"{step['id']}~"] = 1
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, told)
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
+        if step["id"] != "restack":  # it goes in front of the step that still has to hear this
+            run.edit_told = ""
         run.denied_step.pop(step["id"], None)
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
@@ -1179,7 +1212,7 @@ class Steps:
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
-        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", round=run.rounds, **spent)
+        self.store.event(run, "spent", step=step["id"], asked=self._asks(run), launch="trimmed", round=run.rounds, **spent)
         self._log_hidden_touched(run, step, since, until)
         from .features import test_minutes  # here, as `workshop update` loads no feature file
 

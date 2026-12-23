@@ -19,7 +19,7 @@ A run that stopped, such as at `proof`, goes back the same way with `workshop re
 - No changed hooks wait for a yes.
 - The stop is not for a secret an agent committed.
 
-Send a run back to `acceptance-tests` when you change the design after the hidden tests are written. A fresh agent writes them again, and your note tells it what changed. `reject --to acceptance-tests` does the same. A run agent can't run either command.
+Send a run back to `acceptance-tests` when you change the design after the hidden tests are written. A fresh agent writes them again, and your note tells it what changed. `reject --to acceptance-tests` does the same. A run agent can't run either command. While the run is still at work, [`workshop note --done-line`](../../plugins/workshop/workshop/features/note.md) changes one done line and sends it there.
 
 The new tests replace the old ones in `hidden-tests/` in the run folder. Finished older sets move to `hidden-tests/earlier/<n>/`, the highest number newest. At self-review, you see which test was added, removed, changed or kept for each done line. Where the branch holds a build, the writer is pointed at a copy of the code from before it.
 

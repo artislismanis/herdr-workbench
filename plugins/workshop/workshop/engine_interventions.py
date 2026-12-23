@@ -6,12 +6,12 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
+from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
 from .review import proposed_places, verdicts
-from .shell import Unanswered
+from .shell import Unanswered, limited_by
 from .store import Run, run_fields
 
 
@@ -26,7 +26,7 @@ class Interventions:
     def answered_in_pane(self, run: Run) -> Run:
         """A person can answer in the agent's pane as well. The agent then clears its question, which is the only sign."""
         step = run.current
-        if run.status != "waiting" or run.hold_reason or run.over_budget or step is None or step["kind"] != "agent" or self._ask_file(run).exists():
+        if run.status != "waiting" or run.hold_reason or run.over_budget or step is None or step["kind"] != "agent" or run.edit_digest or self._ask_file(run).exists():
             return run
         self._intervened(run, "answer")
         self._post(run, "No longer needed: answered in the agent's pane.")
@@ -127,6 +127,7 @@ class Interventions:
 
     def _let_go(self, run: Run, keep: bool = True) -> None:
         self._ask_file(run).unlink(missing_ok=True)
+        self._leave_edit(run)
         self._let_go_of_step(run, keep)
 
     def _cut_off_attempt(self, old: Run, run: Run) -> None:
@@ -136,6 +137,7 @@ class Interventions:
         self._take_out_hidden(old)  # before the folder holding its copies moves
         files = self.store.files(run)
         self._ask_file(run).unlink(missing_ok=True)
+        self._leave_edit(old)
         for step in run.pipeline["steps"]:
             report = self._report(run, step)
             self._keep_earlier(report)
@@ -143,9 +145,9 @@ class Interventions:
                 report.with_suffix(suffix).unlink(missing_ok=True)
         hidden.set_aside(files / hidden.FOLDER)
 
-    def _retire_agent(self, run: Run) -> None:
-        """Closes the run's own agent where it's mid-turn, so it can't write into the next attempt. The next prompt starts a new one."""
-        if run.pane and run.worktree and Path(run.worktree).is_dir() and self.tools.pane_agent_active(run.pane):
+    def _retire_agent(self, run: Run, always: bool = False) -> None:
+        """Closes the run's own agent where it's mid-turn, or `always`, so it can't write into the next attempt. The next prompt starts a new one."""
+        if run.pane and run.worktree and Path(run.worktree).is_dir() and (always or self.tools.pane_agent_active(run.pane)):
             old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
             self.tools.close_pane(old)
 
@@ -334,6 +336,7 @@ class Interventions:
 
     def _drop(self, run: Run, reason: str, person: bool) -> Run:
         run.queued_at, run.queued_prompt = 0.0, ""
+        self._end_github_wait(run)
         self._rearm(run)
         if person:
             self._intervened(run, "drop")
@@ -490,7 +493,7 @@ class Interventions:
         self.save(run)
         return self.advance(run)
 
-    def _send_back(self, run: Run, note: str, to: str, stopped: bool = False, accept_hooks: bool = False, prompt: str = "", what: str = "retry") -> Run:
+    def _send_back(self, run: Run, note: str, to: str, stopped: bool = False, accept_hooks: bool = False, prompt: str = "", what: str = "retry", go: bool = True) -> Run:
         """A rejection to a step you chose, at a gate or in self-review, or a retry of a stopped run to an earlier step. What the steps after it wrote is set aside, so nothing takes it as current."""
         gate = None if stopped or self.delivered(run) else self._at_gate(run)
         if gate and gate.get("proposals"):
@@ -560,8 +563,11 @@ class Interventions:
             run.end_hold()
             run.deadline_from, run.agent_seen, run.stalled = 0.0, "", False
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
+        self._end_github_wait(run)
         run.sent_to(at)
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
+        if not go:  # features/note.md, "A note cut short can leave the run stopped"
+            return run
         self.save(run)
         return self.advance(run)
 
@@ -608,6 +614,8 @@ class Interventions:
         if person:
             self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
         asked = self._for_builder(run, run.reason)
+        if left := self._leave_edit(run):
+            text = f"{text}\n\n{left}"
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
         self._fresh_rounds(run)
         if guided and not who.startswith("The lead agent"):
@@ -679,19 +687,33 @@ class Interventions:
         self._move(run, "working")
         try:
             self._look_alikes(run)
-            head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
-            if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
-                self._push_ci(run, theirs=True)
-            else:
-                if head != self.tools.head(work):
-                    self._move_to(run, work, head)
-                else:
-                    run.started_at, run.watch_until = self.clock(), 0.0
-                run.phase = "pushed"
+            seen = self.tools.remote_tip(Path(run.worktree), run.branch)  # read first, as a refused call takes a while
+            self._take_head(run)
         except (Park, *STOPS) as stop:
-            self._park(run, str(stop))
+            if limit := limited_by(stop):
+                run.head_owed = seen
+                self._wait_for_github(run, limit)
+            else:
+                self._park(run, str(stop))
         self.save(run)
         return self.advance(run)
+
+    def _take_head(self, run: Run) -> None:
+        self._look_alikes(run)
+        head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
+        if seen := run.head_owed:  # the wait gave others time to push
+            for sha in (head, self.tools.remote_tip(work, run.branch)):
+                if not self._workshops_update(run, sha, lambda found: found == seen):
+                    raise Park(f"The PR's head is {sha[:7]}, which wasn't there when you answered, so {MOVED}. Nothing was pushed. Look before going on.")
+        if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
+            self._push_ci(run, theirs=True)
+        else:
+            if head != self.tools.head(work):
+                self._move_to(run, work, head)
+            else:
+                run.started_at, run.watch_until = self.clock(), 0.0
+            run.phase = "pushed"
+        run.head_owed = ""
 
     def talk(self, run: Run) -> str:
         """Opens Claude beside the stopped run, briefed on why it stopped, in a pane of its own: the run's agent pane is never borrowed. The run stays stopped, and you still answer it."""
@@ -731,6 +753,8 @@ class Interventions:
             return [(step.get("go", "Accept it"), "approve", ""), *data], change, "reject"
         if run.status == "waiting" and step.get("kind") == "ci":
             return [("Push it", "approve", "")], "Say what to change", "reject"
+        if run.status == "waiting" and run.edit_digest:
+            return [], "A note for the agent, which turns the diff down", "retry"
         if run.status == "waiting":
             return [], "Your answer", "retry"
         if self._watching_stopped(run) and MOVED in run.reason:  # running it again would only stop here again
@@ -853,3 +877,14 @@ class Interventions:
 
     def _ask_file(self, run: Run) -> Path:
         return self.store.files(run) / "ask.md"
+
+    def _edit_file(self, run: Run) -> Path:
+        return self.store.files(run) / EDIT_FILE
+
+    def _asks(self, run: Run) -> bool:
+        return self._ask_file(run).exists() or self._edit_file(run).exists()
+
+    def _leave_edit(self, run: Run) -> str:
+        from .features import protected_edit  # here, as workshop update loads no feature file
+
+        return protected_edit.leave(self, run)

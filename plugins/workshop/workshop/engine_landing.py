@@ -84,7 +84,8 @@ class Landing:
                 if left := self._count_unpushed(run):
                     self.tools.notify(f"Workshop: {run.key} {how}", f"{run.pr} {left}")
                 run.status, run.landed, run.reason, run.phase = "done", how, "", ""
-                run.held, run.blocked_at, run.command_pid, run.preflighting = "", 0.0, 0, False
+                self._end_github_wait(run)
+                run.blocked_at, run.command_pid, run.preflighting = 0.0, 0, False
                 self.store.event(run, "landed", state=how)
                 self.save(run)
                 self._release(run)

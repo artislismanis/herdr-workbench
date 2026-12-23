@@ -12,7 +12,7 @@ from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, OUTLINE, PROP
 from .outcomes import merged_prs
 from .pipeline import RISKS, SIZES, blocks, workflow_source
 from .review import decisions
-from .sources import MultiSource, Source
+from .sources import MultiSource, Source, filing
 from .store import SNAPSHOT, Run
 from .tools import slug
 
@@ -113,7 +113,10 @@ class Planning:
         if len(parts) > 1 and 1 in owned:
             text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this ticket's own PR, not a limit: {_listed(owned[1])}.\n"
         source.publish(run.key, step["section"], text, step["label"])
-        source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
+        said = hashlib.sha256(f"{step['id']}{report.read_text(encoding='utf-8')}".encode()).hexdigest()
+        if run.signed != said:  # a wait part way through this signs off again
+            source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
+            run.signed = said
         self.store.event(run, "signed_off", step=step["id"], section=step["section"])
         if records:
             self._keep_agreed(run, record)
@@ -224,11 +227,22 @@ class Planning:
         filed = self.store.parts(run.repo, ticket)
         title = source.get(run.key).title
         keys = [ticket, *filed]
+
+        def noted(key: str) -> None:
+            """A part is on record as soon as its issue exists, and owed its links until `add_part` returns."""
+            if run.unlinked != key:
+                self.store.event(run, "part_filed", part=key)
+                run.unlinked = key
+                self.save(run)
+
         for n, (name, size, alone) in list(enumerate(parts, 1))[1:]:
+            blocker = keys[before - 1] if (before := blocked_by(parts, n)) else ""
             if n <= len(keys):
+                if keys[n - 1] == run.unlinked:
+                    getattr(source, "link_part", lambda *args: None)(run.key, blocker, run.unlinked)
+                    run.unlinked = ""
                 self._size_part(source, n, keys[n - 1], size, offered)
                 continue
-            blocker = keys[before - 1] if (before := blocked_by(parts, n)) else ""
             body = (
                 f"### Summary\n\nPart {n} of {len(parts)} of {ticket}, {title}. Build only PR {n}, \"{name}\", from the design of {ticket}. "
                 + ("It needs none of the other parts, so it starts from the base branch. " if alone else f"It builds on {blocker}, and workshop gives it the branch to start from. ")
@@ -236,9 +250,11 @@ class Planning:
                 + (f" It plans to change {_listed(owned[n])}, and may find it needs other files." if n in owned else "")
                 + "\n"
             )
-            key = source.add_part(run.key, blocker, name, body)
+            with filing(noted):
+                key = source.add_part(run.key, blocker, name, body)
+            noted(key)  # for a source that doesn't say as it files
+            run.unlinked = ""
             keys.append(key)
-            self.store.event(run, "part_filed", part=key)
             self._size_part(source, n, key, size, offered)
         blockers = [keys[before - 1] if (before := blocked_by(parts, n)) else "" for n in range(1, len(parts) + 1)]
         if kind := workstreams.split(self.store, run.repo, list(zip(keys, blockers, strict=False)), design, {key: owned[n] for n, key in enumerate(keys, 1) if n in owned}):
@@ -586,6 +602,7 @@ class Planning:
             else:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
                 path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
+            self._keep_earlier(self.store.files(run) / "brief.md")
             self._park_look_alikes(run)  # the branch is known now, and ahead of the save so a retry comes back here
             run.worktree = str(path)
             if self.tools.local_settings(path) is None:  # a new checkout, even where an earlier one had this path
@@ -597,6 +614,8 @@ class Planning:
                 run.reviewed = run.reviewed if self.tools.contains(path, run.reviewed) else ""
             self._write_brief(run)
             self.store.event(run, "worktree", path=run.worktree)
+        if not (self.store.files(run) / "brief.md").exists():  # the ticket read above can be refused after the worktree is noted
+            self._write_brief(run)
         if run.resolving and not run.start:
             self._checked_out(run, Path(run.worktree))
         elif run.on_a_pr and not run.start:  # what a drop counts this run's commits from

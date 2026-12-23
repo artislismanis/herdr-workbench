@@ -53,6 +53,11 @@ class Run:
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
+    edit_shown: dict[str, Any] = field(default_factory=dict)  # all that a yes to a diff to a protected file covers, as `_record` in features/protected_edit.py gives it
+    edit_digest: str = ""  # the SHA-256 of `edit_shown`, while it waits for your yes
+    edit_told: str = ""  # what became of the last such diff, which each prompt says until the step's agent is done
+    edit_write: bool = False  # you said yes to that diff, and the write may have been cut off
+    edit_rounds: int = 2  # how often a step's bad diff goes back to its agent, from the rounds of its profile cell
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
     brief_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says
@@ -151,6 +156,11 @@ class Run:
     budget_told: bool = False  # you've had this allowance's 80% notice
     budget_spent_told: bool = False  # you've had this allowance's 100% notice, where the budget only warns
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
+    signed: str = ""  # the sign-off last commented on the ticket, so it isn't commented twice
+    github_until: float = 0.0  # set while a step waits for GitHub's hourly limit: features/github_limit.md
+    unlinked: str = ""  # a part of a split whose issue exists and whose links aren't made yet
+    head_owed: str = ""  # the PR's head at an answer the limit held, until it's carried out
+    ci_owed: bool = False  # a push is out and its ci command waits for that limit
     cut_step: str = ""  # the step that has had its one retry after a cut-off
     adr_note: str = ""  # what the builder is told once workshop has committed the agreed glossary and ADRs, which it does once
     pane_mark: str = ""  # a fingerprint of the agent's pane and branch head, last read while herdr said it was working
@@ -164,6 +174,7 @@ class Run:
     send_backs: dict[str, int] = field(default_factory=dict)  # by sending step, its send-backs in this attempt, which a retry keeps
     note: dict[str, Any] = field(default_factory=dict)  # the design note the builder owes: features/design_note.md
     noted: dict[str, Any] = field(default_factory=dict)  # the latest design note written, for `explain`
+    guidance: list[dict[str, Any]] = field(default_factory=list)  # each note you left while it ran, and who has read it: features/note.md
     old_reports: list[int] = field(default_factory=list)  # the write times of files set aside at a restart
     premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
     diagnosis: dict[str, str] = field(default_factory=dict)  # by fixing step, its one forced diagnostic: asked, then passed
@@ -247,6 +258,11 @@ class Run:
         return bool(self.sweeping or self.deployed or self.merged_by or self.landed == "merged")
 
     @property
+    def unread_note(self) -> bool:
+        """Whether you left a note that no build step has read."""
+        return any(not one["read"] for one in self.guidance)
+
+    @property
     def on_hold(self) -> bool:
         """Whether a file hold has this run waiting at this moment."""
         return bool(self.status == "running" and self.waits_on and self.wake_at)
@@ -322,7 +338,7 @@ class Run:
             self.reworking = []
 
 
-RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "your_turn")
+RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "unread_note", "your_turn")
 
 
 def run_fields(run: Run) -> dict[str, Any]:

@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from test_events import sources
+from workshop.features.protected_edit import STUCK
 from workshop.learn import _kind
 
 PLUGIN = Path(__file__).resolve().parent.parent
@@ -18,10 +19,12 @@ DYNAMIC = {
     "why": ["build left hidden tests that can't be used: x", "build left a report that can't be used: x See r."],
     "spent": ["watch: three pushes haven't settled CI. See r."],
     "self._three_pushes": ["watch: three pushes haven't settled CI, so workshop won't push a fourth. See r."],
+    'f"{before}{why} `{way}': ["You stopped it at implement with a note. `x` sets it going again.", "Done line 1 is saved, but the run couldn't go back to acceptance-tests: y. `x` sets it going again."],
     '" ".join(said)': ["build changed lockfiles: x.", "build is read-only but changed files. Look in w.", "build left processes running. Stop them, then retry: x"],
     'f"{named} Drop': ["You approved proposal 1, x, but its rework isn't backed: y. Drop the sweep, or put it back."],
     'f"{stop}\\n\\n': ["The proof's base run can't be trusted.\n\nThe worktree still holds the base's files."],
     "f\"{step['id']} {what}": ["build process died without an exit code. See r.", "build ran past its time limit. See r."],
+    "STUCK.format(": [STUCK.format(why="x")],
 }
 
 
@@ -88,7 +91,8 @@ class StopKinds(unittest.TestCase):
 
     def test_the_reasons_of_each_group_get_their_kind(self):
         groups = {
-            "setup": ["Set git user.name and user.email first: the agents and workshop commit with them.", "/w has gone, and b with it, so its commits are lost."],
+            "round cap": ["build sent 3 bad diffs for protected files. The last one: It holds no diff."],
+            "setup": [STUCK.format(why="its record of that diff has changed"), "Set git user.name and user.email first: the agents and workshop commit with them.", "/w has gone, and b with it, so its commits are lost."],
             "commit refused": ["origin/main isn't merged into this branch, so nothing was committed or pushed."],
             "push refused": ["Someone else pushed to b, so workshop won't replace it. Look before going on."],
             "report": ["build finished without writing build.md.", "qa gave no valid verdict.", "ai-review has no readable `## Findings` section, so its verdict isn't acted on."],

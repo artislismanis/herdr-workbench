@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from .boardview import files_name
+from .boardview import EDIT_HALF, files_name
 from .card import Card, parse, shaped
 from .engine import Engine
 from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, listed_prs, merge_heads
@@ -15,6 +15,7 @@ from .store import Run
 TALK = "talk"
 TALK_ROW = "Talk it through with Claude first"
 SEND_BACK = "send-back"  # a stop's card opens the card of steps, as drop it opens its own
+APPLY_EDIT = "apply-edit"
 DROP_IT = "drop-it"
 PROPOSAL_LINES = ("From:", "Into:")  # what workshop adds to a proposal's brief, which its card shows too
 ANSWERS = "Your answer goes to: "  # the board never cuts this line: docs/reference/board.md
@@ -118,6 +119,10 @@ def listed_heads(engine: Engine, run: Run) -> tuple[str, ...]:
 def cards(engine: Engine, run: Run) -> list[Ask]:
     """One card per decision, each with how it fits in. No brief from the agent means the reason, and the report stays above, because a wall of it here helps nobody."""
     options, typed, command = engine.choices(run)
+    if run.edit_digest:  # the diff and its yes are in a terminal: see features/protected_edit.md
+        asked, *reasons = run.reason.splitlines()
+        rows = ((f"Read the diff and answer in a terminal: `workshop {APPLY_EDIT} {named(run)}`", APPLY_EDIT, ""), ("Drop it", DROP_IT, ""))
+        return [Ask(named(run), asked, (*reasons, *[EDIT_HALF] * run.edit_write), rows, typed, command)]
     merge, own = [], options
     if (engine.store.files(run) / MERGES).exists():
         count = len(listed_prs(engine.store.files(run)))

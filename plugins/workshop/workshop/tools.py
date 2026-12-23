@@ -28,7 +28,7 @@ from urllib.parse import quote
 
 from . import cost, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
-from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 from .store import stamp
 
@@ -491,6 +491,9 @@ HERDR_DRIVES = ("pane run *", "pane send*", "agent prompt *")  # each types into
 KEPT_DRIVES = ("agent send-keys", "agent start", "terminal session control")  # a run agent keeps the plain form
 FLAGGED_DRIVES = ("pane run", "pane send", "agent prompt", *KEPT_DRIVES)  # refused with a flag before any of their words
 BUILD_DRIVES = ("agent start", "agent prompt")  # how a workstream lead sends a change on
+
+
+APPLY_RULES = tuple(f"Bash({wrap}{name} apply-edit*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS)  # for the Lead tab, where no setting lifts them
 
 
 def _unmarked() -> dict[str, tuple[str, ...]]:
@@ -1069,6 +1072,11 @@ class Tools:
         # The command, not the engine, so the board takes the same lock as everything else.
         return run(f"{Path.home()}/.local/bin/workshop", *args, env=os.environ | {"WORKSHOP_VIA": "board"})
 
+    def open_edit(self, key: str) -> None:
+        """The diff to a protected file and its yes, in a pane beside the board. The shell stays, so you can read what became of it."""
+        made = run_json("herdr", "pane", "split", "--current", "--direction", "right", "--cwd", str(Path.home()), "--focus")
+        run("herdr", "pane", "run", made["result"]["pane"]["pane_id"], f"{Path.home()}/.local/bin/workshop apply-edit {shlex.quote(key)}")
+
     def focus(self, pane: str) -> None:
         run("herdr", "workspace", "focus", pane.split(":")[0])
 
@@ -1125,7 +1133,7 @@ class Tools:
         settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
-        settings["permissions"]["deny"] = [*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep]
+        settings["permissions"]["deny"] = [*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())]
         settings["hooks"] |= LEAD_HOOK if resume else {}
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
@@ -2426,9 +2434,14 @@ class Tools:
         return reviewed, threads
 
     def answer_thread(self, work: Path, pr: str, comment: int, thread: str, body: str) -> None:
-        """Replies on the thread, then resolves it. Only ever used on a bot's thread."""
-        run("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr.rstrip('/').rsplit('/', 1)[-1]}/comments/{comment}/replies", "-f", f"body={self._clean(work, body)}", cwd=work)
-        run("gh", "api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }", "-F", f"id={thread}", cwd=work)
+        """Replies on the thread, then resolves it. Only ever used on a bot's thread. No body means its reply is out already."""
+        if body:
+            run("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr.rstrip('/').rsplit('/', 1)[-1]}/comments/{comment}/replies", "-f", f"body={self._clean(work, body)}", cwd=work)
+        try:
+            run("gh", "api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }", "-F", f"id={thread}", cwd=work)
+        except Limited as held:
+            held.posted = True
+            raise
 
     def pr_context(self, url: str, work: Path) -> dict[str, Any]:
         """The PR, its checks and every review thread, resolved or not."""

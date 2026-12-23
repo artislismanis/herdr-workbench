@@ -16,6 +16,7 @@ from workshop.backlog import poll  # noqa: E402
 from workshop.doctor import source_checks  # noqa: E402
 from workshop.engine import Engine, Park  # noqa: E402
 from workshop.launch import queue_held  # noqa: E402
+from workshop import sources  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import GitHubSource, Item, JiraSource, MultiSource, PrepareSource, SweepSource, Ticket, bad_sources, make_source  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -236,6 +237,14 @@ class Several(unittest.TestCase):
             self.assertEqual(source.add_part("jira:AB-1", "jira:AB-2", "t", "b"), "jira:AB-3")
         upstream.assert_called_once_with("AB-1")
         add_part.assert_called_once_with("AB-1", "AB-2", "t", "b")
+
+    def test_a_jira_part_is_told_of_and_linked_by_its_own_key(self):
+        source, told = self.jira_and_github(), []
+        with mock.patch.object(JiraSource, "add_part", side_effect=lambda *args: sources.FILED("AB-3") or "AB-3"), mock.patch.object(JiraSource, "link_part") as link, sources.filing(told.append):
+            source.add_part("jira:AB-1", "jira:AB-2", "t", "b")
+            PrepareSource(source, {}).link_part("prep-jira:AB-1", "jira:AB-2", "jira:AB-3")
+        self.assertEqual(told, ["jira:AB-3"])
+        link.assert_called_once_with("AB-1", "AB-2", "AB-3")
 
     def test_status_and_title_calls_reach_the_tickets_source_by_its_own_key(self):
         source = self.jira_and_github()

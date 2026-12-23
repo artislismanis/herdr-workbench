@@ -33,7 +33,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is", mark=NAME),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo", mark=NAME),
-    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `suite` for a full test suite outside any run, `trial` for a read of a trial's result, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board, or `asks` for a question from the Lead", mark=ID, sent_as="ticket"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `suite` for a full test suite outside any run, `trial` for a read of a trial's result, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board, `github` for the hourly GitHub points, or `asks` for a question from the Lead", mark=ID, sent_as="ticket"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
@@ -140,7 +140,7 @@ EVENTS = {
     "followed_up": Event("2026-12-01", "A fix was merged within 14 days of a PR it mentions, or whose GitHub ticket it mentions.", {"pr": Field("the PR followed", mark=ID), "fix": Field("the fixing PR's URL", mark=ID)}),
     "green": Event("2026-11-04", "A run fixing a PR's CI saw its checks pass."),
     "guided": Event("2026-10-31", "You told a run what to do. It has one of the two fields.", optional={"comments": Field("how many of your ticket comments it acted on", mark=NUMBER), "proposal": Field("the number of the proposal you gave guidance on", "2026-11-01", mark=NUMBER)}),
-    "held": Event("2026-10-31", "The usage limits began or stopped keeping a run's next step back, or a step they cut off began or stopped waiting.", {"reason": Field("why it's held, empty once the hold lifts")}),
+    "held": Event("2026-10-31", "The usage limits began or stopped keeping a run's next step back, or a step they cut off began or stopped waiting. GitHub's hourly limit logs it too.", {"reason": Field("why it's held, empty once the hold lifts")}),
     "hooks_accepted": Event("2026-11-29", "You retried a run parked over changed hooks, which accepts them for that run.", {"hooks": Field("a fingerprint of each one accepted", mark=ID)}),
     "intervened": Event(
         "2026-11-29",
@@ -274,7 +274,7 @@ EVENTS = {
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a flaky check", mark=NUMBER)},
     ),
     "send_back_cause": Event("2026-12-20", "Why work came back: the causes you chose for a self-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back.", {"source": Field("`self-review`, `ai-review` or `copilot`", mark=NAME), "causes": Field("a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`", mark=NAME)}),
-    "sent_back": Event("2026-11-08", "A step's verdict, or your `reject --to` or `retry --to`, sent the work back to an earlier step.", {"step": Field("the step it went back to", mark=ID), "by": Field("the step that sent it, the gate you rejected at, or `self-review`", mark=NAME), "verdict": Field("what that step said, `REJECTED` for your no", mark=NAME)}),
+    "sent_back": Event("2026-11-08", "A step's verdict, or your `reject --to` or `retry --to`, sent the work back to an earlier step.", {"step": Field("the step it went back to", mark=ID), "by": Field("the step that sent it, the gate you rejected at, `self-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` for your no", mark=NAME)}),
     "scored": Event(
         "2026-12-14",
         "A scorer graded a sampled delivery. Nothing acts on it.",

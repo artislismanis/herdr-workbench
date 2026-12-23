@@ -21,7 +21,7 @@ from .pipeline import PipelineError
 from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
-from .shell import ToolError, dns_failure, hosts
+from .shell import ToolError, dns_failure, hosts, limited_by
 from .sources import ReplySource, failures, for_key, make_source, needs_labels
 from .store import HERDR, SNAPSHOT, Run, read_state
 from .tools import owner_repo
@@ -569,28 +569,28 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     # Outside the lock, as a lookup has no timeout of its own.
     if name_check(engine, cfg):
         return
-    read_limits(engine)
-    warm_tickets(engine)
-    before = Counter(engine.tools.reads)
-    failed = warm_watched(engine, cfg)
-    batch = Batch(failed, Counter(engine.tools.reads) - before)
-    looked_before = engine.store.read(outcomes.STATE).get("looked", 0)
-    looked = look_outcomes(engine, cfg)
-    consulted = consult_lead(engine, cfg)
-    check_chat(engine, cfg, root)
-    started, waited = time.monotonic(), []
-
     def last() -> None:
         for name, module in features.having("tick_last").items():
             hooked(engine, name, "tick_last", partial(module.tick_last, engine, cfg, root))
 
-    def turn() -> None:
-        if waited:
-            engine.tools.cool()  # what was read before the wait is old, so each PR is read as it is now
-        tick(engine, cfg, consulted, looked, batch)
-        workstream_lead.collect(engine)
-
     try:
+        read_limits(engine)
+        warm_tickets(engine)
+        before = Counter(engine.tools.reads)
+        failed = warm_watched(engine, cfg)
+        batch = Batch(failed, Counter(engine.tools.reads) - before)
+        looked_before = engine.store.read(outcomes.STATE).get("looked", 0)
+        looked = look_outcomes(engine, cfg)
+        consulted = consult_lead(engine, cfg)
+        check_chat(engine, cfg, root)
+        started, waited = time.monotonic(), []
+
+        def turn() -> None:
+            if waited:
+                engine.tools.cool()  # what was read before the wait is old, so each PR is read as it is now
+            tick(engine, cfg, consulted, looked, batch)
+            workstream_lead.collect(engine)
+
         if locked(root, turn, TICK_WAIT, "tick", lambda _: waited.append(1)):
             print(f"Held the lock for {time.monotonic() - started:.1f}s")
         else:
@@ -599,12 +599,13 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
         sync_checkouts(engine, cfg)  # after the poll, as a slow remote holds nothing else up
         score(engine, cfg, root)  # this late, as its model calls delay only the install
     except Exception:
-        last()  # a repo that can't be read mustn't block a fix to workshop: features/install.md
+        last()  # an error mustn't block a fix to workshop: features/install.md
         raise
     last()
 
 def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None, batch: Batch | None = None) -> None:
     """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the lead agent's look at a new question or stop. Given what the lead agent found outside the lock, the chat check ran there too."""
+    engine.github_meter().probes = True  # one read a tick: features/github_limit.md
     engine.acts = acts_of(cfg)
     set_room(engine, cfg)
     engine.retry_writes()
@@ -649,7 +650,7 @@ def in_turn(engine: Engine, cfg: dict[str, Any], skipped: dict[str, str]) -> tup
         try:
             keys = engine.in_order(name, source.ready())
         except STOPS as failed:
-            broken, skipped[f"{name}/queue"] = broken or failed, str(failed)
+            broken, skipped[f"{name}/queue"] = broken or (None if limited_by(failed) else failed), str(failed)  # a used-up limit fails no tick
             continue
         # A repo with several sources notes each that failed, and starts from the rest.
         skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}

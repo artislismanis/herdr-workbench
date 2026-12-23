@@ -33,7 +33,7 @@ PRs of others that wait for the person's review are not in `needs-you`. They are
 
 Read only, free to run: `status`, `needs-you`, `explain`, `list`, `stats`.
 
-Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `decide`, `ask`, `hold`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
+Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `decide`, `ask`, `hold`, `note`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `apply-edit`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
 
 Spends tokens or changes state without speaking for anyone. Leave these to the timer and the board: `refresh`, `size`, `ci`, `pr-context`, `doctor` (without `--no-launch`), `sample`, `tick`, `advance`.
 
@@ -45,12 +45,20 @@ See `docs/reference/commands.md` in the `herdr-workshop` repo.
 
 - A wait on shared files ends by itself once the other PR opens or merges, as set for the repo. To end it sooner, use `pass`. To end the run, use `drop`.
 - A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`. `answer` needs an agent step or a stopped `ci` watch. At a round cap, `rethink` works too. `rethink` also suits a run with a wrong plan and no commit yet. It sends that run back to planning, at work or held. `pass` needs an agent, command or proof step, or a stopped `ci` watch.
+- A run that wants a protected file changed stops for `apply-edit`. No session can run that for the person. Tell them to press "a" on the board and pick the first row. That opens a terminal, where they read the diff and type "yes". `answer` and `retry` send a note and leave the diff unapplied, even where the note says "apply".
 - A hold from `workshop hold <repo>/<key> <reason>` keeps the tick off a stopped run. It ends with `workshop hold off <repo>/<key>`, or once an act sets the run going. `hold_reason` in `status --json` gives the reason.
 - A usage hold shows as `held` on a run. It ends by itself with no command.
 - A `merge-after` order ends when you run `workshop merge-after <repo>/<key>` with no order.
 - A queued ticket skipped for shared files or `max_open_prs` starts by itself once clear.
 
 `drop`, `answer` and `retry` need a stopped or held run. `answer` and `retry` refuse a run held for shared files or usage. `drop` refuses a usage hold.
+
+`note` is for a run at work:
+
+- `workshop note <repo>/<key> "<text>"` gives it guidance, and the run carries on. Use it where the agent can take the note and keep its work.
+- Add `--stop` where the work in hand is wrong or wasted. It ends the step and stops the run. End that stop with `answer` at an agent step and `retry` at any other.
+- Once the run has a plan, say whether the note changes a done line. Pass `--no-done-line`, or `--done-line <n> "<new line>"`. Where the pipeline writes hidden tests, a changed line gets new ones before the build goes on.
+- `unread_note` in `status --json` is true while a note waits for a builder.
 
 ## Reading a run's pane
 
