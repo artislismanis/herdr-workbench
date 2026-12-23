@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from . import hidden, stopcards
 from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
-from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
@@ -27,7 +27,7 @@ from .where import WHERE
 from .prs import FAILING
 from . import settle
 from .settle import SETTLED, SNOOZED, Hold
-from .stopcards import ACCEPTS_HOOKS, ANSWERS, BRIEF, CARRY_ON, DROP_IT, GO_ON, KEEPS_SECRET, MERGE_ROW, PROPOSAL_LINES, SEND_BACK, TALK, TALK_ROW, USUAL, WEIGHED, Ask, named, numbered, weighed  # noqa: F401  # tests import some from here
+from .stopcards import ACCEPTS_HOOKS, ANSWERS, APPLY_EDIT, BRIEF, CARRY_ON, DROP_IT, GO_ON, KEEPS_SECRET, MERGE_ROW, PROPOSAL_LINES, SEND_BACK, TALK, TALK_ROW, USUAL, WEIGHED, Ask, named, numbered, weighed  # noqa: F401  # tests import some from here
 from .shell import ToolError
 from .store import FOCUS, HERDR, SIZING, Log, Run
 from .system import Meter
@@ -945,6 +945,14 @@ class Board:
             if command in (SEND_BACK, DROP_IT) and (run := next((r for r in self.runs if named(r) == asking.key), None)):  # each opens a card of its own
                 self.open_from(asking, self.back_ask(run) if command == SEND_BACK else self.drop_ask(run), typing, command)
                 return
+            if any(found == APPLY_EDIT for _, found, _ in asking.options):
+                if typing and words.lower() in (APPLY, "yes"):  # as a note it would turn the diff down
+                    self.say("Nothing was applied. Pick the first row and say yes in the terminal.")
+                    return
+                if command == APPLY_EDIT:
+                    self.put_down(asking)
+                    self.open_edit(asking.key)
+                    return
             if command == TALK:  # the run stays stopped, and its card is here when you come back
                 log = self.log_answer(asking, typing, command)
                 self.asking, self.series = None, False
@@ -1014,6 +1022,13 @@ class Board:
             self.cursor = len(self.typed)
         elif 32 <= key < curses.KEY_MIN and key != 127:
             self.insert(chr(key))
+
+    def open_edit(self, key: str) -> None:
+        """The diff and its yes are in a terminal of their own: see features/protected_edit.md."""
+        try:
+            self.engine.tools.open_edit(key)
+        except STOPS as failed:
+            self.say(f"No terminal opened. Run `workshop {APPLY_EDIT} {key}` in your own. {failed}")
 
     def put_down(self, asking: Ask) -> None:
         """Leaves a card unanswered, with your draft and your place in a series kept."""
