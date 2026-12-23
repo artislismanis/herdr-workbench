@@ -169,6 +169,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             step = run.current
             if step is None:
                 try:
+                    if self._reviews_hold(run, step):
+                        self.save(run)
+                        continue
                     self._finish(run)
                 except (Park, *STOPS) as stop:
                     self._park(run, str(stop))
@@ -199,7 +202,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
-                if step["kind"] == "agent":
+                if run.phase == "" and self._reviews_hold(run, step):
+                    pass  # the run is at a review again, or stopped on one
+                elif step["kind"] == "agent":
                     self._agent(run, step)
                 elif step["kind"] == "command":
                     self._command(run, step)

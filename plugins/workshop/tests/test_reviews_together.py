@@ -56,6 +56,7 @@ def report(verdict, finding=""):
 PASS = report("PASS")
 BLOCKS = report("CHANGES_NEEDED", "### F1 blocking: A fault\n\nIn a.py:3.")
 INJECTS = report("CHANGES_NEEDED", "### F1 blocking: An injection\n\nIn b.py:3.")
+NEEDS = report("NEEDS_YOU", "### F1 needs you: A call")
 
 
 class Case(unittest.TestCase):
@@ -417,6 +418,75 @@ class Kept(Case):
         self.run = self.engine.store.load("r", "1")
         self.through("Done\n", BLOCKS)
         self.assertEqual((self.at(), self.count("security")), ("implement", 0))
+
+
+class SteppedBetween(Case):
+    """A step workshop puts in between the two, as a conflict does."""
+
+    def held(self, text, clash=False):
+        """`ai-review` reads, and the branch below clashes before `security` starts."""
+        below = self.engine.start("r", "0", self.root, "main", {"name": "x", "steps": []}, self.source)
+        below.branch = "workshop/0"
+        self.engine.store.save(below)
+        self.run.below, self.run.below_head = "0", "abc123"
+        self.finish()
+        self.tools.tips, self.tools.ancestor, self.tools.conflict = {"workshop/0": "new"}, False, True
+        if clash:  # a step of `fix-conflict`, which stands between the two the same way
+            self.run.pipeline["steps"].insert(self.run.index_of("security"), {"id": "fix-conflict", "kind": "agent", "prompt": "implement.md", "clash": True})
+        self.finish(text)
+        self.assertEqual(self.at(), "restack")
+        self.tools.ancestor, self.tools.conflict = True, False
+        self.finish(report("DONE"))
+
+    def joined(self):
+        """Passes the steps put in, then `security` reports."""
+        while self.at() != "security":
+            self.finish()
+        self.finish(INJECTS)
+
+    def test_both_reports_go_back_in_one_round(self):
+        self.held(BLOCKS)
+        self.joined()
+        self.assertEqual((self.at(), self.run.rounds), ("implement", 1))
+        self.assertIn("`security` asked for changes too", self.sent("implement"))
+
+    def test_needs_you_stops_once_security_has_read(self):
+        self.held(NEEDS, clash=True)
+        self.joined()
+        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+
+
+class Backstop(Case):
+    """The pairing is broken on purpose once `ai-review` has read."""
+
+    def broken(self, text):
+        self.through("Done\n", text)
+        patch = mock.patch("workshop.store.read_together", return_value=None)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.finish(PASS)
+
+    def test_held_findings_go_back_before_the_next_step(self):
+        self.broken(BLOCKS)
+        self.assertEqual((self.at(), self.run.rounds), ("implement", 1))
+        self.assertIn("ai-review.md", self.sent("implement"))
+        self.through("Done\n", PASS, PASS)
+        self.assertEqual(self.at(), "qa")
+
+    def test_a_held_question_stops_the_run(self):
+        self.broken(NEEDS)
+        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+        self.run = self.engine.accept(self.run)
+        self.assertEqual((self.run.status, self.at()), ("running", "security"))
+        self.finish(PASS)
+        self.assertEqual(self.at(), "qa")
+
+    def test_a_pass_on_files_that_changed_since_is_read_again(self):
+        self.tools.fixed = ["a.py"]
+        self.through("Done\n", PASS, PASS)
+        self.tools.build += 1  # as a restack does
+        self.finish(PASS)
+        self.assertEqual((self.at(), self.count("ai-review")), ("ai-review", 2))
 
 
 if __name__ == "__main__":

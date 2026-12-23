@@ -1219,6 +1219,8 @@ class Steps:
         rule = step.get("then", {}).get(verdict)
         if self._paired(run, step):
             run.reads[step["id"]] = [run.seen_by.get(step["id"], ""), verdict]
+        else:
+            run.reads.pop(step["id"], None)  # this verdict acts now, so an older one holds nothing
         if rule is None:
             run.heed_note = False
             self._check_passed(run, step["id"])
