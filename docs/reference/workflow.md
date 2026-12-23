@@ -93,6 +93,8 @@ With every slot full, an answer waits if its step needs a new agent. It also wai
 
 A tick with a free slot sends queued answers before it starts new tickets. It sends the oldest first. Until then the row leaves Needs you and says `waiting`.
 
+An agent step that runs for 30 minutes is [told once to finish](../../plugins/workshop/workshop/features/soft_limit.md). Its agent names what is left in the report and ends the turn. The message never stops the run, and the time limit of the step stays.
+
 A build agent that works for `stall_minutes` with no new commit gets `stalled` on its row until it commits or reports. The mark never stops the run.
 
 Workshop keeps what you answer, and the lead agent may propose a standing decision from it, which `workshop decisions` asks you about. See [what it keeps](lead-agent.md#what-it-keeps-and-what-it-proposes).

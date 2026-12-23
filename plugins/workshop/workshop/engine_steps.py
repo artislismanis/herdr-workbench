@@ -13,7 +13,7 @@ from typing import Any
 
 from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, sharing, step_prompt, waits_reason
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -276,7 +276,8 @@ class Steps:
             self._talk(run, step, agent, status)
             return
         said = status
-        run.deadline_from = run.deadline_from or self.clock()  # kept over a rule's restart, and set afresh after a stop or a finished step
+        if not run.deadline_from:  # kept over a rule's restart, and set afresh after a stop or a finished step
+            run.deadline_from, run.soft_waited, run.soft_told = self.clock(), 0.0, False
         limit = step.get("minutes", STEP_TIMEOUT / 60) * 60
         # Outside the agent's own time limit, which a status other than working never reaches. A usage limit's wait doesn't count.
         if said in ("working", "blocked", "unknown") and run.deadline_from and not run.resumes_at and self.clock() - run.deadline_from > 2 * limit:
@@ -288,12 +289,14 @@ class Steps:
         if status == "working":
             if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
                 self._end_wait(run)
+                run.soft_waited += self.clock() - run.started_at
                 run.started_at = self.clock()
             if self.clock() - run.started_at > limit:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
             if said == "working":  # one waiting on its own background work holds still by design
                 self._quiet(run, agent)
                 self._stall(run, step)
+            self._wrap_up(run, step, agent, said)
             return
         run.stalled = False
         if status == "blocked":
@@ -312,6 +315,24 @@ class Steps:
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
         if not self._waits_for_limit(run, step, agent):
             self._agent_finished(run, step)
+
+    def _wrap_up(self, run: Run, step: dict[str, Any], agent: str, said: str) -> None:
+        """Tells a step's agent to finish, once, at its soft limit. It never stops the run."""
+        minutes = step.get("soft_minutes", SOFT_MINUTES)
+        if run.soft_told or minutes * 60 >= self._time_limit(run, step) or self.clock() - run.deadline_from - run.soft_waited < minutes * 60:
+            return
+        if said not in ("working", "idle", "done") or self._reported(run, step) or self._ask_file(run).exists() or self._diagnosed(run, step):
+            return
+        verdict = ", its verdict line included" if step.get("verdict") else ""
+        text = WRAP_UP.format(minutes=minutes, report=self._report(run, step), verdict=verdict)
+        try:
+            # A busy agent gets no keys first, as an esc would end its turn.
+            (self.tools.tell if said == "working" else self.tools.prompt)(agent, text)
+        except ToolError as failed:
+            self.store.event(run, "check_failed", reason=f"soft limit message: {failed}")  # the next look sends it again
+            return
+        run.soft_told = True
+        self.store.event(run, "soft_limit", step=step["id"], minutes=minutes)
 
     def _stall(self, run: Run, step: dict[str, Any]) -> None:
         """The board marks a build step with no new commit for stall_minutes. It never stops the run, and a read-only step never commits."""

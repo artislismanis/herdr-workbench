@@ -142,6 +142,8 @@ class Run:
     agent_seen: str = ""  # the status herdr last gave the step's agent
     seen_since: float = 0.0  # when it first gave it, or a blocked pane last moved
     deadline_from: float = 0.0  # when the step was first prompted, less any usage limit's wait. Twice its time limit after, it stops
+    soft_waited: float = 0.0  # a usage limit's wait that deadline_from still counts, which the soft limit leaves out
+    soft_told: bool = False  # its agent has been told it passed the soft limit
     premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
     diagnosis: dict[str, str] = field(default_factory=dict)  # by fixing step, its one forced diagnostic: asked, then passed
     premise_base: list[str] = field(default_factory=list)  # the [head, tree] a diagnostic started on, which it mustn't change
