@@ -68,7 +68,7 @@ Workshop checks it with git and asks no model. A bad diff changes nothing and go
 - It makes a link, or goes through a linked folder.
 - It holds binary content, changes nothing or doesn't fit.
 - Another file is in the way of a new one.
-- A file beside one in the diff has the name `.<name>.workshop`. Workshop needs that name for its own copy.
+- The name `.<name>.workshop` is taken beside a file in the diff, by a file or a folder. Workshop needs that name for its own copy.
 - A file has no reason, or the agent left an `ask.md` too.
 - The step is a read-only one.
 

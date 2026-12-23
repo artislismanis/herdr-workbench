@@ -121,7 +121,8 @@ def _checked(work: Path, raw: bytes, folder: str) -> Edit:
         files[path] = [old, new]
     stays = [path for path, (_, new) in files.items() if new]
     in_way = {found.relative_to(work).as_posix() for path in stays for found in (*(work / path).rglob("*"), *(work / path).parents) if found.is_file()}
-    spares = {spare for path in touched if (spare := _spare(path)) in touched or os.path.lexists(work / spare)}  # a write removes them
+    taken = {name.as_posix() for path in touched for name in (Path(path), *Path(path).parents)}
+    spares = {spare for path in touched if (spare := _spare(path)) in taken or os.path.lexists(work / spare)}  # a write removes them
     if in_way := sorted(in_way - (files.keys() - stays) | spares):
         raise Bad(f"{_named(in_way)} is in the way.")
     return Edit(digest_of(raw), {path: reasons[path] for path in paths}, files)

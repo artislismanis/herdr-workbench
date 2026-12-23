@@ -168,9 +168,11 @@ class Checks(Edits):
         self.ask(edit(gone(".claude/a") + added(".claude/a/b.md", "y") + gone(".claude/b/c.md") + added(".claude/b", "y"), ".claude/a", ".claude/a/b.md", ".claude/b/c.md", ".claude/b"))
         self.assertEqual((self.yes()[0], self.text(".claude/a/b.md"), self.text(".claude/b")), (0, "y\n", "y\n"))
 
-    def test_a_file_with_the_name_of_workshops_own_copy_is_refused(self):
+    def test_a_file_or_folder_with_the_name_of_workshops_own_copy_is_refused(self):
         spare = ".claude/.settings.json.workshop"
         self.assertIn(f"`{spare}` is in the way", self.why(edit(added(spare, "one") + diff(SETTINGS, "{}", "[]"), spare, SETTINGS)))
+        for inner in (f"{spare}/b.md", f"{spare}/deep/b.md"):
+            self.assertIn(f"`{spare}` is in the way", self.why(edit(added(inner, "one") + diff(SETTINGS, "{}", "[]"), inner, SETTINGS)))
         self.put(spare, "mine\n")
         self.assertIn(f"`{spare}` is in the way", self.why(edit(diff(SETTINGS, "{}", "[]"), SETTINGS)))
 
