@@ -47,7 +47,7 @@ def scratchpads(folder: Path, files: Path) -> list[str]:
 def started(pid: int) -> str:
     """When the process began, in /proc/<pid>/stat's own units, or nothing if there is none."""
     try:
-        return (Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split())[19]  # the name in front of it can hold spaces
+        return (Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split())[19]  # the name in front of it can hold spaces
     except (OSError, IndexError):
         return ""
 
