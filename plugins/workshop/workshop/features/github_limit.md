@@ -35,22 +35,22 @@ GitHub limits REST and GraphQL calls apart, so the event splits them too. A call
 | `command` | Other calls of your commands |
 | `unplaced` | Points GitHub counted beyond those of the callers above |
 
-A caller can have used more points than it shows. Only the queries for the lists of PRs ask GitHub what they cost, and any other call counts 1.
+A caller can have used more points than it shows. Only the queries for the lists of PRs ask GitHub what they cost, and any other call counts 1. A `304`, [below](#a-repeated-read-is-free-where-nothing-changed), counts 0.
 
 `unplaced` holds calls of your agents, `workshop doctor`, your own `gh` and other machines. It misses points used between a tick and a reset.
 
 ## A repeated read is free where nothing changed
 
-Workshop asks GitHub for these over REST each time it needs them. The call sends the `ETag` of the last answer. Where nothing changed, GitHub says `304` and takes no point. Workshop then uses the answer it saved.
+Workshop reads the items below over REST. It asks GitHub each time. The call sends the `ETag` of the last answer. Where nothing changed, GitHub says `304` and takes no point. Workshop then uses the answer it saved.
 
 - The lists of open and ready tickets
 - The state and labels of a ticket
-- Your login, which the check on a queued ticket needs
-- The checks of a commit
+- Your login, for the check on a queued ticket
+- The checks of a commit, apart from those read for a PR
 
 Only a `304` brings back a saved answer. A refusal, a lost connection or any other error stops the read as usual.
 
-The saved answers are in `~/.local/state/workshop/etags/`, a file for each read. You alone can open them, and each holds the fields workshop uses and no more. Workshop drops an answer after a day with no read of it. You can delete the folder. The next reads are then full ones.
+The saved answers are in `~/.local/state/workshop/etags/`, a file for each read. You alone can open them, and each holds the `ETag` and the fields workshop uses. Workshop drops an answer after a day with no read of it. You can delete the folder. The next reads then take points again.
 
 ## A poll of the PR lists has a cap
 
