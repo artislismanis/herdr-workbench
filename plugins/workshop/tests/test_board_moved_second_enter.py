@@ -108,6 +108,31 @@ class SecondEnter(unittest.TestCase):
         self.assert_held()
         self.assert_takes_enter()
 
+    def keep(self, step):
+        """Answers, moves the run on where `step` says, then keeps the answer."""
+        self.stopped("1", status="waiting", reason="Dev asks: which table?")
+        self.opened()
+        self.type_in("old")
+        with mock.patch("workshop.board.left", return_value=True):
+            self.enter()
+        self.drain()
+        self.assertEqual(self.board.asking.command, "keep")
+        if step:
+            self.saved(step=step)
+            self.board.seen = None
+            self.board.reload()  # as the loop does before it opens anything
+        self.tick(1)
+        self.enter()
+        self.drain()
+
+    def test_a_kept_answer_at_the_same_stop_is_not_said_to_have_moved(self):
+        self.keep(0)
+        self.assertNotIn("has moved on", self.board.message)
+
+    def test_a_kept_answer_on_a_moved_run_says_it_moved(self):
+        self.keep(1)
+        self.assertIn("r/1 has moved on. This is its next question.", self.board.message)
+
     def test_the_keep_offer_holds_enter(self):
         self.stopped("1", status="waiting", reason="Dev asks: which table?")
         self.opened()

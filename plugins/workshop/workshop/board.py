@@ -145,6 +145,7 @@ class Board:
         self.takes_enter_at = 0.0
         self.choice = 0  # which option the card has selected. Past the last is your own words
         self.follow: dict[str, Ask | None] = {}  # the runs whose answer was sent, each with any offer of a standing decision
+        self.answered_at: dict[str, tuple[str, ...]] = {}  # the stop each of those was answered at
         self.refused: list[str] = []  # runs whose queued answer was refused, for the screen's thread to draw
         self.checks: dict[tuple[str, ...], tuple[tuple[str, ...], Callable[[], None] | None, tuple[str, ...], tuple[str, Ask | None] | None]] = {}  # a command's stop, log, your words, and what follows it
         self.sizing: list[str] = []  # what you've asked to prepare, until each one's size is asked
@@ -777,6 +778,8 @@ class Board:
 
     def begin_series(self, run: Run) -> None:
         """Answers are collected, and sent as one, so several decisions are one go. Esc leaves your place."""
+        while named(run) in self.refused:  # in place, as a command's thread appends
+            self.refused.remove(named(run))
         if (kept := self.paused.pop(named(run), None)) and kept[3] == self.stop_of(run):
             first, self.queue, self.given = kept[:3]
             self.series = True
@@ -817,8 +820,9 @@ class Board:
                 self.begin_note(offer)
                 self.hold_enter()
             elif self.run_actions(run).get(ANSWER):
-                self.say(f"{key} has moved on. This is its next question.")
-                self.failed = True
+                if self.answered_at.get(key) != self.stop_of(run):
+                    self.say(f"{key} has moved on. This is its next question.")
+                    self.failed = True
                 self.begin_series(run)
                 self.hold_enter()
             elif not self.failed:
@@ -1130,6 +1134,8 @@ class Board:
                 said = self.engine.tools.workshop(*args)
                 if then:
                     key, offer = then
+                    if stop:  # the keep offer has none. Set before `follow`, which the screen's thread reads
+                        self.answered_at[key] = stop
                     self.follow[key] = offer or self.follow.get(key)
                 if args[0] == "update" and str(said).startswith(INSTALLED):
                     self.reopen = True  # the open board still runs the old code
