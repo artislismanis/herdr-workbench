@@ -194,6 +194,7 @@ class Keeping:
         run.base_tip, run.clash_head, run.clashes = tip, self.tools.head(work), run.clashes + 1
         run.step, run.phase, run.next_prompt, run.sent_back, run.rerun_red, run.qa_failed_tree = start, "", "", "", "", ""
         run.loops.pop("qa", None)  # rounds the build used up aren't this merge's
+        run.fix_read = False
         if not files:
             try:
                 self.tools.merge_in(work, tip)
@@ -203,19 +204,13 @@ class Keeping:
         self.save(run)
 
     def _drop_clash_fix(self, run: Run) -> None:
-        """Once the merge is pushed, its steps and its base go."""
-        self._drop_clash_steps(run)
-        run.base_tip = ""
-
-    def _drop_clash_steps(self, run: Run) -> None:
-        """Takes the added steps out, so no later round runs them again."""
-        if not any(s.get("clash") for s in run.pipeline["steps"]):
-            return
+        """Takes the added steps out once the merge is pushed, so no later round runs them again."""
         steps = run.pipeline["steps"]
         before, added = (sum(bool(s.get("clash")) for s in part) for part in (steps[: run.step], steps))
         run.pipeline["steps"] = [s for s in steps if not s.get("clash")]
         run.step -= before
         run.until -= added if run.until else 0
+        run.base_tip = ""
         run.loops.pop("qa", None)  # else `qa` of the build starts with rounds used
 
     def _fix_checks(self, run: Run, work: Path) -> list[str]:

@@ -17,8 +17,9 @@ class Together:
         pair = run.reviewers()
         assert pair is not None
         if not self._act_on_reviews(run, pair):
-            if run.base_tip:  # both have read the fix, so its steps don't run again
-                self._drop_clash_steps(run)
+            if run.base_tip and not run.fix_read:
+                run.fix_read = True
+                run.loops.pop("qa", None)
             run.step, run.phase = run.index_of(pair[1]["id"]) + 1, ""
 
     def _reviews_hold(self, run: Run, step: dict[str, Any] | None) -> bool:

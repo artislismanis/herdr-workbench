@@ -554,6 +554,7 @@ class Interventions:
             run.end_hold()
             run.deadline_from, run.agent_seen, run.stalled = 0.0, "", False
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
+        run.sent_to(at)
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         self.save(run)
         return self.advance(run)

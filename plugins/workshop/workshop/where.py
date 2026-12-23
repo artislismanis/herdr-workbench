@@ -15,7 +15,7 @@ def _end(run: Run) -> int:
 
 
 def _next(run: Run, at: int, paired: bool = False) -> str:
-    """The step after `at`. `paired` asks from the two reviews, which drop the steps of a conflict fix."""
+    """The step after `at`. `paired` asks from the two reviews, after which the run skips a conflict fix."""
     for one in run.pipeline["steps"][at + 1 : _end(run)]:
         if not (run.leaves_out(one) or paired and run.base_tip and one.get("clash")):
             return one["id"]

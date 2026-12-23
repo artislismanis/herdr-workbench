@@ -361,6 +361,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 raise Park(f"{step['id']} still says {verdict} after {rule['max']} rounds. {where}")
         back = target < run.step  # by place, as a clash fix adds a second `qa`
         run.step, run.phase = target, ""
+        run.sent_to(target)
         if back:
             run.senders = [step["id"], *(also or [])]
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them

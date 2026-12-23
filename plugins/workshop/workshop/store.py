@@ -121,6 +121,7 @@ class Run:
     base_tip: str = ""  # the base's commit when a conflict fix started, which has to be merged in before anything is pushed
     clashes: int = 0  # conflict fixes `ci` has started for this run
     clash_head: str = ""  # the branch's head when the last of those started
+    fix_read: bool = False  # both reviewers have read this conflict fix, so the run skips its steps
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
     below_head: str = ""  # the commit of that PR this branch last moved onto
     counted_pr: str = ""  # the PR whose files outside the plan were counted, so a stop between finding a PR and counting it can't skip it
@@ -287,8 +288,13 @@ class Run:
         return ("back", pending) if pending else ("on", [])
 
     def leaves_out(self, step: dict[str, Any]) -> bool:
-        """Whether the run passes this step over, so a conflict fix that isn't pushed yet waits for `ci` to check it."""
-        return bool(self.base_tip and self.reviewers()) and (step["id"] == "pr-text" or step["kind"] == "draft_pr")
+        """Whether the run skips this step before a conflict fix is pushed. `ci` checks the fix first."""
+        return bool(self.base_tip and self.reviewers()) and (step["id"] == "pr-text" or step["kind"] == "draft_pr" or self.fix_read and bool(step.get("clash")))
+
+    def sent_to(self, at: int) -> None:
+        """Stops skipping the steps of a conflict fix, where the run is sent to one."""
+        if self.pipeline["steps"][at].get("clash"):
+            self.fix_read = False
 
     def sent_by(self, step_id: str) -> list[str]:
         """Every step that sent work back with `step_id`, which is first."""
