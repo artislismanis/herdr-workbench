@@ -5,6 +5,7 @@ import contextlib
 import io
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -386,6 +387,26 @@ class Findings(MergedPr):
         self.tools.pr = still_open
         self.tick()
         self.assertEqual((self.cards(), self.replies, self.review().handed), ([], [], False))
+
+    def test_runs_that_wait_for_room_do_not_hide_a_later_card(self):
+        self.begin()
+        self.report(BLOCKED)
+        self.full = True
+        self.tick()
+        self.merged()
+        snapshot = self.engine.store.read(SNAPSHOT)
+        (stale,) = snapshot["prs"]["items"]
+        snapshot["prs"]["items"].append(stale | {"url": URL[:-1] + "7"})
+        self.engine.store.write(SNAPSHOT, snapshot)
+        self.engine.save(replace(self.delivery(), key="DE-2", pr=URL[:-1] + "8", reviewed_by=""))
+        for number in "67":  # both sort ahead of rev-9: one open, one that only the snapshot has as merged
+            other = replace(self.review(), key=f"rev-{number}", pr=URL[:-1] + number)
+            self.engine.save(other)
+            (self.engine.store.files(other) / "independent-review.md").write_text(BLOCKED, encoding="utf-8")
+        with mock.patch.object(self.tools, "pr_state", side_effect=lambda url, fresh=False: {"state": "MERGED" if url == URL else "OPEN", "isDraft": url != URL}) as read:
+            start_reviews(self.engine, self.cfg)
+        self.assertEqual([call.args[0] for call in read.call_args_list], [URL[:-1] + "7", URL])
+        self.assert_carded()
 
     def test_a_finding_on_an_open_pr_starts_a_reply(self):
         self.begin()
