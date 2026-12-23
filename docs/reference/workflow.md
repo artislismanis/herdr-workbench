@@ -27,6 +27,8 @@ The board is where you work. Open it with `prefix+shift+b`. When the installed w
 
 A repo can [test only what a change touches](../how-to/write-a-qa-command.md#testing-only-what-a-change-touches). The Test stage then runs the quick checks and the tests that cover the change. CI runs the full suite on the draft, and red CI goes back to the builder. The run stops where no check starts.
 
+A PR that clashes with its base gets no CI from GitHub. The `ci` step [fixes the clash first](pipelines.md#a-clash-at-ci). An open PR waits for your go before the push. Where the fix needs your call, the run stops and names the files.
+
 Workshop also logs what an [automatic approval](cost-and-trust.md#shadow-verdict) would have decided at each gate and handover, which `workshop stats` sets beside what you did. You can switch on [auto-approve](cost-and-trust.md#auto-approve-eligibility) for an eligible source. Its `S-low` draft that passes then skips Self-review. Workshop marks it ready and sends you a notice. After delivery, a [scorer](cost-and-trust.md#scorers) you set up grades a sample of the work to show drift in `stats`, and nothing acts on that either.
 
 Delivery owns a ticket until your self-review lets it go with `prefix+shift+u`. From then the PR is managed on the Review tab, and Delivery keeps one line saying `in review`. A review ends in a merge, and the ticket moves to the Operate tab.
@@ -83,7 +85,9 @@ To read a [denied command](../../plugins/workshop/workshop/features/denied.md#wh
 
 ## Answering
 
-Press `a` on anything stopped for you. A card opens at the bottom with a short brief and the question, the options, and room to write your own. Choose with a number or with up and down, or start typing. `enter` confirms. `tab` moves to the next stopped run, and the card links to the report, diff and run ([keys](board.md#board)). If that run has another question, it follows straight away, unless another card is open. When the run is done, the board tells you and moves to the next thing that needs you, for `a` to pick up. `d` drops the run. An open card stays until you close or answer it. If its run has [moved on](board.md#board), your answer isn't sent. When one answer isn't enough, choose Talk it through: Claude opens beside the run, already briefed on why it stopped, and the run waits until you come back and answer it. `workshop talk <key>` does the same from a terminal.
+Press `a` on anything stopped for you. A card opens at the bottom with a short brief and the question, the options, and room to write your own. Choose with a number or with up and down, or start typing. `enter` confirms. `tab` moves to the next stopped run, and the card links to the report, diff and run ([keys](board.md#board)). If that run has another question, it follows straight away, unless another card is open. When the run is done, the board tells you and moves to the next thing that needs you, for `a` to pick up. `d` drops the run. An open card stays until you close or answer it. If its run has [moved on](board.md#board), your answer isn't sent. A card that opens by itself ignores `enter` for one second. When one answer isn't enough, choose Talk it through: Claude opens beside the run, already briefed on why it stopped, and the run waits until you come back and answer it. `workshop talk <key>` does the same from a terminal.
+
+`workshop needs-you` numbers each open decision. `workshop decide <number> <choice>` answers one without the board. Name numbers in the Lead chat and the Lead does this for you. See [the list of open decisions](../../plugins/workshop/workshop/features/asks.md).
 
 An answer or retry note goes to a live agent even with every slot full. More than `max_active` runs can then be going until some stop or finish.
 

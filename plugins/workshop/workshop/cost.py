@@ -81,6 +81,12 @@ def session_seconds(folder: Path, ids: Collection[str]) -> float:
     return sum(later - at for firsts in sessions.values() for at, later in pairwise(sorted(firsts.values())) if later - at <= IDLE_SECONDS)
 
 
+def busiest(folder: Path, ids: Collection[str]) -> str:
+    """The session with the most of these turns, its subagents' among them. Empty with none."""
+    found = Counter(path.relative_to(folder).parts[0].removesuffix(".jsonl") for path in folder.glob("**/*.jsonl") for i in {m.get("id") for _, m in transcripts.turns(path)} if i in ids)
+    return found.most_common(1)[0][0] if found else ""
+
+
 def spent(work: Path, since: float, until: float, skip: Collection[str] | None = None) -> dict[str, Any]:
     folder = transcripts.transcripts(work)
     every = messages(folder, since, until, skip=skip)
@@ -106,6 +112,7 @@ def spent(work: Path, since: float, until: float, skip: Collection[str] | None =
         "cache_write_1h": sum(long for _, long in written),
         **({} if first is None else {"setup_tokens": first}),
         **({"peak_context": most_held} if most_held else {}),
+        **({"session_id": session} if (session := busiest(folder, {m["id"] for m in sent})) else {}),
         "minutes": minutes,
         "usd": None if None in prices else priced,
         **({"usd_capped": round(capped, 4)} if skip is not None and None in prices else {}),

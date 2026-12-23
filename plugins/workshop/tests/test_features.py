@@ -230,7 +230,7 @@ def settle(engine, found):
                 loaded.extend(module for module in sys.modules if module.startswith("workshop.features."))
                 return "updated"
 
-            with self.subTest(name), added(**files), mock.patch.dict(sys.modules), mock.patch("workshop.updates.update", side_effect=updated):
+            with self.subTest(name), added(**files), mock.patch.dict(sys.modules), mock.patch.dict(vars(features)), mock.patch("workshop.updates.update", side_effect=updated):
                 for module in [module for module in sys.modules if module.startswith("workshop.features.")]:
                     del sys.modules[module]
                 self.assertEqual(run("update")[:2], (0, "updated"))

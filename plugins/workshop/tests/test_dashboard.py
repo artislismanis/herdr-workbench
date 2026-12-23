@@ -132,6 +132,9 @@ class HostPicker(unittest.TestCase):
         self.assertNotIn("ignore_defaults", loki)
         self.assertIn("./loki-config.yaml:/otel-lgtm/loki-config.yaml", COMPOSE.read_text(encoding="utf-8"))
 
+    def test_loki_takes_records_as_old_as_the_first_event(self):
+        self.assertIn("reject_old_samples_max_age: 8760h", LOKI.read_text(encoding="utf-8"))
+
     def test_all_matches_a_request_with_no_host(self):
         host = json.loads(DASHBOARD.read_text(encoding="utf-8"))["templating"]["list"][0]
         self.assertTrue(re.fullmatch(host["allValue"], ""))

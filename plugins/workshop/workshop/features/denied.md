@@ -38,6 +38,8 @@ A denied command can hold a token. Workshop keeps its text off tickets, PRs, rep
 - The words you type at a stop stay. The scanner still hides any token in them.
 - It also cuts each value the token scanner flags in the command, wherever it shows.
 - A stop never quotes the pane.
+- The log hides flagged tokens for every run, even where nothing was denied.
+- A sweep cleans each report it copies by the denials of the run that wrote it.
 
 The scanner can't flag a password with no known shape. If an agent copies one into its own text, it goes out. So does a command the agent rewords. Commit messages and committed files aren't cleaned.
 

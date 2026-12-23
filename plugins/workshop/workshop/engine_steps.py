@@ -133,6 +133,12 @@ class Steps:
         commands = self.tools.denied_commands(Path(worktree)) if worktree else {}
         return {name: scrubbed(value, commands) if isinstance(value, str) else [scrubbed(one, commands) if isinstance(one, str) else one for one in value] if isinstance(value, list) else value for name, value in fields.items()}
 
+    def _cleaner(self, run: Run) -> Callable[[str, bool], str]:
+        """Cleans by the denials of `run`, for text copied out of its folder. Its transcripts are read once."""
+        work = run.worktree or run.tidied_from
+        commands = self.tools.denied_commands(Path(work)) if work else {}
+        return lambda text, theirs: scrubbed(spoken(text) if theirs else text, commands)
+
     def _outward(self, run: Run) -> str:
         """All a stop sends after a denial, so that no word of an agent goes with it. "" with none."""
         work = run.worktree or run.tidied_from
@@ -494,7 +500,7 @@ class Steps:
             self._finding_tests(run, step)
             return
         if run.phase == "":
-            if qa and run.on_a_pr and not run.reviewing and self._block_weakened(run, step):
+            if qa and (run.on_a_pr or run.base_tip) and not run.reviewing and self._block_weakened(run, step):
                 return
             if not run.commands.get(step["id"]):
                 if qa and self._tests_due(run):
@@ -712,7 +718,7 @@ class Steps:
         last = self._keep_earlier(self._report(run, step))
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
             self._release_keys(run)  # first, so the rounds show what it freed
-            learn.gather(self.store, run, self.clock())
+            learn.gather(self.store, run, self.clock(), self._cleaner)
         notes, checked = _review_files(step)
         if run.on_a_pr or step.get("again") or _is_security(step):  # a later round writes over the notes, and a re-review starts from them
             self._keep_earlier(self.store.files(run) / notes)
@@ -999,7 +1005,7 @@ class Steps:
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
-        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
+        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", round=run.rounds, **spent)
         self._log_hidden_touched(run, step, since, until)
         new = [found for found in self.tools.denied_calls(Path(run.worktree), since, until) if found[0] not in run.denied_seen]
         commands, rules = (self.tools.denied_commands(Path(run.worktree)), self._deny_rules(run)) if new else ({}, [])

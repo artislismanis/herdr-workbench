@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,7 +13,7 @@ from unittest import mock
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN))
 
-from workshop import findings, lead, remind, sources, transcripts  # noqa: E402
+from workshop import findings, lead, learn, remind, sources, transcripts  # noqa: E402
 from workshop import tools as tools_module  # noqa: E402
 from workshop.engine_base import ON_BOARD, SAID, scrubbed, spoken  # noqa: E402
 from workshop.features import denied  # noqa: E402
@@ -20,6 +21,7 @@ from workshop.pipeline import MARK, blocks, contract_text, expand, load, prompt_
 from workshop.stats import stats, stats_data  # noqa: E402
 from workshop.tools import Tools, denied_label  # noqa: E402
 from fakes import Case  # noqa: E402
+from test_learn import a_run  # noqa: E402
 
 RULE = "A denied command isn't done another way."
 SLIP = "One exception is a slip in a path: you may repeat the call with the full path to your own worktree or scratch folder, and say so in your report."
@@ -372,6 +374,48 @@ class Outlets(Case):
         run.status, run.tidied_from, run.worktree = "parked", run.worktree, ""
         self.engine.review(run)
         self.assertNotIn(PLAIN, str(self.tools.review_notes))
+
+    def test_the_log_hides_a_known_token_with_nothing_denied(self):
+        run = self.start()
+        self.engine.store.event(run, "check_failed", reason=f"token {FAKE}")
+        self.engine.store.event(run, "refused", step="tasks", commands=[FAKE])
+        self.assertNotIn(FAKE, (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8"))
+
+    def test_a_sweep_copies_each_report_less_the_denials_of_its_run(self):
+        for tidied in (False, True):
+            with self.subTest(tidied=tidied):
+                self.setUp()
+                run = self.start()
+                work = run.worktree
+                (self.engine.store.files(run) / "ai-review.md").write_text(f"Run {COMMAND}\n\nVERDICT: CHANGES_NEEDED\n", encoding="utf-8")
+                if tidied:
+                    run.tidied_from, run.worktree = work, ""
+                self.engine.save(run)
+                self.tools.denied_commands = lambda found: {"a": COMMAND} if str(found) == work else {}
+                sweep = a_run(self.engine.store, self.root, "sweep-learn-2", repo=run.repo, sweeping="learn")
+                learn.gather(self.engine.store, sweep, time.time(), self.engine._cleaner)
+                copy = next(self.engine.store.files(sweep).rglob("ai-review.md")).read_text(encoding="utf-8")
+                self.assertIn("<denied command>", copy)
+                self.assertNotIn(PLAIN, copy)
+
+    def test_a_sweep_cleans_each_kind_of_round_and_spares_the_words_of_a_person(self):
+        words = "Run git status first"
+        self.tools.denied_text = {"a": "git status && git push --force", "b": COMMAND}
+        clean = self.engine._cleaner(self.start())
+        for name in ("brief.md", "qa.md", "feedback.md"):
+            (self.root / name).write_text(f"{words}\n{COMMAND}\n", encoding="utf-8")
+        rounds = [
+            learn.Round("stopped, x", 0, COMMAND, True),
+            learn.Round("brief.md", 0, COMMAND, True, self.root / "brief.md", True),
+            learn.Round("qa.md", 0, "", True, self.root / "qa.md"),
+            learn.Round("you rejected it", 0, words, True),
+            learn.Round("feedback.md", 0, words, True, self.root / "feedback.md"),
+        ]
+        digest = [learn._entry(one, self.root / "copies", clean) for one in rounds]
+        copies = {path.name: path.read_text(encoding="utf-8") for path in (self.root / "copies").iterdir()}
+        self.assertNotIn(PLAIN, "".join([*digest, *copies.values()]))
+        for said in (digest[3], copies["feedback.md"]):
+            self.assertIn(words, said)
 
     def test_the_denial_of_this_step_is_never_dropped_by_the_cap(self):
         run = self.start()

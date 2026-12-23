@@ -338,8 +338,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if used > rule["max"]:
                 self._say_tried(run, step)
                 raise Park(f"{step['id']} still says {verdict} after {rule['max']} rounds. {where}")
+        back = target < run.step  # by place, as a clash fix adds a second `qa`
         run.step, run.phase = target, ""
-        back = target < run.index_of(step["id"])
         if back:
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
             self.store.event(run, "sent_back", step=rule["goto"], by=step["id"], verdict=verdict)
@@ -382,6 +382,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if self.tools.ahead(work, run.base) == 0:
             raise Park("The agents changed nothing, so there is no PR to open.")
         self._push(run, work)
+        if run.base_tip and not run.resolving:  # the builder has had the branch since, so `ci` looks afresh
+            self._drop_clash_fix(run)
+            run.clash_head = ""
         run.pr = self.tools.find_pr(work, run.branch)
         if run.pr and body:  # a round after rework rewrites the text too
             self.tools.edit_pr(work, run.pr, title, body)

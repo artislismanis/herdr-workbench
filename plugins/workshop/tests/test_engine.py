@@ -717,6 +717,12 @@ class Steps(Case):
         first, later = [e for e in self.engine.store.events(run) if e["type"] == "spent"]
         self.assertEqual(("setup_tokens" in first, "setup_tokens" in later, later["launch"]), (True, False, "trimmed"))
 
+    def test_an_agent_steps_spent_event_has_the_round_in_its_telemetry_tags(self):
+        run = self.start_with(self.pipeline())
+        run.rounds = 3
+        self.engine._log_spent(run, run.pipeline["steps"][0])
+        self.assertEqual(self.engine.store.events(run)[-1]["round"], 3)
+
     def test_a_steps_done_event_has_the_largest_peak_context_of_its_rounds(self):
         spent, peaks = self.tools.spent, iter([900, 400])
         self.tools.spent = lambda *window: {**spent(*window), "peak_context": next(peaks)}

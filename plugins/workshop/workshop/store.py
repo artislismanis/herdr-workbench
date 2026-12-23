@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
@@ -109,7 +110,9 @@ class Run:
     left_unpushed: int = 0  # commits a reply or conflict run ended with that weren't on origin, or -1 where git couldn't count them
     kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
-    base_tip: str = ""  # the base's commit when that fix started, which has to be merged in before anything is pushed
+    base_tip: str = ""  # the base's commit when a conflict fix started, which has to be merged in before anything is pushed
+    clashes: int = 0  # conflict fixes `ci` has started for this run
+    clash_head: str = ""  # the branch's head when the last of those started
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
     below_head: str = ""  # the commit of that PR this branch last moved onto
     counted_pr: str = ""  # the PR whose files outside the plan were counted, so a stop between finding a PR and counting it can't skip it
@@ -404,7 +407,9 @@ class Store:
         self._log(worktree, repo, key, kind, fields)
 
     def _log(self, worktree: str, repo: str, key: str, kind: str, fields: dict[str, Any]) -> None:
-        fields = self.clean(worktree, fields)
+        from .features.hide_tokens import clean  # here, as in `scrubbed`
+
+        fields = clean(self.clean(worktree, fields))  # a token of a known shape goes for every run, denial or not
         check(kind, fields)  # before the file is opened, so a refused event writes nothing
         line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
@@ -430,3 +435,15 @@ class Store:
 
     def events(self, run: Run) -> list[dict[str, Any]]:
         return [e for e in self.history() if e["repo"] == run.repo and e["key"] == run.key]
+
+
+def read_state(store: Store, file: str) -> dict[str, Any]:
+    """A state file that's broken or of the wrong shape reads as empty."""
+    try:
+        found = store.read(file)
+    except (OSError, ValueError) as failed:
+        found = failed
+    if isinstance(found, dict):
+        return found
+    print(f"workshop: {file} can't be read, so it counts as empty: {found}", file=sys.stderr)
+    return {}

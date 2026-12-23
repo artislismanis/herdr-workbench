@@ -3,7 +3,7 @@
 from collections import Counter
 from typing import Any
 
-from ..events import Event, Field
+from ..events import ID, NAME, Event, Field
 
 
 def figures(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -26,9 +26,9 @@ EVENTS = {
         "2026-12-22",
         "A rule denied a call in an agent step's round, or in one of its subagents. Nothing of the command, its path or the message is recorded.",
         {
-            "step": Field("the step whose agent made the call"),
-            "tool": Field("the tool it called"),
-            "kind": Field("`bash_rule`, `tool_rule`, `path_rule`, `auto_mode`, `safety_check` or `guard`"),
+            "step": Field("the step whose agent made the call", mark=ID),
+            "tool": Field("the tool it called", mark=NAME),
+            "kind": Field("`bash_rule`, `tool_rule`, `path_rule`, `auto_mode`, `safety_check` or `guard`", mark=NAME),
         },
     )
 }
