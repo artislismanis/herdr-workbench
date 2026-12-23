@@ -10,7 +10,7 @@ import test_land
 from test_land import GREEN, RED, RUNNING, TO_DRAFT, TOP, URL
 from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, LANDING_HELD, MERGING, SECOND_VERDICTS, pr_key
 from workshop.features import asks
-from workshop.merging import finish_merges
+from workshop.merging import finish_merges, merge
 from workshop.shell import Offline, ToolError
 
 NEXT = "https://github.com/o/r/pull/11"
@@ -209,6 +209,16 @@ class Stack(test_land.Lands):
         self.assertEqual((self.later(), self.later(), len(self.told())), ([], [], 1))
         self.assertIn("its stack changed", self.tools.bodies[0])
         self.assertIn(f"{NEXT} holds its stack: no finished run", self.status()[0])
+
+    def test_your_go_on_the_lower_layer_ends_the_merge_of_the_stack(self):
+        self.tick()
+        with self.assertRaises(ToolError):
+            merge(self.engine, self.cfg(), URL, "a0")
+        self.assertIn(TOP, self.engine.store.read(MERGING))
+        self.threads[URL] = 1  # so your go merges nothing, and what it left waiting shows
+        with self.assertRaisesRegex(ToolError, "open thread"):
+            merge(self.engine, self.cfg(), URL, "a1")
+        self.assertEqual((self.engine.store.read(MERGING), self.merges), ({}, []))
 
     def test_it_waits_for_checks_that_start_on_the_lower_layer_alone(self):
         self.on_ready = lambda url: self.checks.update({URL: RUNNING})

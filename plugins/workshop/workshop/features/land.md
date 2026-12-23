@@ -34,6 +34,9 @@ The tick leaves the whole stack to the Lead where a layer is on [the list for th
 - Someone pushed to a layer after the tick marked it ready.
 - A layer is behind its base. The tick updates no branch in a stack.
 - Someone closed a layer without a merge, below one that is open.
+- The stack changed, or someone took it apart, while its merge waited. You are told of this once.
+
+A cancel on any layer ends the waiting merge of the whole stack. So does your go, where it names the head of that layer or no commit.
 
 The tick reads the head of each layer right before the merge. It gives GitHub the head of the top PR alone. GitHub doesn't document what a push to a lower layer does in the last second. Such a push can land unread.
 

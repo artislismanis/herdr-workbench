@@ -42,6 +42,11 @@ def key_of(engine: Engine, url: str) -> str:
     return next((r.key for r in engine.store.all() if r.pr == url), "merge")
 
 
+def saved_under(engine: Engine, url: str) -> str:
+    """The PR whose saved merge lands this one: the top of the stack that waits, or else this PR."""
+    return next((top for top, entry in engine.store.read(MERGING).items() if url in entry.get("stack", {})), url)
+
+
 def end_ticks(engine: Engine, named: dict[str, str | None]) -> None:
     """A go you give ends the saved merge of the tick where it names the head on GitHub, or with None whatever head is there: features/land.md.
 
@@ -49,15 +54,16 @@ def end_ticks(engine: Engine, named: dict[str, str | None]) -> None:
     """
     saved, heads = engine.store.read(MERGING), {}
     for url in named:
-        if saved.get(url, {}).get("tick"):
+        if saved.get(saved_under(engine, url), {}).get("tick"):
             try:
                 heads[url] = engine.tools.checks(url)[0]
             except Offline as failed:
                 raise Offline(f"{url}: your go isn't taken, so give it again once GitHub answers. {failed}") from failed
     for url, head in heads.items():
         if (sha := named[url]) is None or names(sha, head):
-            drop(engine, url)
-            note_landing(engine, url, "")  # so the next tick looks at it again
+            top = saved_under(engine, url)
+            drop(engine, top)
+            note_landing(engine, top, "")  # so the next tick looks at it again
 
 
 def read_by_name(engine: Engine, cfg: dict[str, Any], url: str, pr: dict[str, Any]) -> tuple[Any, ...]:
@@ -338,7 +344,7 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
     pr = engine.tools.pr_state(url, fresh=True)
     if pr.get("state", "OPEN") != "OPEN":
         return "leave", "it is no longer open"
-    if (stack := engine.tools.open_stack(url)) and stack != layers:
+    if (stack := engine.tools.open_stack(url)) != layers and (stack or len(layers or []) > 1):
         return "leave", "its stack changed" if layers else "it is in a stack"
     for other in engine.store.all():
         if other.pr != url:
@@ -644,9 +650,9 @@ def forget_drop(engine: Engine, url: str) -> None:
 
 
 def cancel(engine: Engine, cfg: dict[str, Any], url: str) -> str:
-    """Ends a waiting merge at your word. The run that listed the PR is answered, and no notice is left, as you asked."""
+    """Ends a waiting merge at your word, that of its whole stack too. The run that listed the PR is answered, and no notice is left, as you asked."""
     url, why = url.rstrip("/"), "you cancelled the merge"
-    if not (entry := end_go(engine.store, url, why)):
+    if not (entry := end_go(engine.store, saved_under(engine, url), why)):
         raise ToolError(f"{url} has no merge waiting.")
     forget_drop(engine, url)
     engine.store.write(CANCELLED, engine.store.read(CANCELLED) | {url: "it waits for a new go from you, as you cancelled its merge"})
