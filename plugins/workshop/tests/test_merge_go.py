@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.tools import Uncompared  # noqa: E402
 from workshop.engine_base import CI_SETTLE, DROPPED, MERGING, UPDATES  # noqa: E402
 from workshop.merging import finish_merges, fix_first  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
@@ -130,6 +131,25 @@ class GoEnds(Case):
                 self.tools.parented, self.tools.ci_head = {update: [below, "b1"]}, update
                 self.engine.store.write(UPDATES, {URL: [[below, "b1"]]})
                 self.assertEqual((self.fixing(seen=seen).status, self.finish()["fixing"]), ("waiting", "conflict-9"))
+
+    def test_with_merge_in_act_a_fix_that_starts_on_a_forged_update_ends_the_go(self):
+        self.tools.parented, self.tools.ci_head, self.tools.forged = {"one": ["a1", "b1"]}, "one", ("one",)
+        self.engine.store.write(UPDATES, {URL: [["a1", "b1"]]})
+        self.fixing(seen="a1")
+        self.ended("conflict-9 started from a commit you didn't see")
+
+    def test_with_merge_in_act_a_fix_that_cant_compare_its_start_stops_and_the_go_waits(self):
+        pushed = []
+
+        def uncompared(*args):
+            pushed.append(self.tools.pushes)
+            raise Uncompared("no clone")
+
+        self.tools.parented, self.tools.ci_head, self.tools.took_base = {"one": ["a1", "b1"]}, "one", uncompared
+        self.engine.store.write(UPDATES, {URL: [["a1", "b1"]]})
+        run = self.fixing(seen="a1")
+        self.assertEqual((run.status, self.tools.pushes, self.finish()["fixing"]), ("parked", pushed[0], "conflict-9"))
+        self.assertIn("no clone", run.reason)
 
     def test_with_merge_in_act_a_failed_read_of_the_fix_start_parks_it_and_keeps_the_go_waiting(self):
         for failure in (ToolError("gh: HTTP 502"), Offline("gh: offline")):

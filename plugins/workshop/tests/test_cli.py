@@ -23,7 +23,7 @@ from workshop.engine_base import CI_SETTLE  # noqa: E402
 from workshop.merging import Updating  # noqa: E402
 from workshop.card import parse  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
-from workshop.tools import HeadMoved  # noqa: E402
+from workshop.tools import HeadMoved, Uncompared  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
 
@@ -259,7 +259,7 @@ class StaleMerge(unittest.TestCase):
 
     def merge(self):
         with cli_patch("repo_of", return_value=("r", "9")):
-            return cli.merge(self.engine, {"repos": {"r": {"merge": "admin"}}}, self.URL, "head1234")
+            return cli.merge(self.engine, {"repos": {"r": {"merge": "admin", "path": "/clone"}}}, self.URL, "head1234")
 
     def test_an_up_to_date_pr_merges_at_once_with_no_update(self):
         self.engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
@@ -311,6 +311,25 @@ class StaleMerge(unittest.TestCase):
         self.engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
         self.merge()
         self.engine.tools.merge.assert_called_once_with(self.URL, True, "update12")
+
+    def test_a_forged_update_is_not_merged_at_the_approved_commit(self):
+        self.engine.store.read.side_effect = lambda name: {self.URL: {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": ["ci"], "since": 1000.0, "rounds": 1, "run": ""}} if name == "merging.json" else {}
+        self.engine.tools.checks.return_value = ("update12", [])
+        self.engine.tools.parents.return_value = ["head1234", "base1"]
+        self.engine.tools.took_base.return_value = False
+        with self.assertRaises(HeadMoved):
+            self.merge()
+        self.engine.tools.merge.assert_not_called()
+
+    def test_files_that_cant_be_compared_stop_the_merge_and_keep_it_saved(self):
+        self.engine.store.read.side_effect = lambda name: {self.URL: {"approved": "head1234", "from": "head1234", "base": "base1", "branch": "main", "checks": ["ci"], "since": 1000.0, "rounds": 1, "run": ""}} if name == "merging.json" else {}
+        self.engine.tools.checks.return_value = ("update12", [])
+        self.engine.tools.parents.return_value = ["head1234", "base1"]
+        self.engine.tools.took_base.side_effect = Uncompared("no clone")
+        with self.assertRaisesRegex(Uncompared, "no clone"):
+            self.merge()
+        self.engine.tools.merge.assert_not_called()
+        self.assertNotIn("merging.json", [c.args[0] for c in self.engine.store.write.call_args_list])
 
 
 class DraftMerge(unittest.TestCase):
@@ -533,6 +552,39 @@ class MergeListed(unittest.TestCase):
         self.assertFalse((self.folder / "merges.md").exists())
         self.assertFalse((self.folder / "merge-heads.json").exists())
 
+    def updated(self, approved):
+        """A merge you started at 1111111aaa, updated to 3333333ccc, with a list that names approved."""
+        self.asked({self.ONE: approved}, self.ONE)
+        self.heads[self.ONE] = "3333333ccc"
+        self.engine.store.read.side_effect = lambda name: {self.ONE: {"approved": "1111111aaa", "from": "1111111aaa", "base": "base1", "branch": "main", "checks": [], "since": 1000.0, "rounds": 1, "run": "r/DE-1"}} if name == "merging.json" else {}
+        self.engine.tools.parents.return_value = ["1111111aaa", "base1"]
+        with cli_patch("repo_of", return_value=("r", "9")), contextlib.redirect_stdout(io.StringIO()):
+            return cli.merge_listed(self.engine, {"repos": {"r": {"path": "/clone"}}}, self.run_, self.ONE)
+
+    def test_a_list_that_names_an_older_commit_posts_no_approval_on_an_update(self):
+        for independent in (False, True):
+            with self.subTest(independent=independent):
+                self.setUp()
+                self.run_.independent = independent
+                self.updated("0000000old")
+                self.engine.tools.approve.assert_not_called()
+                self.engine.tools.merge.assert_not_called()
+                self.assertEqual((self.engine.ask_again.called, self.engine.answer.called), (not independent, independent))
+
+    def test_a_forged_update_is_not_approved_or_merged(self):
+        self.engine.tools.took_base.return_value = False
+        self.updated("1111111aaa")
+        self.engine.tools.approve.assert_not_called()
+        self.engine.tools.merge.assert_not_called()
+
+    def test_files_that_cant_be_compared_keep_the_ready_pr_waiting(self):
+        self.engine.tools.took_base.side_effect = Uncompared("no clone")
+        said = self.updated("1111111aaa")
+        self.assertIn(f"Waiting on checks: {self.ONE}.", said)
+        self.engine.tools.approve.assert_not_called()
+        self.engine.tools.merge.assert_not_called()
+        self.engine.answer.assert_not_called()
+
     def test_a_listed_draft_is_marked_ready_and_merged(self):
         self.asked(dict(self.heads), self.ONE)
         self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "reviewDecision": "APPROVED"}
@@ -636,7 +688,7 @@ class MergeListed(unittest.TestCase):
         self.heads[self.TWO] = "3333333ccc"
         self.engine.clock.return_value = 2000.0
         with cli_patch("repo_of", return_value=("r", "9")):
-            said = cli.merge_listed(self.engine, {"repos": {"r": {}}}, self.run_, ready=self.TWO)
+            said = cli.merge_listed(self.engine, {"repos": {"r": {"path": "/clone"}}}, self.run_, ready=self.TWO)
         self.assertEqual(self.engine.tools.merge.call_args.args, (self.TWO, False, "3333333ccc"))
         self.engine.answer.assert_called_once_with(self.run_, said, who="Workshop, on the person's go,", where="with merge-listed")
         self.assertIn(f"Approved and merged: {self.ONE}, {self.TWO}.", said)

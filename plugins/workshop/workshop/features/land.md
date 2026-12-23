@@ -33,6 +33,7 @@ The tick waits and tries again while the items below hold. It tells nobody, unle
 - A gate, a stop or a question from the Lead names the ticket or the PR.
 - You cancelled its merge with `workshop merge-cancel`. A new commit doesn't lift this. A new go from you does.
 - GitHub is offline.
+- Git can't compare the files of an update in your clone. The event log says why. A merge still waiting after 60 minutes is given up, and you're told.
 
 Where the checks on a held PR have passed, `workshop status` says why in one `unlanded` line. A lower layer, a `merge-after` order or a cancel gets a PR the line anyway. So does a ready PR with no mark from the tick at its head. A commit the tick tried and didn't finish gets one too. Each tick writes these lines afresh.
 

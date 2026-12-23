@@ -430,17 +430,20 @@ def waited_for(checks: list[dict[str, str]], required: set[str] | None) -> list[
 def carries(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], head: str) -> bool:
     """Whether head is the commit you approved with a commit of the base merged in and nothing else. Your go covers that.
 
-    GitHub's update for workshop has the base's head recorded for it. Another merge of the base, such as yours, has its files checked against a clean merge in a local clone.
+    Every merge of the base, GitHub's for workshop too, has its files checked against a clean merge in a local clone, as anyone with push access can give a commit those parents.
     """
     if head == pending.get("fixed"):  # workshop's own conflict fix, which passed its checks
         return True
     parents = engine.tools.parents(url, head)
-    if parents == [pending["from"], pending["base"]]:
-        return True
     if len(parents) != 2 or parents[0] != pending["from"]:
         return False
     work = Path(cfg["repos"][repo_of(cfg, url)[0]]["path"]).expanduser()
     return engine.tools.took_base(work, url, pending["from"], parents[1], head, pending["branch"])
+
+
+def waits_out(engine: Engine, pending: dict[str, Any], failed: Exception) -> bool:
+    """Whether a saved merge is kept over this failure: GitHub out of reach, or files that can't be compared for less than CI_MINUTES."""
+    return isinstance(failed, Offline) or isinstance(failed, tools.Uncompared) and engine.clock() - pending["since"] < CI_MINUTES * 60
 
 
 def settled(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], checks: list[dict[str, str]]) -> bool:
@@ -600,7 +603,9 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
                         drop(engine, url)
                     continue
                 # An approval goes on whatever is there, so a push already made stops before yours does.
-                if head != approved and not (pending and carries(engine, cfg, url, pending, head)):
+                # An update is compared before the approval too, and carries only the commit its own go approved.
+                carried = bool(pending) and (head != approved or head != pending["from"]) and carries(engine, cfg, url, pending, head)
+                if head != approved and not (carried and names(approved, pending["approved"])):
                     raise head_moved(engine, repo_of(cfg, url)[0], url, approved, head)
                 if not alone(engine, pending):  # an approval is in your name
                     engine.tools.approve(url, f"{engine.mark}Approved for {run.key} on your go in workshop.")
@@ -615,7 +620,9 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
         except tools.HeadMoved as refusal:
             moved[url] = refusal.head, str(refusal)
         except STOPS as failure:
-            if pending and (url != ready or isinstance(failure, Offline)):  # it's still waiting, and the next tick tries again
+            if pending and (url != ready or waits_out(engine, pending, failure)):  # it's still waiting, and the next tick tries again
+                if isinstance(failure, tools.Uncompared):
+                    engine.store.note(run.repo, run.key, "check_failed", reason=f"finishing the merge of {url}: {failure}")
                 waiting.append(url)
                 continue
             stopped[url] = " ".join(str(failure).split())
@@ -691,9 +698,10 @@ def finish_merges(engine: Engine, cfg: dict[str, Any]) -> None:
             continue
         try:
             finish_merge(engine, cfg, url, pending)
-        except Offline as failed:  # the next tick tries again
-            engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "check_failed", reason=f"finishing the merge of {url}: {failed}")
         except STOPS as failed:
+            if waits_out(engine, pending, failed):  # the next tick tries again
+                engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "check_failed", reason=f"finishing the merge of {url}: {failed}")
+                continue
             give_up(engine, cfg, url, pending, " ".join(str(failed).split()))
 
 

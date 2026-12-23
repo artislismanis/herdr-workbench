@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import answers, lead, merging, rules, tick, transcripts, workstreams  # noqa: E402
+from workshop.tools import Uncompared  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
@@ -877,6 +878,24 @@ class MovedBeforeThePush(OnAPr):
                 self.assertEqual((run.status, run.current["id"], run.phase, *self.sent()), ("running", "ci", "pushed", ["merged1"], 1, []))
                 self.tools.ci = self.GREEN
                 self.assertEqual(self.later(run).label, "green")
+
+    def test_a_forged_update_or_one_that_cant_be_compared_stops_with_nothing_pushed(self):
+        def uncompared(*args):
+            raise Uncompared("no clone")
+
+        for said, forged, took_base in (("which workshop didn't put there", ("merged1",), None), ("no clone", (), uncompared)):
+            with self.subTest(said):
+                self.on("their-branch")
+                run = self.start()
+                self.update()
+                self.tools.forged = forged
+                if took_base:
+                    self.tools.took_base = took_base
+                run = self.agent_says(run, "FIXED")
+                self.assertEqual((run.status, *self.sent()), ("parked", [], 0, []))
+                self.assertIn(said, run.reason)
+                if took_base:  # the go waits, as nothing says the update is forged
+                    self.assertIn(self.URL, self.engine.store.read("merging.json"))
 
     def test_an_update_while_it_waits_at_push_it_is_merged_in_by_your_go(self):
         self.on("their-branch")

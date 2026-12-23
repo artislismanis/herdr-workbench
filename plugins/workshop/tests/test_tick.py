@@ -45,7 +45,7 @@ class FinishMerges(unittest.TestCase):
         self.tools.open_threads.return_value = 0
         self.tools.stale_below.return_value = None
         self.tools.parents.return_value = ["approved1", "base1"]
-        self.tools.took_base.return_value = False
+        self.tools.took_base.return_value = True
         self.tools.required_checks.return_value = []
         self.behind = 0
         self.tools.against_base.side_effect = lambda url, head: {"behind": self.behind, "base": "base2", "branch": "main", "mergeable": "MERGEABLE"}
@@ -55,7 +55,7 @@ class FinishMerges(unittest.TestCase):
 
     def finish(self, table=None, act=("merge",)):
         with cli_patch("repo_of", return_value=("r", "9")):
-            finish_merges(self.engine, {"lead": {"act": list(act)}, "repos": {"r": {"merge": "admin", "path": "/clone", "without_me": ALONE} if table is None else table}})
+            finish_merges(self.engine, {"lead": {"act": list(act)}, "repos": {"r": {"path": "/clone"} | ({"merge": "admin", "without_me": ALONE} if table is None else table)}})
         return self.engine.store.read(MERGING)
 
     def logged(self):
@@ -301,6 +301,7 @@ class FinishMerges(unittest.TestCase):
 
     def test_a_push_beside_the_update_is_refused(self):
         self.tools.parents.return_value = ["approved1", "someone-elses"]
+        self.tools.took_base.return_value = False
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_not_called()
         self.tools.notify.assert_called_once()
@@ -346,6 +347,7 @@ class FinishMerges(unittest.TestCase):
                 self.ready_wait(checks=checks)
                 self.head, self.now = head, now
                 self.tools.parents.return_value = ["approved1", "someone-elses"]
+                self.tools.took_base.return_value = False
                 self.assertEqual(self.finish(), {})
                 self.assertIn(why, self.tools.notify.call_args.args[1])
                 self.assertEqual(self.logged(), [logged])
@@ -495,7 +497,6 @@ class FinishMerges(unittest.TestCase):
 
     def test_the_base_merged_in_by_someone_else_keeps_your_go(self):
         self.tools.parents.return_value = ["approved1", "main-2"]
-        self.tools.took_base.return_value = True
         self.assertEqual(self.finish(), {})
         self.tools.took_base.assert_called_with(Path("/clone"), self.URL, "approved1", "main-2", "update1", "main")
         self.tools.merge.assert_called_once_with(self.URL, True, "update1")
@@ -504,10 +505,46 @@ class FinishMerges(unittest.TestCase):
         for parents in (["approved1", "main-2"], ["someone-elses", "base1"], ["approved1"]):
             with self.subTest(parents=parents):
                 self.setUp()
-                self.tools.parents.return_value = parents  # took_base says no for the first
+                self.tools.parents.return_value = parents
+                self.tools.took_base.return_value = False
                 self.assertEqual(self.finish(), {})
                 self.tools.merge.assert_not_called()
                 self.assertEqual(self.logged(), ["merge_refused"])
+
+    def test_a_forged_update_with_the_recorded_parents_ends_your_go(self):
+        self.tools.took_base.return_value = False
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+        self.assertEqual(self.logged(), ["merge_refused"])
+
+    def test_a_forged_update_ends_a_merge_of_the_tick(self):
+        self.tools.took_base.return_value = False
+        self.engine.store.write(MERGING, {self.URL: self.engine.store.read(MERGING)[self.URL] | {"tick": True}})
+        with cli_patch("hold", return_value=("", "")):
+            self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+
+    def test_files_that_cant_be_compared_make_the_merge_wait(self):
+        self.tools.took_base.side_effect = tools.Uncompared("no clone")
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.assertIn("no clone", self.engine.store.history()[-1]["reason"])
+        self.tools.took_base.side_effect = None
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+
+    def test_a_second_compare_that_fails_keeps_the_merge_too(self):
+        self.tools.took_base.side_effect = [True, tools.Uncompared("no clone")]
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.assertEqual(self.logged(), ["check_failed"])
+
+    def test_a_merge_is_given_up_where_the_files_stay_uncompared(self):
+        self.tools.took_base.side_effect = tools.Uncompared("no clone")
+        self.now += CI_MINUTES * 60
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+        self.assertIn("no clone", self.notices()[self.URL]["why"])
 
     def test_a_notice_is_told_to_its_run_once_by_the_next_tick(self):
         folder = self.listed()

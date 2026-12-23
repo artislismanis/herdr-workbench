@@ -8,8 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import reconcile  # noqa: E402
-from workshop.shell import ToolError  # noqa: E402
-from workshop.tools import Tools  # noqa: E402
+from workshop.tools import Tools, Uncompared  # noqa: E402
 
 
 class Repo(unittest.TestCase):
@@ -246,10 +245,34 @@ class TookBase(Repo):
         self.git("commit", "-q", "--no-edit")
         self.assertFalse(self.took(self.git("rev-parse", "HEAD")))
 
-    def test_a_head_git_has_no_answer_for_does_not(self):
+    def test_a_merge_with_an_added_file_does_not(self):
+        self.git("merge", "-q", "--no-edit", "main")
+        (self.work / "added.txt").write_text("added in the merge")
+        self.git("add", "added.txt")
+        self.git("commit", "-q", "--amend", "--no-edit")
+        self.assertFalse(self.took(self.git("rev-parse", "HEAD")))
+
+    def test_an_update_the_clone_has_not_fetched_yet_counts(self):
+        self.git("push", "-q", "origin", "layer")
+        clone, self.work = self.work, Path(tempfile.mkdtemp())
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(self.work)], check=True)
+        for key, value in (("user.name", "t"), ("user.email", "t@example.test")):
+            self.git("config", key, value)
+        main = self.commit("later.txt", "later")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "layer")
+        self.git("merge", "-q", "--no-edit", "main")
+        head = self.git("rev-parse", "HEAD")
+        self.git("push", "-q", "origin", f"{head}:refs/pull/9/head")
+        self.assertTrue(Tools().took_base(clone, self.URL, self.was, main, head, "main"))
+
+    def test_a_commit_git_does_not_have_cant_be_compared(self):
         self.git("push", "-q", "origin", "HEAD:refs/pull/9/head")
-        self.assertFalse(Tools().took_base(self.work, self.URL, self.was, self.main, "0" * 40, "main"))
+        missing = "0" * 40
+        for was, taken, now in ((missing, self.main, self.was), (self.was, missing, self.was), (self.was, self.main, missing)):
+            with self.subTest(was=was, taken=taken, now=now), self.assertRaisesRegex(Uncompared, "can't be compared: git rev-parse failed"):
+                Tools().took_base(self.work, self.URL, was, taken, now, "main")
 
     def test_a_fetch_that_fails_is_raised_so_the_tick_tries_again(self):
-        with self.assertRaisesRegex(ToolError, "git fetch failed"):
+        with self.assertRaisesRegex(Uncompared, "git fetch failed"):
             Tools().took_base(self.work, self.URL, self.was, self.main, self.was, "main")
