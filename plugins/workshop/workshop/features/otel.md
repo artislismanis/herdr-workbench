@@ -29,3 +29,13 @@ If it doesn't, set `sent_as`. The `round` of a `finding` goes out as `step_round
 `otel.json` holds how far live and past events have got. Loki drops an event that comes over an hour late to a stream. The `service.namespace` of each event is the hour in its `at` field, counted since 1970. No two events in a stream are an hour apart. The order of sends then doesn't matter. Loki limits how many streams it holds, so a very long `send-past` can be refused. Run it again later.
 
 The `at` field has whole seconds. The time of each record holds the offset of its line in `events.jsonl` as nanoseconds. Events alike in the same second then stay apart. A record sent twice is the same both times. Loki keeps one, and `claude-code-events.jsonl` of the collector keeps both. Until Loki next flushes, `count_over_time` can count a resent event twice.
+
+## A damaged `otel.json` or a short log
+
+Workshop calls `otel.json` damaged when it can't read what a send needs. The send stops and the file stays as it is. The tick, `workshop send-past` and `workshop doctor` tell you.
+
+To start sending again, delete the file. You lose the events not sent yet. Don't run `workshop send-past` afterwards or put back an old copy. Both send events twice.
+
+`workshop doctor` also tells you when `events.jsonl` is missing or too short. Put its old lines back ahead of the new ones, as copying the old file over loses the new lines. Or delete `otel.json`, and lose the events not sent yet. Don't run `workshop send-past` after that delete either.
+
+A new log can grow longer than the old one had got. Workshop can't spot that, so it skips the first lines of the new log.
