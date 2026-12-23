@@ -141,11 +141,16 @@ def closing(step: dict[str, Any]) -> str:
     return "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
 
 
+LEFTOVERS = "Clear up your own leftovers in the same look, and don't ask."  # lead-chat.md and claude/rules/workbench.md say it too, and a test holds them to it
+
+
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
     """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
     text = method
     if "rubric" in step:
         text += f"\n\n{contract_text('rubric.md').strip()}"
+    if {"PASS", "APPROVE"} & set(step.get("verdict", [])):  # it checks work
+        text += f"\n\n{LEFTOVERS} That covers a test copy you made, even with a merge in it that has no commit."
     if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
         text += f"\n\n{contract_text('visible.md').strip()}"
     extra = closing(step)  # what the others write becomes the PR

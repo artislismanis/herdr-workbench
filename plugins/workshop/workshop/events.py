@@ -348,7 +348,7 @@ EVENTS = {
     "suite_hung": Event("2026-12-22", "`workshop suite` stopped a command that made no progress, and freed the line for full test suites.", {"command": Field("the program's name, or `qa`, without its arguments"), "held": Field("the seconds it had the line", mark=NUMBER)}),
     "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
     "thread_held": Event("2026-12-04", "The watch stopped answering one thread on a PR.", {"thread": Field("`pr` for the PR's own comments, else the id of the thread's first comment", mark=ID), "reason": Field("`three tries` or `needs you`")}),
-    "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed."),
+    "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed.", {"path": Field("the worktree that went", "2026-12-23")}),
     "unparked": Event("2026-12-01", "A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step.", {"step": STEP, "reason": Field("why it had parked")}),
     "unresolved": Event("2026-12-14", "A tick found a host that doesn't resolve, so it did nothing, or found that names resolve again. Logged when that changes, not every tick.", {"reason": Field("which hosts and nameservers, empty once names resolve again")}),
     "watch_stopped": Event("2026-11-30", "The watch on a delivery's PR ended.", {"reason": Field("`merged`, `closed`, `dropped`, `removed`, `turned off` or `days up`", mark=NAME)}),

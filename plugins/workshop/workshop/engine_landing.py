@@ -380,15 +380,20 @@ class Landing:
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"scratchpad stays: {failed}")
 
-    def _check_holds_nothing(self, run: Run) -> str:
-        """Returns the commit it checked. Raises where a dropped run's checkout holds anything that is only on this machine. A check that fails raises too, so it never counts as clean."""
+    def _check_clean(self, run: Run) -> None:
+        """Raises where the checkout has edits, or where its HEAD isn't the branch of the run, which later checks take it to be."""
         work = Path(run.worktree)
         if run.proof_laid:  # it can look clean, with the change held only in a loose tree
             raise ToolError("the proof's base files may still be in it, in place of the change")
         if self.tools.changes(work):
             raise ToolError("it has uncommitted or untracked files")
-        if (on := self.tools.current_branch(work)) != run.branch:  # the checks below read HEAD, and the branch is what goes
+        if (on := self.tools.current_branch(work)) != run.branch:
             raise ToolError(f"it's on {on or 'a detached HEAD'}, not {run.branch}")
+
+    def _check_holds_nothing(self, run: Run) -> str:
+        """Returns the commit it checked. Raises where a dropped run's checkout holds anything that is only on this machine. A check that fails raises too, so it never counts as clean."""
+        work = Path(run.worktree)
+        self._check_clean(run)
         checked = self.tools.head(work)
         if run.on_a_pr:
             pr = self.tools.pr_state(run.pr)
@@ -441,6 +446,31 @@ class Landing:
         except STOPS as failed:  # the run has ended, whatever stays behind
             self.store.event(run, "check_failed", reason=f"clean-up after the drop: {failed}")
 
+    def tidy_closed(self, run: Run) -> None:
+        """The ticket is closed, so the worktree of a run that isn't at work goes, and its branch stays: features/leftovers.md."""
+        over = run.status in ("parked", "waiting") or run.status == "done" and (run.landed or run.merged_by)
+        if not over or not run.worktree or not Path(run.worktree).is_dir() or self._shares_checkout(run):
+            return
+        work, panes = Path(run.worktree), [pane for pane in (run.pane, run.step_pane) if pane]
+        try:
+            if any(self.tools.pane_agent_active(pane) for pane in panes):
+                raise ToolError("its agent is at work")
+            pr = self.tools.pr_state(run.pr) if run.pr else {}
+            if pr.get("state") == "OPEN":
+                raise ToolError("its PR is still open")
+            self._check_clean(run)
+            self._check_unseen(run)
+            if lone := self.tools.lone_commit(work, run.pr, pr.get("headRefOid", "")):
+                raise ToolError(f"it has {lone[:12]}, a commit found nowhere else")
+            if held := self.tools.processes_in(work, panes):
+                raise ToolError(f"a process still runs in it: {held[0]}")
+        except STOPS as kept:
+            if str(kept) != self.kept_why(run):  # each hour finds the same
+                self.store.event(run, "kept_worktree", reason=str(kept))
+            return
+        self._end_phase(run)
+        self._tidy(run, closed=True)
+
     def _dropped(self, run: Run) -> bool:
         """Whether you dropped it since it last started. One dropped after its merge never says so in `landed`."""
         return run.landed == "dropped" or next((e["type"] for e in reversed(self.store.events(run)) if e["type"] in ("dropped", "claimed")), "") == "dropped"
@@ -477,13 +507,18 @@ class Landing:
                 return run.kept_branch if self.tools.has_branch(Path(run.repo_path), run.branch) else ""
             except STOPS:
                 return run.kept_branch
-        if run.status != "done" or not (run.landed or run.merged_by) or not run.worktree or not Path(run.worktree).is_dir():
+        if not run.worktree or not Path(run.worktree).is_dir():
+            return ""
+        if run.status in ("parked", "waiting"):  # such as one whose ticket closed. A line from before its last step is old
+            last = next((e for e in reversed(self.store.events(run)) if e["type"] in ("kept_worktree", "claimed", "step", "retried")), {})
+            return last["reason"] if last.get("type") == "kept_worktree" else ""
+        if run.status != "done" or not (run.landed or run.merged_by):
             return ""
         said = next((e["reason"] for e in reversed(self.store.events(run)) if e["type"] == "kept_worktree"), "")
         return said or ("dropped before workshop recorded why" if run.landed == "dropped" else "")
 
-    def _tidy(self, run: Run, landed_head: str = "", dropped: bool = False) -> str:
-        """A finished run's checkout goes, unless it holds work: wt refuses uncommitted changes, and a head the PR's head doesn't contain has commits nobody pushed. A dropped run's is checked first, and its branch goes too. Says why it stayed, or nothing."""
+    def _tidy(self, run: Run, landed_head: str = "", dropped: bool = False, closed: bool = False) -> str:
+        """A finished run's checkout goes, unless it holds work: wt refuses uncommitted changes, and a head the PR's head doesn't contain has commits nobody pushed. A dropped run's is checked first, and its branch goes too. One whose ticket closed keeps its branch, and `tidy_closed` has checked it. Says why it stayed, or nothing."""
         if not run.worktree:
             return ""
         self._sweep_scratchpads(run)  # first, as the transcripts that name them are found by the checkout
@@ -496,13 +531,13 @@ class Landing:
                     raise ToolError("it has commits that aren't on the PR")
                 if over:
                     self._check_unseen(run)
-                self.tools.remove_worktree(Path(run.repo_path), Path(run.worktree))
+                self.tools.remove_worktree(Path(run.repo_path), Path(run.worktree), keep_branch=closed)
                 if dropped:
                     self._delete_branch(run, checked)
             self._forget_settings(run.worktree)
             pane = run.pane
             run.tidied_from, run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = run.worktree, "", "", "", "", ""
-            self.store.event(run, "tidied")
+            self.store.event(run, "tidied", path=run.tidied_from)
             self.save(run)
             self.tools.back_to_board(pane)
             self.tools.close_workspace(pane)  # last, as it can be the workspace this is running in

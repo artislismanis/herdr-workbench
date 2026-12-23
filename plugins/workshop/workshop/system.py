@@ -1,9 +1,12 @@
 """What the machine has to give, from /proc, to see whether WSL needs more."""
 
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from .shell import ToolError
 
 EVERY = 2  # seconds, so a key press can't shrink the sample to nothing
 MARK = "WORKSHOP_STEP_MARK"  # in the env of the commands a step's agent runs, and so of all they start
@@ -31,6 +34,20 @@ def marked(mark: str, proc: Path = Path("/proc")) -> list[str]:
         except OSError:
             continue  # it ended while we looked, or it's not ours to read
         found.append(f"{folder.name} {command[:200]}")
+    return sorted(found)
+
+
+def working_in(folder: Path, spared: set[int], proc: Path = Path("/proc")) -> list[str]:
+    """Each running process whose working folder is this one or below it, as `pid name`, less the spared. One that belongs to another user can't be read, and is left out."""
+    if not (proc / "self").exists():
+        raise ToolError(f"{proc} can't be read, so nobody knows what runs in {folder}")
+    found, real = [], folder.resolve()
+    for one in proc.glob("[0-9]*"):
+        try:
+            if int(one.name) not in spared and Path(os.readlink(one / "cwd")).is_relative_to(real):
+                found.append(f"{one.name} {(one / 'comm').read_text(encoding='utf-8', errors='replace').strip()}")
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue  # it ended while we looked, or it's not ours to read
     return sorted(found)
 
 

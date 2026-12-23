@@ -348,7 +348,13 @@ class FakeTools:
             raise self.timeline_events
         return self.timeline_events
 
-    def remove_worktree(self, repo, work):
+    def lone_commit(self, work, url="", pr_head=""):
+        return ""
+
+    def processes_in(self, work, panes=()):
+        return []
+
+    def remove_worktree(self, repo, work, keep_branch=False):
         if self.remove_fails:
             raise ToolError("wt: worktree has uncommitted changes")
         self.removed.append(work)
