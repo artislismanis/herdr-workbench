@@ -15,7 +15,7 @@ from ..session_token import ID
 from ..shell import ToolError, run as shell
 from ..sources import make_source
 from ..store import Run, Store, write_json
-from ..tools import slug
+from ..tools import skipped_edits, slug, submodules
 from ..transcripts import maker_ended
 from . import Command
 
@@ -130,13 +130,23 @@ def _read_note(copy: Path) -> dict[str, str]:
 
 def _check_files(copy: Path) -> None:
     """Raises where a forced removal would reach into a mount, or take edits or new files with no test merge to explain them."""
+    def unread(error: OSError) -> None:
+        if not isinstance(error, (FileNotFoundError, NotADirectoryError)):  # no folder there, so nothing to lose
+            raise error
+
     for line in MOUNTS.read_text(encoding="utf-8", errors="replace").splitlines():
         place = re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), line.split(" ")[4])
         if Path(place).is_relative_to(copy.resolve()):
             raise ToolError(f"something is mounted in it, at {place}")
-    merging = (copy / shell("git", "rev-parse", "--git-path", "MERGE_HEAD", cwd=copy).strip()).is_file()
+    if edited := skipped_edits(copy):
+        raise ToolError(f"it has an edit to {edited[0]}, which is marked assume-unchanged or skip-worktree")
+    merging = (copy / shell("git", "rev-parse", "--git-path", "MERGE_HEAD", cwd=copy).strip()).is_file() and shell("git", "diff", "--cached", "--name-only", "HEAD", cwd=copy)  # leftovers.md, "What keeps a test copy"
     if not merging and (left := shell("git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", cwd=copy).splitlines()):
         raise ToolError(f"it has work with no commit and no test merge: {left[0][3:]}")
+    for path in submodules(copy):
+        for place, folders, files in os.walk(copy / path, onerror=unread):
+            if held := files + [name for name in folders if os.path.islink(os.path.join(place, name))]:
+                raise ToolError(f"it has {os.path.join(place, held[0])}, in a submodule folder git can't see into")
 
 
 def _clear(engine: Engine, cfg: dict[str, Any], copy: Path, runs: dict[tuple[str, str], Run], closed: Callable[[str, str], bool | None]) -> None:

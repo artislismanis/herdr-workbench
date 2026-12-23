@@ -330,9 +330,9 @@ def script(command: str | list[str]) -> str:
     return "\n".join([*lines, '[ -z "$failed" ] || { printf \'Failed:%s\\n\' "$failed"; exit 1; }'])
 
 
-def _names(work: Path, *args: str) -> list[str]:
+def _names(work: Path, *args: str, env: dict[str, str] | None = None) -> list[str]:
     """Paths from git, each as it is, however odd its name."""
-    done = subprocess.run(["git", args[0], "-z", *args[1:]], cwd=work, capture_output=True)
+    done = subprocess.run(["git", args[0], "-z", *args[1:]], cwd=work, capture_output=True, env=env)
     if done.returncode != 0:
         raise ToolError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
     # git log can put a newline between one commit's names and the next.
@@ -367,6 +367,31 @@ def _strays(work: Path, tree: str, paths: list[str]) -> list[tuple[str, str]]:
         if (raw or blob) and (not now or now != blob):
             found.append((name, now))
     return found
+
+
+def marked(entries: list[str]) -> list[str]:
+    """The files in these lines of `git ls-files -v` that are marked assume-unchanged or skip-worktree."""
+    return [line[2:] for line in entries if line[0].islower() or line[0] == "S"]
+
+
+def skipped_edits(work: Path) -> list[str]:
+    """Marked files that differ on disk from the index, which `git status` leaves out. One not on disk has nothing to lose."""
+    names = [name for name in marked(_names(work, "ls-files", "-v")) if os.path.lexists(work / name)]
+    if not names:
+        return []
+    with tempfile.TemporaryDirectory() as folder:
+        shutil.copy2(work / run("git", "rev-parse", "--git-path", "index", cwd=work).strip(), f"{folder}/index")  # copy2 keeps its time, which git goes by to spot a rewrite within the same second
+        index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+        for flag in ("--no-assume-unchanged", "--no-skip-worktree"):
+            done = subprocess.run(["git", "update-index", flag, "-z", "--stdin"], cwd=work, input=b"".join(os.fsencode(name) + b"\0" for name in names), capture_output=True, env=index)
+            if done.returncode != 0:
+                raise ToolError(f"git update-index failed: {done.stderr.decode(errors='replace').strip()}")
+        return sorted(set(names) & set(_names(work, "diff", "--name-only", env=index)))
+
+
+def submodules(work: Path) -> list[str]:
+    """The folder of each submodule in the index."""
+    return [entry.split("\t", 1)[1] for entry in _names(work, "ls-files", "-s") if entry.startswith("160000 ")]
 
 
 def _numstat(work: Path, *revisions: str) -> list[tuple[str, int | None, int | None]]:
@@ -1945,9 +1970,8 @@ class Tools:
                 continue
             if not (main / path).is_file() or not filecmp.cmp(work / path, main / path, shallow=False):
                 return f"git ignores {path}, and {main} has no equal copy of it"
-        for line in run("git", "ls-files", "-v", cwd=work).splitlines():
-            if line[0].islower() or line[0] == "S":
-                return f"git status skips edits to {line[2:]}, which is marked assume-unchanged or skip-worktree"
+        if skipped := marked(run("git", "ls-files", "-v", cwd=work).splitlines()):
+            return f"git status skips edits to {skipped[0]}, which is marked assume-unchanged or skip-worktree"
         return self.submodule_repo(work)
 
     def submodule_repo(self, work: Path) -> str:
@@ -1955,9 +1979,8 @@ class Tools:
         modules = work / run("git", "rev-parse", "--git-path", "modules", cwd=work).strip()
         if modules.is_dir() and any(modules.iterdir()):
             return f"it has a submodule repo of its own, which would go with it, in {modules}"
-        for entry in filter(None, run("git", "ls-files", "-s", "-z", cwd=work).split("\0")):
-            mode, path = entry.split(" ", 1)[0], entry.split("\t", 1)[1]
-            if mode == "160000" and (work / path / ".git").is_dir():
+        for path in submodules(work):
+            if (work / path / ".git").is_dir():
                 return f"it has a submodule repo of its own, which would go with it, in {work / path / '.git'}"
         return ""
 
