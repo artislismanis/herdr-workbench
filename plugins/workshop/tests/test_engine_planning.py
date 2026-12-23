@@ -1725,8 +1725,9 @@ class Prepare(unittest.TestCase):
         (noted / "parts.json").write_text('["8"]', encoding="utf-8")
         return held
 
-    def requeue(self):
+    def requeue(self, meanwhile=lambda: None):
         run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        meanwhile()
         return self.agree(run, "queue", "QUEUE: 1\nVERDICT: READY\n")
 
     def test_a_queued_ticket_moves_and_the_notice_names_the_parts_left_out(self):
@@ -1734,6 +1735,12 @@ class Prepare(unittest.TestCase):
         run = self.requeue()
         self.assertEqual((run.label, self.engine.store.read("queue.json")), ("queued", {"r": ["7", "3"]}))
         self.assertEqual(self.tools.bodies[-1], "It's in the queue, but 8 was not: 8 is M-low, which repos.r.without_me.queue leaves out. Q on a card on the Backlog queues it.")
+
+    def test_a_talk_on_a_closed_ticket_queues_none_of_its_parts(self):
+        held = self.parted("S-low", "M-low")
+        self.requeue(lambda: setattr(self.ticket, "closed", lambda key: key == "7"))  # no talk starts on a closed ticket
+        self.assertEqual(("ai" in held["8"], self.engine.store.read("queue.json")), (False, {"r": ["3", "7"]}))
+        self.assertEqual(self.tools.bodies[-1], "It's designed, and wasn't queued, as it is closed or in delivery.")
 
     def test_a_talk_leaves_a_closed_part_out_of_the_queue(self):
         held = self.parted("S-low", "M-low")

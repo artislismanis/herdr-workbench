@@ -307,16 +307,19 @@ class Planning:
             run.landed_as = "designed"
         else:
             taken, new = self.takes(source, run.repo, ticket)
+            if ticket not in taken:
+                run.unqueued, run.landed_as = "It's designed, and wasn't queued, as it is closed or in delivery.", "designed"
+                return
             if new and (why := self.off_list_for(run, new)):
                 if ticket in new:
-                    run.unqueued, run.landed_as = why, "designed"
+                    run.unqueued, run.landed_as = f"It's designed, and wasn't queued: {why}. Q on its card on the Backlog queues it.", "designed"
                     return
-                run.unqueued = f"{', '.join(new)} {'was' if len(new) == 1 else 'were'} not: {why}"
+                run.unqueued = f"It's in the queue, but {', '.join(new)} {'was' if len(new) == 1 else 'were'} not: {why}. Q on a card on the Backlog queues it."
                 taken, new = [one for one in taken if one not in new], []
             self.put_in_queue(source, taken, new)
             place = max(int(found[-1]) - 1, 0)
             others[place:place] = taken
-            run.landed_as = "queued" if ticket in taken else "designed"
+            run.landed_as = "queued"
         self.store.write(QUEUE, {**self.store.read(QUEUE), run.repo: others})
         self.store.event(run, "queued", place=found[-1])
 

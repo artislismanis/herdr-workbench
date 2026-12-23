@@ -464,11 +464,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self.store.event(run, "prepared")
             self.save(run)
             said = {"queued": "It's in the queue.", "designed": "It's designed, and out of the queue. Q on its card on the Backlog queues it."}.get(run.landed_as, "It's on the ticket. p on the Backlog with its number starts the next stage.")
-            if run.unqueued:
-                said = f"It's designed, and wasn't queued: {run.unqueued}. Q on its card on the Backlog queues it."
-                if run.landed_as == "queued":
-                    said = f"It's in the queue, but {run.unqueued}. Q on a card on the Backlog queues it."
-            self.tools.notify(f"Workshop: {run.key} {run.landed}", said)
+            self.tools.notify(f"Workshop: {run.key} {run.landed}", run.unqueued or said)
             self._tidy(run)
             return
         if run.fixing:
