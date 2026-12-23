@@ -154,6 +154,7 @@ class Run:
     check_due: bool = False  # a merge found its PR needs a second check, which its start didn't show
     check_tried: str = ""  # the commit its last second check started on, so each gets one
     offered: bool = False  # its clean verdict was put to you as a merge offer
+    found_late: bool = False  # an independent review whose findings are on a card, as its PR merged before anything could act on them
     handed: bool = False  # its blocking finding went to a reply run
     review_findings: str = ""  # on a reply run, the whole text of each finding of the review it answers, as that review's own report is written over
     over_budget: bool = False  # stopped for what it has spent, until you answer
@@ -245,6 +246,11 @@ class Run:
         if self.on_a_pr:
             return not self.replied and not (self.posted and self.posted == self.reviewed)
         return bool(self.pr) and not self.opened and not self.deployed
+
+    @property
+    def ends_on_merge(self) -> bool:
+        """An independent review that is still live, which a merge of its PR ends."""
+        return self.independent and not self.check_of and self.status != "done" and not self.found_late
 
     @property
     def analysing(self) -> bool:

@@ -14,6 +14,7 @@ from .boardview import DONE_HOURS, Standing
 from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
+from .engine_base import MERGING
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
 from .merging import finish_merges, forget_updates
@@ -102,6 +103,7 @@ def advance_all(engine: Engine) -> None:
     engine.tools.begin_tick()
     for found in engine.store.all():
         run = engine.store.load(found.repo, found.key)  # a rework ends its review, which an older copy would undo
+        run = engine.end_if_merged(run)
         run = engine.rework(engine.answered_in_pane(engine.answered_prompt(run)))  # the self-review agent goes idle once it has written the plan
         if run.status == "running":
             engine.live_tick(run)  # a live check's own step: the runs inside move, and the check can end here
@@ -125,6 +127,12 @@ def warm_tickets(engine: Engine) -> None:
             except STOPS:
                 pass
             continue
+        if run.ends_on_merge:
+            try:
+                engine.tools.warm("pr_state", run.pr)
+            except STOPS:
+                pass  # end_if_merged reads it live and reports what failed
+            continue
         if run.status != "done" or not run.pr or run.landed or not engine.prod_due(run):
             continue
         try:
@@ -139,6 +147,8 @@ def warm_tickets(engine: Engine) -> None:
 def check_tickets(engine: Engine) -> None:
     for found in engine.store.all():
         run = engine.store.load(found.repo, found.key)  # landing a delivery ends its fix runs, which an older copy would undo
+        if run.found_late:
+            continue
         if run.reviewing and not run.check_of and not run.claimed and not run.landed:
             run = engine.watch(run)
         if run.independent and not run.check_of and not run.landed and run.status in ("parked", "waiting") and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
@@ -470,14 +480,24 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
     for run in engine.store.all():
         if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)) or engine.writer_on(run) or second_check.covers(engine, cfg, run):
             continue
+        if run.pr.rstrip("/") in engine.store.read(MERGING):
+            continue
         if no_room(engine, cfg):
-            return
+            break
+        try:
+            pr = engine.tools.pr_state(run.pr, fresh=True)  # the run may not have seen a merge yet, nor your go that took it out of draft
+        except STOPS as failed:  # the next tick asks again
+            engine.store.event(run, "check_failed", reason=f"reading {run.pr} before its independent review: {failed}")
+            continue
+        if pr["state"] == "MERGED" or not pr["isDraft"]:
+            continue
         print(f"{run.repo}: starting the independent review of {run.pr}")
         try:
             begin_independent(engine, cfg, run)
         except (Park, PipelineError, *STOPS) as failed:
             engine.store.event(run, "check_failed", reason=f"The independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")
+    merged_prs = {pr["url"] for pr in engine.store.read(SNAPSHOT).get("prs", {}).get("items", []) if pr["state"] == "merged"}
     for run in engine.store.all():
         if not (run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed):
             continue
@@ -491,8 +511,18 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             continue
         if not blocking:
             continue
-        if no_room(engine, cfg):
-            return
+        if run.pr not in merged_prs and no_room(engine, cfg):
+            continue
+        try:
+            merged = engine.tools.pr_state(run.pr, fresh=True)["state"] == "MERGED"
+        except STOPS as failed:  # the next tick asks again
+            engine.store.event(run, "check_failed", reason=f"reading {run.pr} before a reply to its independent review: {failed}")
+            continue
+        if merged:
+            engine.card_late(run)
+            continue
+        if run.pr in merged_prs and no_room(engine, cfg):
+            continue
         run.handed = True  # first, so a start that fails isn't tried again every tick
         engine.save(run)
         print(f"{run.repo}: starting a reply on {run.pr} for the independent review's findings")
