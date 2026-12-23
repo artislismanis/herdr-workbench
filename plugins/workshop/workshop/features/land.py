@@ -39,7 +39,12 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
             return False
     if entry and entry["head"] == heads:
         return False
-    if any(hold(engine, cfg, layer, seen[layer][0], stacked=bool(number))[0] in ("wait", "held", "leave") for layer in urls):
+    found = [hold(engine, cfg, layer, seen[layer][0], stacked=bool(number)) for layer in urls]
+    if entry and not (entry["head"] or pr["isDraft"]) and (left := next((why for kind, why in found if kind == "leave"), "")):
+        give_up(engine, cfg, url, {"run": ""}, f"The tick marked it ready and now leaves it: {left}.")
+        note_landing(engine, url, heads)
+        return False
+    if any(kind in ("wait", "held", "leave") for kind, _ in found):
         return False  # a refusal goes on, so the merge tells it
     note_landing(engine, url, heads)
     try:

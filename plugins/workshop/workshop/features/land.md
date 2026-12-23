@@ -41,7 +41,7 @@ These are left to the Lead, also without a notice:
 - A PR you marked ready yourself.
 - A PR no finished run delivered.
 
-An open thread, asked changes or a missing review is a failed merge. A failed merge is told once, with its reason. The tick leaves that PR alone until its head changes. Where one of the rules for the Lead turns true while a merge waits for checks, you are told that too.
+An open thread, asked changes or a missing review is a failed merge. A failed merge is told once, with its reason. The tick leaves that PR alone until its head changes. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
 
 ### A stack
 

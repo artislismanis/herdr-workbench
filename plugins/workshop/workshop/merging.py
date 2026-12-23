@@ -245,9 +245,6 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         return "leave", "it has release steps"
     if why := review_hold(engine, name, url, cells[-1], reviewed, head, run.pushed):
         return "leave", why
-    admin = not stacked and set(cells) <= set(allowed(cfg, name, "admin"))  # `gh stack merge` can't skip a missing review
-    if why := not_ready(engine, url, admin, drafts=True) or engine.tools.open_threads(url) and "it has an open thread":
-        return "refuse", str(why)
     seen, checks = engine.tools.checks(url)
     if seen != head:
         return "wait", "its head moved"
@@ -258,8 +255,11 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
     tip = engine.tools.commit_checks(slug, engine.tools.commit_sha(slug, base))
     if ci_state(tip) != "passed" or set(engine.tools.required_checks(url, base)) - {c["name"] for c in tip}:
         return "wait", f"the checks on {base} haven't all passed"
-    red = basewatch.refusal(engine, url, pr, head, usual, checks)
-    return ("wait", red) if red else ("", "")
+    if red := basewatch.refusal(engine, url, pr, head, usual, checks):
+        return "wait", red
+    admin = not stacked and set(cells) <= set(allowed(cfg, name, "admin"))  # `gh stack merge` can't skip a missing review
+    why = not_ready(engine, url, admin, drafts=True) or engine.tools.open_threads(url) and "it has an open thread"
+    return ("refuse", str(why)) if why else ("", "")  # last, as a wait is told to nobody
 
 
 def note_landing(engine: Engine, url: str, head: str | None) -> None:
@@ -669,6 +669,8 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         if done and unfinished(checks) and basewatch.refusal(engine, url, pr, head, usual, checks):
             done = False  # over a red base, a check still going may be the one that lifts it
         red = basewatch.refusal(engine, url, pr, head, usual, checks if done else None) if weigh else ""
+        ours = pending.get("tick") and state == "OPEN" and not pr["isDraft"]
+        kind, why = hold(engine, cfg, url, head, pending.get("fixed") or pending["approved"]) if ours else ("", "")
     except STOPS as failed:
         if waited >= CI_MINUTES * 60:
             raise
@@ -681,11 +683,10 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
             drop(engine, url)
             note_landing(engine, url, "")
             return
-        kind, why = hold(engine, cfg, url, head, pending.get("fixed") or pending["approved"])
         if kind in ("leave", "refuse"):
             give_up(engine, cfg, url, pending, f"The tick won't merge it: {why}.")
             return
-        if kind == "held":  # tried again once clear, and the next PR may go meanwhile
+        if kind == "held" and head == pending["approved"]:  # tried again once clear, and the next PR may go meanwhile
             drop(engine, url)
             note_landing(engine, url, "")
             return
@@ -727,7 +728,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         tell_run(engine, cfg, url, listed)
     elif tick:
         reviewed = pending.get("fixed") or pending["approved"]
-        if hold(engine, cfg, url, head, reviewed)[0]:
+        if kind:
             return  # before merge() updates the branch or gives up on a red base
         try:
             tick_merge(engine, cfg, url, head, reviewed)

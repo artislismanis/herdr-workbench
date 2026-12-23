@@ -151,6 +151,48 @@ class Lands(Case):
 
         return against_base
 
+    def waits_on_checks(self):
+        """A tick that marked the draft ready, which started checks, now green."""
+        self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", RUNNING))
+        self.tick()
+        self.tools.ci, self.now = GREEN, self.now + 200
+
+    def test_one_failed_read_keeps_a_waiting_merge(self):
+        self.waits_on_checks()
+        self.tools.commit_checks = mock.Mock(side_effect=ToolError("HTTP 502"))
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual((list(self.engine.store.read(MERGING)), self.tools.notes), ([URL], []))
+        self.tools.commit_checks = lambda repo, sha: self.tip
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual(self.merged, [(URL, "a1")])
+
+    def test_a_hold_after_an_update_keeps_the_commit_that_was_reviewed(self):
+        self.waits_on_checks()
+        self.tools.heads, self.tools.ci_head = ["a2"], "a2"
+        self.tools.parents = lambda url, sha: ["a1", "b1"]
+        self.engine.store.write(MERGING, {url: entry | {"base": "b1", "ready": False, "checks": ["ci"]} for url, entry in self.engine.store.read(MERGING).items()})
+        self.change(merge_after="DE-0 ships")
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual(list(self.engine.store.read(MERGING)), [URL])
+        self.change(merge_after="")
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual(self.merged, [(URL, "a2")])
+
+    def test_a_pr_it_marked_ready_and_now_leaves_is_told_once(self):
+        self.engine.wait = lambda seconds: setattr(self, "labels", ["size-s", "risk-high"])
+        self.tick()
+        self.assertEqual(self.tools.notes, [])
+        self.tick()
+        self.tick()
+        self.assertEqual((len(self.tools.notes), self.merged), (1, []))
+
+    def test_an_open_thread_over_a_red_base_tells_nobody(self):
+        self.tools.open_threads, self.tip = (lambda url: 1), RED
+        self.tick()
+        self.assertEqual(self.tools.notes, [])
+        self.tools.open_threads, self.tip = (lambda url: 0), GREEN
+        self.assertEqual(self.tick(), [(URL, "a1")])
+
     def test_what_the_lead_is_left(self):
         for why, attr, value in (
             ("an unlisted cell", "labels", ["size-l", "risk-low"]),
