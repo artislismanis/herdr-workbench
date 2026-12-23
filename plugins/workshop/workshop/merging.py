@@ -780,6 +780,8 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         try:
             tick_merge(engine, cfg, url, head, reviewed)
         except STOPS as failed:
+            if engine.store.read(LANDING).get(url, {}).get("sent"):  # unknown whether it merged, so settle_sent asks again
+                return
             if isinstance(failed, Offline) or hold(engine, cfg, url, head, reviewed)[0] not in ("wait", "held"):
                 raise
     elif not isinstance(merge(engine, cfg, url, head), Updating) and pending.get("fixed"):

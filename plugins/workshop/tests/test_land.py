@@ -490,6 +490,7 @@ class Lands(Case):
         self.tick()
         self.tools.pr["isDraft"], self.tools.heads, self.tools.ci_head = False, ["a2"], "a2"
         self.change(pushed="a2")
+        self.assertNotIn("ready", self.engine.store.read(LANDING).get(URL, {}))
         self.assertEqual(self.tick(), [])
 
     def test_a_head_it_pushed_keeps_its_mark(self):
@@ -554,6 +555,21 @@ class Lands(Case):
         self.tick()
         finish_merges(self.engine, self.cfg())
         self.assertEqual([e["pr"] for e in self.kinds("landed_by_tick")], [URL])
+
+    def test_a_waiting_merge_that_lands_behind_two_errors_is_not_told_as_unmerged(self):
+        self.waits_on_checks()
+        real = self.tools.pr_state
+
+        def merge_then_502(url, admin, sha):
+            self.tools.pr["state"] = "MERGED"
+            self.tools.pr_state = mock.Mock(side_effect=ToolError("HTTP 502"))
+            raise ToolError("HTTP 502")
+
+        self.tools.merge = merge_then_502
+        finish_merges(self.engine, self.cfg())
+        self.tools.pr_state = real
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual((self.tools.notes, self.engine.store.read(DROPPED), [e["pr"] for e in self.kinds("landed_by_tick")]), ([], {}, [URL]))
 
     def test_a_merge_github_did_not_take_is_not_credited_to_the_tick_later(self):
         self.tools.merge = mock.Mock(side_effect=Offline("offline"))
