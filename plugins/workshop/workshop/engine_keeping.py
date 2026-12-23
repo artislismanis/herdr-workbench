@@ -52,7 +52,13 @@ class Keeping:
             self._resolve(run, onto, (layer, was, tip, merged))
             return run
         except Shadowed as found:
-            if run.status != "parked":  # told once, not at each tick
+            if run.status == "done":  # parked, a retry would hand it over again, so it moves at a later tick
+                since = self.store.events(run)
+                since = since[max((n for n, e in enumerate(since) if e["type"] == "restacked"), default=0):]
+                if not any(e["type"] == "check_failed" and e["reason"] == str(found) for e in since):
+                    self.store.event(run, "check_failed", reason=str(found))
+                    self._notify(run, "needs you", str(found))
+            elif run.status != "parked":  # told once, not at each tick
                 self._park(run, str(found))
                 self.save(run)
             return run

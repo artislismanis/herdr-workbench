@@ -164,15 +164,41 @@ class Steps(Case):
         run = self.engine._watch_on(run, "go on")
         self.assertEqual((run.status, run.reason, self.sent()), ("parked", WHY, before))
 
-    def test_a_stacked_branch_is_not_moved_and_you_are_told_once(self):
+    def stacked(self):
         run = self.delivered()
         self.engine.save(Run(**{**run.__dict__, "key": "DE-0", "branch": "workshop/DE-0"}))
         run.below, run.below_head = "DE-0", "old"
-        before = self.sent()
+        return run
+
+    def test_a_delivered_stacked_branch_waits_and_you_are_told_once(self):
+        run, before, bodies = self.stacked(), self.sent(), []
+        self.tools.notify = lambda title, body: bodies.append(body)
+        for _ in range(2):
+            run = self.engine.restack(run)
+        self.assertEqual((run.status, bodies, self.sent()), ("done", [WHY], before))
+        self.tools.shadow = ""
+        self.engine.restack(run)
+        self.assertEqual(self.tools.forced, [run.branch])
+
+    def test_a_stacked_branch_mid_run_parks_once(self):
+        run = self.stacked()
+        run.status, before = "running", self.sent()
         for _ in range(2):
             run = self.engine.restack(run)
         parked = [e for e in self.engine.store.events(run) if e["type"] == "parked"]
         self.assertEqual((run.status, len(parked), self.sent()), ("parked", 1, before))
+
+    def test_a_command_under_way_ends_before_the_run_stops(self):
+        step = {"id": "qa", "kind": "command"}
+        pipeline = {"name": "x", "steps": [step, {"id": "tasks", "kind": "agent", "prompt": "tasks.md"}]}
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, commands={"qa": "make test"})
+        self.assertEqual(run.command_pid, 4242)
+        self.tools.shadow = WHY
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, self.tools.stopped), ("running", []))
+        (self.kept() / "qa.exit").write_text("0\n", encoding="utf-8")
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.reason, self.tools.prompts), ("parked", WHY, []))
 
     def test_a_stacked_run_looks_for_the_base_at_the_foot_of_the_stack(self):
         foot = self.engine.start("repo", "DE-0", self.root, "trunk", load("gated"), self.source)
