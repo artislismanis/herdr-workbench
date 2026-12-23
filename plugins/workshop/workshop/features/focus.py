@@ -380,7 +380,7 @@ def old_plugins(look: Look) -> Iterator[str]:
     for name, slug in look.slugs.items():
         repo = look.cfg["repos"][name]
         path = Path(repo["path"]).expanduser()
-        ours = [market for market, source in markets.items() if source.get("repo") == slug or source.get("path") == str(path) or host_of(url := source.get("url", "")) in ("github.com", "ssh.github.com") and slug_of(url) == slug]
+        ours = [market for market, source in markets.items() if source.get("repo") == slug or source.get("path") == str(path) or host_of(url := source.get("url", "")) in ("github.com", "www.github.com", "ssh.github.com") and slug_of(url) == slug]
         if not ours:
             continue
         base = repo.get("base", "main")
