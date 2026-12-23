@@ -33,7 +33,7 @@ TOO_OLD = b"timestamp too old"  # what Loki says in a 400 for an event past `rej
 GRPC = "Claude Code's telemetry is set to gRPC, which workshop can't send, so no event goes out. Set the protocol to `http/protobuf`."
 OFF = "Telemetry isn't set up in the `env` block of your Claude settings, so there's nowhere to send to."
 DAMAGED = "`{}` is damaged, so no event goes out. Delete it to send again from the end of the log, and lose the events not sent yet. Don't run `workshop send-past` after that or put back an old copy, as both send events twice."
-SHORT = "`events.jsonl` is missing or shorter than what was sent, so new events aren't sent. Put the whole file back, or delete `{}` to send again from its end. Don't run `workshop send-past` after a delete, as it can send events twice."
+SHORT = "`events.jsonl` is missing or shorter than what was sent, so new events aren't sent. Put its old lines back ahead of the new ones. Or delete `{}` to send again from its end, and lose the events not sent yet. Don't run `workshop send-past` after a delete, as it can send events twice."
 
 
 @dataclass(frozen=True)

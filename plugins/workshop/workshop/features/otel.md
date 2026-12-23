@@ -36,6 +36,6 @@ Workshop calls `otel.json` damaged when it can't read what a send needs. The sen
 
 To start sending again, delete the file. You lose the events not sent yet. Don't run `workshop send-past` afterwards or put back an old copy. Both send events twice.
 
-`workshop doctor` also tells you when `events.jsonl` is missing or too short. Put the whole file back, or delete `otel.json`. After that delete, don't run `workshop send-past` either.
+`workshop doctor` also tells you when `events.jsonl` is missing or too short. Put its old lines back ahead of the new ones, as copying the old file over loses the new lines. Or delete `otel.json`, and lose the events not sent yet. Don't run `workshop send-past` after that delete either.
 
 A new log can grow longer than the old one had got. Workshop can't spot that, so it skips the first lines of the new log.
