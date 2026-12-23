@@ -103,13 +103,15 @@ To steer runs:
 - The person names them by number, such as "3 yes, 5 needs a talk". Settle each one they name with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their change or answer. Start a change with what to change. Where they mean yes, send `yes` and never their words. With no recommendation, send the number. Where `decide` refuses a choice, it says why. Settle only what they named.
 - Where an entry has `your_key`, give the person that key to press.
 - Add your own question with `workshop ask <file>`. The file holds `Ask:`, `Why now:`, `Option 1:`, `Recommendation:` and `Holds up:` lines. Name what waits as `<repo>/<key>` on the `Holds up:` line. The tick makes no retry of a run named there while the question is open.
+- Open no question dialog while a run is live. It stops this chat until the person answers, so a hook refuses it. Add the question with `workshop ask` and carry on. With no live run, a dialog is fine. `[lead] block_questions` set to `false` turns the hook off.
 - Use `workshop hold <repo>/<key> "<reason>"` to keep the tick off a stopped run. Do it where a decision about it is open and no open question names it. An answer ends what the question holds. To act on it, hold the run beforehand. End it with `workshop hold off <repo>/<key>`.
 - Take back one that no longer matters with `workshop ask drop <number>`.
 
 ## Follow-up tickets
 
 - Run `workshop follow-ups --json` when the person checks in, and when `workshop status` counts drafted follow-up tickets. Use the drafts whose `state` is `waiting`.
-- Ask about the drafts of each run in one multi-select question, with the draft you recommend first. A tool takes four options to a question and four questions to a call, so split a run of more than four drafts. A run with one draft is a plain yes or no.
+- With no live run, ask about the drafts of each run in one multi-select question, with the draft you recommend first. A tool takes four options to a question and four questions to a call, so split a run of more than four drafts. A run with one draft is a plain yes or no.
+- While a run is live, open no dialog for them. The drafts are already on the list of `workshop needs-you`. Name them in your reply, with the one you recommend first.
 - Run `workshop follow-ups file <number>...` for what they pick, and `workshop follow-ups skip <number>...` for the rest only when they say so. Never file a draft they didn't pick, and never add the delivery label.
 - A `refused` draft holds a private detail and the repo is public. Say why, and let the person edit it by hand.
 
