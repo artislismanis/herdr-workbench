@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import inspect
 import json
 import os
 import sys
@@ -11,7 +12,7 @@ from unittest import mock
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN))
 
-from workshop import lead, remind, transcripts  # noqa: E402
+from workshop import lead, remind, sources, transcripts  # noqa: E402
 from workshop import tools as tools_module  # noqa: E402
 from workshop.engine_base import ON_BOARD, scrubbed  # noqa: E402
 from workshop.features import denied  # noqa: E402
@@ -239,6 +240,17 @@ class Outlets(Case):
         sent = str(ran.call_args_list)
         self.assertNotIn(PLAIN, sent)
         self.assertEqual(sent.count("<denied command>"), 6)
+
+    def test_every_method_of_a_source_that_takes_words_is_cleaned(self):
+        words = {"text", "body", "title", "what", "why"}
+        classes = [c for n, c in vars(sources).items() if n.endswith("Source") and inspect.isclass(c)]
+        names = {n for c in classes for n, f in vars(c).items() if not n.startswith("_") and inspect.isfunction(f) and words & set(inspect.signature(f).parameters)}
+        run, source = self.start(), mock.Mock()
+        self.tools.denied_text = {"a": COMMAND}
+        for name in names:
+            with self.subTest(name=name):
+                getattr(self.engine.outlet(run, source), name)(COMMAND)
+                self.assertNotIn(PLAIN, str(getattr(source, name).call_args))
 
     def test_the_log_and_a_comment(self):
         run = self.start()
