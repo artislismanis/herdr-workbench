@@ -84,7 +84,7 @@ The rounds in between, where a grader still failed:
 
 Moved off the cut trace in #519, each to the file it judges, or to a regex over the whole trace: the config graders of `personal-plan-hours`, `plan-without-fable`, `qa-list-separate-checks` and `update-adds-second-repo`, and `plan-with-fable` 05. They had never been seen under 5/5. They have one CI run each since: see "One run after #519". What stays on the cut trace is the questions asked, `update-adds-second-repo` 04 and `plan-with-fable` 07 and 08.
 
-Two of them are not one of the three forms above. `update-adds-second-repo` 02 is about a file's mode, which a file can't show, so it is a regex that finds an Edit of `config/config.toml` or a `chmod 600` of it in the whole trace, as the judge was told to allow. `plan-with-fable` 05 reads what was Written or Edited, not a file: an Edit that adds an `advisor` line without the step's header in what it replaces goes unseen.
+`update-adds-second-repo` 02 fits none of the three forms above. It is about a file's mode, which a file can't show, so it is a regex that finds an Edit of `config/config.toml` or a `chmod 600` of it in the whole trace, as the judge was told to allow.
 
 When these were measured, Bash in the CI sandbox exited 1 on a read-only temp file. That is fixed now: see "Bash's temp folder".
 

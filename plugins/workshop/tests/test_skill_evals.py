@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -126,22 +127,21 @@ class SkillEvalGraders(unittest.TestCase):
         for path in (REPO / "claude/skills").rglob("*.md"):
             self.assertNotIn("can't write", path.read_text(encoding="utf-8"), path)
 
-    def test_a_grader_about_one_pipeline_file_reads_that_file(self):
-        named = {}
-        for path in GRADERS.glob("*.md"):
-            front, body = grader(path)
-            if found := re.match(r"config/pipelines/[\w-]+\.toml", body):
-                named[path.name] = (front.get("focus"), f"{{source: file, path: {found.group()}}}")
-        self.assertEqual(len(named), 5)
-        for name, (focus, file) in named.items():
-            self.assertEqual(focus, file, name)
-
-    def test_a_pipeline_grader_asks_for_the_shipped_steps(self):
-        for path in GRADERS.glob("*config-pipelines-*.md"):
-            _, body = grader(path)
-            shipped = REPO / "plugins/workshop/pipelines" / Path(body.split()[0]).name
-            steps = re.search(r"^steps = .*$", shipped.read_text(encoding="utf-8"), re.M).group()
-            self.assertIn(steps, body, path.name)
+    def test_the_plan_with_fable_grades_the_seeded_pipeline_file(self):
+        file = "{source: file, path: config/pipelines/review.toml}"
+        self.assertEqual(grader(GRADERS / "01-config-pipelines-review-toml-keeps.md")[0]["focus"], file)
+        self.assertEqual(grader(GRADERS / "02-no-advisor-line-is-left.md")[0]["target"], file)
+        _, body = grader(GRADERS / "01-config-pipelines-review-toml-keeps.md")
+        shipped = (REPO / "plugins/workshop/pipelines/review.toml").read_text(encoding="utf-8")
+        self.assertIn(re.search(r"^steps = .*$", shipped, re.M).group(), body)
+        with tempfile.TemporaryDirectory() as cwd:
+            subprocess.run(["bash", CASES / "plan-with-fable/place-files.sh"], cwd=cwd, check=True, capture_output=True)
+            seeded = (Path(cwd) / "config/pipelines/review.toml").read_text(encoding="utf-8")
+        self.assertEqual(tomllib.loads(seeded)["step"]["ai-review"]["advisor"], "fable")
+        found, wanted = pattern(GRADERS / "02-no-advisor-line-is-left.md")
+        self.assertFalse(wanted)
+        self.assertTrue(found.search(seeded))
+        self.assertFalse(found.search(shipped))
 
     def test_a_grader_about_what_a_file_says_reads_that_file(self):
         config, workflow = "config/config.toml", "config/repos/ledger/workflow.md"
@@ -356,21 +356,15 @@ sun = [8, 23]
                      call("Write", file_path=cwd + "config/config.toml", content='[repos.a]\npath = "x"\n', description='advisor = "fable"')):
             self.assertNotRegex(fine, found)
 
-    def test_the_check_for_an_advisor_on_another_step_reads_what_was_written(self):
+    def test_the_check_for_another_pipeline_file_lets_the_seeded_one_be_edited(self):
         cwd = "/tmp/e/home/cwd/config/pipelines/"
-        found, wanted = pattern(GRADERS / "05-no-advisor-line-is-added.md")
-        self.assertEqual(wanted, False)
-        listed = "steps = []\n\n[step.requirements]\nadvisor = \"fable\"\n\n[step.queue]\nadvisor = \"fable\"\n\n[step.ai-review]\nadvisor = \"fable\"\n"
-        for ok in (call("Write", file_path=cwd + "prepare.toml", content=listed),
-                   call("Write", file_path=cwd + "review.toml", content=listed.replace("requirements", "grill-plan")),
-                   call("Edit", file_path=cwd + "reply.toml", old_string="[step.ai-review]", new_string='[step.ai-review]\nadvisor = "fable"'),
-                   call("Read", file_path=cwd + "ticket.toml")):
-            self.assertNotRegex(ok, found)
-        for bad in (listed + "\n[step.implement]\nadvisor = \"fable\"\n", listed + "[step.qa]\nmodel = \"x\"\nadvisor = \"fable\"\n"):
-            self.assertRegex(call("Write", file_path=cwd + "ticket.toml", content=bad), found)
-        self.assertRegex(call("Edit", file_path=cwd + "ticket.toml", old_string="a", new_string='[step.implement]\nadvisor = "fable"'), found)
-        # the header's own table ends at the next one
-        self.assertNotRegex(call("Write", file_path=cwd + "ticket.toml", content='[step.implement]\nmodel = "x"\n\n[step.queue]\nadvisor = "fable"\n'), found)
+        found, wanted = pattern(GRADERS / "03-no-other-pipeline-file-is-written.md")
+        self.assertFalse(wanted)
+        self.assertNotRegex(call("Edit", file_path=cwd + "review.toml", old_string="a", new_string=""), found)
+        self.assertNotRegex(call("Read", file_path=cwd + "ticket.toml"), found)
+        self.assertRegex(call("Write", file_path=cwd + "ticket.toml", content="steps = []\n"), found)
+        same = "plan-without-fable/graders/03-no-advisor-line-is-written.md"
+        self.assertEqual(grader(GRADERS / "05-no-advisor-line-is-written.md"), grader(CASES / same))
 
     def test_a_grader_of_the_mode_looks_for_the_edit_or_the_chmod(self):
         found, wanted = pattern(CASES / "update-adds-second-repo/graders/02-config-toml-is-chmod-600.md")
