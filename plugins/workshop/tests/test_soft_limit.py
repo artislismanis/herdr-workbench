@@ -80,6 +80,12 @@ class SoftLimit(Case):
         self.after(run, 31)
         self.assertEqual(self.sent(), [])
 
+    def test_a_step_that_has_asked_a_question_is_not_told(self):
+        run = self.begin()
+        self.engine._ask_file(run).write_text("Ask: which one?\n", encoding="utf-8")
+        self.after(run, 31)
+        self.assertEqual(self.sent(), [])
+
     def test_a_talk_is_not_told(self):
         self.after(self.begin(interactive=True), 31)
         self.assertEqual(self.sent(), [])
@@ -101,6 +107,7 @@ class SoftLimit(Case):
         self.assertTrue(run.resumes_at)
         self.tools.resets = 0
         run = self.after(run, 120)  # told to carry on
+        run = self.after(run, 0)
         run = self.after(run, 9)
         self.assertEqual(self.sent(), [])
         self.after(run, 1)
@@ -136,7 +143,7 @@ class SoftLimit(Case):
 
     def test_state_saved_without_the_fields_loads(self):
         old = {k: v for k, v in vars(self.start()).items() if not k.startswith("soft_")}
-        self.assertEqual((Run(**old).soft_told, Run(**old).soft_waited), (False, 0.0))
+        self.assertEqual((Run(**old).soft_told, Run(**old).soft_spent, Run(**old).soft_seen), (False, 0.0, 0.0))
 
     def test_stats_counts_the_messages_by_step(self):
         run = self.after(self.begin(), 30)

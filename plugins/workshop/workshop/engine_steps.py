@@ -259,6 +259,7 @@ class Steps:
         ) if line)
 
     def _agent(self, run: Run, step: dict[str, Any]) -> None:
+        seen, run.soft_seen = run.soft_seen, 0.0  # only a look that finds its agent on the step sets it again
         if run.phase == "finished":  # the agent is done and you said yes: only the write to the ticket is left
             self._agent_finished(run, step)
             return
@@ -277,7 +278,7 @@ class Steps:
             return
         said = status
         if not run.deadline_from:  # kept over a rule's restart, and set afresh after a stop or a finished step
-            run.deadline_from, run.soft_waited, run.soft_told = self.clock(), 0.0, False
+            run.deadline_from, run.soft_spent, run.soft_told, seen = self.clock(), 0.0, False, 0.0
         limit = step.get("minutes", STEP_TIMEOUT / 60) * 60
         # Outside the agent's own time limit, which a status other than working never reaches. A usage limit's wait doesn't count.
         if said in ("working", "blocked", "unknown") and run.deadline_from and not run.resumes_at and self.clock() - run.deadline_from > 2 * limit:
@@ -289,14 +290,13 @@ class Steps:
         if status == "working":
             if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
                 self._end_wait(run)
-                run.soft_waited += self.clock() - run.started_at
                 run.started_at = self.clock()
             if self.clock() - run.started_at > limit:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
             if said == "working":  # one waiting on its own background work holds still by design
                 self._quiet(run, agent)
                 self._stall(run, step)
-            self._wrap_up(run, step, agent, said)
+            self._wrap_up(run, step, agent, said, seen)
             return
         run.stalled = False
         if status == "blocked":
@@ -316,12 +316,16 @@ class Steps:
         if not self._waits_for_limit(run, step, agent):
             self._agent_finished(run, step)
 
-    def _wrap_up(self, run: Run, step: dict[str, Any], agent: str, said: str) -> None:
+    def _wrap_up(self, run: Run, step: dict[str, Any], agent: str, said: str, seen: float) -> None:
         """Tells a step's agent to finish, once, at its soft limit. It never stops the run."""
-        minutes = step.get("soft_minutes", SOFT_MINUTES)
-        if run.soft_told or minutes * 60 >= self._time_limit(run, step) or self.clock() - run.deadline_from - run.soft_waited < minutes * 60:
+        if said not in ("working", "idle", "done") or self._reported(run, step) or self._ask_file(run).exists() or run.diagnosis.get(step["id"]) == "asked":
             return
-        if said not in ("working", "idle", "done") or self._reported(run, step) or self._ask_file(run).exists() or self._diagnosed(run, step):
+        # Time counts only between two looks in a row that both find it here, so no way out of a wait has to take time off.
+        run.soft_seen = self.clock()
+        if seen:
+            run.soft_spent += run.soft_seen - seen
+        minutes = step.get("soft_minutes", SOFT_MINUTES)
+        if run.soft_told or minutes * 60 >= self._time_limit(run, step) or run.soft_spent < minutes * 60:
             return
         verdict = ", its verdict line included" if step.get("verdict") else ""
         text = WRAP_UP.format(minutes=minutes, report=self._report(run, step), verdict=verdict)
