@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from . import hidden, stopcards
 from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
@@ -513,9 +513,13 @@ class Board:
         if key == AI_REVIEW_OTHER and (pr := self.unreviewed(lines)):
             self.send("pr", pr, f"--{self.other_mode()}")
             return True
-        if key == MERGE and (pr := self.mergeable(lines)):
-            self.reasked.discard(pr)
-            self.begin_note(self.merge_ask(pr, next(p["head"] for p in self.snapshot["prs"]["items"] if p["url"] == pr)))
+        if key == MERGE:
+            url, why = self.mergeable(lines)
+            if url:
+                self.reasked.discard(url)
+                self.begin_note(self.merge_ask(url, self.saved_pr(url)["head"]))  # type: ignore[index]
+            elif why:
+                self.say(why)
             return True
         if key == CLAIM and (found := self.claimable(lines)):
             self.send("claim", named(found))
@@ -670,18 +674,47 @@ class Board:
             return ""
         return "" if any(r.fixing and r.pr == url and r.status != "done" for r in self.runs) else url
 
-    def mergeable(self, lines: list[Line]) -> str:
-        """Your open PR, from its row or the delivery that made it."""
+    def saved_pr(self, url: str) -> dict[str, Any] | None:
+        return next((p for p in self.snapshot.get("prs", {}).get("items", []) if p["url"] == url), None)
+
+    def mergeable(self, lines: list[Line]) -> tuple[str, str]:
+        """The selected row's PR where `M` can merge it, otherwise why not. Both are empty with no row."""
         wanted = self.open or self.selected(lines)
+        if not wanted:
+            return "", ""
         run = self.run_of(wanted)
-        url = wanted[1] if wanted and wanted[0] == "#pr" else run.pr if run and not run.landed else ""
-        pr = next((p for p in self.snapshot.get("prs", {}).get("items", []) if p["url"] == url), None)
-        return url if pr and pr.get("head") and pr["mine"] and pr["state"] not in ("draft", "merged", "closed") else ""  # no head, nothing to bind a merge to
+        url = wanted[1] if wanted[0] == "#pr" else run.pr if run else ""
+        if not url:
+            return "", "This row has no PR to merge."
+        number, pr, row = number_of(url), self.saved_pr(url), self.standing().row_of(wanted)
+        landed = run.landed if run and (wanted[0] != "#pr" or not pr) else ""
+        state = "merged" if row and row.red else landed or (pr["state"] if pr else "")
+        by_hand = f"Merge it with: workshop merge {url}"
+        if state == "merged":
+            return "", f"#{number} is already merged."
+        if state == "closed":
+            return "", f"#{number} is closed."
+        if state == "dropped":
+            return "", f"The run of #{number} was dropped. {by_hand}"
+        if not pr or not pr.get("head"):  # no head, nothing to bind a merge to
+            return "", f"The board hasn't read #{number} yet. Press r."
+        if not pr["mine"]:
+            return "", f"#{number} is someone else's PR."
+        if state == "draft":
+            # Not `run_of`, which gives a finished fix on the PR before the delivery.
+            on_it = [r for r in self.runs if r.pr == url and not r.landed]
+            made = [r for r in on_it if not r.on_a_pr]
+            if not made:
+                return "", f"No run delivered draft #{number}. {by_hand}"
+            if busy := [r for r in on_it if r.on_a_pr and r.status != "done"] + [r for r in made if not self.engine.delivered(r)]:
+                return "", f"#{number} stays a draft until {named(busy[0])} has finished."
+        return url, ""
 
     def merge_ask(self, url: str, head: str, again: bool = False) -> Ask:
-        number, admin = url.rsplit("/", 1)[-1], " with admin override" if self.admin(url) else ""
+        number, admin = number_of(url), " with admin override" if self.admin(url) else ""
+        leaves = " It leaves draft first." if (self.saved_pr(url) or {}).get("state") == "draft" else ""
         question = f"#{number} changed since you approved it. Merge it at {head[:7]}{admin}?" if again else f"Merge #{number} at {head[:7]}{admin}?"
-        return Ask(url, question, (), (("Merge it", "merge", head),), "", "merge")
+        return Ask(url, question + leaves, (), (("Merge it", "merge", head),), "", "merge")
 
     def listed_heads(self, run: Run) -> tuple[str, ...]:
         return stopcards.listed_heads(self.engine, run)
@@ -1260,7 +1293,7 @@ class Board:
         offers = [("a re-review", AI_REVIEW)] if self.askable(lines) else offers
         offers = [("a fix CI", AI_REVIEW)] if self.fixable(lines) else offers
         offers += [("m claim", CLAIM)] * bool(self.claimable(lines))
-        offers += [("M merge", MERGE)] * bool(self.mergeable(lines))
+        offers += [("M merge", MERGE)] * bool(self.mergeable(lines)[0])
         offers += [("p prepare", PREPARE)] * (self.tab == BACKLOG)
         offers += [("Q queue", QUEUE_KEY)] * bool(self.queueable(lines))
         sleeping = (row := self.standing().row_of(self.open or self.selected(lines))) and row.group in ("Needs you", "Snoozed")
@@ -1276,7 +1309,8 @@ class Board:
         if self.failed and self.message and not self.asking:
             return [*wrapped(self.message, width, "yellow"), plain(" any key clears this", "dim")]
         if self.asking is None:
-            return fold(self.footer(width), width)
+            line = self.footer(width)
+            return wrapped(line.text, width, "yellow") if self.message and line.text == self.message else fold(line, width)  # a message is one span, which `fold` can't break
         asking, room = self.asking, max(width - 4, 20)
         typing = self.choice == len(asking.options)
         keep = asking.command == "keep"

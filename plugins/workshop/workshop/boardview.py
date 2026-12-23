@@ -204,6 +204,15 @@ def name(run: Run) -> str:
     return f"{run.repo}/{run.key}"
 
 
+def number_of(url: str) -> str:
+    return url.rsplit("/", 1)[-1]
+
+
+def row_name(run: Run) -> str:
+    """For a row alone, so the filter finds it by its ticket or its PR."""
+    return f"{name(run)} #{number_of(run.pr)}" if run.pr else name(run)
+
+
 def completed(run: Run) -> bool:
     return run.status == "done" and run.landed != "dropped"
 
@@ -945,12 +954,15 @@ def row_item(row: Row, title: Callable[[Run], str], ci: Callable[[str], str]) ->
         return Item((rank(row.word), row.since), OWNER[True], (row.word, "red"), red_name(row.key, row.red), said, "you", row.since, Span("●", "red"), row.tab, pr={"url": row.key}, waiting=True)
     folded = [helper_name(r) for r in row.people if row.owner and r is not row.owner and r.on_a_pr and not row.owner.on_a_pr]
     prefix = f"[{', '.join(folded)}] " if folded else ""
+    ticket = row.owner if row.owner and not row.owner.on_a_pr else None
     if row.pr:
         item = pull_item(row.pr, row.run)
+        item.name = row_name(ticket) if ticket else item.name
         item.title, item.kind = prefix + item.title, row.tab
         return item
     run = row.run
     item = run_item(run, prefix + title(row.owner if folded and row.owner else run), row.since, ci(run.pr), row.tab, row.word if row.group == DONE and not run.landed else "")
+    item.name = row_name(ticket or run)
     return item
 
 
@@ -967,7 +979,7 @@ def item_row(item: Item, sizes: tuple[int, int], width: int, now: float, work: W
     room = width - sizes[0] - who - (25 if who else 24)
     told = [Span(cell(item.who, who) + " ", item.owner)] if who else []
     age = Span(f"{since(item.stamp, now):>4} ", stale(item.stamp, now, work) if item.waiting else "dim")
-    return Line([Span(" "), Span(SIGNS[item.kind] + " ", item.owner), Span(cell(item.status[0], 10) + " ", item.status[1]), Span(cell(item.name, sizes[0]) + " "), Span(cell(item.title, max(room, 10)) + " ", item.tone), *told, age, item.dot], item.run, item.pr)
+    return Line([Span(" "), Span(SIGNS[item.kind] + " ", item.owner), Span(cell(item.status[0], 10) + " ", item.status[1]), Span(cell(item.name, sizes[0]) + " "), Span(cell(item.title, max(room, 1)) + " ", item.tone), *told, age, item.dot], item.run, item.pr)
 
 
 def now_view(runs: list[Run], prs: list[dict[str, Any]], linked: Callable[[dict[str, Any]], Run | None], title: Callable[[Run], str], queued: list[tuple[str, str]], events: list[dict[str, Any]], now: float, width: int, ci: Callable[[str], str] = lambda url: "", work: Work = WORK, standing: "Standing | None" = None, expanded: bool = False) -> list[Line]:

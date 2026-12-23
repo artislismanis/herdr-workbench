@@ -148,6 +148,33 @@ class Folding(Standing):
             self.assertIn("[reply]", joined(self.board.lines(width)))
         self.assertEqual(self.under(REVIEW), [])
 
+    def test_the_row_of_a_run_with_a_pr_has_both_numbers(self):
+        url, other = "https://github.com/o/r/pull/1112", "https://github.com/o/r/pull/1113"
+        draft, opened = make("1099", "done", pr=url), make("1100", "done", pr=other, opened=True)
+        helper = make("reply-1100", "waiting", pr=other, replying=True, reason="Which?")
+        self.put(draft, opened, prs=[pr(url, mine=True, state="draft", number=1112), pr(other, mine=True, state="approved", number=1113)])
+        self.assertIn(" r/1099 #1112 ", self.screen(DELIVERY))
+        self.assertIn(" r/1100 #1113 ", self.screen(REVIEW))
+        self.put(draft, opened, helper, prs=[pr(url, mine=True, state="draft", number=1112), pr(other, mine=True, state="approved", number=1113)])
+        folded = self.screen(REVIEW)
+        self.assertIn(" r/1100 #1113 ", folded)
+        self.assertIn("[reply]", folded)
+        self.assertNotIn("r/reply-1100", folded)
+
+
+class Numbers(Standing):
+    def test_the_filter_finds_a_finished_run_by_either_number_on_every_tab(self):
+        urls = [f"https://github.com/o/r/pull/{n}" for n in (1112, 1113, 1114)]
+        draft, opened = make("1099", "done", pr=urls[0]), make("1100", "done", pr=urls[1], opened=True)
+        merged = make("1101", "done", pr=urls[2], landed="merged", merged_by="me")
+        prs = [pr(urls[0], mine=True, state="draft", number=1112), pr(urls[1], mine=True, state="approved", number=1113), pr(urls[2], mine=True, number=1114, **MERGED)]
+        self.put(draft, opened, merged, prs=prs, moved=["1099", "1100", "1101"])
+        for tab, ticket, number in ((NOW, "1099", "1112"), (NOW, "1100", "1113"), (DELIVERY, "1099", "1112"), (REVIEW, "1100", "1113"), (OPERATE, "1101", "1114")):
+            for typed in (ticket, number, f"#{number}"):
+                with self.subTest(tab=tab, typed=typed):
+                    self.board.tab, self.board.filter = tab, typed
+                    self.assertIn(f"r/{ticket} #{number}", joined(self.board.lines(WIDE)))
+
 
 class OneList(Standing):
     def everything(self):
