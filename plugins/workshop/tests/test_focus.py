@@ -3,7 +3,6 @@
 import isolation  # noqa: F401
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -338,7 +337,7 @@ class Command(World):
             "old_plugins": plugins,
             "unlabelled": lambda w: (labels(w, ""), mock.patch.object(focus, "prepare_source", fail))[1],
             "quiet": lambda w: (quiet(w, 20), mock.patch.object(focus.transcripts, "entries", fail))[1],
-            "queue": lambda w: w.store.write(SNAPSHOT, {"repos": {"r": {"error": "no answer", "items": []}}}),
+            "queue": lambda w: w.store.write(SNAPSHOT, {"repos": {"r": {"error": "no answer", "items": []}}, "prs": {"error": "", "items": []}}),
         }
         for check, broken in cases.items():
             with self.subTest(check):

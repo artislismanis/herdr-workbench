@@ -2,7 +2,7 @@
 
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from functools import cached_property
@@ -53,16 +53,17 @@ def sound(source: object, build: Callable[[], Any]) -> Any:
         raise ToolError(f"{source} can't be read: {failed}") from failed
 
 
-def loaded(path: Path) -> dict[str, Any]:
-    return sound(path, lambda: dict(json.loads(path.read_text(encoding="utf-8")).items()))
+def loaded(path: Path, shape: Callable[[Any], Any] = lambda found: dict(found.items())) -> Any:
+    """A JSON file in the shape asked for. An object by default."""
+    return sound(path, lambda: shape(json.loads(path.read_text(encoding="utf-8"))))
 
 
-def or_nothing(path: Path, broken: list[ToolError]) -> dict[str, Any]:
-    """For a file of what was put aside: a check still prints what it finds, then says it can't tell."""
+def put_aside(look: "Look", name: str) -> Generator[ToolError, None, dict[str, Any]]:
+    """A file of what was snoozed or settled. A check that can't read it still prints what it finds."""
     try:
-        return loaded(path)
+        return loaded(look.engine.store.root / name)
     except ToolError as failed:
-        broken.append(failed)
+        yield failed
         return {}
 
 
@@ -111,16 +112,17 @@ class Look:
 
     @cached_property
     def snapshot(self) -> dict[str, Any]:
-        path = self.engine.store.root / SNAPSHOT
-        found = loaded(path)
-        return sound(path, lambda: {"repos": {name: dict(found["repos"][name].items()) for name in self.cfg["repos"]}, "prs": dict(found["prs"].items())})
+        def polled(found: Any) -> dict[str, Any]:
+            return {"error": found["error"], "items": list(found["items"])}
+
+        return loaded(self.engine.store.root / SNAPSHOT, lambda found: {"repos": {name: polled(found["repos"][name]) for name in self.cfg["repos"]}, "prs": polled(found["prs"])})
 
     def items(self) -> Iterator[tuple[str, dict[str, Any]]]:
         """Each open ticket of a repo in the config, from the last poll."""
         for name, polled in self.snapshot["repos"].items():
-            if polled.get("error"):
+            if polled["error"]:
                 raise ToolError(f"the last poll of {name} failed: {polled['error']}")
-            yield from ((name, item) for item in polled.get("items", []))
+            yield from ((name, item) for item in polled["items"])
 
     def queued(self) -> list[tuple[str, str]]:
         self.runs
@@ -144,11 +146,11 @@ class Look:
     def prs(self) -> dict[str, str]:
         """Your open PRs and those of unlanded runs, by URL, each with its repo's name in the config."""
         polled = self.snapshot["prs"]
-        if polled.get("error"):
+        if polled["error"]:
             raise ToolError(f"the last poll of pull requests failed: {polled['error']}")
         found = {run.pr: run.repo for run in self.runs if run.pr and delivers(run) and not (run.landed or run.merged_by)}
         names = {slug: name for name, slug in self.slugs.items()}
-        for item in polled.get("items", []):
+        for item in polled["items"]:
             if item.get("mine") and item.get("move") != "done" and (name := names.get(owner_repo(item["url"]))):  # [prs] search can reach past your config
                 found.setdefault(item["url"], name)
         return found
@@ -215,14 +217,14 @@ def snoozed(look: Look, run: Run | None, url: str, held: dict[str, dict[str, Any
         return True
     if url not in held:
         return False
-    pr = next((item for item in look.snapshot["prs"].get("items", []) if item["url"] == url), {})
+    pr = next((item for item in look.snapshot["prs"]["items"] if item["url"] == url), {})
     change = f"{pr.get('state')}|{pr.get('head')}" + (f"|{change_of(run)}" if run else "")
     return asleep(held[url], change, look.now)
 
 
-def stopped(look: Look) -> Iterator[str]:
-    broken: list[ToolError] = []
-    aside, settled = (or_nothing(look.engine.store.root / name, broken) for name in (SNOOZED, SETTLED))
+def stopped(look: Look) -> Iterator[str | ToolError]:
+    aside = yield from put_aside(look, SNOOZED)
+    settled = yield from put_aside(look, SETTLED)
     for run in look.runs:
         key = ref(run)
         if run.status != "parked" or run.landed or run.on_data or key in settled or snoozed(look, run, run.pr, aside):
@@ -230,12 +232,9 @@ def stopped(look: Look) -> Iterator[str]:
         since = max((stamp(e["at"]) for e in look.of(run, "parked")), default=run.begun)
         if minutes := look.past(since, "stopped"):
             yield f'{key} has been stopped for {minutes} minutes: `workshop explain {key}`, then `workshop retry {key} "<note>"`'
-    if broken:
-        raise broken[0]
 
 
-def quiet(look: Look) -> Iterator[str]:
-    broken: list[str] = []
+def quiet(look: Look) -> Iterator[str | ToolError]:
     for run in look.going:
         step = step_of(run)
         if step["kind"] != "agent" or step.get("interactive") or run.your_turn or not (run.phase and run.worktree and look.past(run.started_at, "quiet")):
@@ -245,11 +244,9 @@ def quiet(look: Look) -> Iterator[str]:
         newer = [log for log in logs if log.stat().st_mtime > run.started_at]
         times = sound(folder, lambda: [at for log in newer for entry in transcripts.entries(log) if (at := transcripts.when(entry))])
         if not logs or newer and not times:
-            broken.append(f"{folder} can't be read: no transcript with a time in it")
+            yield ToolError(f"{folder} can't be read: no transcript with a time in it")
         elif minutes := look.past(max([run.started_at, *times]), "quiet"):
             yield f"{ref(run)} has been quiet for {minutes} minutes at {step['id']}: read pane {run.step_pane or run.pane}"
-    if broken:
-        raise ToolError("; ".join(broken))
 
 
 def double(look: Look) -> Iterator[str]:
@@ -262,18 +259,15 @@ def double(look: Look) -> Iterator[str]:
             yield f"{' and '.join(names)} both run on {url}, so they may share a worktree"
 
 
-def clash(look: Look) -> Iterator[str]:
-    broken: list[ToolError] = []
+def clash(look: Look) -> Iterator[str | ToolError]:
+    aside = yield from put_aside(look, SNOOZED)
     for url, _, health in look.open_prs():
         runs = look.on(url)
         clearing = any(run.status in BUSY and (run.fixing or run.resolving or delivers(run) and (step_of(run)["kind"] == "ci" or step_of(run)["id"] in ("restack", "fix-conflict"))) for run in runs)
         if health["mergeable"] != "CONFLICTING" or clearing or any(run.status == "parked" for run in runs):
             continue
-        aside = or_nothing(look.engine.store.root / SNOOZED, broken)
-        if not any(snoozed(look, run, url, aside) for run in runs or [None]):
+        if not any(snoozed(look, run, url, aside) for run in [*runs, None]):
             yield f"{url} clashes with its base: `workshop fix-conflict {url}`"
-    if broken:
-        raise broken[0]
 
 
 def held(look: Look) -> Iterator[str]:
@@ -294,8 +288,7 @@ def send_backs(look: Look) -> Iterator[str]:
             yield f"{ref(run)} was sent back {count} times: ship it, change the design or drop it"
 
 
-def growing(look: Look) -> Iterator[str]:
-    unread = []
+def growing(look: Look) -> Iterator[str | ToolError]:
     for run in look.runs:
         if run.landed or not (sent := look.of(run, "sent_back")):
             continue
@@ -309,11 +302,9 @@ def growing(look: Look) -> Iterator[str]:
             report = earlier[max(earlier)]
         found = findings(report.read_text(encoding="utf-8", errors="replace")) if report.exists() else None
         if found is None:
-            unread.append(f"{ref(run)}, as {report.name} has no findings to read")
+            yield ToolError(f"{ref(run)}, as {report.name} has no findings to read")
         elif (count := sum(f["kind"] in ("blocking", "needs you") for f in found)) >= max(look.limits["growing"], 1):
             yield f"{ref(run)}: {by} sent it back with {count} blocking faults. Change the design, don't patch each one"
-    if unread:
-        raise ToolError("; ".join(unread))
 
 
 def rework(look: Look) -> Iterator[str]:
@@ -366,8 +357,8 @@ def version(text: Any) -> tuple[int, ...]:
 def old_plugins(look: Look) -> Iterator[str]:
     home = transcripts.claude_config() / "plugins"
     installed_at, markets_at = home / "installed_plugins.json", home / "known_marketplaces.json"
-    installed = sound(installed_at, lambda: dict(loaded(installed_at)["plugins"].items()))
-    markets = sound(markets_at, lambda: {market: dict(found["source"].items()) for market, found in loaded(markets_at).items()})
+    installed = loaded(installed_at, lambda found: dict(found["plugins"].items()))
+    markets = loaded(markets_at, lambda found: {market: dict(entry["source"].items()) for market, entry in found.items()})
     for name, slug in look.slugs.items():
         repo = look.cfg["repos"][name]
         path = Path(repo["path"]).expanduser()
@@ -381,9 +372,7 @@ def old_plugins(look: Look) -> Iterator[str]:
             there = sh("git", "ls-tree", "--name-only", f"origin/{base}", file, cwd=path).strip()
             return json.loads(sh("git", "show", f"origin/{base}:{file}", cwd=path)) if there else {}
 
-        if "plugins" not in (listed := read(".claude-plugin/marketplace.json")):
-            raise ToolError(f"{path} can't be read: origin/{base} has no list of plugins")
-        for plugin in listed["plugins"]:
+        for plugin in sound(f"{path}: origin/{base}", lambda: read(".claude-plugin/marketplace.json")["plugins"]):
             source = plugin.get("source")
             manifest = read(f"{source.removeprefix('./').rstrip('/')}/.claude-plugin/plugin.json".lstrip("/")) if isinstance(source, str) else {}
             latest = manifest.get("version") or plugin.get("version")
@@ -412,7 +401,7 @@ def free_slot(look: Look) -> Iterator[str]:
 
 
 # Worst first, which focus.md repeats. Each with what it can't tell when a read fails.
-CHECKS: tuple[tuple[Callable[[Look], Iterator[str]], str], ...] = (
+CHECKS: tuple[tuple[Callable[[Look], Iterator[str | ToolError]], str], ...] = (
     (top, "where the top item is"), (red_base, "whether a base branch is red"), (stopped, "which runs are stopped"),
     (quiet, "which runs are quiet"), (double, "whether two runs share a PR"), (clash, "which PRs clash"),
     (held, "which runs are held"), (not_asked, "which plans are off your list"),
@@ -424,14 +413,16 @@ CHECKS: tuple[tuple[Callable[[Look], Iterator[str]], str], ...] = (
 )
 
 
-def one(look: Look, check: Callable[[Look], Iterator[str]]) -> tuple[list[str], str]:
+def one(look: Look, check: Callable[[Look], Iterator[str | ToolError]]) -> tuple[list[str], list[str]]:
     """What the check found, and why it couldn't tell the rest."""
     found: list[str] = []
+    unread: list[str] = []
     try:
-        found.extend(check(look))
+        for said in check(look):
+            (unread if isinstance(said, ToolError) else found).append(str(said))
     except BROKEN as failed:
-        return found, str(failed)
-    return found, ""
+        unread.append(str(failed))
+    return found, unread
 
 
 def report(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -445,10 +436,10 @@ def report(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
         unread: dict[str, dict[str, Any]] = {}  # one line for each failure, however many checks it cost
         for (check, cannot), (found, why) in zip(CHECKS, checks.map(lambda pair: one(look, pair[0]), CHECKS)):
             lines += [{"check": check.__name__, "text": text, "unread": False} for text in found]
-            if why:
-                if why not in unread:
-                    lines.append(unread.setdefault(why, {"check": check.__name__, "text": [], "unread": True}))
-                unread[why]["text"].append(cannot)
+            for reason in why:
+                if reason not in unread:
+                    lines.append(unread.setdefault(reason, {"check": check.__name__, "text": [], "unread": True}))
+                unread[reason]["text"].append(cannot)
         for why, line in unread.items():
             line["text"] = f"Can't tell {', '.join(line['text'])}: {why}"
         try:
