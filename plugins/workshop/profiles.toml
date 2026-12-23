@@ -34,6 +34,7 @@ insert = { security = "ai-review" }
 rounds = 2
 max_usd = 12
 independent_review = true
+step.implement = { model = "opus", effort = "medium" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
 step.security = { rubric = "high-risk" }
 

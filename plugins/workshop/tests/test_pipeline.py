@@ -182,7 +182,7 @@ class Validate(unittest.TestCase):
             "tasks": ("opus", "high", "", False),
             "acceptance-tests": ("opus", "medium", "", True),
             "evidence": ("sonnet", "medium", "", True),
-            "implement": ("opus", "medium", "", True),
+            "implement": ("sonnet", "high", "", True),
             "ai-review": ("sonnet", "high", "", True),
             "security": ("opus", "high", "", True),
             "independent-review": ("sonnet", "high", "", True),
@@ -685,11 +685,14 @@ class Profiles(unittest.TestCase):
             found += self.cell(name)["steps"]
         self.assertEqual([step["id"] for step in found if "advisor" in step], [])
 
-    def test_the_builder_is_opus_medium_above_s_low(self):
-        for name, pipeline in [("ticket", load("ticket")), *((name, self.cell(name)) for name in ("S-medium", "S-high", "M-low", "M-medium"))]:
+    def test_the_builder_is_sonnet_high_and_opus_in_the_high_and_large_cells(self):
+        light, sonnet, opus = ("sonnet", "medium"), ("sonnet", "high"), ("opus", "medium")
+        wanted = {"S-low": light, "S-medium": sonnet, "S-high": opus, "M-low": sonnet, "M-medium": sonnet, "M-high": opus, "L-low": opus, "L-medium": opus, "L-high": ("opus", "high")}
+        self.assertEqual(set(wanted), set(profiles.CELLS))
+        for name, pipeline in [("ticket", load("ticket")), *((name, self.cell(name)) for name in wanted)]:
             with self.subTest(name):
                 implement = {s["id"]: s for s in pipeline["steps"]}["implement"]
-                self.assertEqual((implement["model"], implement["effort"]), ("opus", "medium"))
+                self.assertEqual((implement["model"], implement["effort"]), wanted.get(name, sonnet))
 
     def test_s_low_is_light_and_reviews_on_sonnet_high(self):
         found = self.cell("S-low")

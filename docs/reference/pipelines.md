@@ -36,7 +36,7 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 | Cell | Steps | tasks / implement / ai-review | Rounds | `max_usd` |
 |---|---|---|---|---|
 | S-low | `ticket` without `copilot` | sonnet medium / sonnet medium / sonnet high | 1 | 5 |
-| S-medium | `ticket` + `security` | opus high / opus medium / sonnet high | 2 | 8 |
+| S-medium | `ticket` + `security` | opus high / sonnet high / sonnet high | 2 | 8 |
 | S-high | `ticket` + `security` | opus high / opus medium / opus high | 2 | 12 |
 | M-low | `ticket`, as it is | the same as S-medium | 2 | 10 |
 | M-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | the same as S-medium | 2 | 15 |
@@ -179,7 +179,7 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp`, `workshop_commands`, `t
 | Step | Model | Effort | Agent |
 |---|---|---|---|
 | `tasks` | `opus` | `high` | shared |
-| `implement` | `opus` | `medium` | fresh each round |
+| `implement` | `sonnet` | `high` | fresh each round |
 | `ai-review` | `sonnet` | `high` | fresh |
 | `security` | `opus` | `high` | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | fresh |

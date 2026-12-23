@@ -21,7 +21,7 @@ class Finding(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def test_an_advisor_on_one_step_of_a_shared_agent_loads(self):
-        (self.folder / "mine.toml").write_text('steps = ["tasks", "implement", "pr-text"]\n\n[step.tasks]\nread_only = false\neffort = "medium"\nadvisor = "opus"\n' + TOOLS + '\n[step.implement]\nfresh = false\nmodel = "opus"\n' + TOOLS)
+        (self.folder / "mine.toml").write_text('steps = ["tasks", "implement", "pr-text"]\n\n[step.tasks]\nread_only = false\neffort = "medium"\nadvisor = "opus"\n' + TOOLS + '\n[step.implement]\nfresh = false\nmodel = "opus"\neffort = "medium"\n' + TOOLS)
         load("mine")
 
     def test_a_replaced_cell_with_an_empty_advisor_loads_on_ticket_solo(self):

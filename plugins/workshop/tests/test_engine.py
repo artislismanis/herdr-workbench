@@ -780,7 +780,7 @@ class ModelAndEffort(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(self.started("ws-fd420d-de-1"), ("opus", "high", "", "1h"))
         for round in (1, 2):
-            self.assertEqual(self.started(f"ws-fd420d-de-1-implement-{round}"), ("opus", "medium", "", "5m"))
+            self.assertEqual(self.started(f"ws-fd420d-de-1-implement-{round}"), ("sonnet", "high", "", "5m"))
             self.assertEqual(self.started(f"ws-fd420d-de-1-ai-review-{round}"), ("sonnet", "high", "", "5m"))
 
     def test_each_agent_tags_its_telemetry_with_its_own_step(self):

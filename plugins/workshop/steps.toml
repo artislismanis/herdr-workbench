@@ -41,8 +41,8 @@ stage = "Build"
 kind = "agent"
 prompt = "implement.md"
 fresh = true
-model = "opus"
-effort = "medium"
+model = "sonnet"
+effort = "high"
 publish = "pr"
 
 [step.qa]

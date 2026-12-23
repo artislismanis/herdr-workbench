@@ -1001,13 +1001,13 @@ class Runner(unittest.TestCase):
 
     def test_a_step_that_names_no_tools_gets_them_all(self):
         self.assertNotIn("tools", next(s for s in load("ticket")["steps"] if s["id"] == "implement"))
-        self.assertEqual(self.settings("--step", "implement"), ("implement", "opus", "medium", ["Bash", "Write", "Edit"]))
+        self.assertEqual(self.settings("--step", "implement"), ("implement", "sonnet", "high", ["Bash", "Write", "Edit"]))
 
     def test_solo_runs_with_what_its_pipelines_agent_gets(self):
         self.assertEqual(self.settings("--step", "solo"), ("solo", "opus", "medium", ["Bash", "Write", "Edit"]))
 
     def test_walk_is_no_step_and_runs_with_implements_setting_and_only_write(self):
-        self.assertEqual(self.settings("--step", "walk"), ("walk", "opus", "medium", ["Write"]))
+        self.assertEqual(self.settings("--step", "walk"), ("walk", "sonnet", "high", ["Write"]))
 
     def test_implement_keeps_the_runners_files_until_they_are_scored(self):
         args, scratch, said = self.run_it("--step", "implement")
