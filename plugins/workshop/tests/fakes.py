@@ -1,12 +1,14 @@
 """Shared by the tests split out of test_engine.py: fakes and helpers, never tests of their own."""
 
 import json
+import os
 import re
 import sys
 import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -924,6 +926,23 @@ def stacked_on_a_conflict(case, run):
 
 class Case(unittest.TestCase):
     writes_notes = False  # set where a test about something else is asked for a design note
+
+    def change_later(self, path, text):
+        """Rewrites a file but keeps its modified time. Until the test ends, `Path.stat` reads a change time a second on."""
+        modified, real = path.stat().st_mtime_ns, Path.stat
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, ns=(modified, modified))
+
+        def stat(file, **kwargs):
+            found = real(file, **kwargs)
+            if file != path:
+                return found
+            fields = {name: getattr(found, name) for name in dir(found) if name.startswith("st_")}
+            return SimpleNamespace(**{**fields, "st_ctime": found.st_ctime + 1, "st_ctime_ns": found.st_ctime_ns + 10**9})
+
+        later = mock.patch.object(Path, "stat", stat)
+        later.start()
+        self.addCleanup(later.stop)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

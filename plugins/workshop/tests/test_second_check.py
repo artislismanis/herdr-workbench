@@ -4,11 +4,9 @@ import isolation  # noqa: F401
 import contextlib
 import io
 import json
-import os
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -258,14 +256,6 @@ class Verdicts(Checks):
                 self.assertNotEqual(self.checked(body.format(findings, said)).status, "done")
                 self.assertNotIn("verdict", self.verdicts()["o/r#9"])
 
-    def changed_after(self, path):
-        """Ends the turn at the last change to a file, then changes it, with its modified time set back."""
-        self.tools.turn_over = path.stat().st_ctime
-        before = path.stat().st_mtime_ns
-        time.sleep(0.05)  # the change time moves in steps of a few ms
-        path.write_text(SAFE, encoding="utf-8")
-        os.utime(path, ns=(before, before))
-
     def test_a_report_that_changed_after_the_checker_ended_its_turn_gives_no_verdict(self):
         for name, changed in (("untouched", False), ("changed", True)):
             with self.subTest(name):
@@ -277,7 +267,7 @@ class Verdicts(Checks):
                 report.write_text(NOT_SAFE, encoding="utf-8")
                 self.tools.turn_over = report.stat().st_ctime
                 if changed:
-                    self.changed_after(report)
+                    self.change_later(report, SAFE)
                 self.tools.statuses[check.step_agent] = "idle"
                 check = self.engine.advance(check)
                 if not changed:
@@ -744,7 +734,16 @@ class Lands(Checks):
 
     def test_a_listed_merge_from_the_lead_stops_at_a_not_safe(self):
         self.checked(NOT_SAFE)
-        answer, asked, merged = self.listed_merge()
+        listing = type(self.run_())(**{**self.run_().__dict__, "key": "DE-5", "pr": "", "status": "waiting", "independent": True, "offered": True})
+        self.engine.save(listing)
+        folder = self.engine.store.files(listing)
+        (folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")
+        (folder / MERGE_HEADS).write_text(json.dumps({URL: "one"}), encoding="utf-8")
+        self.github(draft=False)
+        merged = []
+        self.tools.merge = lambda url, admin, sha: merged.append((url, sha))
+        with mock.patch("workshop.merging.repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.skips_review", return_value=True), mock.patch("workshop.merging.end_ticks"), mock.patch.object(self.engine, "answer") as answer, mock.patch.object(self.engine, "ask_again") as asked:
+            merge_listed(self.engine, self.cfg, listing)
         self.assertEqual(merged, [])
         self.assertIn("second check says not safe", str(answer.call_args_list + asked.call_args_list))
 

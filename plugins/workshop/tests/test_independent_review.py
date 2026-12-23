@@ -3,7 +3,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -172,13 +171,6 @@ class Review(Case):
         self.assertEqual([(e["verdict"], e["blocking"], e["head"]) for e in verdict], [("PASS", [], run.read_head)])
         self.assertEqual(self.replies, [])
 
-    def changed_after(self, path):
-        """Changes a file after the turn that wrote it, with its modified time set back."""
-        before = path.stat().st_mtime_ns
-        time.sleep(0.05)  # the change time moves in steps of a few ms
-        path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-        os.utime(path, ns=(before, before))
-
     def test_a_report_that_changed_after_the_reviewer_ended_its_turn_is_not_acted_on(self):
         for text in (CLEAN, BLOCKED):
             with self.subTest(text):
@@ -189,7 +181,7 @@ class Review(Case):
                 report = self.engine.store.files(run) / "independent-review.md"
                 report.write_text(text, encoding="utf-8")
                 self.tools.turn_over = report.stat().st_ctime
-                self.changed_after(report)
+                self.change_later(report, text + "\n")
                 self.tools.statuses[run.step_agent] = "idle"
                 run = self.engine.advance(run)
                 self.tick()
@@ -201,7 +193,7 @@ class Review(Case):
 
     def test_a_report_that_changed_after_its_verdict_was_taken_starts_no_reply(self):
         run = self.review(BLOCKED)
-        self.changed_after(self.engine.store.files(run) / "independent-review.md")
+        self.change_later(self.engine.store.files(run) / "independent-review.md", BLOCKED + "\n")
         self.tick()
         self.tick()
         self.assertEqual(self.replies, [])
