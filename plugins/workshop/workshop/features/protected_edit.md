@@ -6,40 +6,42 @@ You read the diff and decide. `.claude/settings.local.json` belongs to workshop,
 
 ### Answer the stop
 
-Press `a` on the run. The card has the reason for each file. The panel above it has the whole diff.
+Press `a` on the run. The card has the reason for each file. The panel above it has the whole diff. Workshop makes that diff from the bytes a yes writes. The new text of a copy or a rename is there in full.
 
 Type `apply` to put the diff in the worktree. Capitals and spaces around the word don't matter. Anything else you type is a note, and the agent gets it.
 
-New rights can take effect at once in this run, before you review the PR. A yes also accepts the new hooks in the diff. It accepts none where the checkout already holds hooks you haven't accepted. Those [stop the run](../../../../docs/reference/safety.md#safety).
+New rights can take effect at once in this run, before you review the PR. A yes also accepts the new hooks in the diff. The card lists each one. Where the checkout already holds hooks you haven't accepted, a yes accepts none. The card says so, and the old hooks [stop the run](../../../../docs/reference/safety.md#safety).
 
 - `enter` on an empty line sends nothing. No row on the card applies the diff.
 - A character that wouldn't show has a code in its place, such as `<U+200B>`.
 - `workshop apply-edit <key>` does the same in your own terminal. It prints the diff and waits for the word.
-- `retry`, `pass` and a comment on the ticket never apply the diff. The next agent hears that no file changed.
+- `retry`, `pass` and a comment on the ticket never apply the diff. The next agent hears that it wasn't applied.
 
 ### A yes comes from you alone
 
 The Lead tab, a Claude session and the timer can't apply a diff. No setting changes that. The lead agent leaves this stop to you.
 
-Your yes is for the diff you saw. At the stop, workshop keeps a hash of `protected-edit.md`. A later change to the diff voids your yes, and you get a new stop.
+Your yes is for the diff you saw. The yes carries one hash over every path, with the bytes before and after. A later change to the diff or to one of those files voids your yes. You then get a new stop.
 
 Workshop also checks the fit again before it applies the diff. A diff that fails goes back to the agent with the reason.
 
-### Workshop finishes a yes after a stop
+Asking for your yes can't stop every write. An agent runs as you. Where Claude Code lets it, a shell command can write these files. Check the PR for changes you gave no yes to.
 
-Before a file changes, workshop saves what it needs in its record of the run. That is each file, before and after, and the hooks in the diff. It then works from that record alone.
+### After a stop partway, workshop asks for your yes again
 
-- If workshop stops partway, the next tick finishes the job. Type `apply` again to finish it at once.
-- Until then the run takes no note, `retry`, `pass` or restart. A drop finishes the job first.
+If workshop stops partway through the write, the run still waits. The card says the edit may be half in place. Type `apply` again to finish it. No tick does that for you.
+
+- The second yes works from the bytes you saw. Each file must hold its old or its new bytes.
+- A note, `retry`, `pass` or a drop writes nothing. The log says which files may hold part of the change. Unless you drop the run, the agent hears it too.
+- Workshop refuses a restart at this point. Finish the edit, send a note or drop the run first.
 - Where a write fails, workshop puts the old files back. The agent gets the reason.
-- Where the old files can't go back, this run waits. Your other runs go on. The reason has the path. Clear the cause, and the next tick finishes the job.
-- You can drop a run that waits like this. Its files stay partly changed, and the log has the reason.
+- Where the old files can't go back, the run waits with the reason. Clear the cause and type `apply` again.
 
 ### Your git setup can't change the diff
 
-A git filter or attribute can change a file as git reads or writes it. An agent can set one. Workshop works out the new bytes in an index of its own, with no filter. It writes those bytes itself, then checks that each file holds them.
+An agent can set git filters and attributes, or swap the objects git keeps. Workshop works out the new bytes in a fresh git folder. It deletes the folder afterwards. That folder shares no objects, hooks or config with the repo or with you.
 
-Workshop also turns off settings such as `apply.whitespace`.
+Workshop writes those bytes itself, then checks that each file holds them.
 
 Workshop asks git for the names of the files twice. The second time, it reverses the diff. That gives the old name of a rename or a copy.
 

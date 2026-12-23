@@ -50,9 +50,10 @@ class Run:
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
-    edit_digest: str = ""  # the SHA-256 of the diff to a protected file that waits for your yes
+    edit_shown: dict[str, Any] = field(default_factory=dict)  # all that a yes to a diff to a protected file covers, as `_record` in features/protected_edit.py gives it
+    edit_digest: str = ""  # the SHA-256 of `edit_shown`, while it waits for your yes
     edit_told: str = ""  # what became of the last such diff, which each prompt says until the step's agent is done
-    edit_write: dict[str, Any] = field(default_factory=dict)  # a yes to such a diff that is being written: all that `finish` in features/protected_edit.py needs
+    edit_write: bool = False  # you said yes to that diff, and the write may have been cut off
     edit_rounds: int = 2  # how often a step's bad diff goes back to its agent, from the rounds of its profile cell
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""

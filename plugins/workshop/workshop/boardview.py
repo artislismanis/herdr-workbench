@@ -1,6 +1,8 @@
 """What the board shows, as plain data. Nothing here touches curses, so tests read it directly."""
 
+import base64
 import hashlib
+import json
 import re
 import textwrap
 import time
@@ -15,12 +17,13 @@ from typing import Any, NamedTuple
 
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
-from .engine_base import BASES, CHECKED, EDIT_FILE, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, REFUSED_EDIT, SELF_REVIEW_FILES, hidden_notes
+from .engine_base import BASES, CHECKED, EDIT_FILE, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, REFUSED_EDIT, SELF_REVIEW_FILES, hidden_notes, hooks_of
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
 from .settle import Hold, asleep
 from .store import Run, Store, stamp
+from .tools import SHARED_SETTINGS
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
 from .usage import DAY, KEEP_DAYS, by_load, outlook, top, totals, week_cost
 
@@ -144,17 +147,29 @@ def digest_of(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def edit_text(path: Path, digest: str = "") -> str:
-    """The file as a person reads it. With `digest`, only where it is still the file the run stopped with."""
-    raw = b"" if digest and not path.exists() else path.read_bytes()
-    if digest and digest_of(raw) != digest:
-        return "The diff changed after the run stopped, so it is not shown. Type `apply` to have workshop check the new one, which applies nothing."
-    return visible(raw.decode(errors="backslashreplace"))
+def edit_digest(record: dict[str, Any]) -> str:
+    """What the yes to a diff carries: a hash over each file before and after, the reasons, and whether its hooks are accepted."""
+    return digest_of(json.dumps(record, sort_keys=True).encode())
+
+
+def edit_hooks(files: dict[str, list[list[Any]]]) -> str:
+    """The hooks the diff leaves in the shared settings, as `hooks_of` gives them, or nothing where it doesn't change them."""
+    old, new = (hooks_of(base64.b64decode(side[1]).decode(errors="replace")) if side else "" for side in files.get(SHARED_SETTINGS, [[], []]))
+    return new if new != old else ""
 
 
 def edit_card(run: Run) -> list[str]:
     """The ask, then a line for each file with its reason, then what a yes means."""
-    return [*run.reason.splitlines(), *EDIT_WARNING]
+    lines = [*run.reason.splitlines(), *EDIT_WARNING]
+    if run.edit_write:
+        lines.append("Workshop stopped partway through this edit, so it may be half in place. Type `apply` again to finish it.")
+    if edit_digest(run.edit_shown) != run.edit_digest or not (hooks := edit_hooks(run.edit_shown["files"])):
+        return lines
+    lines.append("A yes also accepts these hooks, which run outside the deny list:" if run.edit_shown["accepts"] else "A yes does not accept these hooks, as the checkout already holds hooks you haven't accepted. The run stops over them next:")
+    try:
+        return [*lines, *(f"- `{visible(event)}`: `{visible(json.dumps(each, ensure_ascii=False))}`" for event, each in json.loads(hooks).items())]
+    except (ValueError, AttributeError):
+        return [*lines, f"- `{SHARED_SETTINGS}` can't be read as settings, so look for its hooks in the diff"]
 
 
 def width_of(c: str) -> int:

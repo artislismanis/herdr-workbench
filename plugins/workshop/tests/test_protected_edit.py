@@ -17,7 +17,7 @@ from test_own_folders import refused  # noqa: E402
 from workshop import launch, lead, profiles  # noqa: E402
 from workshop.__main__ import advance_all  # noqa: E402
 from workshop.board import Board  # noqa: E402
-from workshop.boardview import visible  # noqa: E402
+from workshop.boardview import edit_card, visible  # noqa: E402
 from workshop.engine_base import PROTECTED, step_prompt  # noqa: E402
 from workshop.features import protected_edit  # noqa: E402
 from workshop.sources import Comment  # noqa: E402
@@ -203,12 +203,10 @@ class Stop(Edits):
         self.assertNotIn("@@", said)
 
     def test_a_yes_applies_it_logs_it_and_the_step_goes_on(self):
-        run = self.ask()
-        digest = hashlib.sha256(GOOD.encode()).hexdigest()
-        self.assertEqual(self.command(digest)[0], 0)
+        self.assertEqual(self.command(self.ask().edit_digest)[0], 0)
         self.assertEqual(self.text(), '{"a": 1}\n')
         [event] = self.events("protected_edit_applied")
-        self.assertEqual((event["step"], event["files"], event["digest"]), ("build", [SETTINGS], digest))
+        self.assertEqual((event["step"], event["files"], event["digest"]), ("build", [SETTINGS], hashlib.sha256(GOOD.encode()).hexdigest()))
         self.assertIn("Commit that change", self.told())
         run = self.now_run()
         self.assertEqual((run.status, run.current["id"]), ("running", "build"))
@@ -286,8 +284,30 @@ class Yes(Edits):
         (self.kept() / "protected-edit.md").write_text(changed)
         self.assertEqual((self.command(old)[0], self.text()), (1, "{}\n"))
         run = self.now_run()
-        self.assertEqual((run.status, run.edit_digest), ("waiting", hashlib.sha256(changed.encode()).hexdigest()))
+        self.assertEqual((run.status, run.edit_digest == old), ("waiting", False))
         self.assertEqual((self.yes()[0], self.text()), (0, "[]\n"))
+
+    def test_a_yes_never_covers_files_that_changed_since_though_the_diff_still_fits(self):
+        self.put(SETTINGS, "1\n2\n3\n4\n{}\n")
+        old = self.ask(edit(f"--- a/{SETTINGS}\n+++ b/{SETTINGS}\n@@ -2,4 +2,4 @@\n 2\n 3\n 4\n-{{}}\n+[]\n", SETTINGS)).edit_digest
+        self.put(SETTINGS, "one\n2\n3\n4\n{}\n")
+        self.assertEqual((self.command(old)[0], self.text()), (1, "one\n2\n3\n4\n{}\n"))
+        self.assertEqual((self.yes()[0], self.text()), (0, "one\n2\n3\n4\n[]\n"))
+
+    def test_a_record_that_was_altered_is_never_shown_or_written(self):
+        run = self.ask()
+        run.edit_shown["files"]["src/app.py"] = run.edit_shown["files"][SETTINGS]
+        self.engine.save(run)
+        self.assertEqual(protected_edit.edit_text(run, self.kept() / "protected-edit.md"), protected_edit.CHANGED)
+        self.assertEqual((self.yes()[0], self.text(), self.text("src/app.py")), (1, "{}\n", "x\n"))
+        self.assertEqual((self.yes()[0], self.text(), self.text("src/app.py")), (0, '{"a": 1}\n', "x\n"))
+
+    def test_a_path_out_of_bounds_is_refused_right_before_the_write(self):
+        outside = self.root / ".claude/x.md"
+        for path in (str(outside), "../.claude/x.md", ".git/.claude/x.md", "src/app.py"):
+            with self.subTest(path), self.assertRaisesRegex(protected_edit.Bad, "isn't a protected file"):
+                protected_edit._write(self.work, {path: [[], [0o644, ""]]}, 1)
+        self.assertFalse(outside.exists())
 
     def test_only_a_person_may_apply_it(self):
         digest = self.ask().edit_digest
@@ -321,13 +341,18 @@ class Yes(Edits):
         self.tools.read_file = lambda path: Path(path).read_text() if Path(path).is_file() and self.work in Path(path).parents else None
         self.tools.file_at = lambda *args: None
         hooks = '{"hooks": {"Stop": ["x"]}}'
-        self.ask(edit(diff(SETTINGS, "{}", hooks), SETTINGS))
+        card = "\n".join(edit_card(self.ask(edit(diff(SETTINGS, "{}", hooks), SETTINGS))))
+        self.assertIn('A yes also accepts these hooks, which run outside the deny list:\n- `Stop`: `["x"]`', card)
         self.yes()
         run = self.now_run()
         self.assertEqual(self.engine._untrusted_hooks(run), {})
         self.assertEqual(self.finish_agent(run, run.agent, "build").status, "running")
         self.put(SETTINGS, '{"hooks": {"Stop": ["script"]}}\n')
-        self.ask(edit(added(".claude/a.md", "one"), ".claude/a.md"))
+        self.assertNotIn("hooks", "\n".join(edit_card(self.ask(edit(added(".claude/a.md", "one"), ".claude/a.md")))))
+        self.yes()
+        self.assertTrue(self.engine._untrusted_hooks(self.now_run()))
+        run = self.ask(edit(diff(SETTINGS, '{"hooks": {"Stop": ["script"]}}', '{"hooks": {"Stop": ["y"]}}'), SETTINGS))
+        self.assertIn("A yes does not accept these hooks", "\n".join(edit_card(run)))
         self.yes()
         self.assertTrue(self.engine._untrusted_hooks(self.now_run()))
 
@@ -362,57 +387,93 @@ class CutOff(Edits):
 
     def applied_whole(self):
         run, new = self.now_run(), self.work / ".claude/new.md"
-        self.assertEqual((self.text(), new.read_text(), new.stat().st_mode & 0o777, run.edit_write), ("[]\n", "x\n", 0o755, {}))
+        self.assertEqual((self.text(), new.read_text(), new.stat().st_mode & 0o777, run.edit_write, run.edit_shown), ("[]\n", "x\n", 0o755, False, {}))
         self.assertFalse((self.work / ".claude/old.md").exists())
         [event] = self.events("protected_edit_applied")
-        self.assertEqual((event["step"], event["files"], event["digest"]), ("build", [".claude/new.md", SETTINGS], self.digest))
+        self.assertEqual((event["step"], event["files"]), ("build", [".claude/new.md", SETTINGS]))
 
-    def test_the_next_look_or_a_second_yes_applies_it_whole_from_the_record_alone(self):
+    def half(self):
+        """Workshop got as far as the first file."""
+        self.put(SETTINGS, "[]\n")
+
+    def heard(self):
+        return "\n".join(path.read_text() for path in self.kept().glob("prompt-*.md")) + self.told()
+
+    def test_no_tick_finishes_it_and_the_card_asks_for_the_yes_again(self):
+        self.half()
+        for _ in range(2):
+            advance_all(self.engine)
+        run = self.now_run()
+        self.assertEqual((run.status, self.text(), (self.work / ".claude/old.md").exists()), ("waiting", "[]\n", True))
+        self.assertIn("it may be half in place", "\n".join(edit_card(run)))
+
+    def test_a_second_yes_applies_it_whole_from_the_record_alone(self):
         saved = self.now_run()
         (self.kept() / "protected-edit.md").unlink()
-        self.put(SETTINGS, "[")  # workshop was partway through this one
-        advance_all(self.engine)
+        self.half()
+        self.assertEqual(self.command(self.digest)[0], 0)
         self.applied_whole()
         self.assertIn("Commit that change", self.told())
         self.engine.save(saved)  # stopped after the log, before the run was saved
         self.assertEqual(self.command(self.digest)[0], 0)
         self.applied_whole()
 
-    def test_nothing_but_a_drop_gets_in_between(self):
-        restart = lambda run: self.engine.start("repo", "DE-1", self.root, "main", run.pipeline, self.source, restart=True)  # noqa: E731
-        before = len(self.engine.store.events(self.run_))
-        for go in (self.engine.retry, self.engine.accept, lambda run: self.engine.answer(run, "No"), restart):
-            with self.subTest(go), self.assertRaisesRegex(KeyError, "in the middle of applying"):
-                go(self.now_run())
-        self.assertEqual(len(self.engine.store.events(self.run_)), before)
-        self.engine.drop(self.now_run())
+    def test_a_second_yes_writes_nothing_where_a_file_holds_neither_text(self):
+        self.put(SETTINGS, "mine\n")
+        for _ in range(2):
+            self.assertEqual(self.command(self.digest)[0], 1)
+        run = self.now_run()
+        self.assertEqual((run.status, self.text(), (self.work / ".claude/old.md").exists(), len(self.events("check_failed"))), ("waiting", "mine\n", True, 1))
+        self.assertIn(f"`{SETTINGS}` holds neither", run.reason)
+        self.put(SETTINGS, "{}\n")
+        self.assertEqual(self.command(self.digest)[0], 0)
         self.applied_whole()
 
-    def test_files_that_can_be_neither_written_nor_put_back_hold_up_this_run_alone_and_say_so_once(self):
+    def test_a_second_yes_writes_nothing_from_an_altered_record(self):
+        run = self.now_run()
+        run.edit_shown["files"][SETTINGS][1] = run.edit_shown["files"][".claude/new.md"][1]
+        self.engine.save(run)
+        self.assertEqual((self.command(self.digest)[0], self.text(), self.now_run().status), (1, "{}\n", "waiting"))
+
+    def test_what_moves_the_run_on_writes_nothing_and_says_what_may_have_changed(self):
+        saved = self.now_run()
+        diffed = (self.kept() / "protected-edit.md").read_text()
+        for go in (lambda run: self.engine.answer(run, "No"), self.engine.retry, self.engine.accept, self.engine.drop):
+            for half in (False, True):
+                with self.subTest(go=go, half=half):
+                    (self.kept() / "protected-edit.md").write_text(diffed)
+                    self.put(SETTINGS, "[]\n" if half else "{}\n")
+                    self.engine.save(saved)
+                    before = len(self.events("check_failed"))
+                    go(self.now_run())
+                    run = self.now_run()
+                    self.assertEqual((self.text(), run.edit_write, run.edit_digest), ("[]\n" if half else "{}\n", False, ""))
+                    self.assertTrue((self.work / ".claude/old.md").exists())
+                    self.assertEqual("no file changed" in run.edit_told, not half)
+                    self.assertEqual(f"`{SETTINGS}` may hold part" in run.edit_told, half)
+                    self.assertEqual(len(self.events("check_failed")) - before, int(half))
+        self.assertEqual(self.events("protected_edit_applied"), [])
+
+    def test_the_agent_hears_that_a_file_may_hold_part_of_it(self):
+        self.half()
+        self.engine.answer(self.now_run(), "No")
+        self.assertIn(f"`{SETTINGS}` may hold part", self.heard())
+        self.assertNotIn("no file changed", self.heard())
+
+    def test_a_restart_waits_until_it_is_settled(self):
+        with self.assertRaisesRegex(Exception, "half in place"):
+            self.engine.start("repo", "DE-1", self.root, "main", self.now_run().pipeline, self.source, restart=True)
+
+    def test_files_behind_a_link_hold_up_this_run_until_that_is_cleared(self):
         outside = self.root / "outside"
         (self.work / ".claude").rename(outside)
         (self.work / ".claude").symlink_to(outside)
-        for _ in range(3):
-            advance_all(self.engine)
-        run = self.now_run()
-        self.assertEqual((run.status, (outside / "settings.json").read_text(), len(self.events("waiting"))), ("waiting", "{}\n", 2))
-        self.assertIn("only partly applied", run.reason)
+        self.assertEqual(self.command(self.digest)[0], 1)
+        self.assertEqual((self.now_run().status, (outside / "settings.json").read_text()), ("waiting", "{}\n"))
+        self.assertIn("only partly applied", self.now_run().reason)
         (self.work / ".claude").unlink()
         outside.rename(self.work / ".claude")
-        advance_all(self.engine)
-        self.applied_whole()
-
-    def test_a_drop_goes_through_where_the_files_are_stuck(self):
-        (self.work / ".claude").rename(self.root / "outside")
-        (self.work / ".claude").symlink_to(self.root / "outside")
-        self.assertEqual((self.engine.drop(self.now_run()).landed, self.now_run().edit_write), ("dropped", {}))
-        self.assertIn("only partly applied", str(self.events("check_failed")))
-
-    def test_a_fault_while_it_finishes_never_leaves_the_tick(self):
-        with mock.patch.object(self.engine, "answer", side_effect=OSError("disk full")):
-            advance_all(self.engine)
-        self.assertIn("disk full", str(self.events("check_failed")))
-        advance_all(self.engine)
+        self.assertEqual(self.command(self.digest)[0], 0)
         self.applied_whole()
 
 
@@ -502,6 +563,17 @@ class Card(Edits):
         (self.kept() / "protected-edit.md").write_text("another")
         for lines in (self.board.detail(("repo", "DE-1"), WIDE), self.board.viewed(WIDE)):
             self.assertIn("The diff changed after the run stopped", "\n".join(line.text for line in lines))
+
+    def test_the_panel_holds_the_diff_workshop_made_and_not_the_agents_text(self):
+        self.put(".claude/draft.md", "copied in\n")
+        self.put(".claude/.gitattributes", "* -diff\n")
+        body = "diff --git a/.claude/draft.md b/.claude/b.md\nsimilarity index 100%\ncopy from .claude/draft.md\ncopy to .claude/b.md\n"
+        card = self.open(edit(body, ".claude/b.md"))
+        self.board.viewing = dict(card.links)["report"]
+        for lines in (self.board.detail(("repo", "DE-1"), WIDE), self.board.viewed(WIDE)):
+            text = "\n".join(line.text for line in lines)
+            self.assertIn("+copied in", text)
+            self.assertNotIn("copy from", text)
 
     def test_visible_keeps_what_shows(self):
         self.assertEqual(visible("é\t漢\r\n\u202e\ufe0f"), "é\t漢<U+000D>\n<U+202E><U+FE0F>")

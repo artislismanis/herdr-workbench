@@ -16,7 +16,7 @@ from typing import Any, NamedTuple, Protocol
 from . import hidden
 from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, edit_card, edit_text, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, edit_card, visible, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, seen_of, suggestion
@@ -322,7 +322,7 @@ class Board:
             path = Path(self.viewing)
             if path.name.startswith((Path(EDIT_FILE).stem, REFUSED_EDIT)):  # whole, with nothing hidden: see features/protected_edit.md
                 run = next((r for r in self.runs if path == self.store.files(r) / EDIT_FILE), None)
-                return document(self.viewing, edit_text(path, run.edit_digest if run else ""), width, None)
+                return document(self.viewing, self.edit_shown(run, path) if run and run.edit_digest else visible(path.read_bytes().decode(errors="backslashreplace")), width, None)
             return document(self.viewing, path.read_text(encoding="utf-8", errors="replace"), width)
         except OSError as failed:
             return document(self.viewing, str(failed), width)
@@ -335,8 +335,13 @@ class Board:
             return "proposals.json", self.engine.proposal(run)
         path = self.step_file(run)
         if path and run.edit_digest:
-            return path.name, edit_text(path, run.edit_digest)
+            return path.name, self.edit_shown(run, path)
         return (path.name, path.read_text(encoding="utf-8", errors="replace")) if path else ("", "")
+
+    def edit_shown(self, run: Run, path: Path) -> str:
+        from .features import protected_edit  # here, as workshop update loads no feature file
+
+        return protected_edit.edit_text(run, path)
 
     def step_file(self, run: Run) -> Path | None:
         """The file the current step wrote, or at a gate the one it asks about."""
