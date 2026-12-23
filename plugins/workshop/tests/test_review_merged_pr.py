@@ -280,6 +280,15 @@ class Ends(MergedPr):
         self.tick()
         self.assertEqual((self.review().status, len(self.cards())), ("waiting", 1))
 
+    def test_a_live_review_has_its_pr_read_before_the_lock(self):
+        self.begin()
+        delivery = self.delivery()
+        delivery.landed = "closed"  # or it reads the same PR for itself
+        self.engine.save(delivery)
+        with mock.patch.object(self.tools, "warm", create=True) as warm:
+            warm_tickets(self.engine)
+        warm.assert_called_once_with("pr_state", URL)
+
     def test_an_ended_review_and_another_run_cost_no_read(self):
         self.offer()
         self.merged()
@@ -339,6 +348,44 @@ class Findings(MergedPr):
         self.assertEqual((self.cards(), self.replies, self.review().handed), ([], [], False))
         self.tick()
         self.assert_carded()
+
+    def test_a_pr_that_merges_as_its_review_finishes_gets_a_card(self):
+        self.begin()
+        self.report(BLOCKED)
+        with mock.patch.object(self.tools, "pr_state", side_effect=[{"state": "OPEN"}, {"state": "MERGED"}]):
+            advance_all(self.engine)
+        self.assertEqual((self.review().status, self.review().found_late), ("waiting", True))
+        self.assert_carded()
+
+    def test_a_card_after_a_budget_stop_takes_your_answer(self):
+        run = self.begin()
+        self.report(BLOCKED)
+        run.status, run.over_budget = "waiting", True
+        self.engine.save(run)
+        self.merged()
+        self.tick()
+        self.assertEqual(self.engine.choices(self.review()), ([], "Your answer", "answer"))
+
+    def test_the_card_stays_when_the_delivery_restarts(self):
+        self.begin()
+        self.report(BLOCKED)
+        self.merged()
+        self.tick()
+        delivery = self.delivery()
+        delivery.reviewed_by = ""
+        self.engine.save(delivery)
+        self.tick()
+        self.assert_carded()
+
+    def test_no_room_and_a_stale_merge_in_the_snapshot_start_no_reply(self):
+        self.begin()
+        self.report(BLOCKED)
+        self.full = True
+        still_open = self.tools.pr
+        self.merged()
+        self.tools.pr = still_open
+        self.tick()
+        self.assertEqual((self.cards(), self.replies, self.review().handed), ([], [], False))
 
     def test_a_finding_on_an_open_pr_starts_a_reply(self):
         self.begin()

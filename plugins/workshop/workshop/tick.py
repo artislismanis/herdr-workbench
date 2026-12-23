@@ -483,7 +483,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
         if run.pr.rstrip("/") in engine.store.read(MERGING):
             continue
         if no_room(engine, cfg):
-            return
+            break
         try:
             pr = engine.tools.pr_state(run.pr, fresh=True)  # the run may not have seen a merge yet, nor your go that took it out of draft
         except STOPS as failed:  # the next tick asks again
@@ -497,12 +497,13 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
         except (Park, PipelineError, *STOPS) as failed:
             engine.store.event(run, "check_failed", reason=f"The independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")
+    merged_prs = {pr["url"] for pr in engine.store.read(SNAPSHOT).get("prs", {}).get("items", []) if pr["state"] == "merged"}
     for run in engine.store.all():
         blocking = engine.blocking(run) if run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed else []
         if not blocking:
             continue
-        if no_room(engine, cfg):
-            return
+        if run.pr not in merged_prs and no_room(engine, cfg):
+            continue
         try:
             merged = engine.tools.pr_state(run.pr, fresh=True)["state"] == "MERGED"
         except STOPS as failed:  # the next tick asks again
@@ -510,6 +511,8 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             continue
         if merged:
             engine.card_late(run)
+            continue
+        if run.pr in merged_prs and no_room(engine, cfg):
             continue
         run.handed = True  # first, so a start that fails isn't tried again every tick
         engine.save(run)
