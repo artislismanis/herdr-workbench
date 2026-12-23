@@ -15,6 +15,7 @@ from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
 from test_updates import GREEN, Clone  # noqa: E402
 from workshop import launch, tick, updates  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop.features import install  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 
 
@@ -115,6 +116,88 @@ class TickInstall(Clone):
         with self.assertRaisesRegex(ToolError, "no such repo"):
             self.tick()
         self.assertEqual(self.head(self.clone), new)
+
+    def test_an_error_ahead_of_the_lock_still_installs_and_still_raises(self):
+        for step in ("read_limits", "warm_tickets", "warm_watched", "look_outcomes", "consult_lead", "check_chat"):
+            with self.subTest(step):
+                new = self.merge(step)
+                with mock.patch.object(tick, step, side_effect=ToolError(f"{step} broke")), self.assertRaisesRegex(ToolError, f"{step} broke"):
+                    self.tick()
+                self.assertEqual(self.head(self.clone), new)
+
+    def test_a_local_tag_named_origin_main_is_never_installed(self):
+        self.git(self.origin, "checkout", "-q", "-b", "side")
+        tagged = self.merge("Never merged")
+        self.git(self.origin, "checkout", "-q", "main")
+        new = self.merge()
+        self.git(self.clone, "fetch", "-q", "origin", "side")
+        self.git(self.clone, "tag", "origin/main", tagged)
+        self.tick()
+        self.assertEqual(self.head(self.clone), new)
+
+    def test_a_tag_named_main_on_origin_does_not_hide_the_branch(self):
+        self.git(self.origin, "tag", "main")
+        new = self.merge()
+        self.tick()
+        self.assertEqual(self.head(self.clone), new)
+
+    def waits_on(self, lock, new):
+        """A locked tick that only waits, then an open one that installs the same commit."""
+        before, held = self.state(), self.clone / ".git" / lock
+        held.write_text("")
+        said = self.tick()
+        self.assertIn(lock, said)
+        self.assertEqual((self.state(), self.told(), self.failures()), (before, [], []))
+        self.assertEqual(self.store.read(install.STATE), {})
+        held.unlink()
+        self.tick()
+        self.assertEqual(self.head(self.clone), new)
+
+    def test_a_locked_index_is_a_wait(self):
+        self.waits_on("index.lock", self.merge())
+
+    def test_a_locked_branch_is_a_wait_that_leaves_no_local_changes(self):
+        for lock in ("HEAD.lock", "refs/heads/main.lock"):
+            with self.subTest(lock):
+                self.change(f"Before {lock}", edited=f"1 {lock}", deleted="1", **({"added": None} if (self.origin / "added").exists() else {}))
+                self.tick()
+                self.waits_on(lock, self.change(edited=f"2 {lock}", deleted=None, added="2"))
+
+    def test_a_lock_keeps_what_a_person_staged_meanwhile(self):
+        self.change("Before", mine="1", theirs="1")
+        self.tick()
+        new = self.change(theirs="2")
+
+        def stages(*asked):
+            (self.clone / "mine").write_text("edited by a person")
+            self.git(self.clone, "add", "mine")
+            return GREEN
+
+        self.fake.commit_checks.side_effect = stages
+        (self.clone / ".git/HEAD.lock").write_text("")
+        self.tick()
+        self.assertNotEqual(self.head(self.clone), new)
+        self.assertEqual(((self.clone / "mine").read_text(), self.git(self.clone, "status", "--porcelain")), ("edited by a person", "M  mine"))
+
+    def test_a_lock_does_not_forget_an_install_that_was_cut_off(self):
+        cut = self.merge("Cut off")
+        self.git(self.clone, "pull", "-q", "--ff-only")
+        record = {"commit": self.first, "trying": cut}
+        self.store.write(updates.INSTALLED_STATE, record)
+        self.merge("Newer")
+        (self.clone / ".git/index.lock").write_text("")
+        self.tick()
+        self.assertEqual(self.store.read(updates.INSTALLED_STATE), record)
+
+    def test_a_merge_that_fails_on_no_lock_is_told_once_and_left_alone(self):
+        new = self.change(**{"uv.lock": "x"})
+        # In the way only after the look for local changes, so the merge itself fails.
+        self.fake.commit_checks.side_effect = lambda *asked: (self.clone / "uv.lock").write_text("kept") and GREEN
+        self.tick()
+        self.tick()
+        self.assertEqual((self.head(self.clone), len(self.told()), len(self.failures())), (self.first, 1, 1))
+        self.assertEqual(self.store.read(install.STATE), {"failed": new})
+        self.assertEqual((self.clone / "uv.lock").read_text(), "kept")
 
     def test_a_failed_install_or_doctor_is_told_once_and_only_a_newer_commit_is_tried(self):
         for step, reason in (("install", "install of {} failed: boom"), ("doctor", "doctor failed on {}: FAIL thing: bad")):

@@ -149,6 +149,13 @@ class Clone(unittest.TestCase):
     def update(self):
         return updates.update(self.store, self.tools, self.clone, self.link, lambda: 5.0)
 
+    def change(self, title="Second", **files):
+        """A commit on origin that writes each file, or deletes it where its text is None."""
+        for name, text in files.items():
+            (self.origin / name).unlink() if text is None else (self.origin / name).write_text(text)
+        self.git(self.origin, "add", "-A")
+        return self.merge(title)
+
     def lines(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
@@ -301,24 +308,44 @@ class Update(Clone):
             updates.look(self.store, self.clone, lambda: 6.0)
         asked.assert_not_called()
 
-    def test_no_git_command_it_runs_matches_a_deny_rule(self):
+    def test_a_tag_named_origin_main_is_never_read_as_main(self):
+        self.git(self.clone, "tag", "origin/main")
         new = self.merge()
+        with contextlib.redirect_stdout(io.StringIO()):
+            updates.look(self.store, self.clone, lambda: 9.0)
+        self.assertEqual(self.store.read(updates.STATE)["missing"], ["Second"])
+        self.assertIn("1 behind main: Second", up_to_date(self.clone, self.store).note)
+        self.update()
+        self.assertEqual(self.head(self.clone), new)
+
+    def test_no_git_command_it_runs_matches_a_deny_rule(self):
+        new = self.change(added="x")
         (self.root / f"log.fail-doctor-{new[:7]}").write_text("")
-        seen = []
+        held = self.clone / ".git/HEAD.lock"
+        held.write_text("")
+        seen, locales = [], []
         real_run, real_sub = updates.run, subprocess.run
 
         def run(*argv, **kwargs):
             seen.append(argv)
+            if "merge" in argv:
+                locales.append(kwargs["env"]["LC_ALL"])
             return real_run(*argv, **kwargs)
 
         def sub(argv, *rest, **kwargs):
             seen.append(tuple(argv))
             return real_sub(argv, *rest, **kwargs)
 
-        with mock.patch("workshop.updates.run", run), mock.patch("subprocess.run", sub), self.assertRaises(ToolError):
-            self.update()
+        with mock.patch("workshop.updates.run", run), mock.patch("subprocess.run", sub):
+            with self.assertRaises(updates.Waiting):
+                self.update()
+            held.unlink()
+            with self.assertRaises(ToolError):
+                self.update()
+        self.assertEqual(locales, ["C", "C"])  # a lock is known by the English words of git
         commands = [" ".join(argv) for argv in seen if argv[0] == "git"]
-        self.assertTrue(any("reset --keep" in command for command in commands))
+        for used in ("reset --keep", "read-tree -m -u"):
+            self.assertTrue(any(used in command for command in commands), used)
         rules = [rule.removeprefix("Bash(").removesuffix(")") for rule in tools.DENY if rule.startswith("Bash(")]
         for command in commands:
             self.assertEqual([rule for rule in rules if fnmatch.fnmatchcase(command, rule)], [], command)

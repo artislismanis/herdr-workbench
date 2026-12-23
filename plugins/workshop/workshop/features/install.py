@@ -25,7 +25,8 @@ def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
 
 def install(engine: Engine) -> None:
     new = updates.behind(updates.CHECKOUT)
-    if not new or new == engine.store.read(STATE).get("failed"):
+    before = engine.store.read(STATE)
+    if not new or new == before.get("failed"):
         return
 
     def mark() -> None:
@@ -35,6 +36,7 @@ def install(engine: Engine) -> None:
         # Never call `mark` sooner, or a commit that only had to wait gets skipped: install.md
         said = updates.update(engine.store, engine.tools, updates.CHECKOUT, updates.LINK, by_tick=mark, tip=new)
     except updates.Waiting as waiting:
+        engine.store.write(STATE, before)  # a git lock is met after `mark`
         print(f"install: {waiting}")
     except ToolError as failed:
         mark()

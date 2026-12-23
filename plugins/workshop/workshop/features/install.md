@@ -9,7 +9,9 @@ act = ["install"]
 
 Each `workshop tick` from the installed copy does this last. It fetches `main` and looks for commits the installed clone lacks. Git alone decides that, so the tick does nothing for commits you pulled by hand.
 
-It then runs the same steps as [`workshop update`](../../../../docs/reference/commands.md#this-machine). Unlike that command, it goes ahead while agents work. It installs even where the tick could not read a repo.
+It then runs the same steps as [`workshop update`](../../../../docs/reference/commands.md#this-machine). Unlike that command, it goes ahead while agents work.
+
+A step of the tick that fails does not stop the install. A bad config stops it, and so do Python files of workshop that do not load.
 
 Reopen the board after an install, as it runs the old code.
 
@@ -21,7 +23,9 @@ The tick waits while any of these is true, and you get no notice:
 - GitHub is offline, or gives an error on the checks.
 - A host that workshop reads does not resolve.
 - The fetch fails or runs past its limit.
-- Another command holds the lock.
+- Another command holds the lock, or git meets one such as `index.lock`.
+
+The tick leaves the clone as it was when git meets a lock. A crashed git can leave one behind, and the board then says workshop is behind `main`. Find the `.lock` path in [the journal](../../../../docs/how-to/run-on-a-schedule.md#running-it-on-a-schedule) and delete the file once no git command runs.
 
 ### What fails
 
