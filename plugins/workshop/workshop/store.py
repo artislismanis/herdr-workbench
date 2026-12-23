@@ -182,6 +182,7 @@ class Run:
     scanned: str = ""  # what the scanners found this round, held here as an agent can write in the run folder
     rerun_red: str = ""  # the head whose failed Actions checks the ci step is to rerun, as an agent asked
     reran: dict[str, list[str]] = field(default_factory=dict)  # by head, the checks workshop's rules have rerun on it
+    refused: dict[str, dict[str, str]] = field(default_factory=dict)  # by head, each check whose rerun was refused, and why
     left_red: dict[str, list[str]] = field(default_factory=dict)  # by the head `ci` passed on with failed checks, a line for each
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write

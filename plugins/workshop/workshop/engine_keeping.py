@@ -331,8 +331,9 @@ class Keeping:
         left = []
         if verdict == "PASS":
             self._fixed(run, head)
-            reran = run.reran.get(head, [])
-            left = [f"{'Failed' if c['state'] in FAILED_CHECKS else 'Still rerunning after a failure'}, though {run.base} doesn't require it{'' if c['name'] in reran else ' (not rerun)'}: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS or c["name"] in reran and unfinished([c])]
+            reran, refused = run.reran.get(head, []), run.refused.get(head, {})
+            note = lambda name: "" if name in reran else f" (not rerun: {refused[name]})" if name in refused else " (not rerun)"
+            left = [f"{'Failed' if c['state'] in FAILED_CHECKS else 'Still rerunning after a failure'}, though {run.base} doesn't require it{note(c['name'])}: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS or c["name"] in reran and unfinished([c])]
         run.left_red = {head: left} if left else {}
         report = self._report(run, step)
         self._keep_earlier(report)
@@ -467,6 +468,7 @@ class Keeping:
                 raise
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"{OPTIONAL} rule: {failed}")
+                run.refused = {head: run.refused.get(head, {}) | {c["name"]: " ".join(str(failed).split()) for c in red}}
                 continue
             self._note_rerun(run, step, head, OPTIONAL, red)
             waiting = True

@@ -152,7 +152,21 @@ class OptionalChecks(Case):
         run = self.seen(NEEDED, RED, lint)
         self.assertEqual((run.current["id"], asked), ("ci", [[OTHER_RUN], [RUN]]))
         run = self.seen(NEEDED, RED, check("lint"), run=run)
-        self.assert_done(run, ("evals", OTHER_RUN, " (not rerun)"))
+        self.assert_done(run, ("evals", OTHER_RUN, " (not rerun: too old)"))
+
+    def test_a_refusal_on_an_earlier_look_is_still_named_at_the_time_limit(self):
+        def rerun(work, links):
+            if links == [OTHER_RUN]:
+                raise ToolError("too\nold")
+
+        self.tools.rerun_checks = rerun
+        going = check("lint", "IN_PROGRESS")
+        run = self.seen(NEEDED, RED, check("lint", "FAILURE"))
+        run = self.seen(NEEDED, RED, going, run=run, seconds=61 * 60)
+        said = f"- Failed, though main doesn't require it (not rerun: too old): evals {OTHER_RUN}"
+        self.assertEqual(run.status, "done")
+        self.assertIn(said, self.report(run))
+        self.assertIn(said, self.engine.handover(run))
 
     def test_at_the_time_limit_it_finishes_without_the_rerun(self):
         run = self.seen(NEEDED, RED, check("slow", "IN_PROGRESS"), seconds=61 * 60)
