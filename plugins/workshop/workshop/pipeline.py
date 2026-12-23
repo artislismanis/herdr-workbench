@@ -31,6 +31,7 @@ ACTING = {
     "workstream": (" on*", " off*", " open*"),
     "cause": " * *",
     "focus": " *--top*",  # `--top` sets the top item, wherever it stands. The rest reads
+    "wait": "*",  # one that a run agent ran would keep from a lead what it was told: features/lead_wait.md
 }
 STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "soft_minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial", "no_writes"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}

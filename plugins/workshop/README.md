@@ -33,6 +33,8 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [The lead agent](../../docs/reference/lead-agent.md) | The lead agent · What it keeps, and what it proposes · Reconcile on merge · Talk to the lead |
 | [The lines that make a finding block](workshop/features/blocking_lines.md) | The three lines and the four faults that always block · What workshop turns into a note |
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
+| [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |
+| [Lead cost](workshop/features/lead_cost.md) | Lead cost per merged ticket |
 | [Cost and trust](../../docs/reference/cost-and-trust.md) | Cost · Shadow verdict · Auto-approve eligibility · Scorers |
 | [Run files](../../docs/reference/run-files.md) | Run files · Temp files |
 | [Glossary and ADRs](../../docs/reference/glossary-and-adrs.md) | Glossary and ADRs |
