@@ -14,6 +14,7 @@ from .proof import criteria
 from .review import section
 from .shell import ToolError
 from .store import Run, Store, read_state
+from .tools import FAILED_CHECKS
 
 
 STEP_TIMEOUT = 45 * 60
@@ -96,6 +97,9 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
     return entry
 
 
+CANCELLED = "cancelled.json"  # by PR URL: why the tick holds a PR whose merge you cancelled, until a new go. features/land.md
+LANDING = "landing.json"  # by PR URL, each the tick set out to merge: the head it tried, empty to try again, and its marks. features/land.md
+LANDING_HELD = "landing-held.json"  # by PR URL: why the last tick held it, which `workshop status` says
 LANDED = "landed.json"  # by PR URL: the head workshop merged it at, as the PR snapshot lags behind
 
 
@@ -308,7 +312,6 @@ PROD_CHECK = 30 * 60  # seconds between looks for a preprod merge in prod, as ea
 CI_MINUTES = 60
 COPILOT_MINUTES = 20
 CI_NONE = 600  # seconds with no checks at all before a delivery counts the repo as having no CI
-FAILED_CHECKS = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
 PASSED_CHECKS = ("SUCCESS", "NEUTRAL", "SKIPPED")
 CI_LIVE = "ci-live.json"  # the checks as last seen, each with when it got to its state, for the board
 SIDE_FILES = {"proof": ("evidence.md",), "pr-text": (PR_TEXT,), "ci": ("ci.md", CI_LIVE), "copilot": ("copilot-replies-posted.json",)}  # written by or for that step, beside its report

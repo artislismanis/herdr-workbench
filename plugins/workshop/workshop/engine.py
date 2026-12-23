@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import causes, features, where, workstreams
+from . import causes, features, hidden, where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
 from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, outside_plan, pr_text, spoken, template_headings
@@ -42,6 +42,7 @@ REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub re
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
     def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", never_holds_for: Callable[[Run], list[str]] = lambda run: [], risk_for: Callable[[Run], str] = lambda run: "", note_rounds: int = 2, needs_labels_for: Callable[[Run], bool] = lambda run: False) -> None:
         self.tools, self.store, self.throttle, self.clock = tools, store, throttle, clock
+        self.holds: dict[str, str] = {}  # what this tick holds from landing, by PR URL
         self.source_for: Callable[[Run], Source] = lambda run: self.outlet(run, source_for(run))
         store.clean = self._cleaned  # the one way out for the event log
         self.risk_for = risk_for  # the highest risk the run's ticket is labelled with now, or none
@@ -619,7 +620,11 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _tell(self, run: Run, text: str) -> None:
         self._notify(run, "needs you", text)
-        self._post(run, text)
+        self._post(run, self._for_builder(run, text))
+
+    def _for_builder(self, run: Run, text: str) -> str:
+        # Here, so no stop or question has to know about hidden tests. `run.reason` stays whole, as other code reads it.
+        return hidden.withhold(self.store.files(run) / hidden.FOLDER, text, run.hidden_entries)
 
     def _post(self, run: Run, text: str) -> None:
         self._send(run, "comment", self.mark + text)

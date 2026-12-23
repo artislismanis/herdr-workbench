@@ -123,7 +123,7 @@ class Interventions:
     def _keep_guidance(self, run: Run, note: str) -> None:
         """No agent is waiting for it, so it goes where the next one reads."""
         if note:
-            self._note(run, "answers.md", f"Q: {run.reason}\n\nA: {note}")
+            self._note(run, "answers.md", f"Q: {self._for_builder(run, run.reason)}\n\nA: {note}")
 
     def _let_go(self, run: Run, keep: bool = True) -> None:
         self._ask_file(run).unlink(missing_ok=True)
@@ -141,7 +141,7 @@ class Interventions:
             self._keep_earlier(report)
             for suffix in (".exit", ".preflight"):
                 report.with_suffix(suffix).unlink(missing_ok=True)
-        self._keep_earlier(files / hidden.FOLDER)
+        hidden.set_aside(files / hidden.FOLDER)
 
     def _retire_agent(self, run: Run) -> None:
         """Closes the run's own agent where it's mid-turn, so it can't write into the next attempt. The next prompt starts a new one."""
@@ -250,6 +250,8 @@ class Interventions:
                 return run
         if step["kind"] == "proof" or step["id"] == "qa" and (run.on_a_pr or run.base_tip) and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
+        if step["id"] == hidden.STEP:
+            self._writer_done(run, "")  # or the set `proof` runs stays unfinished, and the next rewrite deletes it
         if step["kind"] == "proof":
             run.passed_lines, run.hidden_red = run.passed_lines + [line | {"note": note} for line in run.hidden_red], []
             try:
@@ -579,7 +581,7 @@ class Interventions:
         self._rearm(run)
         if person:
             self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
-        asked = run.reason
+        asked = self._for_builder(run, run.reason)
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
         self._fresh_rounds(run)
         if guided and not who.startswith("The lead agent"):

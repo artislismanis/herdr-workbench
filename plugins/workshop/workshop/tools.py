@@ -167,7 +167,40 @@ def last_pane(layout: dict[str, Any], pane: str) -> str:
     row = [p for p in layout["panes"] if p["rect"]["y"] < rect["y"] + rect["height"] and rect["y"] < p["rect"]["y"] + p["rect"]["height"]]
     return max(row, key=lambda p: p["rect"]["x"] + p["rect"]["width"])["pane_id"]
 
+FAILED_CHECKS = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
+BASE_RED = tuple(s for s in FAILED_CHECKS if s != "CANCELLED")  # a newer push cancels a run on the base
 CODEQL_RUN = "dynamic/github-code-scanning/codeql"  # GitHub's own setup, which tests the head alone
+DEPENDABOT_RUN = "dynamic/dependabot/dependabot-updates"  # its update jobs: docs/how-to/deploy.md, "Checks against the base"
+RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
+
+
+def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]:
+    """A commit's checks, and the names that only Dependabot update jobs left out of them go by.
+
+    GitHub's combined status reads pending for a commit with only check runs, so check runs and statuses are both read.
+    """
+    runs = run_json("gh", "api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
+    statuses = run_json("gh", "api", f"repos/{repo}/commits/{sha}/status?per_page=100")["statuses"]
+    updates = _dependabot_checks(repo, runs)
+    ignored = [c for c in updates if (c["conclusion"] or "").upper() in BASE_RED]
+    kept = [{"name": c["name"], "state": (c["conclusion"] or c["status"]).upper(), "link": c.get("details_url") or ""} for c in runs if c not in ignored]
+    others = [{"name": s["context"], "state": s["state"].upper(), "link": s.get("target_url") or ""} for s in statuses]
+    repos_own = {c["name"] for c in runs if c not in updates} | {s["name"] for s in others}
+    return kept + others, {c["name"] for c in ignored} - repos_own
+
+
+def _dependabot_checks(repo: str, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The check runs of Dependabot update jobs, read only where a check failed. A check whose run can't be read isn't one, so it still counts."""
+    failed = [(c, match[1]) for c in checks if (c["conclusion"] or "").upper() in BASE_RED and (match := RUN_ID.search(c.get("details_url") or ""))]
+    if not failed:
+        return []
+    try:  # by the full commit id, as the list is empty for a branch name
+        found = run_json("gh", "api", f"repos/{repo}/actions/runs?head_sha={failed[0][0].get('head_sha')}&per_page=100")["workflow_runs"]
+    except (ToolError, ValueError) as unread:
+        print(f"reading the runs behind the failed checks of {repo}: {unread}", file=sys.stderr)
+        return []
+    ours = {str(run["id"]) for run in found if run.get("path") == DEPENDABOT_RUN}
+    return [c for c in checks if (match := RUN_ID.search(c.get("details_url") or "")) and match[1] in ours]
 
 
 def _paths(compared: dict[str, Any]) -> list[str] | None:
@@ -1140,6 +1173,10 @@ class Tools:
             if "own pull request" not in str(refused):  # GitHub never lets you approve your own, and nothing needs it to
                 raise
 
+    def author(self, url: str) -> str:
+        """Who opened the PR. Read apart from pr_state, so only a tick merge asks for it."""
+        return (run_json("gh", "pr", "view", url, "--json", "author").get("author") or {}).get("login", "")
+
     def merge(self, url: str, admin: bool, sha: str) -> None:
         """By the first method the repo allows, squash before a merge commit before a rebase. GitHub refuses it if the PR's head isn't sha."""
         allowed = run_json("gh", "repo", "view", url.split("/pull/")[0], "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
@@ -1228,7 +1265,7 @@ class Tools:
         runs = {str(run["id"]): run for run in found["workflow_runs"]}
         passed, others = set(), False
         for check in checks:
-            match = re.search(r"/actions/runs/(\d+)(?:/|$)", check["link"])
+            match = RUN_ID.search(check["link"])
             ran = runs.get(match[1], {}) if match else {}
             prs = [pr["number"] for pr in ran.get("pull_requests") or []]
             if ran.get("event") == "pull_request" and (not prs or number in prs):
@@ -1363,11 +1400,18 @@ class Tools:
         found = run_json("gh", "pr", "view", url, "--json", "headRefOid,statusCheckRollup")
         return found["headRefOid"], _checks(found)
 
+    def checks_done(self, url: str) -> float:
+        """When the last of the PR's checks finished, or 0 where GitHub gives no time."""
+        found = run_json("gh", "pr", "view", url, "--json", "statusCheckRollup")["statusCheckRollup"] or []
+        return max((stamp(at) for c in found if (at := c.get("completedAt") or c.get("startedAt"))), default=0.0)
+
     def commit_checks(self, repo: str, sha: str) -> list[dict[str, str]]:
-        """A commit's checks, check runs and commit statuses alike. GitHub's combined status reads pending for a commit with only check runs, so both are read."""
-        runs = run_json("gh", "api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
-        statuses = run_json("gh", "api", f"repos/{repo}/commits/{sha}/status?per_page=100")["statuses"]
-        return [{"name": c["name"], "state": (c["conclusion"] or c["status"]).upper(), "link": c.get("details_url") or ""} for c in runs] + [{"name": s["context"], "state": s["state"].upper(), "link": s.get("target_url") or ""} for s in statuses]
+        """A commit's checks, check runs and commit statuses alike, without its failed Dependabot update jobs."""
+        return _commit_checks(repo, sha)[0]
+
+    def ignored_checks(self, repo: str, sha: str) -> set[str]:
+        """The names that only the checks commit_checks leaves out go by."""
+        return _commit_checks(repo, sha)[1]
 
     def health(self, url: str) -> dict[str, Any]:
         """What the watch looks at, in one read. mergeable is UNKNOWN until GitHub has worked it out."""
@@ -1387,7 +1431,7 @@ class Tools:
 
     def rerun_checks(self, work: Path, links: list[str]) -> None:
         """Runs the failed jobs again, in each GitHub Actions run or Azure Pipelines build these checks came from."""
-        actions = [re.search(r"/actions/runs/(\d+)(?:/|$)", link) for link in links]
+        actions = [RUN_ID.search(link) for link in links]
         azure = [re.match(r"https://dev\.azure\.com/([^/]+)/([^/]+)/_build/results\?buildId=(\d+)", link) for link in links]
         if not all(a or b for a, b in zip(actions, azure)):
             raise ToolError("only a GitHub Actions or Azure Pipelines check can be rerun")
@@ -1696,7 +1740,7 @@ class Tools:
         """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
         home = str(Path.home())
         spots = [str(folder), *(str(folder).replace(home, mark, 1) for mark in ("~", "$HOME", "${HOME}") if str(folder).startswith(home))]
-        codes = {code for path in (folder / hidden.TREE).rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
+        codes = {code for tree in hidden.trees(folder) for path in tree.rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
         return transcripts.touched(transcripts.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
 
     def _at_base(self, work: Path, base: str, lines: set[str]) -> set[str]:
@@ -1807,6 +1851,17 @@ class Tools:
             run("git", "add", "-A", "--", ".", *excludes, cwd=work, env=index)
             run("git", "add", "-u", "--", ".", cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip()
+
+    def export_before(self, work: Path, base: str, into: Path) -> None:
+        """Writes the repo as it was before this branch's work into the folder, where the branch or the disk holds any."""
+        fork = self.fork_point(work, base)
+        if self.head(work) == fork and not self.changes(work):
+            return
+        into.mkdir(parents=True)
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", fork, cwd=work, env=index)
+            run("git", "checkout-index", "--all", f"--prefix={into}/", cwd=work, env=index)
 
     def base_tree(self, work: Path, base: str, head: str, files: list[str]) -> tuple[str, list[str]]:
         """The base's tree with these files of head's laid over it, and those head doesn't have."""
