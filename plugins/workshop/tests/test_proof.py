@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.proof import bug_flag, criteria, finding_tests, regression, table_problems, weakenings  # noqa: E402
+from workshop.proof import bug_flag, criteria, finding_tests, form_problems, regression, table_problems, weakenings  # noqa: E402
 
 HEAD = "| Criterion | Status | Evidence |\n|---|---|---|\n"
 
@@ -43,6 +43,107 @@ class Criteria(unittest.TestCase):
         self.assertIn("no table", table_problems(None)[0])
         self.assertIn("no rows", table_problems([])[0])
 
+    FINDINGS = "| Finding | Tests |\n|---|---|\n| F1 | `test_one` |\n| F2, a fail row is lost | `test_two` fails on the base |"
+
+    def test_a_table_with_a_finding_column_is_left_out(self):
+        ours = "| Keeps lines | pass | `test_keeps` |"
+        for name, text in {
+            "after a line of prose": report(f"{ours}\n\nEach finding of the review has a test:\n\n{self.FINDINGS}"),
+            "after a blank line": report(f"{ours}\n\n{self.FINDINGS}"),
+            "under a subheading": report(f"{ours}\n\n### Findings\n{self.FINDINGS}"),
+            "with a status column": report(f"{ours}\n\n| # | **Finding** | Status |\n|:--|---|--:|\n| 1 | F1 | fixed |"),
+            "before it": report(ours).replace(HEAD, f"{self.FINDINGS}\n\n{HEAD}"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual([row["line"] for row in criteria(text)], [ours])
+
+    def test_a_row_that_says_it_did_not_pass_counts_in_a_table_with_a_finding_column(self):
+        ours, failing = "| A | pass | `x` |", "B: the row says fail."
+        for table, problems in {
+            "| Criterion | Status | Evidence | Finding |\n|---|---|---|---|\n| B | fail | `y` | F1 |\n| C | pass | `z` | F2 |": [failing],
+            "| Finding | Criterion | Status | Evidence |\n|---|---|---|---|\n| F1 | B | fail | `y` |": [failing],
+            f"{self.FINDINGS}\n| B | fail | `y` |": [failing],
+            f"{self.FINDINGS}\n| B | **Failed** | `y` |": ["B: the status is failed, not pass, fail or unverified."],
+            f"{self.FINDINGS}\n| B | _fail_ | `y` |": ["B: the status is _fail_, not pass, fail or unverified."],
+            f"{self.FINDINGS}\n| B | ❌ fail | `y` |": ["B: the status is ❌ fail, not pass, fail or unverified."],
+            "| finding | fail | `y` |\n|---|---|---|": ["finding: the row says fail."],
+            "| # | Finding | Status |\n|---|---|---|\n| 1 | F1 | fail |": ["1: the status is f1, not pass, fail or unverified."],
+            "| Criterion | Status | Finding | Fail |\n|---|---|---|---|\n| B | pass | F1 | 0 |": ["Criterion: the status is status, not pass, fail or unverified."],
+        }.items():
+            for text in (report(f"{ours}\n\n{table}"), report(ours).replace(HEAD, f"{table}\n\n{HEAD}")):
+                with self.subTest(text):
+                    self.assertEqual(table_problems(criteria(text)), problems)
+
+    def test_an_unverified_row_counts_in_a_table_with_a_finding_column(self):
+        found = criteria(report(f"| A | pass | `x` |\n\n{self.FINDINGS}\n| B | unverified | |"))
+        self.assertEqual([(row["criterion"], row["status"]) for row in found], [("A", "pass"), ("B", "unverified")])
+
+    def test_any_other_table_counts_in_full(self):
+        ours = "| Keeps lines | pass | `test_keeps` |"
+        for table in ("| Suite | Pass | Fail |\n|:--|--:|--:|\n| unit | 20 | 0 |", "| Suites |\n|---|\n| unit |"):
+            header, _, row = table.splitlines()
+            for text, lines in ((report(f"{ours}\n\n{table}"), [ours, header, row]), (report(ours).replace(HEAD, f"{table}\n\n{HEAD}"), [header, row, ours])):
+                with self.subTest(text):
+                    self.assertEqual([found["line"] for found in criteria(text)], lines)
+                    self.assertTrue(form_problems(text))
+
+    def test_a_failed_row_is_never_hidden_by_an_odd_header(self):
+        failing = "B: the row says fail."
+        for table, problem in {
+            "| _Criterion_ | _Status_ | Evidence |\n|---|---|---|\n| B | fail | `y` |": failing,
+            "| Criteria | Result | Evidence |\n|---|---|---|\n| B | fail | `y` |": failing,
+            "| Done line | Result | Evidence |\n|---|---|---|\n| B | fail | `y` |": failing,
+            "| Acceptance criteria | Status (pass/fail) | Evidence |\n|---|---|---|\n| B | fail | `y` |": failing,
+            "| B | failed | `y` |\n|---|---|---|": "B: the status is failed, not pass, fail or unverified.",
+        }.items():
+            for text in (report(f"| A | pass | `x` |\n\n{table}"), report("| A | pass | `x` |").replace(HEAD, f"{table}\n\n{HEAD}")):
+                with self.subTest(text):
+                    self.assertIn(problem, table_problems(criteria(text)))
+
+    def test_no_row_of_the_table_is_lost_in_silence(self):
+        first, failing = "| A | pass | `x` |", "| B | fail | `y` |"
+        for name, rows in {
+            "after a blank line": f"{first}\n\n{failing}",
+            "after a line of prose": f"{first}\n\nAnd:\n\n{failing}",
+            "under the header again": f"{first}\n\n{HEAD}{failing}",
+            "under the header again, after another table": f"{first}\n\n{self.FINDINGS}\n\n{HEAD}{failing}",
+            "after another table": f"{first}\n\n{self.FINDINGS}\n\n{failing}",
+            "under a rule between rows": f"{first}\n|---|---|---|\n{failing}",
+            "under a lone row and a rule": f"\n{first}\n|---|---|---|\n{failing}",
+        }.items():
+            with self.subTest(name):
+                found = criteria(report(rows))
+                self.assertEqual([row["line"] for row in found], [first, failing])
+                self.assertEqual(table_problems(found), ["B: the row says fail."])
+
+    def test_every_table_with_a_criterion_and_a_status_column_is_read_by_name(self):
+        ours, failing = "| A | pass | `x` |", "B: the row says fail."
+        for table, problems in {
+            "| # | Criterion | Status | Evidence |\n|---|---|---|---|\n| 2 | B | fail | `y` |\n\n| 3 | C | pass | `z` |": [failing],
+            "| # | Criterion | Status | Evidence |\n|---|---|---|---|\n| 2 | B | pass | `y` |\n\n| 3 | C | fail | `z` |\n|---|---|---|---|": ["C: the row says fail."],
+            "| Status | Criterion | Evidence |\n|---|---|---|\n| fail | B | `y` |": [failing],
+            "| Criterion | `Status:` | Proof |\n|---|---|---|\n| B | fail | `y` |": [failing],
+            "| Criterion | Status | Evidence | Notes |\n|---|---|---|---|\n| B | pass | | late |": ["B: a pass needs evidence."],
+            "| Criterion | Result | Evidence |\n|---|---|---|\n| B | fail | `y` |": ["Criterion: the status is result, not pass, fail or unverified.", failing],
+            f"{self.FINDINGS}\n| Criterion | Status | Proof |\n|---|---|---|\n| B | fail | `y` |": [failing],
+        }.items():
+            for text in (report(f"{ours}\n\n{table}"), report(ours).replace(HEAD, f"{table}\n\n{HEAD}")):
+                with self.subTest(text):
+                    self.assertEqual(table_problems(criteria(text)), problems)
+
+    def test_a_table_with_other_columns_alone_is_no_criteria_table(self):
+        self.assertIsNone(criteria(report("| 1 | A | pass | `x` |").replace(HEAD, "| # | Criterion | Status | Evidence |\n|---|---|---|---|\n")))
+
+    def test_a_lone_row_with_a_status_and_a_rule_below_is_no_header(self):
+        for row, problem in {
+            "| B | **Fail** | `y` |": "B: the row says fail.",
+            "| B | fail |": "B: the row says fail.",
+            "| 2 | B | fail | `y` |": "2: the status is b, not pass, fail or unverified.",
+            "| B | `pass` | |": "B: a pass needs evidence.",
+        }.items():
+            with self.subTest(row):
+                self.assertEqual(table_problems(criteria(report(f"| A | pass | `x` |\n\n{row}\n|---|---|---|"))), [problem])
+
     def test_a_fail_an_unknown_status_and_a_bare_pass_are_problems(self):
         problems = table_problems(criteria(report("| A | fail | `x` |\n| B | done | `y` |\n| C | pass | |\n| D | pass | n/a |")))
         self.assertEqual(len(problems), 4)
@@ -50,6 +151,15 @@ class Criteria(unittest.TestCase):
         self.assertIn("B: the status is done", problems[1])
         self.assertIn("C: a pass needs evidence.", problems)
         self.assertIn("D: a pass needs evidence.", problems)
+
+    def test_a_table_with_a_fail_row_has_no_fault_of_form_alone(self):
+        for rows in ("", "| A | done | `y` |", "| A | | `y` |", "| A | pass | |"):
+            with self.subTest(rows=rows):
+                self.assertEqual(form_problems(report(rows)), table_problems(criteria(report(rows))))
+                self.assertEqual(len(form_problems(report(rows))), 1)
+        self.assertEqual(len(form_problems("Done.")), 1)
+        self.assertEqual(form_problems(report("| A | pass | |\n| B | fail | `y` |")), [])
+        self.assertEqual(form_problems(report("| A | pass | `x` |")), [])
 
 
 class Regression(unittest.TestCase):
