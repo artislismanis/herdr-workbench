@@ -23,6 +23,7 @@ DYNAMIC = {
     '" ".join(said)': ["build changed lockfiles: x.", "build is read-only but changed files. Look in w.", "build left processes running. Stop them, then retry: x"],
     'f"{named} Drop': ["You approved proposal 1, x, but its rework isn't backed: y. Drop the sweep, or put it back."],
     'f"{stop}\\n\\n': ["The proof's base run can't be trusted.\n\nThe worktree still holds the base's files."],
+    'f"{reason}\\n\\n': ["The proof's hidden-1 run changed files.\n\nEach of these done lines failed", "proof failed: x\n\nEach of these done lines failed"],
     "f\"{step['id']} {what}": ["build process died without an exit code. See r.", "build ran past its time limit. See r."],
     "STUCK.format(": [STUCK.format(why="x")],
 }

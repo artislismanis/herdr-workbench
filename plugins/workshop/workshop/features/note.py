@@ -231,7 +231,8 @@ def note(engine: Engine, argv: list[str]) -> str:
     if going and stop or rewrite and not going:
         moved = f" It waits at {hidden.STEP}." if moves else ""
         way = "workshop answer" if run.current and run.current["kind"] == "agent" else "workshop retry"
-        _stop(engine, run, f"{before}You stopped it at {at} with a note.{moved}{wrong} `{way} {name} \"<text>\"` sets it going again.")
+        failed = f" {engine._failed_so_far(run)}".rstrip()
+        _stop(engine, run, f"{before}You stopped it at {at} with a note.{moved}{wrong}{failed} `{way} {name} \"<text>\"` sets it going again.")
         return f"{name} is stopped, and its next build step gets the note."
     if step and going and not rewrite:
         deliver(engine, run, step)
