@@ -80,6 +80,15 @@ class RiskFor(unittest.TestCase):
             self.assertEqual(find(SimpleNamespace(repo="gone", key="DE-1", on_a_pr=False)), "")
             labels.assert_not_called()
 
+    def test_the_command_line_hands_it_to_the_engine(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "config.toml").write_text('[repos.repo]\npath = "/nowhere"\n')
+        with mock.patch.dict("os.environ", {"WORKSHOP_CONFIG": str(home / "config.toml"), "XDG_STATE_HOME": str(home)}), cli_patch("Engine") as engine, contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["stats"])
+        source = PrepareSource(SimpleNamespace(labels=lambda key: ["risk-high"]), {})
+        with mock.patch("workshop.launch.prepare_source", return_value=source):
+            self.assertEqual(engine.call_args.kwargs["risk_for"](SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False)), "high")
+
 class StartOnAStack(unittest.TestCase):
     """A start by hand stacks a blocked ticket as the tick does."""
 

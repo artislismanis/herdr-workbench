@@ -28,6 +28,12 @@ def reviewed(trial=TRIAL, steps=("implement", "ai-review", "pr-text"), **setting
     return validate(expand({"steps": list(steps), "step": step}, "mine"))
 
 
+def renamed():
+    pipeline = reviewed()
+    next(s for s in pipeline["steps"] if s["id"] == "ai-review")["id"] = "my-review"
+    return validate(pipeline)
+
+
 def drawing(arm):
     return mock.patch.object(scoring.RNG, "random", return_value={"trial": 0.1, "main": 0.9}[arm])
 
@@ -93,13 +99,13 @@ class Running(Case):
         with drawing(arm):
             return self.finish_agent(run, run.step_agent, "implement")
 
-    def sent(self, run, round_):
-        return (self.engine.store.files(run) / f"prompt-ai-review-{round_}.md").read_text(encoding="utf-8")
+    def sent(self, run, round_, step="ai-review"):
+        return (self.engine.store.files(run) / f"prompt-{step}-{round_}.md").read_text(encoding="utf-8")
 
-    def review(self, run, *findings):
+    def review(self, run, *findings, step="ai-review"):
         blocks = "".join(f"### {id} {kind}: {summary}\n\nfile.py:1\n\n" for id, kind, summary in findings)
         verdict = "CHANGES_NEEDED" if any(kind == "blocking" for _, kind, _ in findings) else "PASS"
-        return self.finish_agent(run, run.step_agent, "ai-review", f"## Findings\n\n{blocks}VERDICT: {verdict}\n")
+        return self.finish_agent(run, run.step_agent, step, f"## Findings\n\n{blocks}VERDICT: {verdict}\n")
 
     def test_each_round_gets_the_prompt_of_its_arm(self):
         for arm, has, lacks in (("trial", LIGHT, STRICT), ("main", STRICT, LIGHT)):
@@ -204,7 +210,7 @@ class Running(Case):
 
 
 class Refused(Running):
-    """The one rule on which review round may use the trial prompt."""
+    """The one rule on which round of a step may use the trial prompt."""
 
     def second_round(self, run):
         run = self.finish_agent(run, run.step_agent, "implement")
@@ -285,6 +291,86 @@ class Refused(Running):
                 self.assertIn(LIGHT, self.sent(run, 2))
                 self.assertEqual((run.arms["ai-review"]["arm"], run.off_trial, self.left()), ("trial", {}, 0))
 
+    def test_the_rule_doesnt_go_by_the_name_of_the_review(self):
+        for risk, has, lacks in (("high", STRICT, LIGHT), ("", STRICT, LIGHT), ("low", LIGHT, STRICT)):
+            with self.subTest(risk=risk):
+                self.setUp()
+                text = self.sent(self.to_review("trial", renamed(), risk=risk), 1, "my-review")
+                self.assertIn(has, text)
+                self.assertNotIn(lacks, text)
+
+    def test_any_review_needs_a_pr_text_after_it(self):
+        pipeline = renamed()
+        pipeline["steps"] = [s for s in pipeline["steps"] if s["id"] != "pr-text"]
+        self.rate("low")
+        with drawing("trial"):
+            run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, at=1)
+        self.assertIn(STRICT, self.sent(run, 1, "my-review"))
+
+    def implement_on_trial(self, risk):
+        if risk:
+            self.rate(risk)
+        pipeline = validate(expand({"steps": ["implement", "ai-review"], "step": {"implement": {"trial": {"prompt": PAIR["prompt"], "share": 50}}}}, "mine"))
+        with drawing("trial"):
+            run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+        return run.arms.get("implement", {}).get("arm")
+
+    def test_a_high_or_unrated_run_gets_no_trial_prompt_on_any_step(self):
+        for risk, arm in (("high", None), ("", None), ("low", "trial")):
+            with self.subTest(risk=risk):
+                self.setUp()
+                self.assertEqual(self.implement_on_trial(risk), arm)
+
+    def test_the_notes_of_a_renamed_review_reach_the_pr_text(self):
+        run = self.to_review("trial", renamed())
+        self.review(run, ("F1", "note", "a slow loop"), step="my-review")
+        self.assertEqual(self.engine._gaps(run), ["- a slow loop"])
+
+    def test_a_renamed_review_is_told_to_judge_its_own_reports_again(self):
+        run = self.review(self.to_review("trial", renamed()), ("F1", "blocking", "it breaks"), step="my-review")
+        self.rate("high")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        text = self.sent(run, 2, "my-review")
+        self.assertIn(STRICT, text)
+        self.assertIn("Earlier rounds used a lighter rule", text)
+        self.assertIn("/my-review-*.md`", text)
+        self.assertEqual(run.off_trial, {"my-review": 1})
+
+    def test_one_review_leaving_later_doesnt_repeat_the_paragraph_of_another(self):
+        pipeline = reviewed(steps=("implement", "ai-review", "pr-text"))
+        first = pipeline["steps"][1]
+        first["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 4}}
+        pipeline["steps"].insert(2, first | {"id": "my-review"})
+        pipeline = validate(pipeline)
+        run = self.to_review("trial", pipeline)
+        with drawing("trial"):
+            run = self.review(run)
+        run = self.review(run, ("F1", "blocking", "it breaks"), step="my-review")
+        self.rate("high")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.review(run)
+        run = self.review(run, ("F1", "blocking", "it breaks"), step="my-review")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertEqual(run.off_trial, {"ai-review": 1, "my-review": 1})
+        self.assertNotIn("Earlier rounds used a lighter rule", self.sent(run, 3))
+
+    def test_a_security_mark_is_found_with_other_marks_around_it(self):
+        run = self.to_review("trial")
+        held = ("**Security:** a", "Security - b", "`Security`: c", "Unconfirmed: **Security:** d")
+        listed = ("Securities e", "a slow security check")
+        self.review(run, *((f"F{n}", "note", summary) for n, summary in enumerate(held + listed, 1)))
+        self.assertEqual(self.engine._gaps(run), [*(f"- {summary}" for summary in listed), "- 4 notes about suspected security faults are left out here. The report of the review holds them."])
+
+    def test_every_note_of_the_security_step_is_only_counted(self):
+        pipeline = reviewed(steps=("implement", "ai-review", "security", "pr-text"))
+        next(s for s in pipeline["steps"] if s["id"] == "security")["trial"] = TRIAL
+        run = self.to_review("main", pipeline)
+        with drawing("trial"):
+            run = self.review(run)
+        run = self.finish_agent(run, run.step_agent, "security", "## Findings\n\n### F1 note: an open redirect\n\nfile.py:1\n\nVERDICT: PASS\n")
+        self.assertEqual(self.engine._gaps(run), ["- 1 note about a suspected security fault is left out here. The report of the review holds it."])
+
     def test_a_security_note_is_only_counted_in_the_pr_text(self):
         run = self.to_review("trial")
         run = self.review(run, ("F1", "note", "Security: a token in the log"), ("F2", "note", "Security: Unconfirmed: an open redirect"), ("F3", "note", "a slow loop"))
@@ -316,7 +402,7 @@ class Refused(Running):
 
 
 class OwnPrompt(Running):
-    """A trial prompt of your own, which workshop's rules say nothing about."""
+    """A trial prompt of your own, on a step that isn't a review."""
 
     def setUp(self):
         super().setUp()
@@ -329,6 +415,7 @@ class OwnPrompt(Running):
         self.pipeline = validate(expand({"steps": ["implement", "ai-review"], "step": {"implement": {"trial": {"prompt": "skilled.md", "share": 50}}}}, "mine"))
 
     def build(self, arm="trial"):
+        self.rate("low")
         with drawing(arm):
             return self.engine.start("repo", "DE-1", self.root, "main", self.pipeline, self.source)
 

@@ -23,7 +23,7 @@ from .tools import HUNG, PREFLIGHT_SECONDS, launch_profile
 
 
 
-SECURITY_NOTE = re.compile(r"(unconfirmed:\s*)?security:", re.IGNORECASE)
+SECURITY_NOTE = re.compile(r"[\W_]*(unconfirmed[\W_]+)?security(?![^\W_])", re.IGNORECASE)
 LEFT_OUT = "left out here. The report of the review holds"
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
 
@@ -85,7 +85,7 @@ class Steps:
 
     def _fresh_agent(self, run: Run, step: dict[str, Any]) -> None:
         """A new agent for a fresh step. A trial start gets two tries, then the run takes the main arm for this step. See features/trial.md."""
-        if step["id"] == "ai-review" and "prompt" in step.get("trial", {}) and step["id"] not in run.off_trial and (why := self._light_refused(run, step)):
+        if "prompt" in step.get("trial", {}) and step["id"] not in run.off_trial and (why := self._light_refused(run, step)):
             self._leave_light(run, step, why)
         if "trial" in step and step["id"] not in run.arms and step["id"] not in run.off_trial and not run.cell.endswith("-high"):
             from .features import trial  # here, as `workshop update` loads no feature file
@@ -106,8 +106,8 @@ class Steps:
         self._new_agent(run, step)
 
     def _light_refused(self, run: Run, step: dict[str, Any]) -> str:
-        """Why this review round may not use the trial prompt, or nothing where it may. See features/trial.md."""
-        if "pr-text" not in [s["id"] for s in run.pipeline["steps"][run.index_of(step["id"]) + 1 :]]:
+        """Why this round of a step may not use the trial prompt, or nothing where it may. See features/trial.md."""
+        if _sorts_findings(step) and "pr-text" not in [s["id"] for s in run.pipeline["steps"][run.index_of(step["id"]) + 1 :]]:
             return "no `pr-text` step comes after the review"
         if run.cell.endswith("-high"):
             return f"the run is in cell {run.cell}"
@@ -128,13 +128,15 @@ class Steps:
 
     def _rejudge(self, run: Run, step: dict[str, Any]) -> str:
         """Asks the first full review after the trial prompt to judge that prompt's notes again, until a round ends."""
-        if step["id"] != "ai-review" or not run.off_trial.get(step["id"]):
+        if not _sorts_findings(step) or not run.off_trial.get(step["id"]):
             return ""
         events = self.store.events(run)
-        left = max((n for n, e in enumerate(events) if e["type"] == "trial_left"), default=0)
+        left = max((n for n, e in enumerate(events) if e["type"] == "trial_left" and e["step"] == step["id"]), default=0)
         if any(e["type"] == "step" and e["step"] == step["id"] and e["state"] == "done" for e in events[left:]):
             return ""
-        return f"\n\nEarlier rounds used a lighter rule, which filed real faults as `note`. Read each earlier `{self.store.files(run)}/ai-review-*.md` report. Judge each `note` still open in them by the rule in this prompt, even where its code hasn't changed. One that blocks goes under `## Findings` as `blocking`, with the same id. A heading that starts `Security:` keeps that start."
+        report = self._report(run, step)
+        earlier = report.with_name(f"{report.stem}-*{report.suffix}")
+        return f"\n\nEarlier rounds used a lighter rule, which filed real faults as `note`. Read each earlier `{earlier}` report. Judge each `note` still open in them by the rule in this prompt, even where its code hasn't changed. One that blocks goes under `## Findings` as `blocking`, with the same id. A heading that starts `Security:` keeps that start."
 
     def _leave_trial(self, run: Run, step: dict[str, Any], reason: str) -> None:
         """The main arm for this step from here on, counted as one failed trial start."""
@@ -862,16 +864,19 @@ class Steps:
         return run.arms.get(step.get("id"), {}).get("arm") == "trial" and "prompt" in step.get("trial", {})
 
     def _gaps(self, run: Run) -> list[str]:
-        """The notes a review on a trial prompt left open, a line each, for the PR text to list. A security one is only counted."""
-        review = next((s for s in run.pipeline["steps"] if s["id"] == "ai-review"), {})
-        light = run.off_trial.get("ai-review", 0)  # the rounds before the run left, as the full prompts mark no security note
-        if not light and not self._on_trial_prompt(run, review):
-            return []
+        """The notes that reviews on a trial prompt left open, a line each, for the PR text to list. A security one is only counted."""
+        lines, held = [], 0
         found = ledger.load(self.store.files(run) / ledger.FILE).values()
-        # `accepted` stays in: a pass accepts every open note.
-        notes = [e["summary"] for e in found if e["step"] == "ai-review" and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed") and (not light or e["round"] <= light)]
-        lines = [f"- {summary}" for summary in notes if not SECURITY_NOTE.match(summary)]
-        if held := len(notes) - len(lines):
+        for step in filter(_sorts_findings, run.pipeline["steps"]):
+            light = run.off_trial.get(step["id"], 0)  # the rounds before the run left, as the full prompts mark no security note
+            if not light and not self._on_trial_prompt(run, step):
+                continue
+            # `accepted` stays in: a pass accepts every open note.
+            notes = [e["summary"] for e in found if e["step"] == step["id"] and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed") and (not light or e["round"] <= light)]
+            listed = [] if _is_security(step) else [f"- {summary}" for summary in notes if not SECURITY_NOTE.match(summary)]
+            lines += listed
+            held += len(notes) - len(listed)
+        if held:
             said = "1 note about a suspected security fault is" if held == 1 else f"{held} notes about suspected security faults are"
             lines.append(f"- {said} {LEFT_OUT} {'it' if held == 1 else 'them'}.")
         return lines
