@@ -2,6 +2,7 @@ import isolation  # noqa: F401
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -65,6 +66,20 @@ class Look(unittest.TestCase):
                 said = str(found.exception)
                 for part in (what, f"clone at {self.work}", "on GitHub first"):
                     self.assertIn(part, said)
+
+    def test_a_command_to_paste_runs_nothing_that_is_in_the_name(self):
+        name = "origin/feat;touch${IFS}pwned;x"
+        for make, left in (("tag", "tags"), ("branch", "heads")):
+            with self.subTest(make=make):
+                self.setUp()
+                git(self.work, make, name)
+                with self.assertRaises(tools.Shadowed) as found:
+                    Tools().look_alikes(self.work, name.removeprefix("origin/"))
+                commands = re.findall(r"git (?:push|tag|branch) .+?(?=\. Then)", str(found.exception))
+                for command in commands:
+                    subprocess.run(["bash", "-c", command.replace("<new name>", "kept")], cwd=self.work, capture_output=True)
+                self.assertEqual((bool(commands), (self.work / "pwned").exists()), (True, False))
+                self.assertEqual(git(self.work, "for-each-ref", f"refs/{left}/{name}"), "")
 
     def test_a_folder_that_is_no_repo_stops_with_what_git_said(self):
         with tempfile.TemporaryDirectory() as bare, self.assertRaisesRegex(ToolError, "not a git repository"):
