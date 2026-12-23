@@ -6,7 +6,7 @@ You read the diff and decide. `.claude/settings.local.json` belongs to workshop.
 
 ### Answer the stop
 
-Press `a` on the run. The card counts [the rights that change](#the-terminal-lists-each-right-that-changes), by label. It has each file and its reason. It gives the number of lines that go in and out. It holds no diff, and no key on it applies one.
+Press `a` on the run. The card counts [the rights that change](#the-terminal-lists-the-rights-it-can-find), by label. It has each file and its reason. It gives the number of lines that go in and out. It holds no diff, and no key on it applies one.
 
 Press `enter` on the first row to open a terminal beside the board. You can also run `workshop apply-edit <repo>/<key>` in a terminal of your own. It prints the ticket, the rights, the files, the reasons and the whole diff.
 
@@ -17,41 +17,41 @@ Type `yes` to put that diff in the worktree. `apply` does the same, and capitals
 - `retry`, `pass` and a comment on the ticket never apply the diff. The next agent hears that it wasn't applied.
 - `workshop events` lists your yes as a `decided` event.
 
-### The terminal lists each right that changes
+### The terminal lists the rights it can find
 
 The list is above the diff, one line for each change. Workshop reads it from the bytes a yes writes, by plain code. No model takes part. A line starts with one of these:
 
 | Label | What changed |
 |---|---|
 | `Adds a right:` | An allow rule or an extra folder is new |
-| `Changes the permission mode:` | `defaultMode` is another one |
+| `Changes the permission mode:` | `defaultMode` has a new value |
 | `Takes away a limit:` | A deny rule or an ask rule has gone |
-| `Adds a hook:`, `Changes a hook:`, `Takes away a hook:` | A hook in settings, or all of them by `disableAllHooks` |
-| `Adds an MCP server:`, `Changes an MCP server:`, `Turns on an MCP server:` | A server in `.mcp.json`, or a setting that turns one on |
+| `Adds a hook:`, `Changes a hook:`, `Takes away a hook:` | A hook in settings, or `disableAllHooks`, which turns off every hook |
+| `Adds an MCP server:`, `Changes an MCP server:`, `Turns on an MCP server:` | A server in `.mcp.json` that is new, changed or gone, or a setting that turns one on |
 | `Sets a command that Claude Code runs:` | A command in settings, such as `statusLine`, or a `!` command in a skill or command file |
 | `Turns on a plugin:` | A plugin in `enabledPlugins` |
-| `Changes the top of a file:` | At the top of a skill, command or agent file, a field on tools, hooks, servers, memory or permission mode |
-| `Adds a script:`, `Changes a script:` | A file in a `.claude` folder that an agent may run |
+| `Changes the top of a file:` | A field for tools, hooks, servers, memory, shell or permission mode, in a skill, command or agent file |
+| `Adds a script:`, `Changes a script:` | A file in a `.claude` folder that an agent may run. It is new, changed or gone |
 | `Changes another setting:` | Any other key in a settings file, and a rule that makes the rights smaller |
 | `Can't read:` | A file workshop can't read for rights |
 
-An agent file with no `tools` field gives its agent every tool. It gets a line where the diff adds the file or takes out that field.
+An agent file with no `tools` field gives its agent every tool that isn't in `disallowedTools`. `Changes the top of a file:` says so for a new file or where the field goes.
 
 ### The list can miss a right
 
-Read the diff as well, even where the list has no change.
+Read the diff too, even where the list is empty.
 
 - The words of a skill, a rule or an agent file can steer an agent. The list has none of them.
 - The list has the name of a script, and not what it does.
-- Workshop knows a script by its name, its mode or a `#!` line. A hook can run a text file that has none of these.
-- Workshop reads the top of a Markdown file in a plain form alone. A key in quotes or a key given twice there gives `Can't read:`.
-- The files of a plugin, such as `plugin.json`, always give `Can't read:`.
+- A script is a file you can execute or one that starts with `#!`. A file whose name lacks a data ending, such as `.md` or `.json`, is one too. A hook can run a data file, and the list doesn't call that a script.
+- At the top of a skill, command or agent file, workshop reads simple `key: value` lines. A key in quotes or a key given twice gives `Can't read:`.
+- A changed `plugin.json`, `marketplace.json`, `hooks.json`, `monitors.json` or `.lsp.json` gives `Can't read:`.
 
 ### The PR text names each file a yes changed
 
 The `## Protected files` section has a line for each file, with the reason the agent gave. A reviewer of the PR never saw the stop. A script can change such a file again after your yes. Read the line as a pointer and not as an approval of the file.
 
-- Workshop adds a line the writer of the text left out. It takes out the line once the branch no longer changes that file.
+- Where the text lacks a line, workshop adds it. Where the words differ, workshop puts its own back. It takes the line out once the branch leaves that file as it was.
 - Two diffs to one file give one line with both reasons.
 - A push to an open PR by any run adds the files of that run. That holds for a fix and a reply too. The rest of the text stays.
 - Where GitHub refuses the edit, the push stands. The log has the reason, and each tick tries again.
