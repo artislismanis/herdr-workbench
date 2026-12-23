@@ -263,7 +263,7 @@ class Steps:
             return ""
         wrong = form_problems(report.read_text(encoding="utf-8", errors="replace"))
         listed = "\n".join(f"- {line}" for line in wrong)
-        return f"Workshop checked your report and its acceptance criteria table can't be used yet:\n{listed}\nPut the table right in `{report}`, keep the rest as it is, and change no code. The table is under `## Acceptance criteria`, with the columns `| Criterion | Status | Evidence |`. Each row of another table there with a `Criterion` or `Status` column counts too. Status is `pass`, `fail` or `unverified`, and a `pass` needs evidence. Where you can't tell the status, write `unverified`." if wrong else ""
+        return f"Workshop checked your report and its acceptance criteria table can't be used yet:\n{listed}\nPut the table right in `{report}`, keep the rest as it is, and change no code. The table is under `## Acceptance criteria`, with the columns `| Criterion | Status | Evidence |`. Each line of another table there counts as a row too, its header included, unless that header has a `Finding` column. Status is `pass`, `fail` or `unverified`, and a `pass` needs evidence. Where you can't tell the status, write `unverified`." if wrong else ""
 
     def _evidence_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
         """What's wrong with the report the evidence step left."""

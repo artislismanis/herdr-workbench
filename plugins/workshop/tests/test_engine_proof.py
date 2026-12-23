@@ -86,7 +86,7 @@ class Table(Case):
                 run = self.to_proof(report)
                 builder, started, sent = run.step_agent, len(self.tools.started), self.tools.prompts[-1]
                 self.assertEqual((run.current["id"], run.status, sent[0]), ("implement", "running", builder))
-                for said in (fault, str(self.kept() / "implement.md"), "`unverified`", "change no code", "with a `Criterion` or `Status` column counts"):
+                for said in (fault, str(self.kept() / "implement.md"), "`unverified`", "change no code", "unless that header has a `Finding` column"):
                     self.assertIn(said, sent[1])
                 run = self.finish_agent(run, builder, "implement", built())
                 self.assertEqual(run.current["id"], "ai-review")
