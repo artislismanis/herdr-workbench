@@ -274,7 +274,7 @@ class Interventions:
             run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again below
         self._keep_guidance(run, note)
         self._let_go(run)
-        run.status, run.reason, run.blocked_at, run.cut_step, run.wake_at = "running", "", 0.0, "", 0.0
+        run.status, run.reason, run.blocked_at, run.cut_step, run.wake_at, run.ci_owed = "running", "", 0.0, "", 0.0, False
         if step["id"] != "restack":  # its saved prompt is for the step after it
             run.next_prompt = ""
         if agreed := self._talk_agreed(run, step):  # a talk you agreed still needs its write and its route, or the ticket never hears

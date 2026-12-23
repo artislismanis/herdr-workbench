@@ -105,7 +105,7 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
             delivery = next((r for r in Store(state_root()).all() if r.repo == run.repo and r.reviewed_by == run.key), None)
             return IndependentSource(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key) if delivery else _gone(run))
         if run.replying:
-            return ReplySource(path, repo.get("bots", []))
+            return ReplySource(path, repo.get("bots", []), run.review_findings)
         if run.fixing:
             return CiSource(path)
         return PullRequestSource(path, review_settings(cfg, repo)["claim"], chat_of(cfg)) if run.reviewing else make_source(run.repo, repo, cfg.get("jira", {}))
@@ -423,11 +423,13 @@ def begin_reply(engine: Engine, cfg: dict[str, Any], url: str, found: str = "") 
     name, number = repo_of(cfg, url)
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
-    source = ReplySource(path, repo.get("bots", []), found)
     key = f"reply-{number}"
     old = engine.store.load(name, key) if engine.store.exists(name, key) else None
+    if old and not old.replied:  # nobody has answered what the last review found
+        found = found or old.review_findings
+    source = ReplySource(path, repo.get("bots", []), found)
     again = old is not None and (engine.review_ready(old) or old.landed == "dropped")
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("reply_pipeline", "reply"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), replying=True)
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("reply_pipeline", "reply"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), replying=True, review_findings=found)
 
 def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     name, number = repo_of(cfg, url)

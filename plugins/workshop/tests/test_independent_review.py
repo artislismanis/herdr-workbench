@@ -9,7 +9,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import launch, lead, profiles  # noqa: E402
+from workshop import launch, lead, learn, profiles  # noqa: E402
 from workshop.card import parse  # noqa: E402
 from workshop.engine_base import MERGE_HEADS, MERGES  # noqa: E402
 from workshop.merging import merge_listed  # noqa: E402
@@ -18,6 +18,7 @@ from workshop.pipeline import prompt_text  # noqa: E402
 from workshop.tick import advance_all, check_tickets  # noqa: E402
 from workshop.sources import IndependentSource, ReplySource, Ticket  # noqa: E402
 from workshop.tick import start_reviews  # noqa: E402
+from workshop.shell import Limited  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 from fakes import Case, FakeSource  # noqa: E402
 from test_cli import merging_engine  # noqa: E402
@@ -188,6 +189,34 @@ class Review(Case):
         self.assertIn("total.py:12", found)
         self.assertEqual([e["findings"] for e in self.engine.store.history() if e["type"] == "independent_reply"], [["F1"]])
 
+    def replies_after(self, failed):
+        """The calls to start a reply and what was said of the first two, which fail."""
+        self.review(BLOCKED)
+        self.tick()  # the patches are in place, and it starts the one reply
+        (review,) = self.reviews()
+        review.handed = False
+        self.engine.save(review)
+        said = lambda: (len(self.tools.notes), [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"])
+        before = said()
+        with mock.patch("workshop.tick.begin_reply", side_effect=failed) as start:
+            for _ in range(2):
+                start_reviews(self.engine, self.cfg)
+        notes, reasons = said()
+        self.replies.clear()
+        start_reviews(self.engine, self.cfg)
+        return start.call_count, notes - before[0], reasons[len(before[1]) :]
+
+    def test_a_reply_the_limit_refused_starts_after_the_wait_and_says_nothing(self):
+        wrapped = ToolError("the start failed")
+        wrapped.__cause__ = Limited("used up")
+        self.assertEqual(self.replies_after(wrapped), (2, 0, []))
+        self.assertEqual([url for url, _ in self.replies], [URL])
+        self.assertTrue(self.reviews()[0].handed)
+
+    def test_a_reply_that_fails_for_another_reason_is_said_once_and_not_tried_again(self):
+        self.assertEqual(self.replies_after(ToolError("gh is down")), (1, 1, ["The reply to the independent review didn't start: gh is down"]))
+        self.assertEqual(self.replies, [])
+
     def test_a_report_with_no_findings_section_is_not_acted_on(self):
         run = self.review("VERDICT: PASS\n")
         self.assertEqual(run.status, "parked")
@@ -196,7 +225,7 @@ class Review(Case):
     def test_a_pass_with_a_blocking_finding_is_not_offered(self):
         run = self.review(BLOCKED.replace("CHANGES_NEEDED", "PASS"))
         self.assertFalse(run.offered)
-        self.assertEqual(list(self.engine.blocking(run)), ["F1"])
+        self.assertEqual(self.engine.blocking(run), ["F1"])
 
     def test_the_lead_agent_never_answers_the_offer(self):
         run = self.review(CLEAN)
@@ -343,6 +372,106 @@ class Real(Case):
         self.assertEqual((run.status, run.step_pane), ("parked", ""))
 
 
+MIXED = "## Findings\n\n### F1 blocking: the total is wrong\n\nIn `total.py:12`, a zero total divides.\n\n### F2 note: a name could be clearer\n\nOn `names.py:3`.\n\nVERDICT: CHANGES_NEEDED\n"
+LATER = "## Findings\n\n### F1 blocking: the date is off\n\nIn `dates.py:7`, the month is one short.\n\nVERDICT: CHANGES_NEEDED\n"
+
+
+class Findings(Case):
+    """From the tick to the brief of the reply run, with only GitHub and the ticket made up."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = {"repos": {"repo": {"path": str(self.root)}}, "max_active": 5}
+        details = {"baseRefName": "main", "title": "T", "body": "THE PR BODY", "url": URL}
+        said = {"reviews": {"nodes": []}, "comments": {"nodes": []}, "reviewThreads": {"nodes": []}}
+        for name, value in (("workshop.launch.state_root", self.engine.store.root), ("workshop.launch.make_source", self.source), ("workshop.launch.repo_of", ("repo", "9")), ("workshop.launch.PullRequestSource.details", details), ("workshop.launch.PullRequestSource.guard", ""), ("workshop.launch.ReplySource.guard", ""), ("workshop.launch.ReplySource.conversation", said), ("workshop.tick.no_room", False)):
+            patch = mock.patch(name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.engine.source_for = launch.source_for(self.cfg)
+        self.delivery = self.to_verify()
+        self.delivery.pr = URL
+        self.engine.save(self.delivery)
+
+    def reviewed(self, text):
+        """An independent review that ended on this report, and the tick after it."""
+        review = launch.begin_independent(self.engine, self.cfg, self.delivery)
+        (self.engine.store.files(review) / "independent-review.md").write_text(text, encoding="utf-8")
+        self.tools.statuses[review.step_agent] = "idle"
+        self.assertEqual(self.engine.advance(review).landed, "reviewed")
+        start_reviews(self.engine, self.cfg)
+        return self.reply()
+
+    def reply(self, **changed):
+        run = self.engine.store.load("repo", "reply-9")
+        for name, value in changed.items():
+            setattr(run, name, value)
+        if changed:
+            self.engine.save(run)
+        return run
+
+    def brief(self):
+        return (self.engine.store.files(self.reply()) / "brief.md").read_text(encoding="utf-8")
+
+    def assert_has_each_finding(self):
+        brief = self.brief()
+        for words in ("THE PR BODY", "(independent review: a claim to check)", "### F1 blocking: the total is wrong", "`total.py:12`", "### F2 note: a name could be clearer", "`names.py:3`"):
+            self.assertEqual(brief.count(words), 1, words)
+
+    def test_the_brief_has_each_finding_of_the_review_with_its_id_and_kind(self):
+        self.reviewed(MIXED)
+        self.assert_has_each_finding()
+        self.assertEqual([e["findings"] for e in self.engine.store.history() if e["type"] == "independent_reply"], [["F1"]])
+
+    def test_a_stopped_run_sent_back_to_its_reply_step_keeps_them(self):
+        self.reviewed(MIXED)
+        run = self.reply(status="parked", reason="Stopped.", step=2, phase="")
+        (self.engine.store.files(run) / "brief.md").unlink()
+        self.engine.retry(run, to="reply")
+        self.assert_has_each_finding()
+
+    def test_a_restart_of_workshop_before_the_brief_is_written_keeps_them(self):
+        self.reviewed(MIXED)
+        run = self.reply(worktree="", phase="")
+        (self.engine.store.files(run) / "brief.md").unlink()
+        self.engine = self.fresh_engine()
+        self.engine.source_for = launch.source_for(self.cfg)
+        self.engine.advance(self.reply())
+        self.assert_has_each_finding()
+
+    def test_a_dropped_run_started_again_keeps_them(self):
+        self.reviewed(MIXED)
+        self.engine.drop(self.reply(status="parked", reason="Stopped."))
+        launch.begin_reply(self.engine, self.cfg, URL)
+        self.assert_has_each_finding()
+
+    def test_a_run_that_ended_with_nothing_sent_and_started_again_keeps_them(self):
+        self.reviewed(MIXED)
+        self.reply(status="done")
+        launch.begin_reply(self.engine, self.cfg, URL)
+        self.assert_has_each_finding()
+
+    def test_a_run_started_after_the_last_was_sent_has_none_of_them(self):
+        self.reviewed(MIXED)
+        self.reply(status="done", replied=True)
+        launch.begin_reply(self.engine, self.cfg, URL)
+        self.assertIn("THE PR BODY", self.brief())
+        self.assertNotIn("independent review", self.brief())
+        self.assertNotIn("total.py", self.brief())
+
+    def test_a_second_review_brings_its_own_and_none_from_the_first(self):
+        self.reviewed(MIXED)
+        self.reply(status="done", replied=True)
+        self.reviewed(LATER)
+        self.assertIn("`dates.py:7`", self.brief())
+        for old in ("total.py", "names.py"):
+            self.assertNotIn(old, self.brief())
+
+    def test_a_reply_no_review_started_has_no_findings(self):
+        launch.begin_reply(self.engine, self.cfg, URL)
+        self.assertEqual(self.brief(), "# reply-9: T\n\nTHE PR BODY\n")
+
+
 class Offer(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -409,6 +538,17 @@ class Sources(unittest.TestCase):
             ticket = source.get("reply-9")
         self.assertIn("(independent review: a claim to check)", ticket.body)
         self.assertIn("### F1 blocking: x", ticket.body)
+
+    def test_a_finding_is_never_taken_for_what_people_said(self):
+        comment = {"author": {"login": "sam", "__typename": "User"}, "body": "where is the check?"}
+        source = ReplySource(Path("."), found="### F1 blocking: x")
+        with mock.patch.object(ReplySource, "details", return_value={"title": "T", "body": "B", "url": URL}), mock.patch.object(ReplySource, "trusted", return_value=True), mock.patch.object(ReplySource, "conversation", return_value={"reviews": {"nodes": []}, "comments": {"nodes": [comment]}, "reviewThreads": {"nodes": []}}):
+            body = source.get("reply-9").body
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "brief.md").write_text(f"# reply-9: T\n\n{body}\n", encoding="utf-8")
+            (heard,) = learn._rounds(Path(folder), mock.Mock(replying=True, reviewing=False), [])
+        self.assertIn("where is the check?", heard.text)
+        self.assertNotIn("F1", heard.text)
 
 
 if __name__ == "__main__":
