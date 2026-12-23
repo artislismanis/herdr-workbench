@@ -6,7 +6,7 @@ from typing import Any
 
 from .. import updates
 from ..engine import Engine
-from ..launch import acts_of, locked
+from ..launch import TICK_WAIT, acts_of, locked
 from ..shell import ToolError
 
 STATE = "workshop-install-failed.json"  # the commit the tick leaves alone
@@ -20,7 +20,8 @@ def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     except ToolError as unread:
         print(f"install: {unread}")
         return
-    locked(root, partial(install, engine))  # where another command has it, the next tick installs
+    if not locked(root, partial(install, engine), TICK_WAIT, "install"):
+        print("install: didn't get a turn, so the next tick installs")
 
 
 def install(engine: Engine) -> None:

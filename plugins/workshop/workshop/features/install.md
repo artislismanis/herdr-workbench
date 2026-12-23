@@ -25,11 +25,17 @@ The tick waits while any of these is true, and you get no notice:
 - The fetch fails or runs past its limit.
 - Another command holds the lock, or git meets one such as `index.lock`.
 
+The tick waits up to 3 minutes for the lock of workshop. Past that it prints one line and leaves the commit to the next tick.
+
 The tick leaves the clone as it was when git meets a lock. A crashed git can leave one behind, and the board then says workshop is behind `main`. Find the `.lock` path in [the journal](../../../../docs/how-to/run-on-a-schedule.md#running-it-on-a-schedule) and delete the file once no git command runs.
+
+Git can move the files and then stop at its own lock. The tick puts the files back. It leaves them alone where `HEAD` has moved, say by your own `git pull`.
 
 ### What fails
 
 A failed install or doctor puts the clone back. A clone the tick can't move fails too, and stays as it is. That covers local changes, a detached `HEAD`, another branch and commits of its own.
+
+A git lock can end here too. That takes an undo that keeps failing, or a `HEAD` that moves during it.
 
 You get one notice with the commit and the reason. The log gets one `check_failed` event. The tick leaves that commit alone until `main` has a newer one, but `workshop update` can try it.
 

@@ -95,7 +95,7 @@ class TickInstall(Clone):
     def test_a_lock_another_command_has_leaves_it_to_the_next_tick(self):
         new = self.merge()
         with (self.store.root / "lock").open("w") as held:
-            with mock.patch("workshop.tick.score", lambda *a: fcntl.flock(held, fcntl.LOCK_EX)):
+            with mock.patch("workshop.tick.score", lambda *a: fcntl.flock(held, fcntl.LOCK_EX)), mock.patch.object(install, "TICK_WAIT", 0):
                 self.tick()
             self.assertEqual((self.head(self.clone), self.lines(), self.told()), (self.first, [], []))
         self.tick()
@@ -178,6 +178,60 @@ class TickInstall(Clone):
         self.tick()
         self.assertNotEqual(self.head(self.clone), new)
         self.assertEqual(((self.clone / "mine").read_text(), self.git(self.clone, "status", "--porcelain")), ("edited by a person", "M  mine"))
+
+    def merge_runs(self, merge=None, after_undo=None):
+        """A tick whose merge runs `merge` first, and whose undo of it runs `after_undo` last."""
+        real = updates.run
+
+        def run(*argv, **kwargs):
+            if "merge" in argv and merge:
+                merge()
+            said = real(*argv, **kwargs)
+            if "read-tree" in argv and after_undo:
+                after_undo()
+            return said
+
+        with mock.patch.object(updates, "run", run):
+            self.tick()
+
+    def test_a_pull_by_hand_during_the_merge_keeps_its_files(self):
+        new = self.change(added="x")
+
+        def pulled():
+            self.git(self.clone, "merge", "-q", "--ff-only", new)
+            raise ToolError("git -C failed: fatal: Unable to create 'index.lock': File exists.")
+
+        self.merge_runs(pulled)
+        self.assertEqual((self.state(), self.told()), ((new, "main", ""), []))
+
+    def test_a_head_that_moves_during_the_undo_is_told(self):
+        new = self.change(added="x")
+        lock = self.clone / ".git/HEAD.lock"
+        lock.write_text("")
+
+        def moved():
+            lock.unlink()
+            self.git(self.clone, "update-ref", "HEAD", new)
+
+        self.merge_runs(after_undo=moved)
+        ((_, body),) = self.told()
+        self.assertIn("HEAD moved", body)
+
+    def test_an_undo_that_stays_locked_says_where_the_files_are(self):
+        new = self.change(added="x")
+        (self.clone / ".git/HEAD.lock").write_text("")
+        real = updates.run
+
+        def run(*argv, **kwargs):
+            if "read-tree" in argv:
+                (self.clone / ".git/index.lock").write_text("")
+            return real(*argv, **kwargs)
+
+        with mock.patch.object(updates, "run", run), mock.patch.object(updates, "UNDO_TRIES", 2, create=True):
+            self.tick()
+        ((_, body),) = self.told()
+        self.assertIn(f"The files are at {new[:7]}", body)
+        self.assertEqual(self.store.read(install.STATE), {"failed": new})
 
     def test_a_lock_does_not_forget_an_install_that_was_cut_off(self):
         cut = self.merge("Cut off")

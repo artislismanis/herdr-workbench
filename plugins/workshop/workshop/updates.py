@@ -20,6 +20,7 @@ CHECKOUT = Path(__file__).resolve().parents[3]
 LINK = Path.home() / ".local/bin/workshop"
 INSTALLED = "Installed"
 FETCH_SECONDS, INSTALL_SECONDS, DOCTOR_SECONDS = 60, 900, 300
+UNDO_TRIES = 4
 ORIGIN_MAIN = tracking_ref("main")  # by its full name, as a tag can be named `origin/main`
 LOCKED = re.compile(r"\.lock': File exists")
 
@@ -147,14 +148,33 @@ def go_back(checkout: Path, old: str, new: str, why: str) -> None:
 
 def fast_forward(checkout: Path, head: str, new: str) -> None:
     """Moves the clone from `head` to `new`. A git lock raises Waiting, with the clone as it was."""
+    english = {**os.environ, "LC_ALL": "C"}  # LOCKED matches the English words
     try:
-        run("git", "-C", str(checkout), "merge", "--ff-only", new, env={**os.environ, "LC_ALL": "C"})  # LOCKED matches the English words
+        run("git", "-C", str(checkout), "merge", "--ff-only", new, env=english)
     except ToolError as failed:
         if not LOCKED.search(str(failed)):
             raise
-        if git(checkout, "diff", "--cached", "--name-only", head):
-            git(checkout, "read-tree", "-m", "-u", new, head)  # git moved the files but not the branch. Unlike a reset, this keeps a person's edits
-        raise Waiting(f"Not updating: git met a lock in {checkout}. {failed}") from failed
+        why = f"Not updating: git met a lock in {checkout}. {failed}"
+        undo_merge(checkout, head, new, why, english)
+        raise Waiting(why) from failed
+
+
+def undo_merge(checkout: Path, head: str, new: str, why: str, env: dict[str, str]) -> None:
+    """Puts the files back where git moved them but not the branch. Where `HEAD` has moved, someone else's merge landed, and its files stay."""
+    if not git(checkout, "diff", "--cached", "--name-only", head):
+        return
+    for tried in range(1, UNDO_TRIES + 1):
+        if git(checkout, "rev-parse", "HEAD") != head:
+            return
+        try:
+            run("git", "-C", str(checkout), "read-tree", "-m", "-u", new, head, env=env)  # unlike a reset, this keeps a person's edits
+            break
+        except ToolError as stuck:
+            if tried == UNDO_TRIES or not LOCKED.search(str(stuck)):
+                raise ToolError(f"{why} Putting the files back failed too: {stuck}. The files are at {new[:7]} and HEAD is at {head[:7]}.") from stuck
+            time.sleep(tried / 2)
+    if git(checkout, "rev-parse", "HEAD") != head:
+        raise ToolError(f"{why} HEAD moved while the files went back to {head[:7]}, so they may be old. Check with: git -C {checkout} status")
 
 
 def installed_commit(store: Store, checkout: Path, head: str) -> str:
