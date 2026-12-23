@@ -47,6 +47,22 @@ class Held(unittest.TestCase):
         self.assertEqual([call.args[1:3] for call in asked.call_args_list if call.args[1] == "issue"], [])
         self.assertEqual((runs, skipped), ({}, {"r/gh:7": "gh:7 needs one size label and one risk label, and has no single risk label."}))
 
+    def test_a_tick_reads_no_labels_of_a_held_jira_ticket(self):
+        self.repo = {"path": str(self.root), "source": "jira", "needs_labels": True}
+        self.cfg["repos"]["r"] = self.repo
+        self.cfg["jira"] = {"base_url": "https://x", "email": "e", "token": "t"}
+        fields = {"creator": {"accountId": "me"}, "created": "2026-01-01T00:00:00.000+0000", "comment": {"comments": []}, "issuelinks": [], "labels": ["size-s"]}
+
+        def call(method, path, body=None):
+            if path == "myself":
+                return {"accountId": "me"}
+            return {"values": []} if "/changelog" in path else {"fields": fields}
+
+        with mock.patch.object(JiraSource, "ready", return_value=["DE-1"]), mock.patch.object(JiraSource, "_call", side_effect=call) as asked:
+            runs, skipped = self.start_ready()
+        self.assertEqual([c.args[1] for c in asked.call_args_list if c.args[1].endswith("fields=labels")], [])
+        self.assertEqual((runs, skipped), ({}, {"r/DE-1": "DE-1 needs one size label and one risk label, and has no single risk label."}))
+
     def test_override_does_not_skip_it(self):
         self.unlabelled_first()
         with self.assertRaisesRegex(Park, "no single risk label"):
