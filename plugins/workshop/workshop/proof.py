@@ -11,6 +11,7 @@ from .shadow import is_test
 
 STATUSES = ("pass", "fail", "unverified")
 NOTHING = {"", "-", "–", "—", "n/a", "none"}  # evidence that is none
+COUNTED = {"criterion", "status"}  # a table with either column holds criteria
 CELL = re.compile(r"(?<!\\)\|")  # an escaped pipe belongs to its cell
 BUG = re.compile(r"^[-*\s]*\**Bug\**\s*:\**\s*yes\b", re.IGNORECASE | re.MULTILINE)
 # Ways to get a test past without fixing anything. Calls, decorators and raises only, as tests often say "skip" or "retry".
@@ -31,26 +32,28 @@ DOC_LINE = re.compile(r"\*(\s|/|$)")  # not `*p = 1`, which is code
 
 
 def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[str]]] | None:
-    """The rows under this heading's table with these columns: each line as written, and its cells. None where there's no such table.
+    """The rows under this heading: each line as written, and its cells by `columns`, then any past its header. None where no header is `columns` exactly.
 
-    As in Markdown, another table starts with a header and a rule below it, and ends at the first line that isn't a row. Any other row counts as this table's, so a stray one is judged and never lost. That goes for a row with a status too, even with a rule below it.
+    A row counts unless the header of its table has neither `COUNTED` column. A line with both is a header, and so is a first line with a rule below it that fails `_has_status`.
     """
     lines = [line.strip() for line in section(text, heading, blanks=True)]
     cells = [[cell.strip() for cell in CELL.split(line.removeprefix("|").removesuffix("|"))] if line.startswith("|") else [] for line in lines]
-    rows: list[tuple[str, list[str]]] | None = None
-    above: list[str] = []
-    another = False
+    rows: list[tuple[str, list[str]]] = []
+    header, above = columns, []
+    found = another = False
     for line, row, below in zip(lines, cells, [*cells[1:], []]):
+        names = [cell.strip("*`: ").lower() for cell in row]
         if not row:
             another = False
-        elif [cell.strip("*").lower() for cell in row] == columns:
-            rows, another = rows or [], False
-        elif not above and _rule(below) and not _has_status(row, columns.index("status")):
-            another = True
-        elif rows is not None and not another and not _rule(row):
-            rows.append((line, row))
+        elif COUNTED <= set(names) or (not above and _rule(below) and not any(_has_status(row, of.index("status")) for of in (columns, header) if "status" in of)):
+            another = COUNTED.isdisjoint(names)
+            header = header if another else names
+            found = found or names == columns
+        elif not another and not _rule(row):
+            named = dict(zip(reversed(header), reversed([*row, *[""] * len(header)][: len(header)])))
+            rows.append((line, [*(named.get(name, "") for name in columns), *row[len(header):]]))
         above = row
-    return rows
+    return rows if found else None
 
 
 def _rule(row: list[str]) -> bool:
@@ -59,9 +62,9 @@ def _rule(row: list[str]) -> bool:
 
 
 def _has_status(row: list[str], at: int) -> bool:
-    """Whether the cell at `at` is empty or a status, where a header has a column name. `Pass` with `Fail` next to it is a header."""
-    said, after, *_ = [*(cell.strip("*` ").lower() for cell in row[at:]), None, None]
-    return said in ("", "fail") or (said in STATUSES and after not in STATUSES)
+    """Whether the row says one status, or its cell at `at` is empty or `fail`. A header such as `| Suite | Pass | Fail |` does neither."""
+    said = [cell.strip("*` ").lower() for cell in row]
+    return said[at:at + 1] in ([""], ["fail"]) or sum(cell in STATUSES for cell in said) == 1
 
 
 def criteria(text: str) -> list[dict[str, str]] | None:

@@ -12,7 +12,7 @@ from workshop.board import Board  # noqa: E402
 from workshop.pipeline import expand, validate  # noqa: E402
 from fakes import Case  # noqa: E402
 from workshop.sources import Ticket  # noqa: E402
-from test_engine_proof import REVIEW, TEST, built  # noqa: E402
+from test_engine_proof import REVIEW, TEST, built, left_as_it_is  # noqa: E402
 
 TASKS = "# Plan\n\n## Done when\n\n- A locked account is refused.\n- It stays locked.\n- The message reads well.\n\nBug: no\nVERDICT: READY\n"
 CODE = "    assert login('sam', 'wrong').refused_for_good"
@@ -210,7 +210,7 @@ class Proved(Hidden):
     def test_a_proof_passed_before_they_ran_says_so(self):
         run = self.to_implement()
         for _ in range(3):
-            run = self.build(run, "Done.")
+            run = left_as_it_is(self, self.build(run, "Done."))
         self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
         run = self.engine.accept(run)
         self.finish_agent(run, run.step_agent, "ai-review", REVIEW)

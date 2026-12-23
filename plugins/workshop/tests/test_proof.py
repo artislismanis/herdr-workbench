@@ -74,10 +74,29 @@ class Criteria(unittest.TestCase):
                 self.assertEqual([row["line"] for row in found], [first, failing])
                 self.assertEqual(table_problems(found), ["B: the row says fail."])
 
+    def test_every_table_with_a_criterion_or_status_column_is_read_by_name(self):
+        ours, failing = "| A | pass | `x` |", "B: the row says fail."
+        for table, problems in {
+            "| # | Criterion | Status | Evidence |\n|---|---|---|---|\n| 2 | B | fail | `y` |\n\n| 3 | C | pass | `z` |": [failing],
+            "| # | Criterion | Status | Evidence |\n|---|---|---|---|\n| 2 | B | pass | `y` |\n\n| 3 | C | fail | `z` |\n|---|---|---|---|": ["C: the row says fail."],
+            "| Status | Criterion | Evidence |\n|---|---|---|\n| fail | B | `y` |": [failing],
+            "| Criterion | `Status:` | Proof |\n|---|---|---|\n| B | fail | `y` |": [failing],
+            "| Criterion | Status | Evidence | Notes |\n|---|---|---|---|\n| B | pass | | late |": ["B: a pass needs evidence."],
+            "| Criterion | Result | Evidence |\n|---|---|---|\n| B | fail | `y` |": ["B: the status is empty, not pass, fail or unverified."],
+            f"{self.FINDINGS}\n| Criterion | Status | Proof |\n|---|---|---|\n| B | fail | `y` |": [failing],
+        }.items():
+            for text in (report(f"{ours}\n\n{table}"), report(ours).replace(HEAD, f"{table}\n\n{HEAD}")):
+                with self.subTest(text):
+                    self.assertEqual(table_problems(criteria(text)), problems)
+
+    def test_a_table_with_other_columns_alone_is_no_criteria_table(self):
+        self.assertIsNone(criteria(report("| 1 | A | pass | `x` |").replace(HEAD, "| # | Criterion | Status | Evidence |\n|---|---|---|---|\n")))
+
     def test_a_lone_row_with_a_status_and_a_rule_below_is_no_header(self):
         for row, problem in {
             "| B | **Fail** | `y` |": "B: the row says fail.",
             "| B | fail |": "B: the row says fail.",
+            "| 2 | B | fail | `y` |": "2: the status is b, not pass, fail or unverified.",
             "| B | `pass` | |": "B: a pass needs evidence.",
         }.items():
             with self.subTest(row):
