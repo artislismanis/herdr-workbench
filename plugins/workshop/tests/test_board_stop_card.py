@@ -208,6 +208,7 @@ class Card(unittest.TestCase):
 
     setUp = Keys.setUp
     type_in = Keys.type_in
+    later = Keys.later
     sent = Keys.sent
     drawn = Keys.drawn
     spot = Keys.spot

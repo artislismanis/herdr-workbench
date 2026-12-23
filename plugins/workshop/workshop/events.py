@@ -33,7 +33,7 @@ COMMON = {
     "at": Field("when it was logged, in UTC, as `2026-11-29T12:00:00Z`"),
     "type": Field("which event it is", mark=NAME),
     "repo": Field("the repo's name in your config, `chat` for a chat call, or `workshop` for what belongs to no repo", mark=NAME),
-    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `suite` for a full test suite outside any run, `trial` for a read of a trial's result, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board", mark=ID, sent_as="ticket"),
+    "key": Field("the run's key, a chat call's name, `auto_approve` for a reset of a source, `watch` for the PR watch's own totals, `dns` for this machine's name resolution, `suite` for a full test suite outside any run, `trial` for a read of a trial's result, `merge` for a merge of a PR with no run, `checkout` for a repo's main checkout, or `board` for what you do on the board, or `asks` for a question from the Lead", mark=ID, sent_as="ticket"),
 }
 REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")

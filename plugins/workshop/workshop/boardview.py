@@ -19,7 +19,7 @@ from .pipeline import shipped
 from .prs import FAILING
 from .review import section
 from .settle import Hold, asleep
-from .store import Run, Store, stamp
+from .store import Run, Store, read_state, stamp
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
 from .usage import DAY, KEEP_DAYS, by_load, outlook, top, totals, week_cost
 
@@ -210,7 +210,7 @@ def stage_state(run: Run, indexes: list[int]) -> tuple[str, str, str]:
 
 def moved_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
     """When each run last moved, which its age counts from. What you did is left out, as a talk leaves it stopped."""
-    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped", "board_ask") and not e.get("scorer")}  # the watch and the scorers change nothing you're waiting to do
+    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped", "board_ask", "decided") and not e.get("scorer")}  # the watch and the scorers change nothing you're waiting to do
 
 
 def stopped_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], float]:
@@ -220,7 +220,7 @@ def stopped_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], float]:
 
 def recent(events: list[dict[str, Any]], count: int) -> list[Line]:
     lines = []
-    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow", "watch_read", "finding", "scored", "board_ask", "board_session")][-count:]):
+    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow", "watch_read", "finding", "scored", "board_ask", "board_session", "decided")][-count:]):
         style = "red" if e["type"] in BAD_EVENTS else "green" if e["type"] in GOOD_EVENTS or e.get("state") == "done" else "dim"
         what = " ".join(part for part in (e["type"] if e["type"] != "step" else "", e.get("step", ""), e.get("state", "")) if part)
         what += f" by {e['by']}, not approved" if e["type"] == "merged" and not e.get("approved") else ""
@@ -617,12 +617,12 @@ class Standing:
     @classmethod
     def of(cls, store: Store, reviewable: Callable[[Run], bool], now: float, hours: float = DONE_HOURS) -> "Standing":
         """From the files alone, as `needs-you`, the reminders and the sidebar read it."""
-        return cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=store.read(BASES))
+        return cls(store.all(), read_state(store, SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=read_state(store, BASES))
 
     @classmethod
     def settled_in(cls, store: Store, now: float, hours: float = DONE_HOURS) -> set[tuple[str, str]]:
         """Only which runs have settled, for the count of what waits on you."""
-        return set(cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), lambda run: False, store.history(), now, settle.load(store), hours, rows=False).settled)
+        return set(cls(store.all(), read_state(store, SNAPSHOT).get("prs", {}).get("items", []), lambda run: False, store.history(), now, settle.load(store), hours, rows=False).settled)
 
     def keep(self, store: Store) -> None:
         """What it found settled stays settled, and a snooze that has ended or a settle that has lapsed goes."""

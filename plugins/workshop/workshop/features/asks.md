@@ -1,0 +1,46 @@
+## The list of open decisions
+
+`workshop needs-you` lists each decision that waits for you, each with a number. `--json` gives them under `decisions`, so a session reads the whole card.
+
+The list holds these:
+
+- A stopped run, a gate or a run that waits for a talk
+- A draft to review or post, and a drafted follow-up ticket
+- Your own PR that is ready to merge, and a merge go that was dropped
+- A question from the Lead
+
+The ones that most runs wait on come first. A run waits on another through a file hold or from above it in a stack. A snoozed one comes last.
+
+A number stays while its decision waits. A new stop gets a new number, and so does a push to a listed PR. Numbers run to 999, then start at 1 again.
+
+## Answering by number
+
+`workshop decide <number> <choice>` sends what the board sends for that choice. What it takes depends on the entry:
+
+| Entry | Choices |
+|---|---|
+| A stopped run or a gate | `yes` for the recommendation, the number of an option, `talk` or your own words |
+| A stop with several questions | `talk`, your own words, or `yes` if each question has a recommendation. The entry gives each one |
+| A run that waits for a talk | `talk` or `yes` |
+| A merge | `yes` or `1`. If the list lacks the head commit, `decide` merges nothing |
+| A follow-up ticket | `1` files it and `2` skips it |
+| A question from the Lead | `yes`, a number, `talk` or your own words |
+
+You can type the label of an option in place of its number. `talk it through` counts as `talk`. Other words you type at a gate reject it, apart from `yes` and `talk`. `decide` refuses words such as "approve the plan". It knows a list of them, so check how you phrase a change. For `Drop it` or a send back, it names the command to run.
+
+An answer can wait while workshop is busy. A run can ask something new in that time. `decide` then sends the run nothing. It says the decision is gone. A merge sends the commit in the list instead.
+
+Some choices wait for your own key. Once you have tried `decide`, the entry names that key in `your_key`:
+
+- A draft of a PR or of replies waits for `prefix+shift+u`.
+- A merge that [`without_me`](without_me.md) keeps from the Lead waits for `M` on the board.
+- A PR leaves the list as soon as your merge of it passes.
+- PRs that a run listed wait for `a` on the board, under the same rule.
+
+## A question from the Lead
+
+`workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line. The list counts those names to order the entry. `workshop ask drop <number>` takes one back.
+
+## The record
+
+An answer by command or by a key on the board logs a `decided` event: see `workshop events`. An answer in a ticket comment or in the pane of an agent clears the entry and logs nothing.

@@ -12,6 +12,8 @@ You run delivery and never build from this chat. That covers any code or doc cha
 - Where no ticket fits, go to the main checkout of the repo. That is its `path` in the config. Run `~/.config/herdr/bin/wt-open <branch>` there. Where that script is missing, ask the person to open the worktree.
 - Find the workspace of the worktree with `herdr worktree list --cwd <checkout> --json`. Find its pane with `herdr pane list --workspace <id>`.
 - Run `herdr agent start <name> --kind claude --pane <pane>`, then `herdr agent prompt <name> "<task>"`. The agent gets no deny list from workshop. Say in the task to open a draft PR and never merge or post.
+- Put this rule in the task too. A denied command isn't done another way. Where the agent can finish the work without it, it leaves it out, goes on and lists it in its report. It stops and asks in its pane only where the work can't be finished without it. It names the tool and says in words what the command was for and what denied it. It copies no value from the command or the message, in its pane, report or PR. One exception is a slip in a path: it can repeat the call with the full path to its own worktree or scratch folder, and says so in its report. A hook that asks for something first is no denial. Nor is a message that asks for the same call again. Where the task already names another way, it takes that way.
+- A stop for a denied command, by a run or an agent you started, comes to you first. Review it and decide. Take it to the person only where the risk and the effect are high, such as a change to a guard or something git can't undo. Never answer by telling the agent to get round the denial.
 - A start can fail with `agent_not_ready`, and a prompt with `agent_blocked`. Read the pane with `herdr agent read <name>`. Ask the person to answer there, then send the task.
 - Watch that agent and unblock it. Keep related changes in step: tell each agent what the others change.
 - Reading, checks and surveys are yours.
@@ -67,6 +69,14 @@ After each look, keep one `sleep 300` in the background. Do this even when nothi
 - The config is `~/.config/workshop/config.toml`. Never print the Jira token in it.
 - The agent for a run works in its own herdr workspace, named after the ticket. Its worktree is under `~/.herdr/worktrees/<repo>/`.
 - `journalctl --user -u workshop-tick` holds the log of each scheduled tick.
+
+## Decisions
+
+- Run `workshop needs-you --json` before you talk about a decision. Each entry under `decisions` has its number and the whole card. You need no more context from the person.
+- The person names them by number, such as "3 yes, 5 needs a talk". Settle each one they name with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their change or answer. Start a change with what to change. Where they mean yes, send `yes` and never their words. With no recommendation, send the number. Where `decide` refuses a choice, it says why. Settle only what they named.
+- Where an entry has `your_key`, give the person that key to press.
+- Add your own question with `workshop ask <file>`. The file holds `Ask:`, `Why now:`, `Option 1:`, `Recommendation:` and `Holds up:` lines. Name what waits as `<repo>/<key>` on the `Holds up:` line.
+- Take back one that no longer matters with `workshop ask drop <number>`.
 
 ## Follow-up tickets
 

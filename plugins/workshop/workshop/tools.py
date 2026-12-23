@@ -637,7 +637,7 @@ def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
     """The environment of this process, less any GitHub token, with env laid over it. A Lead's token is for its own commands, so an agent or a repo command that sets none gets none."""
     return {k: v for k, v in os.environ.items() if k not in TOKEN_KEYS} | (env or {})
 SESSION_HOOK = "workshop session-token"
-GUARD_HOOK = "workshop acting-guard"
+GUARD_HOOK = transcripts.GUARD_HOOK
 LEAD_HOOK = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "workshop acting-guard lead || exit 2"}]}]}
 HIDE_TIMEOUT = 30  # seconds, far over what a large output takes, as one that times out goes through unhidden
 
@@ -1626,6 +1626,9 @@ class Tools:
     def refused(self, work: Path, since: float) -> list[str]:
         return transcripts.refused(transcripts.transcripts(work), since)
 
+    def denied_calls(self, work: Path, since: float, until: float) -> list[tuple[str, str, str]]:
+        return transcripts.denials(transcripts.transcripts(work), since, until)
+
     def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
         """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
         home = str(Path.home())
@@ -2007,6 +2010,13 @@ class Tools:
 
     def merging(self, work: Path) -> bool:
         return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"], cwd=work, capture_output=True).returncode == 0
+
+    def clashing(self, work: Path, commit: str) -> list[str]:
+        """The files a merge of a fetched commit would leave in conflict. The checkout isn't touched."""
+        done = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", commit], cwd=work, capture_output=True, text=True)
+        if done.returncode not in (0, 1):
+            raise ToolError(f"git merge-tree failed: {done.stderr.strip()}")
+        return done.stdout.splitlines()[1:]
 
     def merge_in(self, work: Path, commit: str) -> None:
         """Merges a commit that's been fetched into HEAD. One that fails leaves the checkout as it was."""

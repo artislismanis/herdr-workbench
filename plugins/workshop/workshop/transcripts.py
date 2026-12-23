@@ -104,6 +104,37 @@ def refused(folder: Path, since: float) -> list[str]:
 REFUSALS = re.compile(r"^Permission to use |File is in a directory that is denied by your permission settings| was blocked by a deny rule")
 
 
+GUARD_HOOK = "workshop acting-guard"
+# How each kind of rule words its refusal, from the start of the result, so output that only quotes one never counts. A hook that asks for a step first is none of these: features/denied.md.
+DENIALS = {
+    "bash_rule": DENIED,
+    "tool_rule": re.compile(r"^Permission to use \S+( .*)? has been denied\.$", re.DOTALL),
+    "path_rule": re.compile(r"^(<tool_use_error>)?(File is in a directory that is denied by your permission settings|(\S+ (from|to)|Output redirection to) '[^\n]*' was blocked by a deny rule|\S+ reads '[^\n]*' after a cd whose target cannot be resolved, and a deny rule )"),
+    "auto_mode": re.compile(r"^Permission for this action was denied by the Claude Code auto mode classifier\."),
+    "safety_check": re.compile(r"^Permission for this command was denied by a built-in Claude Code safety check"),
+    "guard": re.compile(rf"^PreToolUse:\w+ hook error: \[{GUARD_HOOK}\]: Refused: "),
+}
+
+
+def denials(folder: Path, since: float, until: float) -> list[tuple[str, str, str]]:
+    """Each call a rule denied in this window, in the session's transcripts and its subagents', as its id, tool and kind of rule. Nothing of the call or the message."""
+    found: dict[str, tuple[str, str, str]] = {}  # by the call's id, as two transcripts can hold one call
+    for path in folder.glob("**/*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        tools: dict[str, str] = {}
+        for entry in entries(path):
+            for block in blocks(entry):
+                if block.get("type") == "tool_use":
+                    tools[str(block.get("id"))] = str(block.get("name"))
+                elif block.get("type") == "tool_result" and block.get("is_error") and (call := str(block.get("tool_use_id"))) in tools:
+                    said = _result_text(block.get("content"))
+                    kind = next((kind for kind, wording in DENIALS.items() if wording.match(said)), "")
+                    if kind and (at := when(entry)) is not None and since <= at <= until:
+                        found[call] = (call, tools[call], kind)
+    return list(found.values())
+
+
 def _result_text(content: object) -> str:
     return content if isinstance(content, str) else plain(content)
 
