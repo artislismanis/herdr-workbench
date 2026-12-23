@@ -14,9 +14,12 @@ def _end(run: Run) -> int:
     return run.until or len(run.pipeline["steps"])
 
 
-def _next(run: Run, at: int) -> str:
-    steps = run.pipeline["steps"]
-    return steps[at + 1]["id"] if at + 1 < _end(run) else "the end of the run"
+def _next(run: Run, at: int, paired: bool = False) -> str:
+    """The step after `at`. `paired` asks from the two reviews, which drop the steps of a conflict fix."""
+    for one in run.pipeline["steps"][at + 1 : _end(run)]:
+        if not (run.leaves_out(one) or paired and run.base_tip and one.get("clash")):
+            return one["id"]
+    return "the end of the run"
 
 
 def _spent(run: Run, step: dict[str, Any], rule: dict[str, Any]) -> bool:
@@ -47,7 +50,7 @@ def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | 
         return f"leads to what {other['id']} asked for, which is still held" + (", with these findings" if step in who else "")
     caveat = f", though {other['id']} reads first where it must" if theirs == "current" else ""
     if move == "on":
-        return f"goes on to {_next(run, run.after_pair() - 1)}{caveat}"
+        return f"goes on to {_next(run, run.index_of(pair[1]['id']), paired=True)}{caveat}"
     return _plain(run, step, verdict, rule) + caveat
 
 

@@ -203,13 +203,19 @@ class Keeping:
         self.save(run)
 
     def _drop_clash_fix(self, run: Run) -> None:
-        """Takes the added steps out once the merge is pushed, so no later round runs them again."""
+        """Once the merge is pushed, its steps and its base go."""
+        self._drop_clash_steps(run)
+        run.base_tip = ""
+
+    def _drop_clash_steps(self, run: Run) -> None:
+        """Takes the added steps out, so no later round runs them again."""
+        if not any(s.get("clash") for s in run.pipeline["steps"]):
+            return
         steps = run.pipeline["steps"]
         before, added = (sum(bool(s.get("clash")) for s in part) for part in (steps[: run.step], steps))
         run.pipeline["steps"] = [s for s in steps if not s.get("clash")]
         run.step -= before
         run.until -= added if run.until else 0
-        run.base_tip = ""
         run.loops.pop("qa", None)  # else `qa` of the build starts with rounds used
 
     def _fix_checks(self, run: Run, work: Path) -> list[str]:

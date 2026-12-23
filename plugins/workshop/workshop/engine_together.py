@@ -17,7 +17,9 @@ class Together:
         pair = run.reviewers()
         assert pair is not None
         if not self._act_on_reviews(run, pair):
-            run.step, run.phase = run.after_pair(), ""
+            if run.base_tip:  # both have read the fix, so its steps don't run again
+                self._drop_clash_steps(run)
+            run.step, run.phase = run.index_of(pair[1]["id"]) + 1, ""
 
     def _reviews_hold(self, run: Run, step: dict[str, Any] | None) -> bool:
         """Keeps a step after `security` from starting over a verdict on record. It reads the record alone, so it holds where the pairing fails."""
