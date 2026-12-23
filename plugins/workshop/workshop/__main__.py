@@ -177,7 +177,8 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
             print(f"{'held':9} {run.repo}/{run.key} {step} {run.reason} Held for {ago(engine.clock() - run.held_since)}.")
             continue
         queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
-        print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
+        aside = f" On hold: {run.hold_reason}" if run.hold_reason else ""
+        print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}{aside}")
     for run in runs:
         if run.status == "done" and not (run.landed or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
             print(f"unlanded {run.repo}/{run.key} {' '.join(why.split())}")

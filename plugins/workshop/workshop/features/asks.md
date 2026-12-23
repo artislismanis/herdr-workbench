@@ -39,7 +39,7 @@ Some choices wait for your own key. Once you have tried `decide`, the entry name
 
 ## A question from the Lead
 
-`workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line. The list counts those names to order the entry. `workshop ask drop <number>` takes one back.
+`workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line. The list counts those names to order the entry. While the question is open, the tick [leaves each named run alone](hold.md#an-open-question-holds-too). `workshop ask drop <number>` takes one back.
 
 ## The record
 

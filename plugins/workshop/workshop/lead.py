@@ -158,6 +158,13 @@ def still(engine: Engine, run: Run, seen: dict[str, Any]) -> bool:
     return stopped(run) == seen["question"] and parks(engine, run) == seen["park"]
 
 
+def set_aside(engine: Engine, run: Run) -> bool:
+    """Whether a decision about this stop waits for you: a hold, or an open question that names the run."""
+    from .features.asks import held_up  # here, as asks.py imports files that import this one
+
+    return bool(run.hold_reason) or f"{run.repo}/{run.key}" in held_up(engine.store)
+
+
 def spent_today(engine: Engine, step: str = "lead") -> float:
     today = datetime.now(UTC).strftime("%Y-%m-%d")
     return sum(e.get("usd") or 0.0 for e in engine.store.history() if e["type"] == "spent" and e.get("step") == step and e["at"].startswith(today))
@@ -242,6 +249,8 @@ def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
 
 def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, Any] | None:
     """The agent's part, which changes no run, so it can run outside the lock."""
+    if set_aside(engine, run):
+        return None
     if capped(engine, run):
         return consult_capped(engine, run, settings)
     reason = stopped(run)
@@ -287,6 +296,12 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
     earlier, stop = seen_of(files), parks(engine, run)
     if settings.get("enabled") is False or earlier.get("after", 0) > engine.clock() or earlier.get("stop") == stop or spent_today(engine, STOPS_SPEND) >= settings.get("stops_usd", STOPS_USD):
         return None
+    try:  # after the cheap checks, as it can read the ticket
+        if engine.high_risk(run)[0]:
+            return None
+    except STOPS as failed:  # unknown isn't low, so the next tick asks again
+        engine.store.event(run, "check_failed", reason=f"lead agent: {failed}")
+        return None
     named = re.search(r"See (\S+?)\.?$", run.reason)
     report = Path(named[1]) if named else files / "ai-review.md"
     text = read(report)
@@ -329,7 +344,7 @@ def resume_at(engine: Engine, run: Run) -> float:
 
 def resume(engine: Engine, run: Run) -> Run:
     """Runs the step again once its reset has passed and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
-    if not (at := resume_at(engine, run)):
+    if set_aside(engine, run) or not (at := resume_at(engine, run)):
         return run
     files = engine.store.files(run)
     write(files, seen_of(files) | {"resume": {"since": run.started_at, "at": at}})
@@ -381,7 +396,7 @@ def look(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
 def consult(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, str] | None:
     """The agent's part, which changes no run, so it can run outside the lock."""
     asked = question(run)
-    if not asked or settings.get("enabled") is False:
+    if not asked or settings.get("enabled") is False or set_aside(engine, run):
         return None
     files = engine.store.files(run)
     earlier = seen_of(files)
