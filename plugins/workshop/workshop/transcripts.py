@@ -118,21 +118,31 @@ DENIALS = {
 
 def denials(folder: Path, since: float, until: float) -> list[tuple[str, str, str]]:
     """Each call a rule denied in this window, in the session's transcripts and its subagents', as its id, tool and kind of rule. Nothing of the call or the message."""
-    found: dict[str, tuple[str, str, str]] = {}  # by the call's id, as two transcripts can hold one call
+    return list({call: (call, tool, kind) for call, tool, kind, _ in _denied(folder, since, until)}.values())  # two transcripts can hold one call
+
+
+def denied_commands(folder: Path) -> dict[str, str]:
+    """Each denied call's Bash command in full, or "" for another tool, by the call's id. For memory only: a command can hold a token."""
+    return {call: command for call, _, _, command in _denied(folder, 0, float("inf"))}
+
+
+def _denied(folder: Path, since: float, until: float) -> Iterator[tuple[str, str, str, str]]:
     for path in folder.glob("**/*.jsonl"):
         if path.stat().st_mtime < since:
             continue
         tools: dict[str, str] = {}
+        commands: dict[str, str] = {}
         for entry in entries(path):
             for block in blocks(entry):
                 if block.get("type") == "tool_use":
                     tools[str(block.get("id"))] = str(block.get("name"))
+                    if block.get("name") == "Bash":
+                        commands[str(block.get("id"))] = str(fields(block.get("input")).get("command", ""))
                 elif block.get("type") == "tool_result" and block.get("is_error") and (call := str(block.get("tool_use_id"))) in tools:
                     said = _result_text(block.get("content"))
                     kind = next((kind for kind, wording in DENIALS.items() if wording.match(said)), "")
                     if kind and (at := when(entry)) is not None and since <= at <= until:
-                        found[call] = (call, tools[call], kind)
-    return list(found.values())
+                        yield call, tools[call], kind, commands.get(call, "")
 
 
 def _result_text(content: object) -> str:
@@ -143,6 +153,7 @@ def touched(folder: Path, since: float, until: float, spots: list[str], codes: s
     """The calls in this window, in the session's transcripts and its subagents', that reached the hidden tests, each as its tool and the first line of its input: those that got through, then those the settings refused. A call counts when its input names the folder in any of its `spots`, or its output holds the folder's full path or a line from `codes`, unless `known` says that line is already at the base. Only calls and their outputs are read: Claude Code copies the deny rules, which name the folder, into every transcript.  No output goes in the result, as the builder reads what's recorded."""
     reached: dict[str, str] = {}
     refused: dict[str, str] = {}
+    hidden_lines: set[str] = set()  # labels of denied Bash calls, named by their tool alone, once counted
     pending: list[tuple[str, str, set[str]]] = []
     calls: dict[str, tuple[str, bool]] = {}  # by transcript and id: its label, and whether its input names the folder
     for path in folder.glob("**/*.jsonl"):
@@ -162,6 +173,8 @@ def touched(folder: Path, since: float, until: float, spots: list[str], codes: s
                     said = _result_text(block.get("content"))
                     label, named = calls.get(key, ("output", False))
                     denied = bool(block.get("is_error")) and REFUSALS.search(said) is not None
+                    if label.startswith("Bash:") and block.get("is_error") and (denied or any(wording.match(said) for wording in DENIALS.values())):
+                        hidden_lines.add(label)
                     if named:
                         (refused if denied else reached)[key] = label
                     elif since <= at <= until and denied:
@@ -176,7 +189,8 @@ def touched(folder: Path, since: float, until: float, spots: list[str], codes: s
     for key, label, found in pending:
         if found - old:
             reached[key] = label
-    return list(dict.fromkeys(reached.values())), list(dict.fromkeys(refused.values()))
+    got_through, turned_away = (["Bash" if label in hidden_lines else label for label in dict.fromkeys(found.values())] for found in (reached, refused))
+    return got_through, turned_away
 
 
 def entries(path: Path) -> Iterator[dict[str, Any]]:

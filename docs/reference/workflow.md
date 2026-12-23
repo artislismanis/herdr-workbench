@@ -79,6 +79,8 @@ Where a pipeline has the [`evidence` step](pipelines.md#pipelines) and it couldn
 
 The board shows the reason and the report, so you shouldn't need to open the workspace to decide.
 
+Two things stay in the pane of the agent, which you open with `g`. One is the full text of a [denied command](../../plugins/workshop/workshop/features/denied.md#what-leaves-the-machine). The other is what the pane showed at a stop.
+
 ## Answering
 
 Press `a` on anything stopped for you. A card opens at the bottom with a short brief and the question, the options, and room to write your own. Choose with a number or with up and down, or start typing. `enter` confirms. `tab` moves to the next stopped run, and the card links to the report, diff and run ([keys](board.md#board)). If that run has another question, it follows straight away, unless another card is open. When the run is done, the board tells you and moves to the next thing that needs you, for `a` to pick up. `d` drops the run. An open card stays until you close or answer it. If its run has [moved on](board.md#board), your answer isn't sent. When one answer isn't enough, choose Talk it through: Claude opens beside the run, already briefed on why it stopped, and the run waits until you come back and answer it. `workshop talk <key>` does the same from a terminal.

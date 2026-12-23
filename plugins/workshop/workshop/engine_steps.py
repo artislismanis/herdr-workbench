@@ -13,13 +13,13 @@ from typing import Any
 
 from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, sharing, step_prompt, waits_reason
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, scrubbed, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
 from .store import Run
-from .tools import HUNG, PREFLIGHT_SECONDS, launch_profile
+from .tools import HUNG, PREFLIGHT_SECONDS, denied_label, launch_profile
 
 
 
@@ -117,11 +117,19 @@ class Steps:
         kind = on_screen(self.tools.screen_text(pane))
         if kind in (AUTO_MODE, AUTO_MODE_OFFER):
             return f"{reason}. The agent sits at {kind}. Press esc in its pane, then retry."
-        shown = self.tools.screen(pane)
-        return f"{reason}. The pane shows: {shown}" if shown else reason
+        return f"{reason}. Look in the agent's pane for what it shows."  # not quoted: it can show a denied command
 
     def _flag(self, agent: str) -> Path:
         return self.store.root / "agent-settings" / f"{agent}.json"
+
+    def _scrub(self, run: Run, text: str) -> str:
+        return scrubbed(text, self.tools.denied_commands(Path(run.worktree))) if run.worktree else text
+
+    def _deny_rules(self, run: Run) -> list[str]:
+        try:
+            return json.loads(self._flag(run.step_agent or run.agent).read_text(encoding="utf-8"))["permissions"]["deny"]
+        except (OSError, ValueError, KeyError):
+            return []  # the label then gives the kind of rule alone
 
     def _wrote_kind(self, run: Run, kind: str, own: bool = False) -> None:
         """The local settings now hold this kind's token, which a resume after a herdr restart gives whoever it brings back. The run's agent holding another kind starts again at its next step, and a talk beside it is closed."""
@@ -280,8 +288,7 @@ class Steps:
         limit = step.get("minutes", STEP_TIMEOUT / 60) * 60
         # Outside the agent's own time limit, which a status other than working never reaches. A usage limit's wait doesn't count.
         if said in ("working", "blocked", "unknown") and run.deadline_from and not run.resumes_at and self.clock() - run.deadline_from > 2 * limit:
-            tail = self._tail(run)
-            raise Park(f"{step['id']} passed its deadline of {int(2 * limit // 60)} minutes, twice its time limit. It had said {said} for {int((self.clock() - run.seen_since) // 60)} minutes." + (f" Its pane: {tail}" if tail else ""))
+            raise Park(f"{step['id']} passed its deadline of {int(2 * limit // 60)} minutes, twice its time limit. It had said {said} for {int((self.clock() - run.seen_since) // 60)} minutes. Look in its pane for where it stopped.")
         # The report, or a diagnostic's premise.md, ends the round, even with a background task the transcript never closed, such as one it killed.
         if status not in ("working", "blocked", "gone") and not self._reported(run, step) and not self._diagnosed(run, step) and self.tools.background(Path(run.worktree), run.started_at):
             status = "working"  # it ended its turn to wait for its own background work, and wakes when that's done
@@ -304,8 +311,7 @@ class Steps:
             if waited <= self.prompt_minutes * 60:
                 return
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
-            shown = self.tools.screen(run.step_pane if run.step_agent else run.pane)
-            raise Park(f"Agent {agent} {WAITING}" + (f": {shown}." if shown else ".") + f" It had said blocked for {int(waited // 60)} minutes.")
+            raise Park(f"Agent {agent} {WAITING}. It had said blocked for {int(waited // 60)} minutes. Look in its pane for what it asks.")
         if status == "unknown" and not self._reported(run, step) and not self._ask_file(run).exists() and not self._diagnosed(run, step):
             return  # only the report, or a question, proves a turn ended
         if status == "gone":
@@ -331,7 +337,7 @@ class Steps:
             return
         still = self.clock() - max(run.moved_at, run.started_at)
         if still > self.quiet_minutes * 60:
-            raise Park(f"Agent {agent} showed nothing new for {int(still // 60)} minutes, with no new commit, while herdr said it was working. Its pane: {self._tail(run)}")
+            raise Park(f"Agent {agent} showed nothing new for {int(still // 60)} minutes, with no new commit, while herdr said it was working. Look in its pane for where it stopped.")
 
     def _moved(self, run: Run) -> bool | None:
         """Whether the agent's pane or branch head changed since the last look, or None if the pane can't be read."""
@@ -343,10 +349,6 @@ class Steps:
             return False
         run.pane_mark, run.moved_at = mark, self.clock()
         return True
-
-    def _tail(self, run: Run) -> str:
-        shown = self.tools.pane_text(run.step_pane if run.step_agent else run.pane)
-        return " | ".join(line.strip() for line in shown.splitlines() if line.strip())[-300:]
 
     def _unchanged(self, run: Run, step: dict[str, Any]) -> bool:
         """A read-only step that passed, or wrote its text for, this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
@@ -902,16 +904,14 @@ class Steps:
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)
         if ask.exists() and (told := self._card_back(run, step, ask)):
-            run.refused_early += [c for c in (self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []) if c not in run.refused_early]
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, told)
             return
         if ask.exists():
             self._record_heads(run)
-            denied = [*run.refused_early, *(c for c in (self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []) if c not in run.refused_early)]
-            run.refused_early = []
+            denied = run.denied_step.get(step["id"], [])
             run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again after the answer
-            self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}" + (refused_note(denied, run.worktree) if denied else ""))
+            self._wait(run, f"{step['id']} asks: {self._scrub(run, ask.read_text(encoding='utf-8').strip())}" + (refused_note(denied, run.worktree) if denied else ""))
             if denied:
                 self.store.event(run, "refused", step=step["id"], commands=denied)
             self._block(run)
@@ -946,6 +946,7 @@ class Steps:
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
+        run.denied_step.pop(step["id"], None)
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
         if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
@@ -980,8 +981,11 @@ class Steps:
             spent.pop("setup_tokens", None)
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
         self._log_hidden_touched(run, step, since, until)
-        for call, tool, kind in self.tools.denied_calls(Path(run.worktree), since, until):
+        new = [found for found in self.tools.denied_calls(Path(run.worktree), since, until) if found[0] not in run.denied_seen]
+        commands, rules = (self.tools.denied_commands(Path(run.worktree)), self._deny_rules(run)) if new else ({}, [])
+        for call, tool, kind in new:
             if call not in run.denied_seen:
+                run.denied_step.setdefault(step["id"], []).append(denied_label(tool, kind, commands.get(call, ""), rules))
                 run.denied_seen.append(call)
                 self.store.event(run, "denied", step=step["id"], tool=tool, kind=kind)
 

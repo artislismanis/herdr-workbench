@@ -10,7 +10,7 @@ from typing import Any
 
 from . import causes, features, where, workstreams
 from .cost import summary, total
-from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
+from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, ON_BOARD, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
 from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, outside_plan, pr_text, template_headings
 from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
@@ -380,12 +380,13 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if self.tools.ahead(work, run.base) == 0:
             raise Park("The agents changed nothing, so there is no PR to open.")
         self._push(run, work)
+        title, body = self._scrub(run, title), self._scrub(run, body)
         run.pr = self.tools.find_pr(work, run.branch)
         if run.pr and body:  # a round after rework rewrites the text too
             self.tools.edit_pr(work, run.pr, title, body)
         elif not run.pr:
             reports = [self._report(run, s) for s in run.pipeline["steps"] if s.get("publish") == "pr"]
-            body = body or (reports[0].read_text(encoding="utf-8") if reports and reports[0].exists() else f"Delivers {ticket.key}.")
+            body = body or self._scrub(run, reports[0].read_text(encoding="utf-8") if reports and reports[0].exists() else f"Delivers {ticket.key}.")
             run.pr = self.tools.create_pr(work, run.branch, run.base, title, body)
         if run.pr != run.counted_pr:  # a round of rework keeps its PR, a closed one is replaced by a new one
             self._count_outside_plan(run, work)
@@ -527,7 +528,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         report = self.store.files(run) / "report.md"
         if not report.exists():
             raise Park(f"{report} is missing, so there is nothing to post. Retry the last step to write it.")
-        text = for_readers(report.read_text(encoding="utf-8"))
+        text = for_readers(self._scrub(run, report.read_text(encoding="utf-8")))
         summary = short_summary(text)
         links, missed = self._publish(run, text)
         posted = "".join(f"\n- {found['place']}: {found['link']}" for found in links) + "".join(f"\n- {place}: not posted, as no publisher is called {place.partition(':')[0].strip()}" for place in missed)
@@ -572,6 +573,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
+        reason = self._scrub(run, reason)
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         self.store.event(run, "parked", reason=reason, yours=yours)
         self._tell(run, f"Workshop stopped: {reason}")
@@ -582,7 +584,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         run.status, run.reason, run.deadline_from = "waiting", reason, 0.0
         self.store.event(run, "waiting", reason=reason)
         asks = [item["Ask"] for item in decisions(reason)[1] if "Ask" in item]  # the brief is for the card, and the ticket keeps the record
-        self._tell(run, "Workshop needs a decision: " + " ".join(asks) if asks else f"Workshop is waiting: {reason}")
+        whole = ON_BOARD if REFUSED in reason else f"Workshop is waiting: {reason}"
+        self._tell(run, "Workshop needs a decision: " + " ".join(asks) if asks else whole)
 
     def ask_again(self, run: Run, brief: str) -> None:
         """A question workshop puts itself, such as after a refused merge. It waits as an agent's does, and the agent isn't resumed."""
@@ -596,14 +599,14 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _notify(self, run: Run, what: str, text: str) -> None:
         self.store.write(FOCUS, {"ref": [run.repo, run.key], "at": self.clock()})
-        self.tools.notify(f"Workshop: {run.key} {what}", text)
+        self.tools.notify(f"Workshop: {run.key} {what}", self._scrub(run, text))
 
     def _tell(self, run: Run, text: str) -> None:
         self._notify(run, "needs you", text)
         self._post(run, text)
 
     def _post(self, run: Run, text: str) -> None:
-        self._send(run, "comment", self.mark + text)
+        self._send(run, "comment", self.mark + self._scrub(run, text))
 
     def _move(self, run: Run, move: str) -> None:
         if move == run.moved:

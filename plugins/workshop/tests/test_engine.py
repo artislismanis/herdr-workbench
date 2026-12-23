@@ -436,7 +436,8 @@ class Parking(Case):
     def test_a_blocked_agent_says_what_its_pane_is_asking(self):
         run = self.start()
         self.tools.screens[run.pane] = "Hook asks: edit an existing test? | 1. Yes 2. No"
-        self.assertEqual(self.at_a_prompt(run).reason, "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Hook asks: edit an existing test? | 1. Yes 2. No. It had said blocked for 10 minutes.")
+        self.assertEqual(self.at_a_prompt(run).reason, "Agent ws-fd420d-de-1 is waiting for an answer in its pane. It had said blocked for 10 minutes. Look in its pane for what it asks.")
+        self.assertNotIn("existing test", "".join([*self.source.sent, *self.tools.bodies, (self.engine.store.root / "events.jsonl").read_text()]))
 
     def test_going_quiet_without_a_report_parks(self):
         run = self.start()

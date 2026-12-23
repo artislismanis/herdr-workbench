@@ -537,6 +537,7 @@ class Landing:
         if not branch or not title or branch.removeprefix("refs/heads/") == run.base or branch.startswith("-") or ":" in branch:
             raise Park(f"{asked} needs a title and a branch of the fix's own, not {run.base}, so no PR was opened.")
         work = Path(run.worktree)
+        title, body = self._scrub(run, title), self._scrub(run, body)
         url = self.tools.find_pr(work, branch) or self.tools.create_pr(work, branch, run.base, title, body)
         text = report.read_text(encoding="utf-8")
         if url not in text:

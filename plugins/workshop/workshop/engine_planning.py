@@ -110,7 +110,7 @@ class Planning:
             text = text.rstrip() + "\n\n### Handed on\n\n" + "".join(f"- {key}: {what}\n" for key, what in self._hand_on(run, source, handed))
         if len(parts) > 1 and 1 in owned:
             text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this ticket's own PR, not a limit: {_listed(owned[1])}.\n"
-        source.publish(run.key, step["section"], text, step["label"])
+        source.publish(run.key, step["section"], self._scrub(run, text), step["label"])
         source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
         self.store.event(run, "signed_off", step=step["id"], section=step["section"])
         if records:
@@ -382,9 +382,9 @@ class Planning:
             run.left_alone.append(f"{self._what(run, found)}: {why}.")
             self.store.event(run, "left_alone", ticket=key, why=why)
         elif found["action"] == "close":
-            source.close_ticket(key, self.mark + found["why"])
+            source.close_ticket(key, self.mark + self._scrub(run, found["why"]))
         else:
-            source.comment(key, self.mark + found["text"])
+            source.comment(key, self.mark + self._scrub(run, found["text"]))
 
     def _blocked(self, repo: str, key: str) -> str:
         """A finished run, dropped or not, is no longer working on its ticket."""

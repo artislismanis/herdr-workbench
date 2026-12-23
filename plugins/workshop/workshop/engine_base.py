@@ -480,6 +480,8 @@ class Park(Exception):
 
 
 REFUSED = "The settings refused the agent"
+ON_BOARD = "The run needs a decision, and the question is on the board."  # said outside in place of an agent's own words, after a denial
+DENIED_TEXT = "<denied command>"
 
 
 def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
@@ -493,10 +495,31 @@ def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
     return [f"{step} reached the hidden acceptance tests in {reached[step]} {'call' if reached[step] == 1 else 'calls'}." for step in reached if reached[step]] + [f"{step} tried to reach the hidden acceptance tests, and the settings refused {refused[step]} {'call' if refused[step] == 1 else 'calls'}." for step in refused if refused[step]]
 
 
+def scrubbed(text: str, commands: dict[str, str]) -> str:
+    """Text an agent wrote, less what of a denied command can be told: each whole command, its lines up to a heredoc, and anything that looks like a secret. With no denied call, the text as it was."""
+    if not commands:
+        return text
+    from .features.hide_tokens import hide  # here, as `workshop update` loads no feature file
+
+    spans: set[str] = set()
+    for command in commands.values():
+        spans.add(command)
+        for line in command.split("\n"):
+            spans.add(line)
+            if "<<" in line:
+                break  # a heredoc's body is often a whole document, which the text may rightly repeat
+        masked = hide(command)
+        spans.update(word for word in re.findall(r"""[^\s"'`=:;,]{8,}""", command) if word not in masked)
+    for span in sorted({span.strip() for span in spans}, key=len, reverse=True):
+        if len(span) >= 8:  # shorter, such as `fi` or `EOF`, would cut up ordinary words
+            text = text.replace(span, DENIED_TEXT)
+    return hide(text)
+
+
 def refused_note(denied: list[str], worktree: str) -> str:
     """A yes can't lift a deny rule, so the person runs it or names another way."""
-    shown = "\n".join(f"- `{command}`" for command in denied[:3])
-    return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nRun what you agree to yourself in `{worktree}`, then answer that it's done. Or answer with another way."
+    shown = "\n".join(f"- {label}" for label in list(dict.fromkeys(denied))[:3])
+    return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nThe full command is in the agent's pane, which stays open. Run what you agree to yourself in `{worktree}`, then answer that it's done. Or answer that it goes on without it."
 
 
 PLACES = "places.md"  # where you confirmed an analysis report goes, one place a line

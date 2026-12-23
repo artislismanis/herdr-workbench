@@ -61,7 +61,7 @@ class Run:
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
     reworking: list[str] = field(default_factory=list)  # the [sender, step, round] of a send-back, until that step ends, for where.md
-    refused_early: list[str] = field(default_factory=list)  # commands the settings refused before a card went back for a rewrite, kept for the wait
+    denied_step: dict[str, list[str]] = field(default_factory=dict)  # by step id, the program and rule of each call denied it. Never the command
     denied_seen: list[str] = field(default_factory=list)  # ids of the denied calls already logged, so none is logged twice
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it

@@ -459,9 +459,33 @@ def _flagged(drives: Iterable[str]) -> list[str]:
 
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
-    parts = [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
+    parts = _parts(command)
     patterns = [rule[len("Bash("):-1] for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW)]
     return any(_glob(pattern, part) for pattern in patterns for part in parts)
+
+
+def _parts(command: str) -> list[str]:
+    return [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
+
+
+# How the person is told of each kind in `transcripts.DENIALS`.
+DENIED_BY = {"bash_rule": "a deny rule on a Bash command", "tool_rule": "a deny rule on a tool", "path_rule": "a deny rule on a path", "auto_mode": "the check of auto mode", "safety_check": "the built-in safety check of Claude Code", "guard": "the acting guard of workshop"}
+
+
+def denied_label(tool: str, kind: str, command: str, rules: list[str]) -> str:
+    """A denied call as its program and rule. Nothing else of the command goes in: the program is named only where the rule that matched names it too. Claude Code doesn't write which rule it was, so it is matched here."""
+    if tool != "Bash":
+        return f"`{tool}`, denied by {DENIED_BY[kind]}"
+    for part in _parts(command) if kind == "bash_rule" else ():
+        bare = re.sub(r"""^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+)+""", "", part)
+        for rule in rules:
+            pattern = re.sub(r":\*$", "*", rule[len("Bash("):-1])
+            if rule.startswith("Bash(") and (_glob(pattern, part) or _glob(pattern, bare)):
+                name = next(iter(bare.split()), "").rsplit("/", 1)[-1]
+                named = re.fullmatch(r"[\w.+-]+", name) and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", pattern)
+                shown = rule.replace(f"/{Path.home()}", "~").replace(str(Path.home()), "~")
+                return f"{f'`{name}`' if named else 'a program that can’t be told'}, denied by `{shown}`"
+    return f"a Bash command, denied by {DENIED_BY[kind]}"
 
 
 def _glob(pattern: str, text: str) -> bool:
@@ -1625,6 +1649,9 @@ class Tools:
 
     def refused(self, work: Path, since: float) -> list[str]:
         return transcripts.refused(transcripts.transcripts(work), since)
+
+    def denied_commands(self, work: Path) -> dict[str, str]:
+        return transcripts.denied_commands(transcripts.transcripts(work))
 
     def denied_calls(self, work: Path, since: float, until: float) -> list[tuple[str, str, str]]:
         return transcripts.denials(transcripts.transcripts(work), since, until)

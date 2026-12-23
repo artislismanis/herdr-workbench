@@ -1644,7 +1644,8 @@ class RetryRules(Case):
         self.assertEqual((run.phase, self.tools.started, [n[:2] for n in self.tools.nudges]), ("prompted", ["ws-fd420d-de-1"], [("ws-fd420d-de-1", run.pane)]))
         run = self.later(run, self.QUIET)
         self.parks(run, "Agent ws-fd420d-de-1 showed nothing new for 20 minutes")
-        self.assertIn("Its pane: ✻ Thinking… (32m 10s)", run.reason)
+        self.assertIn("Look in its pane", run.reason)
+        self.assertNotIn("Thinking", run.reason)
         self.assertEqual(len(self.tools.nudges), 1)
 
     def test_a_quiet_pane_that_still_moves_is_left_alone(self):
@@ -1689,7 +1690,7 @@ class RetryRules(Case):
         self.tools.statuses["ws-fd420d-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
         self.assertEqual(self.later(run, 0).status, "running")
         run = self.later(run, self.PROMPT)
-        self.assertEqual((run.status, run.reason), ("parked", "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Allow edit? | 1. Yes 2. No. It had said blocked for 10 minutes."))
+        self.assertEqual((run.status, run.reason), ("parked", "Agent ws-fd420d-de-1 is waiting for an answer in its pane. It had said blocked for 10 minutes. Look in its pane for what it asks."))
 
     def test_a_blocked_pane_that_still_moves_isnt_at_a_prompt(self):
         run = self.start()
@@ -1718,13 +1719,14 @@ class RetryRules(Case):
         (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.assertEqual(self.later(run, 60).status, "waiting")
 
-    def test_a_wedged_step_stops_at_its_deadline_with_the_pane_tail(self):
+    def test_a_wedged_step_stops_at_its_deadline_and_quotes_no_pane(self):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"], self.tools.panes[run.pane] = "unknown", "line one\n\n⎿  Running tests…"
         run = self.later(run, 60)
         run = self.later(run, 2 * STEP_TIMEOUT)
         self.parks(run, "tasks passed its deadline of 90 minutes, twice its time limit.")
-        self.assertIn("It had said unknown for 90 minutes. Its pane: line one | ⎿  Running tests…", run.reason)
+        self.assertIn("It had said unknown for 90 minutes. Look in its pane", run.reason)
+        self.assertNotIn("line one", run.reason)
         self.assertIsNone(rules.match(run.reason))
 
     def test_the_deadline_outlasts_a_rule_restart_but_not_your_retry(self):

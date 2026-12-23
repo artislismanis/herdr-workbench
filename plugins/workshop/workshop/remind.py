@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 
 from .boardview import WORK, Standing, Waiting, Work, heading, working
+from .engine_base import ON_BOARD, REFUSED
 from .review import decisions
 from .store import FOCUS, Run, Store, stamp
 from .throttle import in_hours
@@ -31,7 +32,7 @@ def asked(run: Run) -> str:
         return f"Your turn on {run.current['id']}: g on the board goes there."
     if run.status == "done":
         return f"{run.pr} g on the board goes there, and prefix+shift+u there {'posts' if run.on_a_pr else 'finishes'} it."
-    return " ".join(one["Ask"] for one in decisions(run.reason)[1] if "Ask" in one) or run.reason
+    return " ".join(one["Ask"] for one in decisions(run.reason)[1] if "Ask" in one) or (ON_BOARD if REFUSED in run.reason else run.reason)
 
 
 def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, str], None], work: Work = WORK) -> dict[str, str]:

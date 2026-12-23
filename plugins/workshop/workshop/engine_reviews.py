@@ -260,13 +260,13 @@ class Reviews:
             self.store.event(run, "pushed")
         run.left_unpushed = 0
         if (body := self.store.files(run) / PR_BODY).exists():
-            self.tools.edit_pr_body(work, run.pr, body.read_text(encoding="utf-8"))
+            self.tools.edit_pr_body(work, run.pr, self._scrub(run, body.read_text(encoding="utf-8")))
             self.store.event(run, "pr_body_updated")
             self._keep_earlier(body)  # sent once, so a retry or a later round doesn't send it again
         source = self.source_for(run)
         fix = self.tools.head(work)[:7]
         for reply in self.replies(run)[run.sent:]:
-            source.reply(run.key, reply["comment"], self._marked(reply["reply"]) + (f"\n\nFixed in {fix}." if reply.get("fixed") else ""))
+            source.reply(run.key, reply["comment"], self._marked(self._scrub(run, reply["reply"])) + (f"\n\nFixed in {fix}." if reply.get("fixed") else ""))
             run.sent += 1
             self.save(run)
         run.replied = True
