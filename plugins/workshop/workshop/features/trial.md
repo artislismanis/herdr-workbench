@@ -18,7 +18,7 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 ```
 
 - A trial names a `model`, a `prompt` or both.
-- `prompt` is the prompt file of the `trial` arm. `again` is its file for later rounds. A step with its own `again` needs both.
+- `prompt` is the prompt file of the `trial` arm. `again` is its file for later rounds. If the step has its own `again`, the trial needs `prompt` and `again`.
 - `share` is a percentage above 0 and below 100.
 - `runs` is how many runs can pass unread before a warning. It defaults to 50.
 - A run in a high-risk cell, such as `M-high`, never draws an arm. It takes no part in the figures. A repo with its own `pipeline` has no cell, so its runs all draw.
@@ -31,13 +31,13 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 
 ### Send back only the faults that matter
 
-`ai-review-light.md` and `ai-re-review-light.md` send work back for three kinds of fault:
+`ai-review-light.md` and `ai-re-review-light.md` send work back only for these faults:
 
 - A done line of the ticket that isn't met.
 - Something that works at the base and breaks with the change.
 - A security problem, lost or corrupt data, or a test that tests nothing.
 
-Every other fault is a `note`. The PR text lists the open notes of `ai-review` under `## Known gaps`. A pipeline with no `pr-text` step lists none.
+Other faults are a `note`, unless they are `needs you` or `pre-existing`. The PR text lists the open notes of `ai-review` under `## Known gaps`. A pipeline with no `pr-text` step lists none.
 
 To turn it on for half the runs, save this as `~/.config/workshop/pipelines/ticket.toml`:
 
@@ -49,24 +49,24 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr",
 trial = { prompt = "ai-review-light.md", again = "ai-re-review-light.md", share = 50 }
 ```
 
-If you have that file already, add the last two lines to it. A cell you replaced needs the `trial` line too. To end the trial, take the `trial` line out.
+If you have that file, add the `trial` line under `[step.ai-review]`. Add that heading only if it is missing. A cell you replaced needs the `trial` line too. To end the trial, take the `trial` line out.
 
 The `trial` arm reads the light files. An `ai-review.md` of your own reaches only the `main` arm.
 
-Read the result a week on. Keep the lighter rule if it saves rounds and the second check finds no more serious faults than on `main`. The second check still calls every reproduced fault `blocking`, and it never reads the PR text. Expect its count to run high on the `trial` arm. Read its `independent-review.md` reports to judge how serious each fault is.
+After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The independent review must also find no more serious faults for each PR. That review still calls every reproduced fault `blocking`, and it never reads the PR text. Expect its count to run high on the `trial` arm. Read its `independent-review.md` reports to judge how serious each fault is.
 
 ### Read the result
 
 `workshop stats --by-arm` prints a row for each step, arm and model. It gives runs, pass rate, rounds and stops for you. Cost and time are averages for each run. Add `--json` for their totals.
 
-Each row counts the bugs found after the review, for the run that opened the PR:
+Each row also counts what went wrong after the review:
 
 - `second_checks`: PRs that the independent review read.
 - `second_check_bugs`: its `blocking` and `needs you` findings.
 - `ci_failures`: times the `ci` step of the run ended `FAILED`. Flaky checks count too.
-- `follow_up_fixes`: later fixes merged for the PR. Workshop looks for 14 days.
+- `follow_up_fixes`: later fixes merged for the PR. Workshop counts fixes merged within 14 days of the PR.
 
-`S-low` has no second check, so read the bugs against `second_checks`.
+`S-low` PRs get no independent review. Divide `second_check_bugs` by `second_checks`, not by `runs`.
 
 - A round passes on a verdict such as `PASS`, `READY` or `DONE`. `CHANGES_NEEDED` and `NEEDS_YOU` count against the rate. The pass rate leaves out `APPROVE`, `COMMENT` and `REQUEST_CHANGES`. Those judge the PR.
 - A trial row counts a failed start each time a run moves to `main`.
