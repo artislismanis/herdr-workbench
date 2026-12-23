@@ -288,6 +288,8 @@ def bad_lead(cfg: dict[str, Any]) -> str:
     act = lead.get("act", [])
     if not isinstance(act, list) or not all(isinstance(word, str) for word in act) or set(act) - set(ACTS):
         return f"lead.act must be a list of words from {', '.join(ACTS)}"
+    if not isinstance(lead.get("block_questions", True), bool):
+        return "lead.block_questions must be true or false"
     return ""
 
 def acts_of(cfg: dict[str, Any]) -> frozenset[str]:
@@ -403,6 +405,18 @@ def repo_of(cfg: dict[str, Any], url: str) -> tuple[str, str]:
             return name, found[3]
     raise KeyError(f"{found[1]}/{found[2]} needs a [repos] table with its path before workshop can review its PRs")
 
+def tag_cell(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> str:
+    """The size and risk of a PR's ticket, for the telemetry tags of its run alone. It's never `Run.cell`, which decides what the run does."""
+    from .without_me import cell_now, pr_tickets  # here, as without_me imports this module
+
+    try:
+        _, tickets, began = pr_tickets(engine, cfg, name, url.rstrip("/"))
+        return cell_now(engine, cfg, name, tickets, began) if tickets else "no ticket"
+    except (ToolError, OSError, ValueError, KeyError, TypeError) as why:  # a tag is never worth holding a run back
+        print(f"{url}: can't read its ticket, so its telemetry has no size or risk: {why}", file=sys.stderr)
+        return ""
+
+
 def begin_review(engine: Engine, cfg: dict[str, Any], url: str, mode: str = "") -> Run:
     name, number = repo_of(cfg, url)
     repo = cfg["repos"][name]
@@ -412,7 +426,7 @@ def begin_review(engine: Engine, cfg: dict[str, Any], url: str, mode: str = "") 
     source = PullRequestSource(path, settings["claim"] if claimed else "none", chat_of(cfg))
     key = f"pr-{number}"
     again = engine.store.exists(name, key) and engine.review_ready(engine.store.load(name, key))
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("review_pipeline", "review"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), claimed=claimed)
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("review_pipeline", "review"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), claimed=claimed)
 
 def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run:
     """The one fresh review of a delivery's draft PR. Its ticket comes from the delivery's own source, and the run is the delivery's to name."""
@@ -423,7 +437,7 @@ def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run
     delivery.reviewed_by = key  # before the start, so one that fails isn't tried again every tick
     engine.save(delivery)
     source = IndependentSource(path, lambda: _ticket_of(engine.store, cfg, delivery))
-    run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), independent=True)
+    run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, delivery.pr), independent=True)
     engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)
     return run
 
@@ -451,7 +465,7 @@ def begin_reply(engine: Engine, cfg: dict[str, Any], url: str, found: str = "") 
         found = found or old.review_findings
     source = ReplySource(path, repo.get("bots", []), found)
     again = old is not None and (engine.review_ready(old) or old.landed == "dropped")
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("reply_pipeline", "reply"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), replying=True, review_findings=found)
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("reply_pipeline", "reply"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), replying=True, review_findings=found)
 
 def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     name, number = repo_of(cfg, url)
@@ -460,7 +474,7 @@ def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     source = CiSource(path)
     key = f"ci-{number}"
     again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True)
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), fixing=True)
 
 def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     name, number = repo_of(cfg, url)
@@ -469,7 +483,7 @@ def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     source = CiSource(path)
     key = f"conflict-{number}"
     again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("conflict_pipeline", "fix-conflict"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), fixing=True, resolving=True)
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("conflict_pipeline", "fix-conflict"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), fixing=True, resolving=True)
 
 def find_ticket(engine: Engine, cfg: dict[str, Any], ticket: str, create: bool = True) -> tuple[str, str]:
     """The repo and key. A ticket's key, or words, which you've just typed, so they become the ticket being prepared."""
@@ -724,8 +738,8 @@ class Turn:
         self.place: Path | None = None
         self.mine: Any = None
 
-    def take(self, patience: float = 0, say: Callable[[str], None] | None = None, saving: bool = False) -> bool:
-        """Without patience it never goes ahead of one waiting. With it, it waits its turn, and says who holds the lock once. Where the code on disk changed since this started, it lets go and says no: a tick or an update ran meanwhile, and the next run picks the work up with the new code. A save of an act already done (`saving`) runs whatever the code."""
+    def take(self, patience: float = 0, say: Callable[[str], None] | None = None, saving: bool = False, waiting: Callable[[], None] | None = None) -> bool:
+        """Without patience it never goes ahead of one waiting. With it, it waits its turn, and says who holds the lock once. Where the code on disk changed since this started, it lets go and says no: a tick or an update ran meanwhile, and the next run picks the work up with the new code. A save of an act already done (`saving`) runs whatever the code. `waiting` is called at each look that finds the lock taken."""
         deadline = time.monotonic() + patience
         if patience:
             self._join()
@@ -740,6 +754,8 @@ class Turn:
                 if patience and not told and say:
                     told = True
                     say(busy(self.root))
+                if waiting:
+                    waiting()
                 if time.monotonic() >= deadline:
                     return False  # another tick has this, or this one waited long enough
                 time.sleep(0.2)

@@ -44,7 +44,7 @@ def _armed(run: Run, step: dict[str, Any]) -> dict[str, Any]:
 
 def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
     """Step last: a handed-over worktree's local settings swap it for self-review."""
-    return {"repo": run.repo, "ticket": run.key, "cell": run.cell or "none", "round": str(run.rounds), "role": "run", "step": step.get("id", "")}
+    return {"repo": run.repo, "ticket": run.key, "cell": run.cell or run.tag_cell or "none", "round": str(run.rounds), "role": "run", "step": step.get("id", "")}
 
 
 class Steps:
@@ -382,6 +382,11 @@ class Steps:
         said = status
         if not run.deadline_from:  # kept over a rule's restart, and set afresh after a stop or a finished step
             run.deadline_from, run.soft_spent, run.soft_told, seen = self.clock(), 0.0, False, 0.0
+            run.line_seen = self.clock()
+        now, work = self.clock(), Path(run.worktree)
+        if not run.resumes_at:  # that whole wait comes off when it ends
+            run.deadline_from += self.tools.in_line(work, run.line_seen, now)
+        run.line_seen = now
         limit = step.get("minutes", STEP_TIMEOUT / 60) * 60
         # Outside the agent's own time limit, which a status other than working never reaches. A usage limit's wait doesn't count.
         if said in ("working", "blocked", "unknown") and run.deadline_from and not run.resumes_at and self.clock() - run.deadline_from > 2 * limit:
@@ -393,13 +398,13 @@ class Steps:
             if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
                 self._end_wait(run)
                 run.started_at = self.clock()
-            if self.clock() - run.started_at > limit:
+            if now - run.started_at - self.tools.in_line(work, run.started_at, now) > limit:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
             if said == "working":  # one waiting on its own background work holds still by design
                 guidance.deliver(self, run, step)
                 self._quiet(run, agent)
                 self._stall(run, step)
-            self._wrap_up(run, step, agent, said, seen)
+            self._wrap_up(run, step, agent, said, seen and seen + self.tools.in_line(work, seen, now))
             return
         run.stalled = False
         if status == "blocked":
@@ -448,7 +453,7 @@ class Steps:
         head = self.tools.head(Path(run.worktree))
         if head != run.stall_head:
             run.stall_head, run.stall_since, run.stalled = head, self.clock(), False
-        if not run.stalled and self.clock() - max(run.stall_since, run.started_at) > self.stall_minutes * 60:
+        if not run.stalled and (now := self.clock()) - (since := max(run.stall_since, run.started_at)) - self.tools.in_line(Path(run.worktree), since, now) > self.stall_minutes * 60:
             run.stalled = True
             self.store.event(run, "stalled", step=step["id"], minutes=self.stall_minutes)
 
@@ -697,6 +702,14 @@ class Steps:
         except ValueError:  # still waiting
             return None
         return max(taken, run.started_at)
+
+    def qa_waits(self, run: Run) -> bool:
+        """Whether qa stands in line. Its empty file alone doesn't say so, as an earlier round can leave one."""
+        step = run.current
+        if not step or step["id"] != "qa" or (run.status, run.phase) != ("running", "prompted") or run.preflighting or self._gone(run):
+            return False
+        report = self._report(run, step)
+        return not report.with_suffix(".exit").exists() and self._line_taken(run, report) is None
 
     def _log_qa_tests(self, run: Run, since: float | None, finished: Path) -> None:
         """qa's own run, from when it left the line. It ends when its exit code was written, as a tick can come late."""

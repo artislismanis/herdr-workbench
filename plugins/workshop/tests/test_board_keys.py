@@ -10,10 +10,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import board as boards  # noqa: E402
 from workshop.backlog import SNAPSHOT  # noqa: E402
-from workshop.board import BACKLOG, DELIVERY, MESSAGE_SECONDS, NOTE_ROWS, OPERATE, RELEASE_WAIT, REVIEW, USUAL, WHEEL, Ask, Board  # noqa: E402
+from workshop.board import BACKLOG, DELIVERY, MESSAGE_SECONDS, NOTE_ROWS, NOW, OPERATE, RELEASE_WAIT, REVIEW, USUAL, WHEEL, Ask, Board  # noqa: E402
 from workshop.boardview import backlog, waiting, columns, deliveries, drill, refs  # noqa: E402
 from workshop.engine import APPROVALS, Engine  # noqa: E402
+from workshop.engine_base import BASES  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import FOCUS, SIZING, Run, Store  # noqa: E402
 from board_fakes import PIPELINE, Pasted, WIDE, joined, pr, run, texts  # noqa: E402
@@ -103,6 +105,8 @@ class Reach(Screen):
         self.reach = max(self.reach, x + min(columns(text), size))
 
 class Keys(unittest.TestCase):
+    DRAFT = "https://github.com/o/r/pull/9"
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -955,6 +959,188 @@ class Keys(unittest.TestCase):
         for fields in ({"mine": True, "state": "draft"}, {"mine": False, "state": "approved"}):
             self.on_pr(**fields)
             self.assertNotIn("M merge", self.board.footer().text)
+
+    def delivered_draft(self, **fields):
+        self.on_pr(url=self.DRAFT, mine=True, state="draft", **fields)
+        self.store.save(run("9", status="done", pr=self.DRAFT))
+        self.board.engine.delivered.side_effect = lambda found: found.status == "done"
+        self.board.seen = None
+        self.board.reload()
+
+    def test_your_finished_draft_merges_after_a_question_that_names_the_draft_step(self):
+        self.delivered_draft()
+        for tab in (NOW, DELIVERY):
+            self.board.tab, self.board.picked = tab, ("r", "9")
+            self.assertEqual(self.board.selected(self.board.lines(120)), ("r", "9"))
+            self.assertIn("M merge", self.board.footer().text)
+        self.board.press(ord("M"))
+        self.assertEqual(self.board.asking.question, "Merge #9 at abc1234? It leaves draft first.")
+        self.later()
+        self.assertEqual(self.sent(), ("merge", self.DRAFT, "abc1234def"))
+
+    def test_a_draft_that_moved_is_asked_about_again_with_the_draft_step(self):
+        self.delivered_draft()
+        self.board.picked, self.board.tab = ("r", "9"), DELIVERY
+        self.board.press(ord("M"))
+        self.refused()
+        self.assertEqual(self.board.asking.question, "#9 changed since you approved it. Merge it at def5678? It leaves draft first.")
+
+    def test_a_finished_fix_on_a_draft_leaves_the_delivery_to_say_if_it_merges(self):
+        self.delivered_draft()
+        self.store.save(run("ci-9", status="done", pr=self.DRAFT, fixing=True))
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab, self.board.picked = DELIVERY, self.board.standing().on("Delivery")["Needs you"][0].ref
+        self.assertIn("M merge", self.board.footer().text)
+        self.store.save(run("9", status="running", pr=self.DRAFT))
+        self.board.seen = None
+        self.board.reload()
+        self.board.picked = self.board.standing().on("Delivery")["Needs you"][0].ref
+        self.told("#9 stays a draft until r/9 has finished.")
+
+    def told(self, *words):
+        self.board.press(ord("M"))
+        self.assertIsNone(self.board.asking)
+        for word in words:
+            self.assertIn(word, self.board.footer().text)
+
+    def test_m_on_a_red_merge_says_it_is_merged(self):
+        self.store.write(BASES, {self.DRAFT: {"repo": "r", "slug": "o/r", "branch": "main", "at": 1.0, "red": ["ci"], "red_at": 1.0, "commit": "abc"}})
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab, self.board.picked = OPERATE, ("#pr", self.DRAFT)
+        self.assertEqual(self.board.selected(self.board.lines(120)), ("#pr", self.DRAFT))
+        self.told("#9 is already merged.")
+
+    def test_m_on_a_row_without_a_pr_says_so(self):
+        self.board.tab, self.board.picked = DELIVERY, ("r", "1")
+        self.told("This row has no PR to merge.")
+
+    def test_m_on_a_pr_it_cant_merge_says_why(self):
+        for fields, why in (
+            ({"mine": False, "state": "approved"}, "#9 is someone else's PR."),
+            ({"mine": True, "state": "merged", "move": "done"}, "#9 is already merged."),
+            ({"mine": True, "state": "closed", "move": "done"}, "#9 is closed."),
+            ({"mine": True, "state": "approved", "head": ""}, "The board hasn't read #9 yet. Press r."),
+            ({"mine": True, "state": "draft"}, f"No run delivered draft #9. Merge it with: workshop merge {self.DRAFT}"),
+        ):
+            with self.subTest(why):
+                self.on_pr(url=self.DRAFT, **fields)
+                self.board.shown, self.board.message = True, ""  # the last reason would hide the keys
+                self.assertNotIn("M merge", self.board.footer().text)
+                self.told(why)
+
+    def test_m_on_a_draft_with_a_run_still_going_names_it(self):
+        self.delivered_draft()
+        for key, fields in (("9", {"status": "running"}), ("ci-9", {"status": "parked", "fixing": True})):
+            with self.subTest(key):
+                self.store.save(run("9", status="done", pr=self.DRAFT))
+                self.store.save(run(key, pr=self.DRAFT, **fields))
+                self.board.seen = None
+                self.board.reload()
+                self.board.tab, self.board.picked = DELIVERY, ("r", key)
+                self.assertEqual(self.board.selected(self.board.lines(120)), ("r", key))
+                self.told(f"#9 stays a draft until r/{key} has finished.")
+
+    def test_m_on_a_run_whose_pr_the_board_hasnt_read_says_so(self):
+        self.store.save(run("9", status="done", pr=self.DRAFT))
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab, self.board.picked = DELIVERY, ("r", "9")
+        self.told("The board hasn't read #9 yet. Press r.")
+
+    def test_m_on_a_landed_run_says_how_it_ended(self):
+        for landed, why in (("merged", "#9 is already merged."), ("closed", "#9 is closed."), ("dropped", f"The run of #9 was dropped. Merge it with: workshop merge {self.DRAFT}")):
+            with self.subTest(landed):
+                self.store.save(run("9", status="done", pr=self.DRAFT, landed=landed))
+                self.store.note("r", "9", "claimed", override=False, restart=False)
+                self.board.seen = None
+                self.board.reload()
+                self.board.tab, self.board.shown, self.board.picked = OPERATE if landed == "merged" else DELIVERY, True, ("r", "9")
+                self.assertEqual(self.board.selected(self.board.lines(120)), ("r", "9"))
+                self.told(why)
+
+    def test_m_on_a_draft_with_red_or_pending_checks_says_which(self):
+        self.delivered_draft()
+        for checks, which in (("FAILURE", "checks red"), ("ERROR", "checks red"), ("PENDING", "checks pending"), ("EXPECTED", "checks pending")):
+            with self.subTest(checks):
+                self.on_pr(url=self.DRAFT, mine=True, state="draft", checks=checks)
+                self.board.tab, self.board.picked, self.board.message = DELIVERY, ("r", "9"), ""
+                self.assertNotIn("M merge", self.board.footer().text)
+                self.told(f"#9 stays a draft: {which}.")
+
+    def test_the_merge_card_gives_the_ticket_and_its_title(self):
+        self.delivered_draft()
+        (self.store.files(self.store.load("r", "9")) / "brief.md").write_text("# 9: Make it easy to find\n", encoding="utf-8")
+        self.board.tab, self.board.picked = DELIVERY, ("r", "9")
+        self.board.press(ord("M"))
+        self.assertEqual(self.board.asking.context, ("r/9: Make it easy to find",))
+        self.assertIn("r/9: Make it easy to find", "\n".join(row.text for row in self.board.note(120)))
+
+    def test_the_merge_card_of_a_pr_no_run_made_gives_its_title(self):
+        self.on_pr(mine=True, state="approved", title="Fix the typo")
+        self.board.press(ord("M"))
+        self.assertEqual(self.board.asking.context, ("Fix the typo",))
+
+    def test_the_merge_card_says_what_the_second_check_holds_against_the_pr(self):
+        self.delivered_draft()
+        self.board.tab, self.board.picked = DELIVERY, ("r", "9")
+        for record, said in (
+            ({"verdict": "not safe"}, ("Note: its second check says not safe.",)),
+            ({"verdict": "safe", "checking": "abc1234def"}, ("Note: its second check gave no verdict.",)),
+            ({"verdict": "safe"}, ()),
+        ):
+            with self.subTest(record):
+                self.store.write("second-checks.json", {"o/r#9": record})
+                self.board.asking = None
+                self.board.press(ord("M"))
+                self.assertEqual(self.board.asking.context[1:], said)
+
+    def test_the_merge_card_says_a_second_check_is_still_going(self):
+        self.delivered_draft()
+        self.store.save(run("check-9", check_of="9", start="abc1234def"))
+        self.store.write("second-checks.json", {"o/r#9": {"checking": "abc1234def"}})
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab, self.board.picked = DELIVERY, ("r", "9")
+        self.board.press(ord("M"))
+        self.assertIn("Note: its second check hasn't ended.", self.board.asking.context)
+
+    LONG = "https://github.com/artislismanis/herdr-workshop/pull/1112"
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def test_a_command_to_copy_is_one_row_on_a_narrow_board(self):
+        command = f"workshop merge {self.LONG} {self.SHA}"
+        for said, row in ((f"Check it, then run {command}", command), (f"Check it, then run `{command}`, once.", f"`{command}`"), (f"Merge it with: workshop merge {self.LONG}", f"workshop merge {self.LONG}")):
+            with self.subTest(said):
+                self.assertIn(row, [line.text for line in boards.message_rows(said, 56)])
+
+    def test_a_merge_after_command_is_one_row_too(self):
+        said = "r/5 merges only after: the release Once that's true, clear it with workshop merge-after r/5."
+        self.assertIn("workshop merge-after r/5", [line.text for line in boards.message_rows(said, 40)])
+
+    def test_a_url_in_a_message_is_never_broken(self):
+        self.assertIn(self.LONG, [line.text for line in boards.message_rows(f"{self.LONG} conflicts with main", 40)])
+
+    def test_the_command_in_a_reason_stays_and_is_drawn_and_copied_whole(self):
+        self.on_pr(url=self.LONG, mine=True, state="draft")
+        self.board.press(ord("M"))
+        command = f"workshop merge {self.LONG}"
+        self.board.clock = lambda: 10**10  # long after a message goes
+        self.board.phone = True
+        for cols, spare in ((200, 0), (50, 1)):  # a phone's board on a wide screen, then a screen narrower than the command
+            with self.subTest(cols=cols):
+                screen = Screen(cols)
+                screen.addnstr = mock.Mock()
+                self.board.draw(screen, collections.defaultdict(int))
+                drawn = [call.args for call in screen.addnstr.call_args_list]
+                y, x, _, size, _ = next(args for args in drawn if args[2] == command)
+                self.assertEqual((x, size), (0, len(command)))
+                self.assertTrue(all(args[3] > 0 for args in drawn))  # curses fails on a size of 0
+                self.assertEqual(min(args[0] for args in drawn if args[0] > y and args[2]) - y, 1 + spare)
+                self.tools.copy.reset_mock()
+                self.drag((0, y), (cols - 1, y))
+                self.tools.copy.assert_called_once_with(command)
 
     def test_a_repo_set_to_admin_says_so_before_the_merge(self):
         self.on_pr(mine=True, state="review")

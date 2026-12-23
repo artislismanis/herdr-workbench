@@ -17,7 +17,7 @@ Commands that act on a run take the lock in the order they asked, `workshop adva
 
 A file in `features/` can hold any of these names:
 
-- `COMMANDS` and `EVENTS`: a dict of name to `Command` or `Event`. Mark a command `reads=True` where it changes nothing. Run agents are [refused](safety.md#safety) the rest.
+- `COMMANDS` and `EVENTS`: a dict of name to `Command` or `Event`. Mark a command `reads=True` where it changes nothing, or acts for nobody but the agent that runs it. Run agents are [refused](safety.md#safety) the rest.
 - `check_settings(table)`: checks the config table with the same name as the file. It returns what is wrong, or an empty string.
 - `check_config(cfg)`: the same for the whole config, such as a setting in the table of each repo.
 - `doctor(cfg)`: a list of results, printed after those of workshop.
@@ -60,6 +60,8 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop status`: Every run, plus what is skipped or held. `--json` prints it for scripts.
 
+`workshop test-copy`: Makes a worktree at a commit for an agent to [try a merge in](../../plugins/workshop/workshop/features/leftovers.md#test-copies), and prints its folder.
+
 `workshop explain`: One run in detail.
 
 `workshop list`: The tickets each repo has ready.
@@ -77,6 +79,8 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 `workshop decide`: Answers [a decision by its number](../../plugins/workshop/workshop/features/asks.md#answering-by-number).
 
 `workshop ask`: Adds [a question from the Lead](../../plugins/workshop/workshop/features/asks.md#a-question-from-the-lead) to the list of open decisions, or drops one.
+
+`workshop question-guard`: The hook that refuses the Lead tab [a question dialog while a run is live](../../plugins/workshop/workshop/features/question_guard.md).
 
 `workshop status`: Lists each finished run that kept its worktree, with why. It lists each dropped run that kept its branch too. It also counts unpushed commits from reply and conflict runs, or says it can't.
 
@@ -146,9 +150,20 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop reset-auto <repo> <source>`: Starts a source's [auto-approve record](cost-and-trust.md#auto-approve-eligibility) again, such as after a revert. Yours alone: every agent is denied it.
 
-`workshop suite -- <command>`: Runs a full test suite when no other one is running on this machine. Passes on its output and exit code. The line is one for every repo and worktree, in `~/.local/state/workshop-suite`. It has no limit on total time, so run it in the background where the caller has one. The `qa` step waits in the same line, and its time limit starts when its turn does. A full `./lint.sh` waits too, and `./lint.sh <files>` and a run of named test files don't. The `test` and `preflight` commands of a repo don't either. If the running suite starts `workshop suite` again, that one runs at once. It refuses `git`, `gh`, `herdr`, `workshop`, `kill`, `rm`, `cp` or the like. It refuses `sh -c` and `env -S` too. A deny rule on one of these would miss it after `workshop suite`. It checks each word that can be the program. The first word is one. A launcher such as `env`, `nice`, `stdbuf`, `sudo`, `time`, `timeout`, `uv` or `uvx` starts another. So does `python -m`. It skips the arguments of other programs, so `pytest -k kill` runs. A word after an option can be its value. An option with `=` holds its value, and `-oL` of `stdbuf` does too. In `uv run -q pytest -k kill`, `pytest` can be the value of `-q`. The wrapper reads on to `kill` and refuses it. Write `uv run -q -- pytest -k kill` to run it. A script or `python3 -c` still gets past. The line is free once the command ends, even if workers it started still run.
+`workshop suite -- <command>`: Runs a full test suite when no other one is running on this machine. Passes on its output and exit code. The line is one for every repo and worktree, in `~/.local/state/workshop-suite`. The wait can be long, so run it in the background where the caller has a time limit. The `qa` step waits in the same line, and its time limit starts when its turn does. A full `./lint.sh` waits too, and `./lint.sh <files>` and a run of named test files don't. The `test` and `preflight` commands of a repo don't either. If the running suite starts `workshop suite` again, that one runs at once. The line is free once the command ends, even if workers it started still run.
 
-`workshop suite` stops a command that makes no progress for 3 minutes. The wait in line does not count. No progress means two things at once, for the command and every process under it. They write nothing, and they use less than 1% of one core. It stops those processes only. The command you pass ends at once, so its own traps do not run. Each process under it gets up to 30 seconds to clean up. The traps of a `qa` command do run. The exit code is 192, with one line on stderr that says why. The event `suite_hung` holds the run, the program and the seconds it had the line. A command that waits in silence on a remote service looks hung. Set `WORKSHOP_SUITE_IDLE` to more seconds for one of those, or to 0 for no limit.
+`workshop suite` checks how a command starts. It takes these starts:
+
+- `pytest`, `bats`, `npx`, `uvx` or `./lint.sh`
+- `npm test`, `npm run`, `uv run` or `poetry run`
+- `python -m pytest` or `python -m unittest`, where `python` can be a path or a version such as `python3.12`
+- `bash` or `sh`, then at once the path of a script, which holds a `/` or a `.`. A flag before the path is refused, as in `bash -e ci.sh`
+
+It refuses any other start with exit code 2 and lists these. Put a suite such as `cargo test` in a script and run that with `bash`. It reads nothing after the start, so any flag or test filter gets through. [Deny rules on `uv run` and `uvx`](safety.md#what-an-agent-is-kept-from) apply after `workshop suite` too. Those rules can't see inside a script.
+
+`workshop suite` stops a command that makes no progress for 3 minutes. The wait in line does not count. No progress means two things at once, for the command and every process under it. They write nothing, and they use less than 1% of one core. `workshop suite` also stops a command that has had the line for 45 minutes, busy or not. `qa` has no such limit. It has [its own time limit](../how-to/write-a-qa-command.md#writing-a-qa-command).
+
+Either stop ends only the command and the processes under it. The command you pass ends at once, so its own traps do not run. Each process under it gets up to 30 seconds to clean up. The traps of a `qa` command do run. The exit code is 192, with one line on stderr that says why. At a shell prompt, you see a paused job and exit code 147 instead. The command ends all the same. The event `suite_hung` holds the run, the program, the seconds it had the line and which limit it passed. A command that waits in silence on a remote service looks hung. Set `WORKSHOP_SUITE_IDLE` to more seconds for one of those, or to 0 to turn this stop off. `WORKSHOP_SUITE_LIMIT` sets the total limit in seconds. At 0 there is none.
 
 A `<key>` can also be `repo/key`, as the board names runs, which you need when two repos each have a run with that key.
 
@@ -160,7 +175,7 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 
 | Command | Top-level keys | Each entry |
 |---|---|---|
-| `status` | `runs`, `held`, `skipped`, `kept`, `unpushed`, `suite` | `runs`: the run fields. `skipped`, `kept` and `unpushed`: ticket or run to a line of text. A `kept` line starts with the worktree path, or the branch where no worktree is left. `suite`: the `command` that has the line for full test suites, its `folder`, `run` and `since`, or empty |
+| `status` | `runs`, `held`, `skipped`, `kept`, `unpushed`, `suite`, `suite_waits`, `copies` | `runs`: the run fields. `skipped`, `kept` and `unpushed`: ticket or run to a line of text. A `kept` line starts with the worktree path, or the branch where no worktree is left. `suite`: the `command` that has the line for full test suites, its `folder`, `run` and `since`, or empty. `suite_waits`: each `qa` that waits in that line, with its `run` and `since`. `behind` is the run or folder that has the line and `command` is what that one runs. Both are empty where nothing has it. `copies`: the folder of each [test copy](../../plugins/workshop/workshop/features/leftovers.md#test-copies) that stays, mapped to the reason |
 | `needs-you` | `decisions`, `runs`, `dropped_merges`, `red_bases` | `decisions`: `number`, `kind` (`stop`, `gate`, `talk`, `draft`, `merge` or `lead`), `ref`, `ask`, `why_now`, `options` (each a `number` and `text`), `recommendation` (`option` and `why`), `holds_up`, `since`, `choice` and `your_key`. `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why`. `red_bases`: `pr` and `why`, for the last red merge on each base |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `left_out` (each a `run`, `path` and `why`), `design_note` (`by`, `round` and `text`, or empty: see [design note](../../plugins/workshop/workshop/features/design_note.md)), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](tickets.md#several-sources), `ready` still lists what the others have |

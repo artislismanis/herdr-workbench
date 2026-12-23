@@ -55,9 +55,8 @@ def started(pid: int) -> str:
 SESSION = {"pid": int, "procStart": str, "sessionId": str, "cwd": str}  # what in_use reads of a session record
 
 
-def in_use(files: Path) -> set[str]:
-    """The scratchpads, by where they really are, of the sessions running now that were not given this run's folder. A record in Claude Code's sessions folder proves nothing alone: its process may have ended, or its pid gone to another, so its start time must match too. A session without a transcript or a note holds none that can be named."""
-    held: set[str] = set()
+def running() -> Iterator[dict[str, Any]]:
+    """The record of each session running now. A record in Claude Code's sessions folder proves nothing alone: its process may have ended, or its pid gone to another, so its start time must match too."""
     for record in (claude_config() / "sessions").glob("*.json"):
         try:
             session = fields(json.loads(record.read_text(encoding="utf-8")))
@@ -67,7 +66,14 @@ def in_use(files: Path) -> set[str]:
         if isinstance(pid, int) and (not Path(f"/proc/{pid}").exists() or (begun and isinstance(begun, str) and started(pid) != begun)):
             continue  # its process ended, or its pid went to another, so it protects nothing
         if not all(isinstance(session.get(name), kind) and session.get(name) != "" for name, kind in SESSION.items()):
-            raise ValueError(f"{record.name} lacks a field ({', '.join(SESSION)}) that finding a running session's scratchpad needs")  # its process may be running, and its scratchpad can't be found
+            raise ValueError(f"{record.name} lacks a field ({', '.join(SESSION)}) that finding a running session needs")  # its process may be running
+        yield session
+
+
+def in_use(files: Path) -> set[str]:
+    """The scratchpads, by where they really are, of the sessions running now that were not given this run's folder. A session without a transcript or a note holds none that can be named."""
+    held: set[str] = set()
+    for session in running():
         name, cwd = session["sessionId"], session["cwd"]
         transcript = transcripts(Path(cwd)) / f"{name}.jsonl"
         notes = snapshots(transcript) if transcript.is_file() else []
@@ -158,9 +164,8 @@ def timed(folder: Path, since: float, until: float, wanted: Callable[[str], bool
             if (at := when(entry)) is None:
                 continue
             result = fields(entry.get("toolUseResult")) if entry.get("type") == "user" else {}
-            told = TASK_ID.search(notice(entry))
-            if task := told[1] if told else result.get("task_id") if "task_type" in result else "":
-                done[str(task)] = min(at, done.get(str(task), at))
+            if task := task_ended(entry):
+                done[task] = min(at, done.get(task, at))
             for block in blocks(entry):
                 if block.get("type") == "tool_use" and block.get("name") == "Bash" and wanted(str(fields(block.get("input")).get("command", ""))):
                     began.setdefault(str(block.get("id")), at)
@@ -179,6 +184,44 @@ def timed(folder: Path, since: float, until: float, wanted: Callable[[str], bool
         if (end := min(end, until)) > (start := max(start, since)):
             spans.append((start, end))
     return spans
+
+
+def task_ended(entry: dict[str, Any]) -> str:
+    """The task or helper this line says has ended, by its notice or its stop, or ""."""
+    result = fields(entry.get("toolUseResult")) if entry.get("type") == "user" else {}
+    told = TASK_ID.search(notice(entry))
+    return str(told[1] if told else result.get("task_id") or "" if "task_type" in result else "")
+
+
+def maker_ended(session: str, command: str, shown: str) -> bool | None:
+    """Whether the agent whose Bash call of `command` printed `shown` has ended: the session, or a helper inside it, which has the same session id. None where that can't be told. A helper sent more work writes on after its notice, so only a notice after its last line counts."""
+    paths = [path for shape in (f"*/{session}.jsonl", f"*/{session}/subagents/**/*.jsonl") for path in (claude_config() / "projects").glob(shape)]
+    if not paths or not (claude_config() / "sessions").is_dir():
+        return None
+    if all(one["sessionId"] != session for one in running()):
+        return True
+    makers: dict[str, float] = {}  # each one's last line
+    ends: dict[str, float] = {}
+    for path in paths:
+        calls, last, made = set(), 0.0, False
+        for entry in entries(path):
+            at = when(entry) or 0.0
+            last = max(last, at)
+            for name in filter(None, (task_ended(entry), _finished(entry))):
+                ends[name] = max(at, ends.get(name, 0.0))
+            for block in blocks(entry):
+                if block.get("type") == "tool_use" and block.get("name") == "Bash" and command in str(fields(block.get("input")).get("command", "")):
+                    calls.add(block.get("id"))
+                made = made or block.get("type") == "tool_result" and block.get("tool_use_id") in calls and shown in _result_text(block.get("content"))
+        if made:
+            makers[path.stem.removeprefix("agent-")] = last
+    return all(name != session and ends.get(name, -1.0) >= last for name, last in makers.items()) if makers else None
+
+
+def _finished(entry: dict[str, Any]) -> str:
+    """The helper whose whole answer is on this line, as one that ran in the foreground sends no notice."""
+    result = fields(entry.get("toolUseResult"))
+    return str(result.get("agentId")) if result.get("status") == "completed" else ""
 
 
 def _result_text(content: object) -> str:

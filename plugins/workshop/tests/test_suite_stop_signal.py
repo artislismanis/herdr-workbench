@@ -8,6 +8,10 @@ import time
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from test_suite_line import scripted  # noqa: E402
+
 WORKSHOP = str(Path(__file__).resolve().parents[1] / "bin" / "workshop")
 # Counts the stop signals that reach the suite.
 STAND_IN = """import pathlib, signal, sys, time
@@ -26,7 +30,7 @@ class StopSignal(unittest.TestCase):
         for attempt in range(3):
             tmp = Path(tempfile.mkdtemp())
             env = {k: v for k, v in os.environ.items() if k != "WORKSHOP_SUITE_HELD"} | {"HOME": str(tmp)}
-            process = subprocess.Popen([WORKSHOP, "suite", "--", sys.executable, "-c", STAND_IN, str(tmp / "up")], env=env, stdout=subprocess.PIPE, text=True, start_new_session=True)
+            process = subprocess.Popen([WORKSHOP, "suite", "--", *scripted(tmp, STAND_IN, str(tmp / "up"))], env=env, stdout=subprocess.PIPE, text=True, start_new_session=True)
             deadline = time.monotonic() + 30
             while not (tmp / "up").exists() and time.monotonic() < deadline:
                 time.sleep(0.02)

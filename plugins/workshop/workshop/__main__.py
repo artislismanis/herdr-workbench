@@ -172,19 +172,23 @@ def keep(engine: Engine, run: Run, text: str) -> str:
 
 
 def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> None:
+    from .features import leftovers  # here, as `workshop update` loads no feature file
+
     runs = engine.store.all()
     held = engine.throttle.hold_new(len(running(engine))) or your_pile(engine, cfg) or load_held(cfg)
     file = state_root() / "skipped.json"
     found = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
     skipped = {ticket: reason for ticket, reason in found.items() if not engine.store.exists(*ticket.split("/", 1))}
+    copies = leftovers.kept(engine.store)
     kept = {f"{run.repo}/{run.key}": f"{run.worktree or run.branch}: {why}" for run in runs if (why := engine.kept_why(run))}
     unpushed = {f"{run.repo}/{run.key}": left for run in runs if run.status == "done" and (left := engine.unpushed_left(run))}
     holds = engine.store.read(LANDING_HELD) if landing_on(cfg) else {}
     if line := suite.holding():
         owner = suite.run_in(runs, line["folder"])
         line["run"] = f"{owner.repo}/{owner.key}" if owner else ""
+    waits = [{"run": f"{run.repo}/{run.key}", "since": run.started_at, "behind": line.get("run") or line.get("folder", ""), "command": line.get("command", "")} for run in runs if engine.qa_waits(run)]
     if as_json:
-        print(json.dumps({"runs": [run_fields(run) for run in runs], "held": held, "skipped": skipped, "kept": kept, "unpushed": unpushed, "suite": line}, indent=2))
+        print(json.dumps({"runs": [run_fields(run) for run in runs], "held": held, "skipped": skipped, "kept": kept, "unpushed": unpushed, "suite": line, "suite_waits": waits, "copies": copies}, indent=2))
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
@@ -200,12 +204,17 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
             print(f"unlanded {run.repo}/{run.key} {' '.join(why.split())}")
     for ref, why in kept.items():
         print(f"kept     {ref} {why}")
+    for path, why in copies.items():
+        print(f"kept     {path} {why}")
     for ref, left in unpushed.items():
         print(f"unpushed {ref} {left}")
     if held:
         print(f"held     new tickets: {held}")
     if line:
         print(f"suite    {line['run'] or line['folder']} has run {line['command']} in the line for full test suites for {ago(time.time() - line['since'])}")
+    for one in waits:
+        behind = f", behind {one['behind']} with {one['command']}" if one["behind"] else ""
+        print(f"waits    {one['run']} qa has waited {ago(engine.clock() - one['since'])} in the line for full test suites{behind}")
     if proposed := lead.pending(engine):
         print(f"proposed standing decisions: {len(proposed)}, see workshop decisions")
     if proposed := reconcile.pending(engine):

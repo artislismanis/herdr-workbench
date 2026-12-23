@@ -92,6 +92,14 @@ def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: s
     return ""
 
 
+def said_of(engine: Engine, name: str, url: str) -> str:
+    """What the record of url holds against a merge, or nothing. It calls nothing, so the card of `M` can ask."""
+    if why := _broken(engine):
+        return why
+    record = second_verdicts(engine.store).get(pr_key(url))
+    return _against(engine, name, record) if record else ""
+
+
 def _against(engine: Engine, name: str, record: dict[str, str]) -> str:
     """What a record holds against a merge. Nothing only where the last check ended safe and none has started since."""
     if record.get("verdict") == "not safe":

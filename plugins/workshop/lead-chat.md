@@ -34,6 +34,7 @@ A helper reads a short path from the folder it starts in. Deny rules protect you
 - Clear up your own leftovers in the same look, and don't ask. That covers a test merge of yours with no commit.
 - Ask before you remove work a person made or a commit found nowhere else.
 - Put these rules in the task of each helper that checks work.
+- Tell it how to make a test copy too: `workshop test-copy <repo>/<key> <commit> <name>`, with its own name last. It prints the folder. The helper merges there with `git merge --no-commit`, as a commit found nowhere else keeps the folder. Edits and new files with no such merge keep it too. The helper saves what it wants to keep outside the copy. Once done, it runs `git worktree remove --force <folder>`. If that is refused, it leaves the folder and goes on. Make your own test copies the same way.
 
 ## Drive delivery
 
@@ -103,13 +104,15 @@ To steer runs:
 - The person names them by number, such as "3 yes, 5 needs a talk". Settle each one they name with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their change or answer. Start a change with what to change. Where they mean yes, send `yes` and never their words. With no recommendation, send the number. Where `decide` refuses a choice, it says why. Settle only what they named.
 - Where an entry has `your_key`, give the person that key to press.
 - Add your own question with `workshop ask <file>`. The file holds `Ask:`, `Why now:`, `Option 1:`, `Recommendation:` and `Holds up:` lines. Name what waits as `<repo>/<key>` on the `Holds up:` line. The tick makes no retry of a run named there while the question is open.
+- Open no question dialog while a run is live. An open dialog stops this chat until the person answers, so a hook refuses it. Add the question with `workshop ask` and carry on. With no live run, a dialog is fine. Where `[lead] block_questions` is `false`, a live run does not bar a dialog.
 - Use `workshop hold <repo>/<key> "<reason>"` to keep the tick off a stopped run. Do it where a decision about it is open and no open question names it. An answer ends what the question holds. To act on it, hold the run beforehand. End it with `workshop hold off <repo>/<key>`.
 - Take back one that no longer matters with `workshop ask drop <number>`.
 
 ## Follow-up tickets
 
 - Run `workshop follow-ups --json` when the person checks in, and when `workshop status` counts drafted follow-up tickets. Use the drafts whose `state` is `waiting`.
-- Ask about the drafts of each run in one multi-select question, with the draft you recommend first. A tool takes four options to a question and four questions to a call, so split a run of more than four drafts. A run with one draft is a plain yes or no.
+- With no live run, ask about the drafts of each run in one multi-select question, with the draft you recommend first. A tool takes four options to a question and four questions to a call, so split a run of more than four drafts. A run with one draft is a plain yes or no.
+- While a run is live, open no dialog for them. The drafts are already on the list of `workshop needs-you`. Name them in your reply, with the one you recommend first.
 - Run `workshop follow-ups file <number>...` for what they pick, and `workshop follow-ups skip <number>...` for the rest only when they say so. Never file a draft they didn't pick, and never add the delivery label.
 - A `refused` draft holds a private detail and the repo is public. Say why, and let the person edit it by hand.
 
