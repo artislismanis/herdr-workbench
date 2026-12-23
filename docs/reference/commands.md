@@ -37,7 +37,7 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop tick`: Moves every run on, then starts ready tickets while there's room. Those labelled [`priority`](tickets.md#putting-a-ticket-first) go first. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level).
 
-`workshop start`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check but not the one for [size and risk labels](tickets.md), and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.
+`workshop start`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check but not the one for [size and risk labels](tickets.md), and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. A restart sets the old plan aside and writes the brief again from the ticket. It stops an old agent that is mid-turn. It tells the planner to plan afresh. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.
 
 `workshop prepare`: Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog. Yours and the Lead tab's: other agents are denied it, as it rates the ticket as yours. A script still gets past the rule.
 
@@ -99,7 +99,7 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop retry --to`: [Sends a stopped run back](../how-to/send-work-back.md#sending-work-back) to an earlier step, such as `acceptance-tests` from a `proof` stop.
 
-`workshop rethink`: At a review's round cap, sends the run back to `implement` to build another way, with the open findings and what each round tried in its prompt.
+`workshop rethink`: At a review's round cap, sends the run back to `implement` to build another way, with the open findings and what each round tried in its prompt. Short of the cap, it sends a run with a plan and no commit back to `tasks`. The run can be at work, stopped or at a gate. It sets the old plan aside and writes the brief again. Your note goes to the planner. Edits with no commit stay in the worktree. Short of the cap, it refuses a run with a commit. It also refuses a finished run or one on a PR.
 
 `workshop pass`: Accepts a stopped agent or command step, or a `ci` step that stopped while watching checks, and moves on. At `proof` it also [passes the done lines](pipelines.md#pipelines) whose hidden test failed.
 

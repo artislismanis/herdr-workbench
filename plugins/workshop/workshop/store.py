@@ -167,6 +167,7 @@ class Run:
     files_planned: list[str] = field(default_factory=list)  # the `FILES:` line of the last tasks report, which a design talk's list outranks
     files_at: float = 0.0  # when its first tasks step ended, which orders two runs that wait on a file they share
     files_due: bool = False  # its tasks step ended with no talk list, and it has yet to pass its check of shared files
+    replan: bool = False  # restarted or rethought, and its tasks step has yet to end
     waits_on: str = ""  # the run a file hold waits for, read through `on_hold`
     held_since: float = 0.0  # when this file hold began, kept while the run it waits on changes
     files_passed: list[str] = field(default_factory=list)  # the runs a `pass` let this plan go ahead of
