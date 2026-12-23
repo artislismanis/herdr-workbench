@@ -480,7 +480,7 @@ class Park(Exception):
 
 
 REFUSED = "The settings refused the agent"
-ON_BOARD = "This run stopped after a denial. Read the rest on the board."  # all a stop sends then, with the labels
+ON_BOARD = "The run needs you. Read the rest on the board."  # all a stop sends once a call is denied, with the labels
 DENIED_TEXT = "<denied command>"
 HEREDOC = re.compile(r"""((?<!<)<<-?[ \t]*(["']?)(\w+)\2[^\n]*)\n.*?^\t*\3$""", re.DOTALL | re.MULTILINE)  # its body is often a whole document, which text may rightly repeat
 
@@ -507,10 +507,10 @@ def scrubbed(text: str, commands: dict[str, str]) -> str:
     for command in commands.values():
         spans.add(command)
         for line in re.sub(HEREDOC, r"\1", command).split("\n"):
-            spans.update([line, *_parts(line)])
+            spans.update(span for span in [line, *_parts(line)] if len(span.split()) > 1)  # a lone word, such as `implement` in a quoted pattern, would cut it from every event
         kept = hide(command).split(HIDDEN)  # what lies between these in the command is what the scanner took out
         at = len(kept[0])
-        for piece in kept[1:]:
+        for piece in [*filter(None, kept[1:-1]), *kept[1:][-1:]]:  # an empty piece stands for the end only when it is last
             end = command.index(piece, at) if piece else len(command)
             spans.add(command[at:end])
             at = end + len(piece)

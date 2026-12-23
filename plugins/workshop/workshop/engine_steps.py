@@ -141,7 +141,9 @@ class Steps:
             return ""
         rules = self._deny_rules(run)
         labels = dict.fromkeys(denied_label(tool, kind, commands.get(call, ""), rules) for call, tool, kind in self.tools.denied_calls(Path(work), 0, float("inf")))
-        return ON_BOARD + "".join(f"\n- {label}" for label in list(labels)[:3])
+        now = run.denied_step.get(run.current["id"], []) if run.current else []  # first, as the cap would else drop what stopped it
+        shown = list(dict.fromkeys([*now, *labels]))[:3]
+        return ON_BOARD + ("\nDenied so far:" if shown else "") + "".join(f"\n- {label}" for label in shown)
 
     def _deny_rules(self, run: Run) -> list[str]:
         try:

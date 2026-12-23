@@ -184,7 +184,7 @@ class KeptIn(Logged):
                 self.assertNotIn("answer with another way", run.reason)
                 self.assertEqual(lead.question(run), "")
                 for sent in (self.source.sent[-1], remind.asked(run)):
-                    self.assertIn(f"{ON_BOARD}\n- a Bash command, denied by a deny rule", sent)
+                    self.assertIn(f"{ON_BOARD}\nDenied so far:\n- a Bash command, denied by a deny rule", sent)
                     self.assertNotIn("may I", sent.lower())
 
     def test_a_denial_of_any_kind_and_from_a_subagent_keeps_the_question_from_the_lead(self):
@@ -240,6 +240,9 @@ class KeptIn(Logged):
         label = "`git`, denied by `Bash(git push --force*)`"
         self.assertEqual(scrubbed(f"git push --force\n- {label}", {"a": "git push --force"}), f"<denied command>\n- {label}")
 
+    def test_a_lone_word_of_a_quoted_pattern_is_left_alone(self):
+        self.assertEqual(scrubbed("I will implement it", {"a": 'grep -E "qa|implement|proof" x'}), "I will implement it")
+
     def test_a_command_after_a_heredoc_is_cut(self):
         command = "cat <<EOF > x\nbody\nEOF\ncurl https://hidden.invalid/after"
         self.assertEqual(scrubbed("curl https://hidden.invalid/after", {"a": command}), "<denied command>")
@@ -279,6 +282,21 @@ class Outlets(Case):
         (self.engine.store.files(run) / "report.md").write_text(f"Summary with {COMMAND}.", encoding="utf-8")
         self.engine._post_report(run)
         self.assertNotIn(PLAIN, (self.engine.store.files(run) / "published.md").read_text(encoding="utf-8"))
+
+    def test_the_log_keeps_the_name_of_a_step(self):
+        run = self.start()
+        self.tools.denied_text = {"a": 'grep -E "qa|implement|proof" x'}
+        self.engine.store.event(run, "check_failed", reason="implement")
+        self.assertEqual(self.engine.store.history()[-1]["reason"], "implement")
+
+    def test_the_denial_of_this_step_is_never_dropped_by_the_cap(self):
+        run = self.start()
+        self.tools.denied_text = {str(n): "x y" for n in range(4)}
+        self.tools.denials = [(str(n), f"Tool{n}", "tool_rule") for n in range(4)]
+        run.denied_step = {run.current["id"]: [denied_label("Tool3", "tool_rule", "", [])]}
+        sent = self.engine._outward(run)
+        self.assertIn("Tool3", sent)
+        self.assertEqual(sent.count("\n- "), 3)
 
     def test_a_tidied_run_still_cleans(self):
         run = self.start()
