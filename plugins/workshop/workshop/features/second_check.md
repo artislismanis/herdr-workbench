@@ -38,27 +38,31 @@ A new commit gets a new check, unless a waiting merge made it by bringing in the
 
 ### Who can write the report
 
-Only the checker writes in the run folder of its check. That folder holds its checkout and its report. The run folder of an [independent review](../../../../docs/reference/workflow.md) is kept the same way. Every agent can still read a report with its `Read` tool.
+Deny rules let only the checker write in the run folder of its check. That folder holds its checkout and report. The run folder of an [independent review](../../../../docs/reference/workflow.md) is guarded the same way. All agents can still read a report with `Read`.
 
-Deny rules keep the other agents out. They match the text of a command, so these get past them:
+Workshop also takes no verdict from a report that changed after its agent ended the turn. It compares the change time of the file with the last reply in the transcript. `touch` can't set that time back. A check also stops where workshop can't read the reply. A stopped check records no verdict.
+
+[What gets past](#what-gets-past) lists the gaps.
+
+### What gets past
+
+The rules match the text of a command. A change made during the turn passes the time check, and so does a faked transcript. These get past the rules:
 
 - A script, `python3 -c` or a path built from a variable.
-- A relative path from inside the folder, or another command, such as `git` in the checkout.
+- A relative path from inside the folder.
+- `git` run in the checkout.
 - A checker that writes a check folder made after it started.
-- A builder that a herdr restart resumes during an independent review. The two share one local settings file.
+- A builder that herdr resumes during an independent review. The two share one local settings file.
 
-The rules also refuse some harmless commands. One is a copy out of the folder. Another is a command with `>` ahead of `--check-` or `--rev-`.
+The rules also refuse some harmless commands. One is a copy out of the folder. Another has `>` ahead of `--check-` or `--rev-`.
 
-Workshop also takes no verdict from a report that changed after its agent ended the turn. It reads the end of the turn from the transcript of that agent. It reads the change time of the file, which `touch` can't set back. Where the end of the turn can't be read, there is no verdict either. The check stops and says why, and writes no record. An independent review stops the same way. A change after its verdict was taken starts no reply run.
-
-A change made during the turn still counts. So does a change by a script that fakes the transcript.
+An independent review stops on a changed report too. A change after its verdict was taken starts no reply run.
 
 ### What it does to the merge
 
 - The tick merges the PR where the file says `safe` for the reviewed commit. Else it waits, and `workshop status` says why.
-- The record can stop the Lead. The Lead can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check runs, has stopped or did not start. The same goes for a record with no valid verdict. A PR stacked above one of these is held too. Each refusal says why.
-- A `safe` covers its own commit alone. After a push, the Lead waits until the check of that commit says `safe`. A waiting merge that only brought in the base keeps the old `safe`.
-- A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. To merge it yourself, press `M` or run `workshop merge` in your own terminal. After a `not safe` or a stopped check, `workshop status` gives this advice.
+- The record can stop the Lead. The Lead can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check runs, has stopped or did not start. The same goes for a record with no valid verdict. A PR stacked above one of these is held too. Each refusal says why. A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. To merge it yourself, press `M` or run `workshop merge` in your own terminal. After a `not safe` or a stopped check, `workshop status` gives this advice.
+- A `safe` covers its own commit alone, so after a push the Lead waits for a new one. A clean merge of the base that was waiting keeps it.
 - A `safe` counts as the AI review of that commit, as an independent review does. Every other rule of [landing](land.md) holds.
 - The PR gets no independent review, and so no merge offer. `workshop focus` and the trial figures count the check as an independent review.
 
