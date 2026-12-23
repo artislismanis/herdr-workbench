@@ -17,7 +17,7 @@ TREE = "tree"  # the test files, each at the path it takes in the worktree
 EARLIER = "earlier"  # the finished sets before the newest, numbered from 1, inside `FOLDER` so its deny rules cover them
 UNFINISHED = "unfinished"  # there while a writer's set isn't done
 PLAN = "plan.md"  # the plan a finished set was written from
-BEFORE = "before-build"  # in the run's folder: the repo as it was before the branch's work, for a writer after a build
+BEFORE = f"{FOLDER}/before-build"  # the repo before the branch's work, for a writer after a build. It may try tests there, so the deny rules must cover it
 # A file tool's rules don't bind the shell, and each part of a compound command is matched alone, so a full path would miss a relative one after `cd`.
 BASH_RULE = f"Bash(*{FOLDER}*)"
 CODE_LINE = 20  # characters. A shorter line, such as an import, can be in a report by chance

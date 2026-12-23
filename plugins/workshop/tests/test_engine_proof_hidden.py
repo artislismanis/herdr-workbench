@@ -433,7 +433,7 @@ class RetriedBack(Hidden):
         run = self.stopped()
         self.tools.built = True
         run = self.engine.retry(run, to="acceptance-tests")
-        before = self.kept() / "before-build"
+        before = self.set("before-build")
         self.assertIn(f"only in `{before}`", self.tools.prompts[-1][1])
         self.assertIn("Never read the worktree", self.tools.prompts[-1][1])
         self.write_tests(ENTRIES)
