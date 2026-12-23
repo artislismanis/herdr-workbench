@@ -58,6 +58,7 @@ def queue(engine: Engine, cfg: dict[str, Any], ticket: str) -> str:
     if key in queued:
         if not (taken := [one for one in taken if one not in queued]):
             return f"{key} is already queued."
+        key = taken[0]  # a refusal names a ticket that can still be queued
     elif key not in taken:
         raise ToolError(f"{key} is closed, so nothing was queued.")
     unqueued = tuple(one for one in taken if one not in queued)  # a label alone is no pass for the lead

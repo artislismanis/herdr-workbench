@@ -396,6 +396,15 @@ class Queue(Case):
         self.tickets.ready = lambda: ["7", "8"]
         self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "7 is already queued.")
 
+    def test_the_lead_is_refused_on_a_queued_ticket_by_the_name_of_the_part_left_out(self):
+        held = self.split("size-l", "risk-high")
+        moved = []
+        self.tickets.ready = lambda: ["7"]
+        self.tickets.move = lambda key, to: moved.append(key)
+        with self.assertRaisesRegex(ToolError, "^8 waits for you: it is L-high"):
+            queue(self.engine, self.cfg(self.TABLE), "repo/7")
+        self.assertEqual((moved, "ai" in held["8"]), ([], False))
+
     def test_a_part_that_wont_queue_takes_the_others_back_out(self):
         held = self.split("size-s", "risk-low", person=True)
 
