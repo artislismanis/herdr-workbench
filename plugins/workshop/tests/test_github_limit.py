@@ -8,6 +8,7 @@ import os
 import unittest
 from unittest import mock
 
+import conftest
 import test_engine_keeping
 import test_engine_planning
 import test_land
@@ -271,6 +272,11 @@ for name in [name for name in dir(test_engine_keeping.FixingCi) if name.startswi
 
 
 class Points(FakeGitHub, Case):
+    def test_no_meter_is_left_for_the_next_test(self):
+        self.github()
+        conftest.pytest_runtest_teardown(None)
+        self.assertEqual((shell.METER, shell.CALLER), (None, "command"))
+
     def test_a_broken_state_file_counts_as_empty(self):
         self.github()
         board = Board(self.engine, {"repos": {}}, lambda: self.now)

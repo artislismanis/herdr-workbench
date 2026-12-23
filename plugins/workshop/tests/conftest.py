@@ -1,8 +1,15 @@
+import sys
 import unittest
 
 
 def cases(suite):
     return [case for test in suite for case in (cases(test) if isinstance(test, unittest.TestSuite) else [test])]
+
+
+def pytest_runtest_teardown(item):
+    """Clears the meter, so one test never counts for the next."""
+    if shell := sys.modules.get("workshop.shell"):
+        shell.METER, shell.CALLER = None, "command"
 
 
 def pytest_collection_modifyitems(config, items):
