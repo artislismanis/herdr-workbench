@@ -11,7 +11,7 @@ A run agent is refused each command that acts for you: those under "Acts for the
 
 Commands that act on a run take the lock in the order they asked, `workshop advance` from an agent included. A command that has to wait says on stderr which command holds the lock, the ticket or PR it acts on, and for how long. Where the holder isn't known it says only that workshop is busy. A `workshop refresh` never goes ahead of a command that waits. A tick that finds the lock busy waits its turn for up to 3 minutes, then gives up quietly.
 
-`workshop help` prints the commands and their arguments. It leaves out `rerequest <url>`, which asks for a review again after changes or a lost approval. The notes below add what `help` does not say. A feature keeps its notes beside its file in [`features/`](../../plugins/workshop/workshop/features/).
+`workshop help` prints the commands and their arguments. `workshop <command> --help` or `-h` prints the forms of that command and does nothing else. It must be the first word after the command. `rerequest <url>` asks for a review again after changes or a lost approval. The notes below add what `help` does not say. A feature keeps its notes beside its file in [`features/`](../../plugins/workshop/workshop/features/).
 
 ### Feature files
 
