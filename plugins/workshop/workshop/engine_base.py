@@ -142,6 +142,14 @@ def closing(step: dict[str, Any]) -> str:
 
 
 LEFTOVERS = "Clear up your own leftovers in the same look, and don't ask."  # lead-chat.md and claude/rules/workbench.md say it too, and a test holds them to it
+REFUSED_EDIT = "refused-edit.md"  # the last one that wasn't applied
+EDIT_FILE = "protected-edit.md"  # an agent's diff to a protected file: see features/protected_edit.md
+PROTECTED = (
+    "\n\nA protected file is any `.mcp.json` or any file in a `.claude` folder, however deep. Never change one yourself: a person reads your diff, and workshop applies it. "
+    "Where the work needs one changed, write `{run}/protected-edit.md`, then end your turn without a report. Give each file its own line, as - `path`: why it needs the change. "
+    "Below those lines put one unified diff that `git apply` takes, with paths from the root of the repo. Put no other file in it, and no link or binary content. "
+    "`.claude/settings.local.json` belongs to workshop and can't change. You then hear whether the diff was applied. Commit it once it is, and do this step's other work as usual."
+)
 
 
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
@@ -156,6 +164,8 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
     extra = closing(step)  # what the others write becomes the PR
     if extra and not (step.get("proposes") and run.revised) and not run.on_a_pr:
         text += contract_text(extra, run.repo)
+    if not step.get("read_only") and not step.get("interactive"):
+        text += PROTECTED
     text += notes
     if tests is not None:  # None keeps the mark, so the engine can see what the text asks for
         text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
@@ -244,9 +254,9 @@ def hooks_of(text: str) -> str:
     """The hooks in a settings file, in one fixed form, or "" for none. A file that can't be read stands for itself."""
     try:
         found = json.loads(text).get("hooks")
-    except (ValueError, AttributeError):
+        return json.dumps(found, sort_keys=True) if found else ""
+    except (ValueError, AttributeError, RecursionError):
         return text
-    return json.dumps(found, sort_keys=True) if found else ""
 
 
 def template_headings(work: Path) -> list[str]:

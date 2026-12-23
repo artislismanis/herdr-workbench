@@ -401,7 +401,7 @@ class Steps:
                 return
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
             raise Park(f"Agent {agent} {WAITING}. It had said blocked for {int(waited // 60)} minutes. Look in its pane for what it asks.")
-        if status == "unknown" and not self._reported(run, step) and not self._ask_file(run).exists() and not self._diagnosed(run, step):
+        if status == "unknown" and not self._reported(run, step) and not self._asks(run) and not self._diagnosed(run, step):
             return  # only the report, or a question, proves a turn ended
         if status == "gone":
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
@@ -410,7 +410,7 @@ class Steps:
 
     def _wrap_up(self, run: Run, step: dict[str, Any], agent: str, said: str, seen: float) -> None:
         """Tells a step's agent to finish, once, at its soft limit. It never stops the run."""
-        if said not in ("working", "idle", "done") or self._reported(run, step) or self._ask_file(run).exists() or run.diagnosis.get(step["id"]) == "asked":
+        if said not in ("working", "idle", "done") or self._reported(run, step) or self._asks(run) or run.diagnosis.get(step["id"]) == "asked":
             return
         # Time counts only between two looks in a row that both find it here, so no way out of a wait has to take time off.
         run.soft_seen = self.clock()
@@ -487,7 +487,7 @@ class Steps:
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
         report = self._report(run, step)
-        if self._ask_file(run).exists() or self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
+        if self._asks(run) or self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
             self._end_wait(run)
             return False
         if run.resumes_at:
@@ -828,6 +828,7 @@ class Steps:
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
         run.loops.pop(f"{step['id']}~", None)  # and what's wrong with what it left is said once more
+        run.loops.pop(f"{step['id']}=", None)  # and its bad diffs are counted afresh
         run.loops.pop(f"{step['id']}^", None)  # and a missing verdict line is asked for once more
         if step["id"] == hidden.STEP:
             self._clear_for_writer(run)
@@ -862,7 +863,8 @@ class Steps:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
         revising = step.get("proposes") and run.revised
-        prompt = "sweep-revise.md" if revising else run.next_prompt or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
+        waits = step["id"] == "restack"  # workshop put it in front of the step the saved prompt and sender are for
+        prompt = "sweep-revise.md" if revising else (not waits and run.next_prompt) or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
         asks = self._trial_prompt(run, step, prompt)  # the text alone: `prompt` still says which review this is
         if prompt == RED_CI:
             self._list_red(run)
@@ -876,7 +878,7 @@ class Steps:
             method = f"{prompt_text(self._trial_prompt(run, step, step['prompt']), Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
         if not shipped(asks) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
-        sender = next(iter(self._senders(run)), {})
+        sender = {} if waits else next(iter(self._senders(run)), {})
         notes = self._estimating(run) if step.get("queues") and "section" in step else ""  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             notes += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
@@ -892,7 +894,7 @@ class Steps:
             told += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
         if step["id"] == hidden.STEP:
             told += self._writer_notes(run)
-        if not step.get("read_only"):
+        if not (step.get("read_only") or waits):
             told += self._also_sent(run)
         draft = step_prompt(run, step, method, {}, notes=notes, told=told)  # keeps every mark, so only what it asks for is gathered
         tests = self._asked_tests(run) if "{tests}" in draft else ""
@@ -941,8 +943,10 @@ class Steps:
             text = self._before_fix(run, step, text)
         if run.commands.get("touched"):
             text = text.replace(FULL_SUITE, NAMED_TESTS)
-        run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]
-        run.next_prompt, run.sent_back = "", ""
+        text += f"\n\n{run.edit_told}" if run.edit_told else ""
+        run.prompted_with = ["" if waits else run.next_prompt, "" if waits else run.sent_back, str(last or "")]
+        if not waits:
+            run.next_prompt, run.sent_back = "", ""
         # One short typed line: a long paste reaches the agent as pasted text, where a /skill is only words.
         # A new name each round: an agent that keeps its session reads the same line twice as nothing new to do.
         sent = self.store.files(run) / f"prompt-{step['id']}-{self._round(run, step) + 1}.md"
@@ -1093,6 +1097,11 @@ class Steps:
         if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}) and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
             run.model_refused[step["id"]] = said  # read when the step next starts
         # The agent going quiet only triggers the check. The report decides.
+        if self._edit_file(run).exists():
+            from .features import protected_edit  # here, as workshop update loads no feature file
+
+            protected_edit.asked(self, run, step)
+            return
         ask = self._ask_file(run)
         if ask.exists() and (told := self._card_back(run, step, ask)):
             run.started_at = self.clock()
@@ -1142,6 +1151,8 @@ class Steps:
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
+        if step["id"] != "restack":  # it goes in front of the step that still has to hear this
+            run.edit_told = ""
         run.denied_step.pop(step["id"], None)
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
@@ -1175,7 +1186,7 @@ class Steps:
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
-        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", round=run.rounds, **spent)
+        self.store.event(run, "spent", step=step["id"], asked=self._asks(run), launch="trimmed", round=run.rounds, **spent)
         self._log_hidden_touched(run, step, since, until)
         from .features import test_minutes  # here, as `workshop update` loads no feature file
 

@@ -13,7 +13,7 @@ from typing import Any
 
 from .. import followups
 from ..backlog import SNAPSHOT
-from ..boardview import DONE_HOURS, YOUR_MOVE, Standing, ago, doing, heading, moved_at, name, rank
+from ..boardview import APPLY, DONE_HOURS, YOUR_MOVE, Standing, ago, doing, heading, moved_at, name, rank
 from ..card import parse
 from ..engine import Engine, Park
 from ..engine_base import DROPPED, LANDED, MERGES, MERGING, listed_prs
@@ -22,7 +22,7 @@ from ..finishing import here
 from ..launch import repo_of
 from ..pipeline import PipelineError
 from ..shell import ToolError
-from ..stopcards import DROP_IT, SEND_BACK, TALK, TALK_ROW, Ask, cards, numbered
+from ..stopcards import APPLY_EDIT, DROP_IT, SEND_BACK, TALK, TALK_ROW, Ask, cards, numbered
 from ..store import Run, Store, now, read_state, stamp
 from ..without_me import merge_refusal
 from . import Command
@@ -30,7 +30,7 @@ from . import Command
 STATE, LOCK = "asks.json", "asks.lock"
 TOP = 999
 SELF_REVIEW_KEY, MERGE_KEY, ANSWER_KEY = "prefix+shift+u", "M", "a"
-RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop", "merge-listed")
+RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop", "merge-listed", APPLY_EDIT)
 ANSWERING = (*RUN_ANSWERS, "merge", "follow-ups", "finish")  # every command besides `decide` that can answer a listed decision
 NAMED = re.compile(r"[\w.-]+/[\w.:-]+")
 HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)
@@ -261,7 +261,7 @@ def reasons(card: Ask) -> list[str]:
 
 def choices_of(card: Ask) -> list[tuple[int, str, str, str]]:
     """The rows a card has that one command sends, by the card's own numbers."""
-    return [(n, unmarked(label, words), command, words) for n, (label, command, words) in zip(numbered(card), card.options) if command not in (TALK, SEND_BACK, DROP_IT)]
+    return [(n, unmarked(label, words), command, words) for n, (label, command, words) in zip(numbered(card), card.options) if command not in (TALK, SEND_BACK, DROP_IT, APPLY_EDIT)]
 
 
 def unmarked(label: str, words: str) -> str:
@@ -321,7 +321,7 @@ def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], vi
     runs = store.all()
     if command in RUN_ANSWERS:
         targets = {f"run|{name(run)}|" for run in runs if words[0] in (run.key, name(run))}
-        choice = " ".join(words[1:] if command == "answer" else [command, *words[1:]])
+        choice = APPLY if command == APPLY_EDIT else " ".join(words[1:] if command == "answer" else [command, *words[1:]])
     elif command == "merge":
         known = {p["url"] for p in read_state(store, SNAPSHOT).get("prs", {}).get("items", [])} | set(read_state(store, DROPPED)) | {run.pr for run in runs}
         targets = {f"pr|{word.rstrip('/')}|" for word in words if word.rstrip("/") in known}
@@ -350,8 +350,8 @@ def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], vi
                 went_in(engine, [one.url for one in before.values()])
             left = open_now() if before else {}
             for ident, one in before.items():
-                # A merge that fails also forgets a dropped go, so only a go that took counts.
-                took = not one.url or code == 0 or one.url in read_state(store, MERGING) or read_state(store, LANDED).get(one.url) != landed.get(one.url)
+                # A merge that fails also forgets a dropped go, and a yes to a changed diff makes a new stop, so only a go that took counts.
+                took = not one.url and command != APPLY_EDIT or code == 0 or one.url in read_state(store, MERGING) or read_state(store, LANDED).get(one.url) != landed.get(one.url)
                 if ident not in left and took:
                     record(engine, one, choice, via)
 
@@ -386,6 +386,10 @@ def forms(label: str) -> set[str]:
     return {plain(part) for part in (label, label.rsplit(": ", 1)[0])}
 
 
+def no_yes(one: Found) -> ToolError:
+    return ToolError(f"`decide` can't apply a diff. Press {ANSWER_KEY} on {one.ref} on the board, or run `workshop {APPLY_EDIT} {one.ref}` in your own terminal.")
+
+
 def spelled(one: Found, choice: str) -> str:
     """The choice, as a number where it spells out an option. Refuses what would reject a gate or retry a run by mistake."""
     if choice in ("yes", "talk") or choice.isdecimal():
@@ -396,13 +400,18 @@ def spelled(one: Found, choice: str) -> str:
         number, command = hits[0]
         if command == TALK:
             return "talk"
+        if command == APPLY_EDIT:
+            raise no_yes(one)
         if command in (DROP_IT, SEND_BACK):
             run_it = f"workshop drop {one.ref}" if command == DROP_IT else f"workshop retry {one.ref} --to <step>"
             raise ToolError(f"`decide` can't send that. Run `{run_it}`.")
         return str(number)
     typed = [word for word in re.findall(r"\w+", choice.casefold()) if not word.isdecimal()]
     first = next((word for word in typed if word != "i"), "")
-    if one.cards and one.cards[0].command == "reject" and (hits or plain(choice) in YES_PHRASES or first in CLEAR_YES or all(word in YES_WORDS for word in typed)):
+    agrees = hits or plain(choice) in YES_PHRASES or first in CLEAR_YES or all(word in YES_WORDS for word in typed)
+    if one.run and one.run.edit_digest and (agrees or first == APPLY):
+        raise no_yes(one)
+    if one.cards and one.cards[0].command == "reject" and agrees:
         how = f"Say `yes`, the number of an option or your change, the change first. To accept it as it is, run `workshop approve {one.ref}`."
         raise refuse(one, f"That would reject decision {one.number}. {how}")
     return choice

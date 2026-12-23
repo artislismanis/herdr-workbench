@@ -29,7 +29,7 @@ class Rules:
         if rule is None or step["kind"] == "gate" or step.get("interactive") and rule != QUIET or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:
             return None
         # A question is yours to answer, and left behind it would come back as the new agent's.
-        if rule in (GONE, TIME) and self._ask_file(run).exists():
+        if rule in (GONE, TIME) and self._asks(run):
             return None
         # A command may leave work half done when it's stopped, and only qa is checked for what it changed.
         if rule == TIME and step["kind"] == "command" and step["id"] != "qa":
@@ -58,7 +58,9 @@ class Rules:
         if step["kind"] == "agent" and run.prompted_with:
             # As it was prompted before, or a step sent back would lose the findings it was sent back with.
             # After what can fail, or a stop would leave the earlier report to pass for this go's.
-            run.next_prompt, run.sent_back, earlier = run.prompted_with
+            *saved, earlier = run.prompted_with
+            if step["id"] != "restack":  # it was prompted with neither, and both still wait for the step after it
+                run.next_prompt, run.sent_back = saved
             if earlier and not (report := self._report(run, step)).exists():
                 Path(earlier).rename(report)  # where the new prompt finds the round before, as the first one did
         if rule == CI:

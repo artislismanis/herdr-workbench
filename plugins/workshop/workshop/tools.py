@@ -493,6 +493,9 @@ FLAGGED_DRIVES = ("pane run", "pane send", "agent prompt", *KEPT_DRIVES)  # refu
 BUILD_DRIVES = ("agent start", "agent prompt")  # how a workstream lead sends a change on
 
 
+APPLY_RULES = tuple(f"Bash({wrap}{name} apply-edit*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS)  # for the Lead tab, where no setting lifts them
+
+
 def _unmarked() -> dict[str, tuple[str, ...]]:
     """Each feature command that isn't marked as reading and has no rule of its own, with the ways one can end."""
     try:
@@ -515,7 +518,9 @@ def _flagged(drives: Iterable[str]) -> list[str]:
 
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
-    parts = _parts(command)
+    forms = (command, re.sub(r"[ \t]+", " ", command))
+    split = (part.strip() for form in forms for part in [*_parts(form), *re.split(r"[&|;()\n]", form)])  # docs/reference/safety.md: both splits, as the finer one cuts through quotes
+    parts = {part for part in split if "workshop" in part or "herdr" in part}  # every acting rule names one
     patterns = [rule[len("Bash("):-1] for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW)]
     return any(_glob(pattern, part) for pattern in patterns for part in parts)
 
@@ -986,8 +991,8 @@ class Tools:
 
     def follow_pr(self, work: Path, branch: str, base: str, to: str = "") -> None:
         """to is the commit to stop at, where the branch may have moved past the one that was looked at."""
-        run("git", "fetch", "origin", base, branch, cwd=work)
-        run("git", "reset", "--keep", to or f"origin/{branch}", cwd=work)
+        run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), tracking_refspec(branch), cwd=work)
+        run("git", "reset", "--keep", to or tracking_ref(branch), cwd=work)
 
     def own_commits(self, work: Path, since: str) -> int:
         return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
@@ -1058,6 +1063,11 @@ class Tools:
         # The command, not the engine, so the board takes the same lock as everything else.
         return run(f"{Path.home()}/.local/bin/workshop", *args, env=os.environ | {"WORKSHOP_VIA": "board"})
 
+    def open_edit(self, key: str) -> None:
+        """The diff to a protected file and its yes, in a pane beside the board. The shell stays, so you can read what became of it."""
+        made = run_json("herdr", "pane", "split", "--current", "--direction", "right", "--cwd", str(Path.home()), "--focus")
+        run("herdr", "pane", "run", made["result"]["pane"]["pane_id"], f"{Path.home()}/.local/bin/workshop apply-edit {shlex.quote(key)}")
+
     def focus(self, pane: str) -> None:
         run("herdr", "workspace", "focus", pane.split(":")[0])
 
@@ -1114,7 +1124,7 @@ class Tools:
         settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
-        settings["permissions"]["deny"] = [*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep]
+        settings["permissions"]["deny"] = [*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())]
         settings["hooks"] |= LEAD_HOOK if resume else {}
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}

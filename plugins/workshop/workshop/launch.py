@@ -37,7 +37,7 @@ TITLE = 72
 
 OVERLAP_WAITS = ("merge", "pr")  # what a ticket waits for when a started run plans to change one of its files
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
-ACTS = ("fix", "land", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
+ACTS = ("fix", "install", "land", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
 
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
@@ -325,7 +325,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     source = make_source(name, repo, cfg.get("jira", {}))
     path = Path(repo["path"]).expanduser()
     cell, size, by, risk, rated_by, decided, budget = "", "", "", "", "", "pipeline", 0.0  # the repo's own pipeline takes none of the table
-    wants_review = False
+    wants_review, settings = False, {}
     if needs_labels(repo, key) and (why := prepare_source(cfg, name).lacks(f"prep-{key}")):  # before anything is made, and `override` doesn't skip it
         raise Park(f"{key} {why}")
     analysing = prepare_source(cfg, name).analysis(f"prep-{key}")  # the label wins over the repo's own pipeline, as no delivery pipeline ends in a report
@@ -364,8 +364,8 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         if not (cell and isinstance(parked.__cause__, PipelineError)):
             raise
         raise Park(f"{where_of(cell)}: {parked}") from parked.__cause__  # a missing prompt may be in a step the cell put in
-    if wants_review:
-        run.wants_review = True
+    if wants_review or "rounds" in settings:
+        run.wants_review, run.edit_rounds = wants_review, settings.get("rounds", run.edit_rounds)
         engine.save(run)
     engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided, floor=floor)
     return run

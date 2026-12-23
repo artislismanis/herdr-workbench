@@ -1,5 +1,8 @@
 """What the board shows, as plain data. Nothing here touches curses, so tests read it directly."""
 
+import base64
+import hashlib
+import json
 import re
 import textwrap
 import time
@@ -14,12 +17,13 @@ from typing import Any, NamedTuple
 
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
-from .engine_base import BASES, CHECKED, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, SELF_REVIEW_FILES, hidden_notes
+from .engine_base import BASES, CHECKED, EDIT_FILE, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, REFUSED_EDIT, SELF_REVIEW_FILES, hidden_notes, hooks_of
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
 from .settle import Hold, asleep
 from .store import Run, Store, read_state, stamp
+from .tools import SHARED_SETTINGS
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
 from .usage import DAY, KEEP_DAYS, by_load, outlook, top, totals, week_cost
 
@@ -48,11 +52,16 @@ COLUMN_COLOURS = {"new": "others", "planned": "mine", "designed": "yellow", "que
 COLUMN_GAP = 3
 REVIEW_MARKS = {"APPROVED": ("✓", "green"), "CHANGES_REQUESTED": ("✗", "red")}
 MAX_LINES = 2000
+APPLY = "apply"  # as good as a yes to a diff to a protected file, in the terminal that shows it
+EDIT_WARNING = "New rights can take effect at once in this run, before the PR is reviewed."
+EDIT_HALF = "Workshop stopped partway through this edit, so it may be half in place. Say yes again to finish it."
+# Printable to Python, yet nothing a person can see.
+BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
 TICKET_LINES = 8  # of the ticket under Needs you. All of it is in brief.md
 FINDINGS = 12  # lines of a stopped step's findings in the detail. The whole report is a click away
 BAD_VERDICTS = ("CHANGES_NEEDED", "BLOCKED", "FAILED")
 COMPANIONS = ("notes.json", "replies.json", "proposals.json")  # what the last agent writes beside its report, round by round
-FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "security-notes.json": "line notes", "design-note.md": "design note", "ask.md": "the open question", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
+FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "security-notes.json": "line notes", "design-note.md": "design note", "ask.md": "the open question", EDIT_FILE: "a protected file's diff", REFUSED_EDIT: "a diff not applied", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
 LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It clears within the hour."
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
@@ -128,6 +137,38 @@ def wrapped(text: str, width: int, style: str = "") -> list[Line]:
 def clean(text: str) -> str:
     """Ticket text comes from other people, so nothing in it reaches the terminal as a control."""
     return "".join(c if c.isprintable() else "" if unicodedata.category(c) == "Cf" else " " for c in text)  # GitHub puts zero-width spaces after each slash in a path
+
+
+def visible(text: str) -> str:
+    """The text with a code such as <U+200B> for each character that wouldn't show."""
+    return "".join(c if c in "\n\t" or c.isprintable() and not BLANK.match(c) else f"<U+{ord(c):04X}>" for c in text)
+
+
+def digest_of(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def edit_digest(record: dict[str, Any]) -> str:
+    """What the yes to a diff carries: a hash over each file before and after, the reasons, and whether its hooks are accepted."""
+    return digest_of(json.dumps(record, sort_keys=True).encode())
+
+
+def edit_hooks(files: dict[str, list[list[Any]]]) -> str:
+    """The hooks the diff leaves in the shared settings, as `hooks_of` gives them, or nothing where it doesn't change them."""
+    old, new = (hooks_of(base64.b64decode(side[1]).decode(errors="replace")) if side else "" for side in files.get(SHARED_SETTINGS, [[], []]))
+    return new if new != old else ""
+
+
+def edit_card(run: Run) -> list[str]:
+    """What the terminal prints above the diff: the ask, a line for each file with its reason, then what a yes means."""
+    lines = [*run.reason.splitlines(), EDIT_WARNING, *[EDIT_HALF] * run.edit_write]
+    if edit_digest(run.edit_shown) != run.edit_digest or not (hooks := edit_hooks(run.edit_shown["files"])):
+        return lines
+    lines.append("A yes also accepts these hooks, which run outside the deny list:" if run.edit_shown["accepts"] else "A yes does not accept these hooks, as the checkout already holds hooks you haven't accepted. The run stops over them next:")
+    try:
+        return [*lines, *(f"- `{visible(event)}`: `{visible(json.dumps(each, ensure_ascii=False))}`" for event, each in json.loads(hooks).items())]
+    except (ValueError, AttributeError, RecursionError):
+        return [*lines, f"- `{SHARED_SETTINGS}` can't be read as settings, so look for its hooks in the diff"]
 
 
 def width_of(c: str) -> int:
@@ -1106,7 +1147,7 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
 STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security", "evidence.md": "proof"}  # written by or for that step, beside its report
 TICKET_FILES = ("brief.md", "answers.md", "context.md")  # all that sits with the ticket: the start and what people added
 RUN_FILES = (  # written mid-run: they sit with the step running at their last write
-    "feedback.md", "ask.md", "lead.json", MERGES, MERGE_HEADS, "findings.json", "finding-tests.md", "finding-tests.json", "release.md", "sweep.md",
+    "feedback.md", "ask.md", EDIT_FILE, REFUSED_EDIT, "lead.json", MERGES, MERGE_HEADS, "findings.json", "finding-tests.md", "finding-tests.json", "release.md", "sweep.md",
     "acceptance-tests.md", "fix-conflict.md", "proposals-answered.json", CHECKED, "published.md", PLACES, "links.json", "parts.json", "handoffs.json", "settings.local.changed.json",
     "copilot-replies.json", PR_BODY, "fix-pr.json", "follow-up.md",
     "draft.md", "annotations.md", "talk-settings.json", "design-note.md",
