@@ -7,7 +7,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .events import check
 
@@ -59,10 +59,13 @@ class Run:
     loops: dict[str, int] = field(default_factory=dict)
     arms: dict[str, dict[str, Any]] = field(default_factory=dict)  # by step id, the arm, model and share of its trial
     model_refused: dict[str, str] = field(default_factory=dict)  # by step id, Claude Code's words where it can't use the trial model
+    off_trial: dict[str, int] = field(default_factory=dict)  # by step id, the rounds on the trial prompt before the run left for good
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
     reworking: list[str] = field(default_factory=list)  # the [sender, step, round] of a send-back, until that step ends, for where.md
-    refused_early: list[str] = field(default_factory=list)  # commands the settings refused before a card went back for a rewrite, kept for the wait
+    denied_step: dict[str, list[str]] = field(default_factory=dict)  # by step id, the program and rule of each call denied it. Never the command
+    tidied_from: str = ""  # the worktree it had, as its transcripts are still found by that path
+    said_outside: str = ""  # what the last stop sent in place of the reason, after a denial
     denied_seen: list[str] = field(default_factory=list)  # ids of the denied calls already logged, so none is logged twice
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
@@ -210,6 +213,11 @@ class Run:
         return self.pipeline.get("name") == "analysis"
 
     @property
+    def ticket(self) -> str:
+        """The key of the ticket the run is about. A planning run holds it behind `prep-`, which a ticket's own key can start with too."""
+        return self.key.removeprefix("prep-") if self.preparing else self.key
+
+    @property
     def solo(self) -> bool:
         """Only its step agents do anything here, so one of them has the workspace to itself."""
         return self.reviewing or self.preparing or bool(self.sweeping)
@@ -340,6 +348,7 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
 class Store:
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.clean: Callable[[str, dict[str, Any]], dict[str, Any]] = lambda worktree, fields: fields  # the engine sets it
         (root / "runs").mkdir(parents=True, exist_ok=True)
 
     def path(self, repo: str, key: str) -> Path:
@@ -396,9 +405,20 @@ class Store:
             fields |= run.arms.get(fields["step"], {})
         elif kind in ("parked", "waiting") and run.current and run.current["id"] in run.arms:
             fields["step"] = run.current["id"]  # so a stop counts against its arm
-        self.note(run.repo, run.key, kind, **fields)
+        self._log(run.worktree or run.tidied_from, run.repo, run.key, kind, fields)
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:
+        try:
+            run = self.load(repo, key) if self.exists(repo, key) else None
+            worktree = run.worktree or run.tidied_from if run else ""
+        except (OSError, ValueError, TypeError, KeyError):
+            worktree = ""  # a broken state file is itself what some notes report
+        self._log(worktree, repo, key, kind, fields)
+
+    def _log(self, worktree: str, repo: str, key: str, kind: str, fields: dict[str, Any]) -> None:
+        from .features.hide_tokens import clean  # here, as in `scrubbed`
+
+        fields = clean(self.clean(worktree, fields))  # a token of a known shape goes for every run, denial or not
         check(kind, fields)  # before the file is opened, so a refused event writes nothing
         line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:

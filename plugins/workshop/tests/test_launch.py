@@ -21,7 +21,8 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop import risk  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
-from workshop.launch import adrs_for, budget_for  # noqa: E402
+from workshop.engine_base import Outlet  # noqa: E402
+from workshop.launch import adrs_for, budget_for, risk_for  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
@@ -65,6 +66,44 @@ class StackOn(unittest.TestCase):
 
     def test_run_files_below_each_other_in_a_loop_end_the_walk(self):
         self.assertIsNotNone(self.stack_on([self.layer("DE-0", below="DE-1"), self.layer("DE-1", below="DE-0")]))
+
+def a_run(repo, key, **fields):
+    return Run(repo=repo, key=key, repo_path="", base="main", pipeline={}, **fields)
+
+class RiskFor(unittest.TestCase):
+    def test_it_takes_the_highest_label_and_reads_none_for_a_pr(self):
+        labels = mock.Mock(return_value=["Risk-Medium", "risk-high"])
+        source = PrepareSource(SimpleNamespace(labels=labels), {})
+        find = risk_for({"repos": {"repo": {}}})
+        with mock.patch("workshop.launch.prepare_source", return_value=source):
+            self.assertEqual(find(a_run("repo", "DE-1")), "high")
+            self.assertEqual(find(a_run("repo", "prep-DE-1", preparing=True)), "high")
+            labels.assert_called_with("DE-1")
+            labels.return_value = ["size-s"]
+            self.assertEqual(find(a_run("repo", "DE-1")), "")
+            labels.reset_mock()
+            self.assertEqual(find(a_run("repo", "o/r#1", reviewing=True)), "")
+            self.assertEqual(find(a_run("gone", "DE-1")), "")
+            self.assertEqual(find(a_run("repo", "sweep-docs-20261223", sweeping="docs")), "")
+            labels.assert_not_called()
+
+    def test_a_ticket_named_prep_reads_its_own_label(self):
+        rated = {"prep-docs": ["risk-high"], "docs": ["risk-low"]}
+        source = PrepareSource(SimpleNamespace(labels=rated.__getitem__), {})
+        find = risk_for({"repos": {"repo": {}}})
+        with mock.patch("workshop.launch.prepare_source", return_value=source):
+            for key, preparing, risk in (("prep-docs", False, "high"), ("prep-prep-docs", True, "high"), ("docs", False, "low"), ("prep-docs", True, "low")):
+                with self.subTest(key=key, preparing=preparing):
+                    self.assertEqual(find(a_run("repo", key, preparing=preparing)), risk)
+
+    def test_the_command_line_hands_it_to_the_engine(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "config.toml").write_text('[repos.repo]\npath = "/nowhere"\n')
+        with mock.patch.dict("os.environ", {"WORKSHOP_CONFIG": str(home / "config.toml"), "XDG_STATE_HOME": str(home)}), cli_patch("Engine") as engine, contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["stats"])
+        source = PrepareSource(SimpleNamespace(labels=lambda key: ["risk-high"]), {})
+        with mock.patch("workshop.launch.prepare_source", return_value=source):
+            self.assertEqual(engine.call_args.kwargs["risk_for"](a_run("repo", "DE-1")), "high")
 
 class StartOnAStack(unittest.TestCase):
     """A start by hand stacks a blocked ticket as the tick does."""
@@ -798,7 +837,7 @@ class FollowUp(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             note = Path(folder) / "follow-up.md"
             note.write_text("# Fix the postcode descriptions\n\nThey name the wrong sources.\n", encoding="utf-8")
-            jira, engine = mock.Mock(label="ai"), mock.Mock()
+            jira, engine = mock.Mock(label="ai"), mock.Mock(**{"outlet.side_effect": lambda run, source: source})
             jira.hand_on_new.return_value = "DE-9"
             run = Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[])
             with cli_patch("make_source", return_value=jira):
@@ -816,8 +855,8 @@ class FollowUp(unittest.TestCase):
             jira = mock.Mock(label="ai")
             jira.hand_on_new.return_value = "DE-9"
             with cli_patch("make_source", return_value=jira):
-                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
-        self.assertEqual(jira.hand_on_new.call_args.args[3], "One tag turns on every guard.")
+                cli.follow_up(mock.Mock(**{"outlet.side_effect": lambda run, source: Outlet(source, lambda f: {k: f"clean: {v}" if k in (2, 3) else v for k, v in f.items()})}), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+        self.assertEqual(jira.hand_on_new.call_args.args[2:4], ("clean: Protect the raw copies", "clean: One tag turns on every guard."))
         self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt", "size-s"]})
 
     def test_a_file_with_no_title_files_nothing(self):
@@ -826,7 +865,7 @@ class FollowUp(unittest.TestCase):
             note.write_text("\n", encoding="utf-8")
             jira = mock.Mock()
             with cli_patch("make_source", return_value=jira), self.assertRaises(KeyError):
-                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+                cli.follow_up(mock.Mock(**{"outlet.side_effect": lambda run, source: source}), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         jira.hand_on_new.assert_not_called()
 
 class BeginByProfile(unittest.TestCase):

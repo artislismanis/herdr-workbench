@@ -176,7 +176,7 @@ class Planning:
         if glossary:
             copy.write_text(glossary, encoding="utf-8")
         changed = self.tools.touched(work, self.tools.fork_point(work, run.base), run.seen or self.tools.snapshot(work)) if reviewing else None
-        return adr.reading(str(copy) if glossary else "", adr.index(files, changed), ref, reviewing)
+        return adr.reading(str(copy) if glossary else "", adr.index(files, changed), ref, reviewing, self._on_trial_prompt(run, step))
 
     def _hand_on(self, run: Run, source: Source, lines: list[str]) -> list[tuple[str, str]]:
         """Work this ticket gave away lands on the ticket that takes it, so its build sees it. Each one done is noted at once, so a resume writes nothing twice."""

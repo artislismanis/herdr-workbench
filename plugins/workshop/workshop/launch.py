@@ -20,7 +20,7 @@ from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .engine_base import has_priority, holding, sharing, size_named, waits_reason
 from .keep import WATCH_DAYS
-from .pipeline import PipelineError, config_path, load, state_root, whole
+from .pipeline import RISKS, PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
@@ -124,7 +124,7 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
         fields[name] = lines.pop(0).partition(":")[2].strip()
     if "labels" in fields:
         fields["labels"] = [label.strip() for label in fields["labels"].split(",") if label.strip()]
-    source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
+    source = engine.outlet(run, PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {})))
     rating = source.rating(size_named(fields.get("size", "")), fields.pop("risk", "").lower())
     fields["labels"] = list(dict.fromkeys([*fields.get("labels", []), *rating]))
     if needs_labels(cfg["repos"][run.repo], run.key) and (why := source.unrated(fields["labels"])):
@@ -139,6 +139,18 @@ def budget_for(cfg: dict[str, Any]) -> Callable[[Run], float]:
     def find(run: Run) -> float:
         repo = cfg.get("repos", {}).get(run.repo)
         return 0 if repo is None else repo.get("max_usd", cfg.get("max_usd", run.cell_usd))
+
+    return find
+
+def risk_for(cfg: dict[str, Any]) -> Callable[[Run], str]:
+    """The highest risk the run's ticket is labelled with, or none. A PR's run and a sweep have no ticket, and one whose repo has left the config has none."""
+
+    def find(run: Run) -> str:
+        if run.on_a_pr or run.sweeping or run.repo not in cfg.get("repos", {}):
+            return ""
+        source = prepare_source(cfg, run.repo)
+        held = {label.lower() for label in source.ticket.labels(run.ticket)}
+        return next((risk for risk in reversed(RISKS) if source._risk_label(risk).lower() in held), "")
 
     return find
 

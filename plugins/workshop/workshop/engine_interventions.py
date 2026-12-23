@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge, files_of, holding, no_rule, sharing
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge, files_of, holding, no_rule, sharing, spoken
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -179,9 +179,10 @@ class Interventions:
                 self._forget_pushes(run)
         if accept_hooks and run.hooks_pending:
             self._accept_hooks(run)
+        theirs = spoken(note) if person else note
         if not noted:
-            self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {note if posted is None else posted}".strip())
-        self.store.event(run, "retried", note=note)
+            self._post(run, f"Retrying {run.current['id'] if run.current else 'the run'}. {theirs if posted is None else posted}".strip())
+        self.store.event(run, "retried", note=theirs)
         self._fresh_rounds(run)
         if note and person:
             self._new_guidance(run)
@@ -243,12 +244,12 @@ class Interventions:
                 self._take_out_hidden(run)
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
-        self._post(run, f"Passed {step['id']} by hand. {note}".strip())
-        self.store.event(run, "passed", step=step["id"], note=note)
+        self._post(run, f"Passed {step['id']} by hand. {spoken(note)}".strip())
+        self.store.event(run, "passed", step=step["id"], note=spoken(note))
         run.ended(step["id"], "passed by hand")
         if _sorts_findings(step):
             try:
-                self._record_findings(run, step, "waved", note or "passed by hand")
+                self._record_findings(run, step, "waved", note or "passed by hand", theirs=note)
                 self._forget_tests(run)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
@@ -285,8 +286,8 @@ class Interventions:
     def _carry_on(self, run: Run, step: dict[str, Any], note: str) -> Run:
         """A pass at a budget stop. The step had finished, so its verdict still routes the run: skipping to the next step would lose that."""
         self._rearm(run)
-        self._post(run, f"Carrying on after {step['id']}. {note}".strip())
-        self.store.event(run, "budget", step=step["id"], passed=True, note=note)
+        self._post(run, f"Carrying on after {step['id']}. {spoken(note)}".strip())
+        self.store.event(run, "budget", step=step["id"], passed=True, note=spoken(note))
         self._keep_guidance(run, note)
         run.status, run.reason, run.blocked_at = "running", "", 0.0
         self._move(run, "working")
@@ -306,7 +307,7 @@ class Interventions:
         try:
             if run.current and _sorts_findings(run.current):  # what a round that stopped partway raised
                 self._record_findings(run, run.current)
-            self._close_findings(run, reason or "the run was dropped")
+            self._close_findings(run, reason or "the run was dropped", theirs=reason if person else "")
         except STOPS as failed:  # the numbers never stop a drop
             self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
         if run.proof_laid:
@@ -320,9 +321,10 @@ class Interventions:
             self._take_out_hidden(run)  # workshop's own copies, so they aren't taken for your work
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
+        theirs = spoken(reason) if person else reason
         if run.merged_by:  # the work has merged, so only the checks stop, and the ticket still follows the PR to prod
-            self._post(run, f"Stopped the checks after the merge. {reason}".strip())
-            self.store.event(run, "dropped", reason=reason)
+            self._post(run, f"Stopped the checks after the merge. {theirs}".strip())
+            self.store.event(run, "dropped", reason=theirs)
             self._maybe_quarantine(run)
             self._let_go(run, keep=False)
             run.status, run.reason, run.blocked_at, run.your_turn, run.wake_at = "done", "", 0.0, False, 0.0
@@ -330,8 +332,8 @@ class Interventions:
             self.save(run)
             self._clear_dropped(run)
             return run
-        self._post(run, f"Dropped. {reason}".strip())
-        self.store.event(run, "dropped", reason=reason)
+        self._post(run, f"Dropped. {theirs}".strip())
+        self.store.event(run, "dropped", reason=theirs)
         self._maybe_quarantine(run)
         self._let_go(run, keep=False)  # nothing runs on, so a lost worktree needs no pane
         run.status, run.landed, run.reason, run.blocked_at, run.your_turn = "done", "dropped", reason, 0.0, False
@@ -435,9 +437,9 @@ class Interventions:
         self._intervened(run, "reject", said=None if step.get("proposals") else note)
         if step.get("proposals"):
             return self._answer(run, note)
-        self._post(run, f"Rejected. {note}")
+        self._post(run, f"Rejected. {spoken(note)}")
         self._note(run, "feedback.md", note)
-        self.store.event(run, "rejected", note=note)
+        self.store.event(run, "rejected", note=spoken(note))
         self._lose_go(run, "was rejected and is back at work")
         run.ended(step["id"], "REJECTED")
         self._fresh_rounds(run)  # limits stop agents going round in circles, not a person giving feedback
@@ -468,8 +470,8 @@ class Interventions:
             self._intervened(run, what, said=note or what)
             if accept_hooks and run.hooks_pending:
                 self._accept_hooks(run)
-            self._post(run, f"Sent back to {to}. {note}".strip())
-            self.store.event(run, "retried", note=note)
+            self._post(run, f"Sent back to {to}. {spoken(note)}".strip())
+            self.store.event(run, "retried", note=spoken(note))
             self._lose_go(run, f"was sent back to {to}")
             self._rearm(run)
             self._fresh_rounds(run)
@@ -477,14 +479,14 @@ class Interventions:
             run.brief_changed = True
         elif gate:
             self._intervened(run, "reject", said=note)
-            self._post(run, f"Rejected. {note}")
-            self.store.event(run, "rejected", note=note)
+            self._post(run, f"Rejected. {spoken(note)}")
+            self.store.event(run, "rejected", note=spoken(note))
             self._lose_go(run, f"was rejected back to {to}")
             run.rounds += 1
             self._fresh_rounds(run)
             self._new_guidance(run)
         else:
-            self._take_back(run, f"Sent back to {to}. {note}")
+            self._take_back(run, f"Sent back to {to}. {spoken(note)}")
         if note:
             self._note(run, "feedback.md", note)
         later = run.pipeline["steps"][at:]

@@ -76,7 +76,18 @@ class Scanned(unittest.TestCase):
     def test_a_refused_call_is_marked_so(self):
         command = f"cat {HIDDEN}/tree/t.py"
         denied = f"Permission to use Bash with command {command} has been denied."
-        self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", denied, error=True)]), ([], [f"Bash: {command}"]))
+        self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", denied, error=True)]), ([], ["Bash"]))
+
+    def test_two_denied_calls_of_one_program_count_as_two_with_no_line_of_either(self):
+        lines = []
+        for id_, name in (("a", "one"), ("b", "two")):
+            command = f"cat {HIDDEN}/tree/{name}.py"
+            lines += [call(id_, "Bash", command=command), output(id_, f"Permission to use Bash with command {command} has been denied.", error=True)]
+        self.assertEqual(self.scan(lines), ([], ["Bash", "Bash"]))
+
+    def test_a_call_auto_mode_denied_is_counted_with_no_line_of_it(self):
+        said = "Permission for this action was denied by the Claude Code auto mode classifier."
+        self.assertEqual(self.scan([call("a", "Bash", command=f"cat {HIDDEN}/tree/t.py"), output("a", said, error=True)]), (["Bash"], []))
 
     def test_a_call_a_file_tool_rule_refused_is_marked_so(self):
         said = "<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>"
@@ -86,7 +97,7 @@ class Scanned(unittest.TestCase):
     def test_a_call_that_didnt_name_the_folder_but_a_path_check_refused_is_marked_so(self):
         command = "cp x ../*/hid*/tree/"
         said = f"cp to '{HIDDEN}/tree/' was blocked by a deny rule."
-        self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", said, error=True)]), ([], [f"Bash: {command}"]))
+        self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", said, error=True)]), ([], ["Bash"]))
 
     def test_a_refusal_that_doesnt_name_the_folder_is_not_flagged(self):
         said = "Permission to use Bash with command rm -rf x has been denied."

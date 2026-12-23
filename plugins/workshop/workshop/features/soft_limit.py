@@ -3,7 +3,7 @@
 from collections import Counter
 from typing import Any
 
-from ..events import Event, Field
+from ..events import ID, NUMBER, Event, Field
 
 
 def figures(events: list[dict[str, Any]]) -> dict[str, int]:
@@ -23,6 +23,6 @@ EVENTS = {
     "soft_limit": Event(
         "2026-12-23",
         "An agent step ran past its soft limit, so its agent was told to finish. It never stops the run.",
-        {"step": Field("the step whose agent was told"), "minutes": Field("the soft limit of the step")},
+        {"step": Field("the step whose agent was told", mark=ID), "minutes": Field("the soft limit of the step", mark=NUMBER)},
     )
 }
