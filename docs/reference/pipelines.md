@@ -45,10 +45,10 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 | L-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | opus high / opus medium / sonnet high | 3 | 30 |
 | L-high | `ticket` + `security`, your approval after `tasks`, then [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) | opus xhigh / opus high / opus high | 3 | 50 |
 
-Where `security` comes straight after `ai-review`, both read first. Then one send-back goes to `implement`. Both must be the steps workshop ships, with the same step to send work back to.
+Where `security` comes straight after `ai-review`, both read first. Then one send-back goes to `implement`. Both must be built-in steps. Both must send work back to one step.
 
 - `security` reads whatever `ai-review` says. A `blocking` finding from either sends work back once. The builder gets both reports.
-- After a fix, a reviewer with `blocking` findings reads again. So does one whose reviewed files changed. The other reads once nothing is left to send back. Both must pass before the run goes on.
+- After a fix, a reviewer with `blocking` findings reads again. One whose reviewed files changed reads too. Any other reads once nothing more goes back. Both must pass before the run goes on.
 - A `NEEDS_YOU` or a cap on rounds stops the run after the other has read. `workshop pass` passes the stopped reviewer alone.
 - A round from both counts as one failed fix for each. `workshop rethink` and the lead agent list the findings of both.
 - A run that began before this order keeps the one it began with.
