@@ -17,7 +17,7 @@ The tick checks all of this before the PR leaves draft. It checks all of it agai
 
 A review stays good where the tick's waiting merge brings in the base cleanly. A base merged in before the tick starts needs a new review. So does a conflict fix.
 
-One PR merges at a time in each repo. The next waits until the checks on the base have passed. While a merge waits, `workshop status` says of a held PR that another goes first. A failed merge keeps its own reason. The event log records each merge as `landed_by_tick`.
+One PR merges at a time in each repo. The next waits until the checks on the base have passed. While a merge waits, `workshop status` swaps each old hold reason for `another merge in this repo goes first`. The reason for a failed merge stays. The event log records each merge as `landed_by_tick`.
 
 ### What waits and what is left to the Lead
 
@@ -27,7 +27,7 @@ The tick waits, tells nobody and tries again while:
 - The PR sits on a lower layer or has a `merge-after` order.
 - Another run on the PR has not finished.
 - A gate, a stop or a question from the Lead names the ticket or the PR.
-- Your last go on the PR ended unmerged, say by a cancel or a return to draft. A new commit doesn't lift this. A new go from you does.
+- Your last go on the PR ended unmerged, as after a cancel or a return to draft. A new commit doesn't lift this. A new go from you does.
 - GitHub is offline.
 
 Where the checks on a held PR have passed, `workshop status` says why in one `unlanded` line. A PR on a lower layer or with a `merge-after` order gets the line either way.
@@ -44,7 +44,7 @@ These are left to the Lead, also without a notice:
 - A PR you marked ready yourself.
 - A PR no finished run delivered.
 
-An open thread, asked changes or a missing approval on GitHub is a failed merge. A failed merge is told once, with its reason. The tick leaves that PR alone until its head changes. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
+An open thread, asked changes or a missing approval on GitHub is a failed merge. A failed merge is told once, with its reason. The tick leaves that PR alone until its head changes. Where the merge was your own, it waits for your new go. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
 
 ### A stack
 
