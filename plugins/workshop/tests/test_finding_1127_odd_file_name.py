@@ -28,12 +28,27 @@ class OddFileName(base.World):
         (copy / "sub" / os.fsdecode(b"caf\xe9")).write_text("mine")
         self.look()
         self.assertTrue(copy.is_dir())
+        self.assertIn(f"kept     {copy} ", self.status())
+
+    def test_status_prints_why_a_worktree_stays_for_a_submodule_folder_that_is_not_utf8(self):
+        name = os.fsdecode(b"caf\xe9")
+        git(self.work, "update-index", "--add", "--cacheinfo", f"160000,{git(self.work, 'rev-parse', 'HEAD')},{name}")
+        git(self.work, "commit", "-q", "-m", "sub")
+        (self.work / name).mkdir()
+        git(self.work / name, "init", "-q")
+        self.stopped(repo_path=str(self.repo))
+        self.look()
+        self.assertTrue(self.work.is_dir())
+        self.assertIn(f"kept     r/7 {self.work}: it has a submodule repo of its own, which would go with it, in {self.work}/caf\\udce9/.git\n", self.status())
+
+    def status(self):
+        """What `workshop status` prints on a UTF-8 terminal."""
         raw = io.BytesIO()
         terminal = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
         with mock.patch.object(cli, "your_pile", return_value=""), contextlib.redirect_stdout(terminal):
             cli.show_status(self.engine, self.cfg)
             terminal.flush()
-        self.assertIn(f"kept     {copy} ", raw.getvalue().decode("utf-8"))
+        return raw.getvalue().decode("utf-8")
 
 
 if __name__ == "__main__":

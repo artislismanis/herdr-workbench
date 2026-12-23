@@ -1981,7 +1981,8 @@ class Tools:
             return f"it has a submodule repo of its own, which would go with it, in {modules}"
         for path in submodules(work):
             if (work / path / ".git").is_dir():
-                return f"it has a submodule repo of its own, which would go with it, in {work / path / '.git'}"
+                where = str(work / path / ".git").encode(errors="backslashreplace").decode()
+                return f"it has a submodule repo of its own, which would go with it, in {where}"
         return ""
 
     def tracked_changes(self, work: Path) -> list[str]:
