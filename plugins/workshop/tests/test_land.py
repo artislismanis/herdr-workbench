@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
 from workshop.features.status import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
-from workshop.merging import cancel, finish_merges, hold, merge, merge_listed  # noqa: E402
+from workshop.merging import cancel, finish_merges, give_up, hold, merge, merge_listed  # noqa: E402
 from workshop.shell import Offline, ToolError, Unchanged  # noqa: E402
 from workshop.tools import HeadMoved  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
@@ -68,6 +68,19 @@ class Lands(Case):
 
     def kinds(self, kind):
         return [e for e in self.engine.store.history() if e["type"] == kind]
+
+    @contextlib.contextmanager
+    def offline_from_the_notice(self):
+        """GitHub answers no read from the moment a merge is given up."""
+        with contextlib.ExitStack() as reads:
+
+            def gives_up(*args):
+                for read in ("pr_state", "checks", "open_stack"):
+                    reads.enter_context(mock.patch.object(self.tools, read, side_effect=Offline("offline")))
+                give_up(*args)
+
+            with mock.patch("workshop.merging.give_up", gives_up), mock.patch("workshop.features.land.give_up", gives_up):
+                yield
 
     def test_it_merges_at_the_head_it_read_and_logs_it(self):
         self.assertEqual(self.tick(), [(URL, "a1")])
@@ -474,10 +487,12 @@ class Lands(Case):
         self.assertEqual(self.tick(), [])
         self.assertEqual(self.tools.notes, [])
 
-    def test_a_pr_in_a_stack_is_left_to_the_lead(self):
-        self.tools.stacked = True
+    def test_a_stack_whose_top_has_no_finished_run_is_left_to_the_lead(self):
+        self.tools.open_stack = lambda url: [URL, TOP]
+        self.tools.checks = mock.Mock(side_effect=AssertionError)  # local state says enough
         self.assertEqual((self.tick(), self.tools.pr["isDraft"], self.tools.notes), ([], True, []))
-        self.assertEqual(self.status(), ["unlanded repo/DE-1 it is in a stack"])
+        self.assertEqual(self.status(), [f"unlanded repo/DE-1 {TOP} holds its stack: no finished run delivered it"])
+        self.assertEqual(self.held(), ("leave", "it is in a stack"))  # no caller vouches for the rest of it
 
     def test_status_says_why_after_a_tick_is_killed_in_its_wait(self):
         self.engine.wait = mock.Mock(side_effect=KeyboardInterrupt)
@@ -589,6 +604,17 @@ class Lands(Case):
         self.tools.parents = lambda url, sha: ["a1", "b1"]
         self.engine.store.write(MERGING, {url: entry | {"base": "b1", "ready": False, "checks": ["ci"]} for url, entry in self.engine.store.read(MERGING).items()})
         return self.engine.store.read(MERGING)[URL]
+
+    def test_an_updated_pr_given_up_as_github_drops_stays_given_up(self):
+        self.tick_waits()
+        self.updated_by_the_tick()
+        self.tools.ci = RED
+        self.now += 200
+        with self.offline_from_the_notice():
+            finish_merges(self.engine, self.cfg())
+        self.tools.ci = GREEN
+        self.assertEqual((self.tick(), len(self.tools.notes)), ([], 1))
+        self.assertIn("its last merge failed at this commit: Checks failed", self.status()[0])
 
     def test_your_go_at_the_head_ends_the_entry_of_the_tick(self):
         self.tick_waits()

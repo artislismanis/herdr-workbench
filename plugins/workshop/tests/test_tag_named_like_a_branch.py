@@ -275,7 +275,7 @@ class Merges(test_land.Lands):
         for hold in (("", ""), ("wait", "later")):  # a hold that clears by itself must not swallow it
             with self.subTest(hold=hold):
                 self.setUp()
-                with mock.patch("workshop.features.land.hold", side_effect=[("", ""), hold, hold]):
+                with mock.patch("workshop.features.land.hold_stack", side_effect=[("", ""), hold, hold]):
                     self.tick()
                 self.assertIn("origin/main", self.engine.store.read(DROPPED)[test_land.URL]["why"])
                 self.untouched()
