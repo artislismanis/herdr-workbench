@@ -633,6 +633,7 @@ class FixingConflicts(OnAPr):
 
     def test_a_conflict_resolved_is_checked_pushed_and_watched_until_it_passes(self):
         run = self.start(commands={"qa": "make test"})
+        self.assertIn("git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main", self.tools.prompts[0][1])
         self.assertIn("git merge refs/remotes/origin/main", self.tools.prompts[0][1])
         run = self.agent_says(run, "FIXED")
         self.assertEqual((run.current["id"], self.tools.commands, self.tools.pushes), ("qa", ["make test"], 0))
@@ -2435,7 +2436,7 @@ class Stacked(Case):
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
         self.assertEqual((run.status, run.current["id"]), ("running", "restack"))
-        self.assertIn("git rebase --onto refs/remotes/origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
+        self.assertIn("git fetch --no-tags origin +refs/heads/workshop/de-0:refs/remotes/origin/workshop/de-0 && git rebase --onto refs/remotes/origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
         run = self.engine.advance(run)
         reports, kept = len(self.source.reports), len(self.tools.kept)
         run = self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")
@@ -2521,7 +2522,7 @@ class Stacked(Case):
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
         self.assertEqual(run.status, "parked")
-        self.assertIn("conflict again", run.reason)
+        self.assertIn("conflict again. Run git rebase --onto refs/remotes/origin/workshop/de-0 abc123 in ", run.reason)
 
     def test_a_closed_pr_below_stops_it(self):
         run = self.stacked()
