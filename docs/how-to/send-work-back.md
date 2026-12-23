@@ -11,15 +11,17 @@ A rejection goes where the gate's own rule points, which at `approve` is `tasks`
 
 Workshop runs on from that step. Your note goes to `feedback.md`, and the prompts point at it until a step passes. What the later steps wrote, earlier rounds included, is renamed `stale-<n>.<name>` in the run folder, `n` counting your send-backs, so no later step reads it: reports, line notes, PR text and the findings record. A reviewer you send it back to starts over, so its own are renamed too. The next review is a first one. The branch's commits stay. From self-review it counts as a rework: the PR goes back to draft if you'd opened it.
 
-A run that stopped, such as at `proof`, goes back the same way with `workshop retry <key> <note> --to acceptance-tests`. Use it when the ticket changed after the hidden tests were written, so the proof fails on a rule they predate. Workshop reads the ticket again and writes the hidden tests from it. Any copies of the old tests still in the worktree are removed, and a committed file at their path stays as it is. Any step before the stop is a target, and a run that isn't stopped refuses it. Use it too when you change the design after the tests are written. Your note tells the writer what changed. `reject --to acceptance-tests` does the same. Only you or the Lead tab can ask, as workshop refuses a builder.
-
-The last finished tests are kept in `hidden-tests/earlier/<n>/` in the run folder, the highest number newest. A rewrite that stops halfway leaves them there. At self-review, the handover says which test was added, removed, changed or kept, for each done line. It quotes no test. Where the branch holds a build, the writer gets a copy of the code from before it. On the board, press `a` on the stopped run. It offers `Send it back to an earlier step` where all of these are true:
+A run that stopped, such as at `proof`, goes back the same way with `workshop retry <key> <note> --to acceptance-tests`. Use it when the ticket changed after the hidden tests were written, so the proof fails on a rule they predate. Workshop reads the ticket again and writes the hidden tests from it. Any copies of the old tests still in the worktree are removed, and a committed file at their path stays as it is. Any step before the stop is a target, and a run that isn't stopped refuses it. On the board, press `a` on the stopped run. It offers `Send it back to an earlier step` where all of these are true:
 
 - Neither the reason for the stop nor its report holds a card.
 - The one choice of the stop is `Run it again`.
 - There is an earlier step to go to.
 - No changed hooks wait for a yes.
 - The stop is not for a secret an agent committed.
+
+Send a run back to `acceptance-tests` when you change the design after the hidden tests are written. A fresh agent writes them again, and your note tells it what changed. `reject --to acceptance-tests` does the same. A run agent can't run either command.
+
+The new tests replace the old ones in `hidden-tests/` in the run folder. Finished older sets move to `hidden-tests/earlier/<n>/`, the highest number newest. At self-review, you see which test was added, removed, changed or kept for each done line. Where the branch holds a build, the writer is pointed at a copy of the code from before it.
 
 ## Saying why it came back
 
