@@ -43,7 +43,7 @@ A denied command can hold a token. Workshop keeps its text off tickets, PRs, rep
 
 The scanner can't flag a password with no known shape. If an agent copies one into its own text, it goes out. So does a command the agent rewords. Commit messages and committed files aren't cleaned.
 
-Claude Code deletes old transcripts. After that, workshop can't cut the commands a run was denied.
+Claude Code deletes old transcripts. After that, workshop can't cut the commands a run was denied. A password the scanner can't flag then goes out.
 
 The pane of the agent has the full command, and stays open while the run waits.
 

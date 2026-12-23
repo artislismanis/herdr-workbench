@@ -377,6 +377,14 @@ class Outlets(Case):
         self.engine._send(run, "comment", "Run git push \ue000--force")
         self.assertNotIn("--force", self.source.sent[-1])
 
+    def test_a_mark_inside_the_denied_command_does_not_hide_it(self):
+        value = "".join(["Zq8v", "Lm3N", "pR7t", "Wx2K"])
+        command = f"curl -u admin:\ue000{value} https://internal.example/x"
+        run = self.start()
+        self.tools.denied_text = {"a": command}
+        self.engine._send(run, "comment", f"I could not run {command}")
+        self.assertNotIn(value, self.source.sent[-1])
+
     def test_a_comment_sent_again_by_a_later_process_keeps_the_words_of_a_person(self):
         run = self.start()
         self.tools.denied_text = {"a": "git push --force"}

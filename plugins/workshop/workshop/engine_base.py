@@ -522,7 +522,7 @@ def scrubbed(text: str, commands: dict[str, str]) -> str:
     from .tools import _parts
 
     spans: set[str] = set()
-    for command in commands.values():
+    for command in (MARKS.sub("", one) for one in commands.values()):  # stripped as the text is, so the two still match
         spans.add(command)
         for line in re.sub(HEREDOC, r"\1", command).split("\n"):
             spans.update(span for span in [line, *_parts(line)] if len(span.split()) > 1)  # a lone word, such as `implement` in a quoted pattern, would cut it from every event
