@@ -16,6 +16,6 @@ Your own acts still work, by command, board or ticket comment. An act that sets 
 
 ## An open question holds too
 
-An open question from the Lead can name a run on its [`Holds up:` line](asks.md#a-question-from-the-lead). Write the name as `<repo>/<key>`. The tick then makes no look, retry or resume for that run. A bare `#12` is ignored.
+An open question from the Lead can name a run on its [`Holds up:` line](asks.md#a-question-from-the-lead). Write the name as `<repo>/<key>`. The tick then makes no look, retry or resume for that run. The tick skips a bare `#12`.
 
 Once you answer or drop the question, the next tick looks again. The Lead may need to act on the answer first. It puts the run on hold before that.
