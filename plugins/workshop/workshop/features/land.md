@@ -41,7 +41,7 @@ The tick checks the whole stack before the first layer leaves draft. It does so 
 - Someone pushed to a layer.
 - A layer left draft and the tick didn't mark it ready.
 
-The tick then leaves the stack alone until a draft layer gets a new head.
+The tick then leaves the stack alone until a draft layer gets a new head. A PR added to it later gives no new try, even if GitHub was offline at the time. A PR whose merge failed also holds a stack you then build on it.
 
 A cancel on any layer ends the waiting merge of the whole stack. So does your go, where it names the head of that layer or no commit.
 

@@ -7,7 +7,7 @@ from ..engine import STOPS, Engine
 from ..engine_base import CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGING, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
-from ..merging import StackChanged, delivered, give_up, hold_green, hold_stack, in_its_stack, landing_on, local_hold, note_landing, read_layers, tick_merge
+from ..merging import StackChanged, delivered, give_up, hold_green, hold_stack, in_its_stack, landing_on, local_hold, look_again, note_landing, read_layers, tick_merge
 from ..shell import Offline
 from ..tools import HeadMoved, Shadowed
 from ..without_me import allowed
@@ -63,7 +63,9 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
             tried()
             give_up(engine, cfg, url, ended, "Checks failed once it was marked ready.")
             return False
-    if all(landing.get(layer, {}).get("head") == head for layer, head in heads.items()):
+    marked = {layer: noted for layer in layers if (noted := landing.get(layer, {}).get("head"))}
+    if marked and marked.items() <= heads.items():  # a layer with no mark opens no new try
+        tried()
         notices = engine.store.read(DROPPED)  # none after such as a tick killed in its wait
         told = next((layer for layer in reversed(layers) if layer in notices), "")
         why = f"its last merge failed at this commit: {notices[told]['why']}" if told else "the tick already tried this commit, so it is left to the Lead"
@@ -80,14 +82,16 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
     tried()
     try:
         tick_merge(engine, cfg, url, heads)
+    except StackChanged as failed:
+        give_up(engine, cfg, url, ended, str(failed))
     except STOPS as failed:
-        note_landing(engine, url, "")  # first, so a read that fails below leaves it to be tried again
+        look_again(engine, layers)  # first, so a read that fails below leaves it to be tried again
         now = engine.tools.pr_state(url, fresh=True)
         passing = isinstance(failed, (HeadMoved, Offline)) or now["state"] == "MERGED"
-        if passing or not isinstance(failed, (Shadowed, StackChanged)) and hold_stack(engine, cfg, {layer: engine.tools.checks(layer)[0] for layer in layers})[0] in ("wait", "held"):
+        if passing or not isinstance(failed, Shadowed) and hold_stack(engine, cfg, {layer: engine.tools.checks(layer)[0] for layer in layers})[0] in ("wait", "held"):
             note_landing(engine, url, None if now["isDraft"] else "")
         else:
-            note_landing(engine, url, engine.tools.checks(url)[0])
+            tried()
             give_up(engine, cfg, url, ended, " ".join(str(failed).split()))
     return True
 

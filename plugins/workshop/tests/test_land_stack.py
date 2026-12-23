@@ -299,6 +299,100 @@ class Stack(test_land.Lands):
         self.grows_in_hold()
         self.never_lands("its stack changed")
 
+    def pauses(self):
+        """An open decision has the tick give up its turn, and it tells nobody."""
+        self.asks.append(asks.Found("x", "lead", "Is DE-1 safe?"))
+        self.later()
+        self.assertEqual((self.engine.store.read(MERGING), self.told()), ({}, []))
+        self.asks.clear()
+
+    def refused(self):
+        self.tools.merge = mock.Mock(side_effect=ToolError("GitHub said no"))
+
+    def test_a_merge_given_up_as_github_drops_never_lands_with_a_layer_added_later(self):
+        for why, breaks, seconds in (
+            ("a rule turned false", lambda: self.verdict("CHANGES_NEEDED"), 200),
+            ("a check failed", lambda: self.checks.update({URL: RED}), 200),
+            ("a check never ended", lambda: self.checks.update({URL: RUNNING}), CI_MINUTES * 60),
+            ("a push below", lambda: (self.heads.update({URL: "a2"}), self.change(pushed="a2")), 200),
+            ("a push below to a draft", lambda: (self.heads.update({URL: "a2"}), self.change(pushed="a2"), self.prs[URL].update(isDraft=True)), 200),
+            ("GitHub refused", self.refused, 200),
+            ("a check failed after a pause", lambda: (self.pauses(), self.checks.update({URL: RED})), 200),
+            ("a rule turned false after a pause", lambda: (self.pauses(), self.verdict("CHANGES_NEEDED")), 200),
+        ):
+            with self.subTest(why):
+                self.setUp()
+                self.tick()
+                breaks()
+                with self.offline_from_the_notice():
+                    self.later(seconds)
+                self.assertEqual(len(self.told()), 1)
+                self.third()
+                self.stack.append(NEXT)
+                self.checks[URL], self.tools.merge = GREEN, self.merge
+                self.verdict("PASS", self.heads[URL])
+                self.assertEqual((self.later(), self.later(), self.later(), len(self.told())), ([], [], [], 1))
+                self.assertNotIn(NEXT, self.readied)
+
+    def test_a_new_head_on_a_layer_added_after_the_notice_gives_a_new_try(self):
+        self.tick()
+        self.refused()
+        self.later()
+        self.third()
+        self.stack.append(NEXT)
+        self.tools.merge = self.merge
+        self.assertEqual((self.later(), self.later()), ([], []))
+        self.heads[NEXT] = "c2"
+        self.other("DE-3", pr=NEXT, pushed="c2", branch="layer3")
+        self.later()
+        self.assertEqual((self.later(), len(self.told())), ([(NEXT, "c2")], 1))
+
+    def test_a_stack_the_tick_gave_no_notice_of_is_tried_again(self):
+        def once(name, *found):
+            real, left = getattr(self.tools, name), list(found)
+
+            def call(*args):
+                if isinstance(one := left.pop(0) if left else None, Exception):
+                    raise one
+                return real(*args)
+
+            setattr(self.tools, name, call)
+
+        def your_go_is_refused():
+            self.tick()
+            self.threads[URL] = 1
+            with self.assertRaisesRegex(ToolError, "open thread"):
+                merge(self.engine, self.cfg(), URL, "a1")
+            self.threads.clear()
+
+        for why, ends in (
+            ("a pause", lambda: (self.tick(), self.pauses())),
+            ("your go below was refused", your_go_is_refused),
+            ("the second look waits", lambda: (once("timeline", None, None, ToolError("HTTP 502")), self.tick())),
+            ("GitHub dropped on leaving draft", lambda: (once("mark_ready", None, Offline("offline")), self.tick())),
+        ):
+            with self.subTest(why):
+                self.setUp()
+                ends()
+                self.assertEqual((self.engine.store.read(MERGING), self.merges), ({}, []))
+                self.later()
+                self.assertEqual((self.later(), self.told()), ([(TOP, "b1")], []))
+
+    def test_a_stack_a_person_merges_during_the_first_look_is_no_failed_merge(self):
+        looks = []
+
+        def timeline(url):  # the last read of hold(), the second time for the top one
+            looks.append(url)
+            if looks == [URL, TOP] * 2:
+                for layer in (URL, TOP):
+                    self.prs[layer]["state"] = "MERGED"
+                self.stack = []
+            return []
+
+        self.tools.timeline = timeline
+        self.tick()
+        self.assertEqual((self.later(), self.told(), self.lands()), ([], [], []))
+
     def test_a_pr_stacked_on_while_it_waits_never_lands_after_the_notice(self):
         self.stack = []
         self.on_ready = lambda url: self.checks.update({URL: RUNNING})

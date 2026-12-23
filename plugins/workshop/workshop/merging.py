@@ -77,7 +77,7 @@ def end_ticks(engine: Engine, named: dict[str, str | None]) -> None:
         if (sha := named[url]) is None or names(sha, head):
             top = saved_under(engine, url)
             drop(engine, top)
-            note_landing(engine, top, "")  # so the next tick looks at it again
+            look_again(engine, saved.get(top, {}).get("stack", [top]))
 
 
 def read_by_name(engine: Engine, cfg: dict[str, Any], url: str, pr: dict[str, Any]) -> tuple[Any, ...]:
@@ -336,19 +336,15 @@ def read_layers(engine: Engine, layers: Iterable[str]) -> dict[str, Layer]:
     return found
 
 
-def layers_now(engine: Engine, known: Iterable[str]) -> list[str]:
-    """Each PR now in the stack of one of these. A PR in no stack is given alone."""
-    layers: list[str] = []
-    for layer in reversed(list(known)):  # the top one gives them all, unless the stack was taken apart
-        if layer not in layers:
-            layers += engine.tools.open_stack(layer) or [layer]
-    return layers
-
-
 def reread(engine: Engine, heads: dict[str, str]) -> dict[str, Layer]:
     """The stack read once more. Raises StackChanged where it isn't the one at heads, or a layer left draft with no mark from the tick."""
-    layers = layers_now(engine, heads)
+    layers: list[str] = []
+    for layer in reversed(heads):  # the top one gives them all, unless the stack was taken apart
+        if layer not in layers:
+            layers += engine.tools.open_stack(layer) or [layer]
     now, why = read_layers(engine, layers), "" if layers == list(heads) else "its stack changed"
+    if now[top := next(reversed(heads))].state == "MERGED":  # by someone else, so there's no failed merge to tell of
+        raise ToolError(f"{top} has merged meanwhile.")
     for layer, at in now.items():
         if not why and at.head != heads[layer]:
             why = in_its_stack(layers, layer, "it was pushed to since the tick read it")
@@ -468,6 +464,12 @@ def mark_landing(engine: Engine, url: str, **marks: Any) -> None:
     engine.store.write(LANDING, found | {url: {"head": ""} | found.get(url, {}) | marks})
 
 
+def look_again(engine: Engine, layers: Iterable[str]) -> None:
+    """Has the next tick try these again. Every layer, as one still marked as tried holds its stack."""
+    for layer in layers:
+        note_landing(engine, layer, "")
+
+
 def unsend(engine: Engine, layers: Iterable[str]) -> None:
     for layer in layers:
         mark_landing(engine, layer, sent=None)
@@ -492,18 +494,6 @@ def settle_sent(engine: Engine, cfg: dict[str, Any]) -> None:
             mark_landing(engine, url, sent=None)
 
 
-def mark_tried(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any]) -> None:
-    """Keeps the tick off a go of its own that has ended, and off each layer now in its stack. An update may have moved the head, so it's read again."""
-    if not pending.get("tick"):
-        return
-    try:
-        for layer in layers_now(engine, pending.get("stack") or [url]):
-            note_landing(engine, layer, engine.tools.checks(layer)[0])
-    except STOPS as failed:
-        engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "check_failed", reason=f"reading {url} once its merge ended: {failed}")
-        note_landing(engine, url, pending["from"])
-
-
 def landed_by_tick(engine: Engine, repo: str, url: str) -> None:
     key = next((r.key for r in engine.store.all() if r.repo == repo and r.pr == url and not (r.on_a_pr or r.independent)), key_of(engine, url))
     engine.store.note(repo, key, "landed_by_tick", pr=url)
@@ -514,7 +504,10 @@ def tick_merge(engine: Engine, cfg: dict[str, Any], url: str, heads: dict[str, s
     """merge(), for a merge the tick starts. heads has each layer that lands, with this PR on top."""
     said = merge(engine, cfg, url, heads[url], tick=heads, reviewed=reviewed)
     if url not in engine.store.read(MERGING):  # nothing waits, so the head is not held as tried
-        note_landing(engine, url, "" if isinstance(said, Updating) else None)
+        if isinstance(said, Updating):
+            look_again(engine, heads)
+        else:
+            note_landing(engine, url, None)
     return said
 
 
@@ -895,18 +888,18 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
     if ours:
         if went_back(engine, pr, url, listed, "") or head != pending["from"] and not updated:  # a new head gets a new try
             drop(engine, url)
-            note_landing(engine, url, "")
+            look_again(engine, seen)
             return
+        if updated and engine.store.read(LANDING).get(url, {}).get("ready") == pending["from"]:
+            mark_landing(engine, url, ready=head, head=head)  # the tick pushed this one
         if kind in ("leave", "refuse"):
             give_up(engine, cfg, url, pending, f"The tick won't merge it: {why}.")
             return
         if stack and kind:
             hold_green(engine, seen, why)
-        if updated and engine.store.read(LANDING).get(url, {}).get("ready") == pending["from"]:
-            mark_landing(engine, url, ready=head)  # the tick pushed this one
         if kind == "held" and head == pending["approved"]:  # tried again once clear, and the next PR may go meanwhile
             drop(engine, url)
-            note_landing(engine, url, "")
+            look_again(engine, seen)
             return
     if listed and engine.store.find(listed).landed:  # dropped or over, so its go is too
         drop(engine, url)
@@ -981,8 +974,8 @@ def went_back(engine: Engine, pr: dict[str, Any], url: str, listed: str, fixing:
 
 
 def give_up(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], why: str) -> None:
+    """Ends a saved merge and tells you. One of the tick has each layer marked as tried by now, so no failed read here can lose that: features/land.md."""
     drop(engine, url)
-    mark_tried(engine, cfg, url, pending)
     if pending.get("drafted"):
         why += back_to_draft(engine, url)
     engine.store.write(DROPPED, engine.store.read(DROPPED) | {url: {"why": why, "run": pending["run"], "told": True}})
