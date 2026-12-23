@@ -8,9 +8,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import findings as ledger  # noqa: E402
 from workshop import lead, profiles  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.proof import disputed  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
 
@@ -28,7 +30,20 @@ class Tools(FakeTools):
         self.snapshots += 1
         return f"{self.build}.{self.snapshots}"
 
+    def _named(self, *trees):
+        if not all(trees):
+            raise ToolError("git was handed an empty tree")
+
+    def tree_id(self, work, ref):
+        self._named(ref)
+        return ref
+
+    def patch(self, work, before, after):
+        self._named(before, after)
+        return super().patch(work, before, after)
+
     def touched(self, work, before, after):
+        self._named(before, after)
         if before == "abc123":
             return self.saw.get(after, [])
         return [] if before.split(".")[0] == after.split(".")[0] else self.fixed
@@ -201,6 +216,161 @@ class Stops(Case):
         with mock.patch.object(lead, "judge_stop", return_value={"retry": True, "why": "clear"}):
             seen = lead.consult_capped(self.engine, self.run, {})
         self.assertIn("- F1 from security: An injection", seen["note"])
+
+
+class OldState(Case):
+    """Each way back to a reviewer, with what an earlier read left on record."""
+
+    AGAIN = "it's here again"
+
+    def whole(self, step):
+        self.assertNotIn(self.AGAIN, self.sent(step))
+
+    def still(self):
+        """A tree that stays the same until a build changes it."""
+        self.tools.snapshot = lambda work: f"{self.tools.build}.same"
+
+    def parked(self):
+        self.engine._park(self.run, f"{self.at()} ran past its time limit.")
+
+    def test_retry_to_security_after_files_moved_leaves_ai_review_its_own_tree(self):
+        self.through("Done\n", PASS, PASS)
+        mine = self.run.seen_by["ai-review"]
+        self.parked()
+        self.tools.fixed = ["a.py"]
+        self.tools.build += 1
+        self.run = self.engine.retry(self.run, to="security")
+        self.finish(PASS)
+        self.assertEqual(self.at(), "ai-review")
+        self.assertIn(f"git diff {mine} ", self.sent("ai-review"))
+
+    def test_a_plain_retry_of_a_stopped_reviewer_reads_it_again_and_keeps_the_other(self):
+        self.through("Done\n", BLOCKS)
+        self.parked()
+        self.run = self.engine.retry(self.run)
+        self.assertEqual((self.at(), self.count("security")), ("security", 2))
+        self.finish(PASS)
+        self.assertEqual((self.at(), self.count("ai-review")), ("implement", 1))
+
+    def test_an_answer_at_security_keeps_the_findings_of_ai_review(self):
+        self.through("Done\n", BLOCKS)
+        self.parked()
+        self.run = self.engine.answer(self.run, "Carry on")
+        self.finish(PASS)
+        self.assertEqual(self.at(), "implement")
+        self.assertIn("ai-review.md", self.sent("implement"))
+
+    def test_a_reject_from_a_gate_to_security_leaves_ai_review_passed(self):
+        self.still()
+        self.run.pipeline["steps"][-1] = {"id": "approve", "kind": "gate", "report": "implement"}
+        self.through("Done\n", PASS, PASS)
+        self.assertEqual((self.run.status, self.at()), ("waiting", "approve"))
+        self.run = self.engine.reject(self.run, "Look again", to="security")
+        self.assertEqual(self.at(), "security")
+        self.whole("security")
+        self.finish(PASS)
+        self.assertEqual((self.at(), self.count("ai-review")), ("approve", 1))
+
+    def test_a_retry_to_ai_review_reads_both_whole(self):
+        self.through("Done\n", PASS, PASS)
+        self.parked()
+        self.run = self.engine.retry(self.run, to="ai-review")
+        self.whole("ai-review")
+        self.finish(PASS)
+        self.assertEqual((self.at(), self.count("security")), ("security", 2))
+        self.whole("security")
+        self.assertEqual(self.run.reads["ai-review"][1], "PASS")
+        self.assertNotIn("security", self.run.seen_by)
+
+    def test_a_rethink_at_a_cap_reads_both_whole(self):
+        self.tools.fixed = ["a.py", "b.py"]
+        self.through(*["Done\n", BLOCKS, PASS] * 3)
+        self.run = self.engine.rethink(self.run)
+        self.assertEqual((self.run.reads, self.run.seen_by), ({}, {}))
+        self.finish()
+        self.whole("ai-review")
+        self.finish(PASS)
+        self.assertEqual(self.at(), "security")
+        self.whole("security")
+
+    def test_a_hand_pass_of_ai_review_leaves_its_next_read_whole(self):
+        self.finish()
+        self.parked()
+        self.run = self.engine.accept(self.run)
+        self.finish(PASS)
+        theirs = self.run.seen_by["security"]
+        self.finish(report("FAILED"))
+        self.tools.fixed = ["a.py"]
+        self.finish()
+        self.assertEqual(self.at(), "ai-review")
+        self.whole("ai-review")
+        self.assertNotIn(f"git diff {theirs} ", self.sent("ai-review"))
+
+    def test_a_read_on_record_with_no_tree_is_read_again_in_full(self):
+        self.still()
+        self.through("Done\n", PASS, PASS)
+        del self.run.seen_by["security"]  # its `passed` entry stays, which would skip the read
+        self.run.reads["security"] = ["", "PASS"]
+        self.run.step, self.run.phase = self.run.index_of("security"), ""
+        self.run = self.engine.advance(self.run)
+        self.assertEqual((self.at(), self.count("security")), ("security", 2))
+        self.whole("security")
+        self.finish(PASS)
+        self.assertEqual(self.at(), "qa")
+
+    def test_a_reviewer_with_no_second_prompt_still_records_what_it_read(self):
+        del self.run.pipeline["steps"][2]["again"]
+        self.through("Done\n", PASS, PASS)
+        self.assertEqual(self.at(), "qa")
+
+    def test_an_engine_restart_in_the_middle_of_a_read_keeps_the_record(self):
+        self.through("Done\n", BLOCKS)
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+        self.run = self.engine.store.load("r", "1")
+        self.finish(PASS)
+        self.assertEqual(self.at(), "implement")
+        self.assertIn("ai-review.md", self.sent("implement"))
+
+    def test_a_run_started_again_has_read_nothing(self):
+        self.through("Done\n", PASS)
+        self.run = self.engine.start("r", "1", self.root, "main", self.run.pipeline, self.source, restart=True)
+        self.assertEqual((self.run.reads, self.run.seen_by), ({}, {}))
+
+    def test_where_names_the_step_after_both_while_ai_review_catches_up(self):
+        self.through("Done\n", INJECTS, PASS)
+        self.tools.fixed = ["a.py"]  # not a file `security` reviewed
+        self.finish()
+        self.assertEqual(self.at(), "ai-review")
+        self.assertIn("- PASS: goes on to qa, though security reads first", (self.files / "where.md").read_text())
+
+    def line(self, verdict):
+        return next(one for one in (self.files / "where.md").read_text().splitlines() if one.startswith(f"- {verdict}:"))
+
+    def test_where_parks_a_reviewer_at_its_cap_once_the_other_passed(self):
+        self.through("Done\n", PASS, INJECTS)
+        self.tools.fixed = ["b.py"]
+        self.through("Done\n", INJECTS, "Done\n")
+        self.assertEqual(self.at(), "security")
+        self.assertIn("parks the run", self.line("CHANGES_NEEDED"))
+        self.assertIn("though ai-review reads first", self.line("CHANGES_NEEDED"))
+
+    def test_where_says_a_held_stop_wins_over_the_route_of_security(self):
+        self.through("Done\n", report("NEEDS_YOU", "### F1 needs you: A call"))
+        self.assertIn("leads to what ai-review asked for", self.line("CHANGES_NEEDED"))
+
+    def test_a_finding_settled_with_no_report_keeps_a_tree(self):
+        self.finish()
+        self.finish(BLOCKS)
+        self.run.checking = self.run.reviewed = ""
+        ai = self.run.pipeline["steps"][1]
+        (self.files / "ai-review.md").unlink()
+        self.engine._record_findings(self.run, ai, "waved", "x")
+        kept = [one["tree"] for one in ledger.load(self.files / ledger.FILE).values()]
+        self.assertTrue(kept and all(kept), kept)
+
+    def test_a_run_on_a_pr_is_never_paired(self):
+        self.run.replying = True
+        self.assertIsNone(self.run.reviewers())
 
 
 class Kept(Case):

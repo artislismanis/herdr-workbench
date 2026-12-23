@@ -34,18 +34,19 @@ PARKS = "parks the run, and a person decides"
 def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | None) -> str:
     """Where one result of a step goes, with what the other reviewer still has to do."""
     pair = run.reviewers()
-    if rule and pair and step["id"] == pair[0]["id"]:  # `security` may have passed these files already
-        later = f", though {pair[1]['id']} reads first where it must" if pair[1]["id"] in run.reads else ""
-        if not later:
-            return f"goes on to {pair[1]['id']}, which reads before anything goes back or stops"
-        return _plain(run, step, verdict, rule) + later
-    if pair and step["id"] == pair[1]["id"] and rule is None:
-        first = run.reads.get(pair[0]["id"], ["", ""])[1]
-        if first in pair[0].get("then", {}):
-            return f"leads to what {pair[0]['id']} asked for, which is still held"
-        if not first:
-            return f"goes on to {pair[0]['id']}, which still has to read"
-    return _plain(run, step, verdict, rule)
+    ids = [one["id"] for one in pair or ()]
+    if not pair or step["id"] not in ids:
+        return _plain(run, step, verdict, rule)
+    other = pair[1 - ids.index(step["id"])]
+    said = run.reads.get(other["id"], ["", ""])[1]
+    if not said:
+        which = "reads before anything goes back or stops" if rule else "still has to read"
+        return f"goes on to {other['id']}, which {which}"
+    if said in other.get("then", {}):  # a stop or send-back of the other can win over this step's own route
+        return f"leads to what {other['id']} asked for, which is still held" + (", with these findings" if rule else "")
+    if rule is None:
+        return f"goes on to {_next(run, run.index_of(pair[1]['id']))}, though {other['id']} reads first where it must"
+    return _plain(run, step, verdict, rule) + f", though {other['id']} reads first where it must"
 
 
 def _plain(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | None) -> str:

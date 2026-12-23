@@ -469,7 +469,8 @@ class Steps:
         work = Path(run.worktree)
         run.seen = tree = self.tools.snapshot(work) + (self._report_hash(run) if run.analysing else "")  # an analysis run's work is its report, not the checkout
         tree_then, head = run.passed.get(step["id"], ["", ""])
-        if not head or tree != tree_then or not self.tools.contains(work, head):
+        unread = self._paired(run, step) and not run.seen_by.get(step["id"])
+        if unread or not head or tree != tree_then or not self.tools.contains(work, head):
             return False
         run.seen = ""  # nothing new was seen, so the record stands
         self.store.event(run, "review_skipped", step=step["id"], head=head)
@@ -841,7 +842,7 @@ class Steps:
             self._keep_disputed(run, step)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
             self._keep_departures(run)
-        if step.get("again") and not run.on_a_pr:
+        if (step.get("again") or self._paired(run, step)) and not run.on_a_pr:  # a paired read with no tree on record counts as none
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
         revising = step.get("proposes") and run.revised
@@ -1218,15 +1219,14 @@ class Steps:
         rule = step.get("then", {}).get(verdict)
         if self._paired(run, step):
             run.reads[step["id"]] = [run.seen_by.get(step["id"], ""), verdict]
-            if rule is None:
-                run.heed_note = False
-                self._check_passed(run, step["id"])
-            self._route_reviews(run)
-        elif rule is None:
+        if rule is None:
             run.heed_note = False
             self._check_passed(run, step["id"])
             if step.get("publish") == "ticket":
                 self._post(run, report.read_text(encoding="utf-8"))
+        if self._paired(run, step):
+            self._route_reviews(run)
+        elif rule is None:
             run.step, run.phase = run.step + 1, ""
         else:
             self._follow(run, step, rule, verdict, f"See {report}.")
@@ -1472,7 +1472,7 @@ class Steps:
     def _last_seen(self, run: Run, step: dict[str, Any]) -> str:
         """The tree a step's last finished round looked at. Security has no other: the tree `ai-review` saw is one it never read."""
         mine = run.seen_by.get(step["id"], "")
-        return mine if mine or step["id"] == "security" else run.reviewed
+        return mine if mine or step["id"] == "security" or self._paired(run, step) else run.reviewed
 
     def _round(self, run: Run, step: dict[str, Any]) -> int:
         """Which round of a step this is, from the prompts it was sent. A rework round carries on counting."""
@@ -1484,6 +1484,8 @@ class Steps:
         known = ledger.load(path)
         report = self._report(run, step)
         round_, tree = self._round(run, step), run.checking or run.reviewed
+        if how or report.exists():
+            tree = tree or self.tools.snapshot(Path(run.worktree))  # kept in the ledger, and handed to git later
         if report.exists():
             text = report.read_text(encoding="utf-8", errors="replace")
             saved = self.store.files(run) / _review_files(step)[1]
@@ -1491,7 +1493,6 @@ class Steps:
             events = self.store.events(run)
             since = max((i for i, e in enumerate(events) if e["type"] == "step" and e["step"] == step["id"] and e["state"] == "running"), default=0)
             model = next((e.get("model", "") for e in reversed(events[since:]) if e["type"] == "spent" and e["step"] == step["id"] and not e.get("check")), "")
-            tree = tree or self.tools.snapshot(Path(run.worktree))
             ledger.take(known, step["id"], round_, model, tree, findings(text) or [], finding_blocks(text), addressed(text), [d for d in dropped if not d.get("repeat")])
         if how:
             ledger.finish(known, how, reason, round_, tree, step["id"])

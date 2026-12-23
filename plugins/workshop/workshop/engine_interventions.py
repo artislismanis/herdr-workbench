@@ -535,8 +535,9 @@ class Interventions:
             run.passed.pop(s["id"], None)
         if any(s.get("again") for s in later):
             run.reviewed = run.checking = ""
-            run.seen_by.clear()
-            run.reads.clear()
+            for s in later:  # one before the target keeps what it read
+                run.seen_by.pop(s["id"], None)
+                run.reads.pop(s["id"], None)
             run.senders = []
         # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))

@@ -258,7 +258,7 @@ class Run:
 
     def reviewers(self) -> tuple[dict[str, Any], dict[str, Any]] | None:
         """The two reviewers this run sends back as one, where it does."""
-        return read_together(self.pipeline["steps"]) if self.together else None
+        return read_together(self.pipeline["steps"]) if self.together and not self.on_a_pr else None
 
     def sent_by(self, step_id: str) -> list[str]:
         """Every step that sent work back with `step_id`, which is first."""

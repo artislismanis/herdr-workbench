@@ -45,7 +45,7 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 | L-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | opus high / opus medium / sonnet high | 3 | 30 |
 | L-high | `ticket` + `security`, your approval after `tasks`, then [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) | opus xhigh / opus high / opus high | 3 | 50 |
 
-A second reviewer, `security`, can come straight after `ai-review`. The two then read before any work goes back. This holds where both steps are built in and send work back to the same step.
+A second reviewer, `security`, can come straight after `ai-review`. The two then read before any work goes back. This holds where both steps are built in and send work back to the same step. A run on a PR is the exception: there `security` reads only once `ai-review` has passed.
 
 - `security` reads whatever the verdict of `ai-review` is. If either has a `blocking` finding, one send-back gives the builder both reports.
 - After a fix, a reviewer with `blocking` findings reads again. A reviewer whose files changed reads again too.

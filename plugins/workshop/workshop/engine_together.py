@@ -42,7 +42,7 @@ class Together:
     def _read_state(self, run: Run, step: dict[str, Any], now: str, fork: str) -> str:
         """`pending` has findings to act on. `current` passed these files. `behind` passed, and none of the files it reviewed has changed. `due` must read."""
         tree, verdict = run.reads.get(step["id"], ["", ""])
-        if not verdict:
+        if not verdict or not tree:  # never read, and git takes no empty tree
             return "due"
         if verdict in step.get("then", {}):
             return "pending"
