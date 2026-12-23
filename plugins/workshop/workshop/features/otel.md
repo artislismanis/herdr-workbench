@@ -28,4 +28,4 @@ If it doesn't, set `sent_as`. The `round` of a `finding` goes out as `step_round
 
 `otel.json` holds how far live and past events have got. Loki drops an event that comes over an hour late to a stream. The `service.namespace` of each event is the hour in its `at` field, counted since 1970. No two events in a stream are an hour apart. The order of sends then doesn't matter. Loki limits how many streams it holds, so a very long `send-past` can be refused. Run it again later.
 
-The `at` field has whole seconds. The time of each record holds the offset of its line in `events.jsonl` as nanoseconds. Events alike in the same second then stay apart. A record sent twice is the same both times. Loki keeps one, and `claude-code-events.jsonl` of the collector keeps both.
+The `at` field has whole seconds. The time of each record holds the offset of its line in `events.jsonl` as nanoseconds. Events alike in the same second then stay apart. A record sent twice is the same both times. Loki keeps one, and `claude-code-events.jsonl` of the collector keeps both. Until Loki next flushes, `count_over_time` can count a resent event twice.
