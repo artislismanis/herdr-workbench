@@ -72,7 +72,9 @@ def doctor_results(cfg: dict[str, Any]) -> list[Any]:
 
 
 def failure(name: str, hook: str, failed: Exception) -> str:
-    return f"features/{name}.py {hook} failed: {type(failed).__name__}: {failed}"
+    from .hide_tokens import hide  # here, as this file loads no feature file at import
+
+    return hide(f"features/{name}.py {hook} failed: {type(failed).__name__}: {failed}")
 
 
 def gather(table: str, old: Mapping[str, Any], old_file: str) -> dict[str, Any]:
