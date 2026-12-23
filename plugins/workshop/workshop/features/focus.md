@@ -33,14 +33,14 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 | `cap` | More runs are going than `max_active` | Start nothing |
 | `load_high` | Load is over the number of cores | Start nothing |
 | `early` | A pull request has a pass while another review or fix of it runs | Wait |
-| `ready` | The pull request has no clash, and an independent review passed its head commit. Checks have been green for longer than `ready` | `workshop merge` at that commit |
+| `ready` | The pull request has no clash, and an independent review or a second check passed its head commit. Checks have been green for longer than `ready` | `workshop merge` at that commit |
 | `not_installed` | Merged commits of workshop aren't installed | `workshop update` |
 | `old_plugins` | A plugin from a repo in your config has a newer version | `claude plugin update` |
 | `unlabelled` | A queued ticket lacks a size or risk label | Add them |
 | `queue` | Queued tickets would take the runs past `max_active` | Check you want them all |
 | `free_slot` | A slot is free, the load is low and nothing is queued | Start the next ticket |
 
-`ready` and `early` count only the independent reviews workshop ran. A check by another agent is not seen.
+`ready` and `early` count only the independent reviews and [second checks](second_check.md) workshop ran. A check by another agent is not seen.
 
 ### Limits
 

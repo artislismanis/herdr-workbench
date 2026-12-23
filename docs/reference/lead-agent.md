@@ -19,7 +19,7 @@ When you've answered something new, the next `tick` gives the latest 50 answers 
 
 Answers on more than one repo go into `~/.config/workshop/workflow.md`, which every repo reads, and the card says so. `go` creates it where it is missing. Answers on one repo go into the `workflow.md` that repo reads, or else the shared one. The lead agent, and the check for a line already held, read the shared file and the repo's own.
 
-Some stops need no judgement, so a rule takes them before the run parks. Nothing is sent to you or the ticket: the run goes on, its log on the board shows `rule_retried`, the events log says which rule, and `workshop stats` counts them. Each rule works once for each step of a run, and no retry, yours or the lead agent's, gives it another go. Pane busy is the exception: each agent start gets its own tries.
+Some stops need no judgement, so a rule takes them before the run parks. Nothing is sent to you or the ticket: the run goes on, its log on the board shows `rule_retried`, the events log says which rule, and `workshop stats` counts them. Each rule works once for each step of a run, and no retry, yours or the lead agent's, gives it another go. Pane busy is the exception: each agent start gets its own tries. Of these rules, only pane busy applies to a [second check](../../plugins/workshop/workshop/features/second_check.md).
 
 | Rule | The stop | What happens |
 |---|---|---|

@@ -178,12 +178,15 @@ class Look:
 
     def passed(self, url: str, name: str, head: str) -> float:
         """When the latest independent review of the PR passed this very commit, else 0."""
-        key = f"rev-{url.rstrip('/').rsplit('/', 1)[-1]}"
-        latest = next((e for e in reversed(self.events) if e["type"] == "independent_verdict" and (e["repo"], e["key"]) == (name, key)), None)
+        keys = {(name, f"rev-{url.rstrip('/').rsplit('/', 1)[-1]}"), *((name, f"check-{run.key}") for run in self.on(url) if delivers(run))}
+        latest = next((e for e in reversed(self.events) if e["type"] == "independent_verdict" and (e["repo"], e["key"]) in keys), None)
         return stamp(latest["at"]) if latest and (latest["verdict"], latest["head"]) == ("PASS", head) else 0.0
 
     def checking(self, url: str) -> bool:
         """Whether a review or a fix of the PR still runs, the run's own rework among them."""
+        built = {(run.repo, run.key) for run in self.on(url) if delivers(run)}
+        if any(run.status == "running" and (run.repo, run.check_of) in built for run in self.runs):
+            return True
         return any(run.status == "running" and (run.independent or run.reviewing or run.replying or run.fixing or run.resolving or delivers(run) and step_of(run)["kind"] not in ("ci", "copilot")) for run in self.on(url))
 
 
