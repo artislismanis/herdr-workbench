@@ -11,7 +11,7 @@ from unittest import mock
 import test_engine_keeping
 import test_engine_planning
 import test_land
-from fakes import Case
+from fakes import Case, to_draft
 from test_github_limit_parks import GH
 from workshop import __main__ as cli
 from workshop import shell
@@ -19,6 +19,7 @@ from workshop.board import Board
 from workshop.features.github_limit import Meter
 from workshop.merging import finish_merges
 from workshop.pipeline import load
+from workshop.sources import Ticket
 from workshop.tick import timed_tick
 
 RESET = 4000
@@ -100,6 +101,19 @@ class Waits(FakeGitHub, Case):
         steps = [{"id": "draft-pr", "stage": "Deliver", "kind": "draft_pr"}, {"id": "after", "stage": "Deliver", "kind": "agent", "prompt": "implement.md"}]
         run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
         self.assertTrue(self.waits_then_goes_on(run).pr)
+
+    def test_a_restart_refused_as_its_checkout_is_made_reads_the_ticket_again(self):
+        run = self.start()
+        run.status, run.worktree, run.pane, run.agent = "done", "", "", ""  # as a tidy leaves it
+        self.engine.save(run)
+        self.source.get = lambda key: (shell.run("gh", "issue", "view", key), Ticket(key, "Title", "Edited since."))[1]
+        made = self.tools.worktree
+        self.tools.worktree = lambda *args: (made(*args), self.limit())[0]
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
+        self.assertEqual((run.status, run.github_until), ("running", RESET))
+        self.answers_again()
+        self.engine.advance(run)
+        self.assertIn("Edited since.", (self.engine.store.files(run) / "brief.md").read_text())
 
     def test_a_single_refusal_starts_no_wait(self):
         (self.gh / "once").touch()

@@ -578,6 +578,7 @@ class Planning:
             else:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
                 path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
+            self._keep_earlier(self.store.files(run) / "brief.md")
             run.worktree = str(path)
             if self.tools.local_settings(path) is None:  # a new checkout, even where an earlier one had this path
                 self._forget_settings(run.worktree)
