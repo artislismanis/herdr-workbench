@@ -482,6 +482,8 @@ class Interventions:
             read = self._read_ticket(self.source_for(run), run.key)  # before anything changes, so a ticket that can't be read leaves the run as it was
             if afresh:
                 self._retire_agent(run)
+                if run.current and run.current["kind"] == "agent" and run.phase == "prompted" and not run.resumes_at:  # a usage hold has logged its own
+                    self._log_spent(run, run.current)
                 self._keep_earlier(self.store.files(run) / "context.md")  # or a comment since deleted stays
             self._write_brief(run, read)
             self._let_go(run)
@@ -530,6 +532,7 @@ class Interventions:
             run.command_pid, run.queued_at, run.queued_prompt, run.blocked_at = 0, 0.0, "", 0.0
             run.replan, run.your_turn, run.files_due, run.held = True, False, False, ""
             run.end_hold()
+            run.deadline_from, run.agent_seen, run.stalled = 0.0, "", False
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         self.save(run)
