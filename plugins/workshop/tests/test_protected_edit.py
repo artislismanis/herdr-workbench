@@ -865,10 +865,10 @@ class Printed(Edits):
         hooks = json.dumps({"hooks": {"Stop\t9 | -hook": ["x"]}})
         quoted = name.replace("\t", "\\t")
         new = f'diff --git "a/{quoted}" "b/{quoted}"\nnew file mode 100644\n--- /dev/null\n+++ "b/{quoted}"\n@@ -0,0 +1 @@\n+one\n'
-        rows = self.printed(edit(new + diff(SETTINGS, "{}", hooks), name, SETTINGS), 200)
+        rows = self.printed(f"- `{name}`: fine\t9 | -reason\n" + edit(new + diff(SETTINGS, "{}", hooks), SETTINGS), 200)
         above = "\n".join(rows[: rows.index("")])
         self.assertNotIn("\t", above)
-        for part in ("title", "name", "hook"):
+        for part in ("title", "name", "reason", "hook"):
             self.assertIn(f"<U+0009>9 | -{part}", above)
 
     def test_control_codes_bidirectional_marks_and_tabs_print_as_codes(self):

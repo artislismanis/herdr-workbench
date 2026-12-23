@@ -99,7 +99,7 @@ def _checked(work: Path, raw: bytes, folder: str) -> Edit:
     found = re.search(r"^(?:diff --git |--- )", text, re.MULTILINE)
     if found is None:
         raise Bad("It holds no diff.")
-    reasons = {match[1]: " ".join(visible(match[2]).split()) for line in text[: found.start()].splitlines() if (match := REASON.fullmatch(line))}
+    reasons = {match[1]: " ".join(visible(match[2]).replace("\t", TAB).split()) for line in text[: found.start()].splitlines() if (match := REASON.fullmatch(line))}
     # Backwards, git gives the old name of a rename or a copy: see protected_edit.md.
     rows, back = ([row.split("\t", 2) for row in _git(folder, "apply", "--numstat", "-z", *way, stdin=raw).split("\0") if row] for way in ((), ("-R",)))
     paths = sorted({path for _, _, path in rows})
