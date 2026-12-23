@@ -239,9 +239,17 @@ Each gives a talk the `tasks` fixture's repo and a ticket whose done lines are b
 
 The last two are `check.py`'s, as the runner can't run a command. `run.sh` keeps the runner's temp folder for this step until it's scored. The check copies the files out without running git among them, compares them with a fresh build, and runs the tests under `bwrap` with no network, no home folder and an empty environment. The report lists the files each run touched, and its diff size: the lines added plus removed in those files against the fresh build, the ones under `tests/` counted apart from the rest, with each case's mean and median. It's a number to compare between two prompts, and no grader gates on it. A run with a file or folder that can't be read is unknown, as which files it touched can't be told.
 
-The real step has an Opus advisor. The runner can't set one, so these runs have none.
-
 ### Numbers
+
+2026-12-23, 5 runs of each case for each builder, so 10 per builder, Claude Code 2.1.356, on `745a444f`, system Python. No advisor was set, in the runner or in the person's settings. Dollars are at API prices, per run.
+
+| Builder | Tests pass | `release-steps` | Only needed files | Median time | Cost per run |
+| --- | --- | --- | --- | --- | --- |
+| Sonnet, `high` (the step's own) | 10/10 | 10/10 | 3/10 | 57 s (50 to 84) | $0.29 |
+| Opus, `medium` | 10/10 | 10/10 | 9/10 | 49 s (47 to 52) | $0.44 |
+
+- **Every miss is an edit to `README.md`.** Sonnet has seven misses and fails both cases. Opus has one and passes both.
+- **Faults found later aren't measured.** The cases are one small function with no review after. They can't show which builder picks a better design.
 
 2026-12-08, 3 runs, Claude Code 2.1.339, `implement.md` as on main at `668b808`, system Python, no advisor. Dollars are at API prices, per run.
 
@@ -406,13 +414,13 @@ One run a case, CI's default, is the smallest sample: one run changing flips a c
 
 ## Cost of a default CI run
 
-Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stated-departure`, `security-hole`, `security-subtle-hole` and the two second-round cases came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and $0.13 an `implement` run. Sonnet judge readings and Haiku votes have no measured cost here, so they're counts. Since #560, our judge adds 3 Haiku calls for each `llm` grader it decides, in each run.
+Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stated-departure`, `security-hole`, `security-subtle-hole` and the two second-round cases came after #424, so only the second column has them. Dollars come only from the per-run costs measured in this README, at API prices: $0.44 an Opus `high` review, about $1.40 for nine Opus judge readings, $0.28 and $0.36 a `tasks` run, and an `implement` run at $0.13 on Sonnet `medium` or $0.29 on Sonnet `high`. Sonnet judge readings and Haiku votes have no measured cost here, so they're counts. Since #560, our judge adds 3 Haiku calls for each `llm` grader it decides, in each run.
 
 | Suite | Before #424, on every push | After, once a pull request |
 | --- | --- | --- |
 | `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 10 = 10 reviews ($4.40), 14 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 3 + 3), 13 Haiku grader calls × 3 votes, and 11 graders of ours × 3 (10 `report-sent` and `tagged-old-bug`) |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
-| `implement` | 3 × 1 = 3 runs ($0.39) | 1 run ($0.13) |
+| `implement` | 3 × 1 = 3 runs ($0.39) | 1 × 2 = 2 runs ($0.58) |
 | `talks` | none | `requirements` and `grill-plan`, 1 run each: 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 | `walk` | none, it came later | 1 × 4 = 4 Sonnet runs, 12 Haiku grader calls × 3 votes |
 

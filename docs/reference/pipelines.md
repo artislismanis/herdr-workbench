@@ -18,7 +18,7 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 |---|---|
 | `ticket` | `tasks`, `implement` by a fresh agent, `qa`, `proof`, `ai-review` by another, `pr-text`, `open-pr`, then `ci`, which waits for green checks on the draft and sends red back to `implement`, and `copilot` when `[review] copilot` is on |
 | `gated` | The same, with your approval after `tasks` |
-| `ticket-solo` | A trial for small tickets: `ticket`'s steps, with one Opus agent for `tasks` and `implement`, so nothing is lost between planning and building, and fixes go back to it. Both run at `medium` effort with no advisor. A repo opts in. There's no plan gate, so `gated` has no solo twin |
+| `ticket-solo` | A trial for small tickets: `ticket`'s steps, with one Opus agent for `tasks` and `implement`, so nothing is lost between planning and building, and fixes go back to it. Both run at `medium` effort. A repo opts in. There's no plan gate, so `gated` has no solo twin |
 | `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
 | `reply` | `reply`, then `qa` for a small fix, or for rework your yes, `implement` by a fresh agent, `qa` and `ai-review`: an agent answers comments on your own PR |
 | `fix-ci` | `fix-ci`, an agent finding why your PR's CI fails and fixing it, then `qa`, then `ci`, which pushes and watches the checks |
@@ -31,13 +31,13 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 | `prepare-staged` | `outline`, then a `light-<n>` draft or an `explore-<n>` talk for each sub-topic not settled, then `join`, in `prepare`'s place where a repo names it |
 | `analysis` | `tasks` plans the questions, `investigate` reads the sources in a fresh read-only agent, and `write-up` writes `report.md`. `report-review`, another fresh agent, checks each claim against its source. Then your go at `approve`. A ticket with the `analysis` label runs it, and gets no PR. See [Analysis tickets](#analysis-tickets) |
 
-A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size and risk pick, raised to its [floor](#a-floor-for-one-ticket) if it has one, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model, effort and advisor, how many times qa, proof, `ai-review`, `security` or a failing CI can send the work back to `implement` (`rounds`), the run's budget (`max_usd`), and whether each drafted PR gets an [independent review](workflow.md#the-path-of-a-ticket) (`independent_review`, on from M, and from medium risk). From the second send-back by one step, the builder writes a [design note](../../plugins/workshop/workshop/features/design_note.md) first. The copilot round, CI reruns and the approve gate's revisions keep their own limits. Both are chosen when the ticket is [prepared](tickets.md#backlog). Risk is how much could go wrong: changes to auth, data, migrations, rule files and public interfaces raise it. A ticket never rated is low:
+A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It runs the cell of the **profile table** that its ticket's size and risk pick, raised to its [floor](#a-floor-for-one-ticket) if it has one, from `profiles.toml`. The table has a cell for each size (S, M, L) and risk (low, medium, high). A cell starts from `ticket` and sets which steps run, each agent step's model and effort, how many times qa, proof, `ai-review`, `security` or a failing CI can send the work back to `implement` (`rounds`), the run's budget (`max_usd`), and whether each drafted PR gets an [independent review](workflow.md#the-path-of-a-ticket) (`independent_review`, on from M, and from medium risk). From the second send-back by one step, the builder writes a [design note](../../plugins/workshop/workshop/features/design_note.md) first. The copilot round, CI reruns and the approve gate's revisions keep their own limits. Both are chosen when the ticket is [prepared](tickets.md#backlog). Risk is how much could go wrong: changes to auth, data, migrations, rule files and public interfaces raise it. A ticket never rated is low:
 
 | Cell | Steps | tasks / implement / ai-review | Rounds | `max_usd` |
 |---|---|---|---|---|
-| S-low | `ticket` without `copilot` | sonnet medium / sonnet medium, no advisor / sonnet high | 1 | 5 |
-| S-medium | `ticket` + `security` | opus high / sonnet medium + opus advisor / sonnet high | 2 | 8 |
-| S-high | `ticket` + `security` | opus high / sonnet medium + opus advisor / opus high | 2 | 12 |
+| S-low | `ticket` without `copilot` | sonnet medium / sonnet medium / sonnet high | 1 | 5 |
+| S-medium | `ticket` + `security` | opus high / sonnet high / sonnet high | 2 | 8 |
+| S-high | `ticket` + `security` | opus high / opus medium / opus high | 2 | 12 |
 | M-low | `ticket`, as it is | the same as S-medium | 2 | 10 |
 | M-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | the same as S-medium | 2 | 15 |
 | M-high | `ticket` + `security`, your approval after `tasks`, then [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) | opus xhigh / opus medium / opus high | 3 | 25 |
@@ -174,23 +174,23 @@ A report whose verdict doesn't match its findings goes back to the reviewer once
 
 No third fix goes in on a theory that has failed twice. Each fix after a failed `qa`, CI or review states its premise, a line on what it believes is wrong. A fix counts as failed until the check that sent it passes. When the last two failed ones rest on the same premise, which a `sonnet` call judges, the next round may only run a diagnostic: the failing check with more output, a minimal repro or a probe. A second call checks that its output supports a new premise. If it does, the same agent fixes on that premise in the same round, and if not, the run stops for you with both premises and the output. A loop gets one diagnostic, and no limit on rounds changes. It starts again when you retry with a note, answer a question, reject at a gate or ask for rework. A bare retry or resume doesn't, and nor does the lead agent.
 
-Agent steps can set `model`, `effort`, `advisor`, `mcp`, `workshop_commands`, `tools`, `skills`, `subagent_model`, `rubric` (`high-risk`, the stricter bar a reviewer is also held to), `minutes` (default 45) and [`soft_minutes`](../../plugins/workshop/workshop/features/soft_limit.md) (default 30). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind Claude Code's advisor for that agent, and wins over the repo's `advisorModel`. It must rank at or above the step's model, or Claude Code drops it without a word. `workshop_commands` names the acting commands this step's agent may run, such as `["start", "retry"]`. Every other agent is refused them. The step needs `fresh = true`, and the grant ends with the step. Workshop's steps start with:
+Agent steps can set `model`, `effort`, `advisor`, `mcp`, `workshop_commands`, `tools`, `skills`, `subagent_model`, `rubric` (`high-risk`, the stricter bar a reviewer is also held to), `minutes` (default 45) and [`soft_minutes`](../../plugins/workshop/workshop/features/soft_limit.md) (default 30). `effort` is how hard the model thinks: `low`, `medium` (the default), `high` or `xhigh`. Claude Code's `max` isn't offered, as its settings refuse it and a resumed agent reads them. `advisor` sets the model behind [Claude Code's advisor](https://code.claude.com/docs/en/advisor.md) for that agent, and wins over the repo's `advisorModel`. Claude Code turns the advisor off on 5 January 2027, so no shipped step names one. A step that names one still loads, and workshop passes it on. `workshop_commands` names the acting commands this step's agent may run, such as `["start", "retry"]`. Every other agent is refused them. The step needs `fresh = true`, and the grant ends with the step. Workshop's steps start with:
 
-| Step | Model | Effort | Advisor | Agent |
-|---|---|---|---|---|
-| `tasks` | `opus` | `high` | | shared |
-| `implement` | `sonnet` | `medium` | `opus` | fresh each round |
-| `ai-review` | `sonnet` | `high` | | fresh |
-| `security` | `opus` | `high` | | fresh |
-| `pr-text`, `sweep` | `sonnet` | `medium` | | fresh |
-| `requirements`, `design`, `queue`, `explore`, `join` | `opus` | `medium` | | fresh |
-| `grill-plan`, `draft-plan`, `outline`, `light` | `sonnet` | `medium` | | fresh |
-| `reply` | `opus` | `medium` | | shared |
-| `fix-ci`, `fix-conflict` | `sonnet` | `medium` | `opus` | shared |
+| Step | Model | Effort | Agent |
+|---|---|---|---|
+| `tasks` | `opus` | `high` | shared |
+| `implement` | `sonnet` | `high` | fresh each round |
+| `ai-review` | `sonnet` | `high` | fresh |
+| `security` | `opus` | `high` | fresh |
+| `pr-text`, `sweep` | `sonnet` | `medium` | fresh |
+| `requirements`, `design`, `queue`, `explore`, `join` | `opus` | `medium` | fresh |
+| `grill-plan`, `draft-plan`, `outline`, `light` | `sonnet` | `medium` | fresh |
+| `reply` | `opus` | `medium` | shared |
+| `fix-ci`, `fix-conflict` | `sonnet` | `medium` | shared |
 
-`ticket-solo` runs `tasks` and `implement` on `opus` at `medium` with no advisor, as one shared agent that can edit. The restack agent, which resolves a conflict with the branch below, is a Sonnet with the Opus advisor, and the after-merge agent a Sonnet. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
+`ticket-solo` runs `tasks` and `implement` on `opus` at `medium`, as one shared agent that can edit. The restack agent, which resolves a conflict with the branch below, is a Sonnet. So is the after-merge agent. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
 
-Steps that aren't `fresh` share one agent, so they must agree on the model, the effort, the advisor, `tools`, `skills`, `subagent_model` and `read_only`. An unset effort counts as `medium`.
+Steps that aren't `fresh` share one agent, so they must agree on the model, the effort, `tools`, `skills`, `subagent_model` and `read_only`. An unset effort counts as `medium`. Two steps that name an `advisor` must name the same one.
 
 One rule saves time in reports:
 
@@ -208,4 +208,4 @@ The prompt cache follows from the step. A `fresh` step that isn't `interactive` 
 
 The first step that isn't `fresh` sets the model self-review talks to, such as `tasks` in `ticket`. A pipeline whose steps are all fresh gets the `tasks` step's settings for it. When an agent comes back on the wrong model, look at `.claude/settings.local.json` in the run's worktree: workshop writes each agent's model, effort, advisor and cache there, and that's what a resume reads.
 
-`workshop doctor` warns when your own Claude settings, or a repo's `.claude/settings.json`, set `opusplan`, which is Sonnet outside plan mode, or `defaultMode: plan`, which stops an agent at its plan. It also warns when a repo's settings run a file in the checkout, from a hook, `statusLine`, `fileSuggestion`, `apiKeyHelper` or another credential or header helper: Claude Code runs these past the deny list, and an agent can edit the file to write workshop's config or state. A command that runs the checkout's code without naming a file, such as `npm run lint`, isn't flagged. It probes each model and advisor the pipelines name with one short call, which spends a few tokens, and names the steps where one isn't available or another model answers. It also warns of an advisor alias ranked below its step's model (`haiku`, `sonnet`, `opus`, `fable`).
+`workshop doctor` warns when your own Claude settings, or a repo's `.claude/settings.json`, set `opusplan`, which is Sonnet outside plan mode, or `defaultMode: plan`, which stops an agent at its plan. It also warns when a repo's settings run a file in the checkout, from a hook, `statusLine`, `fileSuggestion`, `apiKeyHelper` or another credential or header helper: Claude Code runs these past the deny list, and an agent can edit the file to write workshop's config or state. A command that runs the checkout's code without naming a file, such as `npm run lint`, isn't flagged. It probes each model the pipelines name with one short call, which spends a few tokens, and names the steps where one isn't available or another model answers. It warns of each step that names an `advisor`. It also warns of an `advisorModel` in your settings or the repo's. Agents inherit it. It doesn't probe advisor models.

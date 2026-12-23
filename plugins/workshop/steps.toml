@@ -42,8 +42,7 @@ kind = "agent"
 prompt = "implement.md"
 fresh = true
 model = "sonnet"
-effort = "medium"
-advisor = "opus"
+effort = "high"
 publish = "pr"
 
 [step.qa]
@@ -344,7 +343,6 @@ kind = "agent"
 prompt = "fix-ci.md"
 model = "sonnet"
 effort = "medium"
-advisor = "opus"
 verdict = ["FIXED", "RERUN", "NEEDS_YOU"]
 then.RERUN = { goto = "ci", max = 2 }
 then.NEEDS_YOU = { park = "CI needs something only a person can do." }
@@ -356,7 +354,6 @@ kind = "agent"
 prompt = "fix-conflict.md"
 model = "sonnet"
 effort = "medium"
-advisor = "opus"
 verdict = ["FIXED", "NEEDS_YOU"]
 then.NEEDS_YOU = { park = "A conflict needs your call." }
 

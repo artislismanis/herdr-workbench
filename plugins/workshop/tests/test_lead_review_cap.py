@@ -9,11 +9,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_lead  # noqa: E402
-from fakes import Case, to_draft  # noqa: E402
+from fakes import Case, stacked_on_a_conflict, to_draft  # noqa: E402
 
-from workshop import lead, tick  # noqa: E402
+from workshop import lead, stopcards, tick  # noqa: E402
+from workshop.boardview import heading  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import UsageLimit  # noqa: E402
 
 BLOCKING = "## Findings\n\n### F1 blocking: The total is wrong\nIn `a.py:3`, add the tax.\n\n### F2 note: A name is vague\n\n### F3 blocking: The file stays open\nIn `b.py:9`, close it.\n"
@@ -78,6 +80,55 @@ class Capped(Case):
         self.assertIn("add the tax", self.looks()[0])
         self.assertEqual([e["type"] for e in self.events("lead_retried", "lead_acted", "intervened")], ["lead_retried", "lead_acted"])
         self.assertEqual(self.events("lead_acted")[0]["act"], "fix")
+
+    def unlooked(self, run):
+        """A tick's looks leave the stop as it was: no model call, nothing written."""
+        tick.ask_lead(self.engine, {})
+        run = self.engine.store.load(run.repo, run.key)
+        self.assertEqual((run.status, self.looks(), self.events("lead_retried", "lead_left")), ("parked", [], []))
+        self.assertFalse((self.engine.store.files(run) / lead.LEAD).exists())
+
+    def test_a_high_risk_run_is_yours(self):
+        def by_cell(run):
+            run.cell = "M-high"
+            self.engine.save(run)
+
+        ways = {
+            "cell": by_cell,
+            "rating": lambda run: self.engine.store.note(run.repo, f"prep-{run.key}", "rated", risk="high", suggested="high", by="you"),
+            "label": lambda run: setattr(self.engine, "risk_for", lambda run: "high"),
+            "unreadable ticket": lambda run: setattr(self.engine, "risk_for", mock.Mock(side_effect=ToolError("Jira is down"))),
+        }
+        for way, mark in ways.items():
+            with self.subTest(way=way):
+                self.setUp()
+                run = self.at_cap()
+                mark(run)
+                self.unlooked(run)
+                run = self.engine.store.load(run.repo, run.key)
+                self.assertEqual(heading(run), "Needs you")
+                self.assertTrue(stopcards.cards(self.engine, run)[0].options)
+
+    def test_a_conflict_below_leaves_a_high_risk_run_stopped(self):
+        for way, risk in {"high": mock.Mock(return_value="high"), "unreadable ticket": mock.Mock(side_effect=ToolError("Jira is down")), "low": mock.Mock(return_value="low")}.items():
+            for acts in ({"fix"}, set()):
+                with self.subTest(way=way, acts=acts):
+                    self.setUp()
+                    run = self.at_cap()
+                    self.engine.acts, self.engine.risk_for = frozenset(acts), risk
+                    stacked_on_a_conflict(self, run)
+                    tick.restack_all(self.engine)
+                    status = "running" if way == "low" else "parked"
+                    self.assertEqual(self.engine.store.load(run.repo, run.key).status, status)
+
+    def test_a_run_an_open_question_names_is_left(self):
+        run = self.at_cap()
+        card = {"ask": "Go on?", "why_now": [], "options": [], "picked": None, "why": "", "holds_up": f"{run.repo}/{run.key} waits."}
+        self.engine.store.write("asks.json", {"rows": {"lead|1|x": {"number": 1, "since": "2026-01-01T00:00:00Z", "card": card}}})
+        self.unlooked(run)
+        self.engine.store.write("asks.json", {"rows": {}})
+        tick.ask_lead(self.engine, {})
+        self.assertEqual(self.engine.store.load(run.repo, run.key).status, "running")
 
     def test_the_ticket_gets_the_ids_and_no_summary(self):
         run = self.at_cap(BLOCKING.replace("The file stays open", "Key made-up-token is logged"))

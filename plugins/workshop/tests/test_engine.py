@@ -780,7 +780,7 @@ class ModelAndEffort(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(self.started("ws-fd420d-de-1"), ("opus", "high", "", "1h"))
         for round in (1, 2):
-            self.assertEqual(self.started(f"ws-fd420d-de-1-implement-{round}"), ("sonnet", "medium", "opus", "5m"))
+            self.assertEqual(self.started(f"ws-fd420d-de-1-implement-{round}"), ("sonnet", "high", "", "5m"))
             self.assertEqual(self.started(f"ws-fd420d-de-1-ai-review-{round}"), ("sonnet", "high", "", "5m"))
 
     def test_each_agent_tags_its_telemetry_with_its_own_step(self):
@@ -801,6 +801,12 @@ class ModelAndEffort(Case):
         tags = [launch.settings["env"]["OTEL_RESOURCE_ATTRIBUTES"] for launch in self.tools.launches.values()]
         self.assertEqual(tags[0], "repo=repo,ticket=DE-1,cell=S-low,round=0,role=run,step=tasks")
         self.assertEqual(tags[-1], "repo=repo,ticket=DE-1,cell=S-low,round=1,role=run,step=implement")
+
+    def test_the_fix_steps_start_on_sonnet_with_no_advisor(self):
+        for name in ("fix-ci", "fix-conflict"):
+            with self.subTest(name):
+                run = self.engine.start("repo", f"DE-{name}", self.root, "main", load(name), self.source)
+                self.assertEqual(self.started(run.step_agent or run.agent)[:3], ("sonnet", "medium", ""))
 
     def test_pr_text_is_a_fresh_sonnet(self):
         run = self.run_of("pr-text")

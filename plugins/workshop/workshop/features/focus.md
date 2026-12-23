@@ -20,7 +20,7 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 | --- | --- | --- |
 | `top` | The top item has not moved for longer than `top_item`, has no live run or has landed. With none set, a run is going or waiting, or a ticket is queued | Unblock it, start it or set the next |
 | `red_base` | A base branch has a failed check. A failed update job of Dependabot [doesn't count](../../../../docs/how-to/deploy.md) | Fix it before any merge |
-| `stopped` | A run has been stopped for longer than `stopped`, and isn't snoozed, settled or waiting on data | `workshop retry` with a note |
+| `stopped` | A run has been stopped for longer than `stopped`, and isn't snoozed, settled or waiting on data. A run [on hold or named by an open question](hold.md) is left out | `workshop retry` with a note |
 | `quiet` | An agent and its helpers have logged nothing for longer than `quiet`. Its run isn't waiting for a usage limit | Read its pane |
 | `double` | Two running runs are on one pull request | Stop one |
 | `clash` | A pull request clashes with its base. No unsent reply, live fix or live build holds it. No run on it is stopped and it isn't snoozed | `workshop fix-conflict` |

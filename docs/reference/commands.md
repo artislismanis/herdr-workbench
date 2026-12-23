@@ -109,6 +109,8 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop tidy`: Tries again to remove the worktree and workspace of a landed or dropped run that kept them, and says why if it still keeps them. A dropped run goes by the same rule as `drop`, its local branch included. A merged run keeps its worktree too for [work `git status` can't see, or a branch outside `workshop/`](workflow.md#answering). If you removed the worktree yourself, it clears it from the run.
 
+`workshop hold`: Puts a stopped run [on hold](../../plugins/workshop/workshop/features/hold.md) with a reason, so the tick leaves it alone. `workshop hold off` ends it.
+
 `workshop cause`: Tags why your latest self-review send-back came back, from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, one or several. A word outside the list counts as `other`. With no cause, a cheap read of your note suggests one and prints the command that confirms it. The send-back never waits on this. `stats` counts the causes.
 
 ### Merging and PRs
@@ -149,7 +151,7 @@ A `<key>` can also be `repo/key`, as the board names runs, which you need when t
 
 `status`, `needs-you`, `explain`, `list` and `stats` take `--json`, before or after their other words, and print one JSON object. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
 
-Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on` and `held_since`.
+Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on`, `held_since` and `hold_reason`.
 
 | Command | Top-level keys | Each entry |
 |---|---|---|

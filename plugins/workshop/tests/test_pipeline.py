@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import hidden, profiles  # noqa: E402
+from workshop.engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP  # noqa: E402
 from workshop.pipeline import MARK, SHIPPED, PipelineError, blocks, contract, contract_text, expand, load, pipeline_source, prompt_source, prompt_text, prompts_of, shipped, validate, workflow_files, workflow_source  # noqa: E402
 
 
@@ -181,7 +182,7 @@ class Validate(unittest.TestCase):
             "tasks": ("opus", "high", "", False),
             "acceptance-tests": ("opus", "medium", "", True),
             "evidence": ("sonnet", "medium", "", True),
-            "implement": ("sonnet", "medium", "opus", True),
+            "implement": ("sonnet", "high", "", True),
             "ai-review": ("sonnet", "high", "", True),
             "security": ("opus", "high", "", True),
             "independent-review": ("sonnet", "high", "", True),
@@ -200,9 +201,19 @@ class Validate(unittest.TestCase):
             "write-up": ("opus", "high", "", False),
             "report-review": ("opus", "high", "", True),
             "sweep": ("sonnet", "medium", "", True),
-            "fix-ci": ("sonnet", "medium", "opus", False),
-            "fix-conflict": ("sonnet", "medium", "opus", False),
+            "fix-ci": ("sonnet", "medium", "", False),
+            "fix-conflict": ("sonnet", "medium", "", False),
         })
+
+    def test_a_shared_agent_takes_no_two_advisors(self):
+        def mine(first, second):
+            keys = {"kind": "agent", "prompt": "implement.md", "verdict": ["DONE"]}
+            return {"name": "mine", "steps": [keys | {"id": "a", "stage": "Build"} | first, keys | {"id": "b", "stage": "Build"} | second]}
+
+        validate(mine({"advisor": "opus"}, {}))
+        for other in ("fable", ""):
+            with self.assertRaisesRegex(PipelineError, "same advisor"):
+                validate(mine({"advisor": "opus"}, {"advisor": other}))
 
     def test_the_solo_pipeline_is_ticket_with_one_opus_agent_planning_and_building(self):
         solo, ticket = load("ticket-solo"), load("ticket")
@@ -666,12 +677,29 @@ class Profiles(unittest.TestCase):
     def test_m_low_is_the_ticket_pipeline_as_it_is_today(self):
         self.assertEqual(self.cell("M-low"), load("ticket"))
 
+    def test_nothing_shipped_names_an_advisor(self):
+        found = [*blocks().values(), RESTACK_STEP, AFTER_MERGE_STEP, LIVE_CHECK_STEP]
+        for path in SHIPPED.glob("*.toml"):
+            found += load(path.stem)["steps"]
+        for name in profiles.CELLS:
+            found += self.cell(name)["steps"]
+        self.assertEqual([step["id"] for step in found if "advisor" in step], [])
+
+    def test_the_builder_is_sonnet_high_and_opus_in_the_high_and_large_cells(self):
+        light, sonnet, opus = ("sonnet", "medium"), ("sonnet", "high"), ("opus", "medium")
+        wanted = {"S-low": light, "S-medium": sonnet, "S-high": opus, "M-low": sonnet, "M-medium": sonnet, "M-high": opus, "L-low": opus, "L-medium": opus, "L-high": ("opus", "high")}
+        self.assertEqual(set(wanted), set(profiles.CELLS))
+        for name, pipeline in [("ticket", load("ticket")), *((name, self.cell(name)) for name in wanted)]:
+            with self.subTest(name):
+                implement = {s["id"]: s for s in pipeline["steps"]}["implement"]
+                self.assertEqual((implement["model"], implement["effort"]), wanted.get(name, sonnet))
+
     def test_s_low_is_light_and_reviews_on_sonnet_high(self):
         found = self.cell("S-low")
         by = {s["id"]: s for s in found["steps"]}
         self.assertEqual([s["id"] for s in found["steps"]], [s["id"] for s in load("ticket")["steps"] if s["kind"] != "copilot"])
         self.assertEqual([(by[i]["model"], by[i]["effort"]) for i in ("tasks", "implement", "ai-review")], [("sonnet", "medium"), ("sonnet", "medium"), ("sonnet", "high")])
-        self.assertFalse(by["implement"]["advisor"])
+        self.assertEqual((by["implement"]["model"], by["implement"]["effort"]), ("sonnet", "medium"))
         self.assertEqual(set(self.rules(found).values()), {1})
 
     def test_only_the_high_cells_review_on_opus(self):
