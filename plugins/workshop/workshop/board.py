@@ -16,7 +16,7 @@ from typing import Any, NamedTuple, Protocol
 from . import hidden
 from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, edit_card, visible, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, width_of, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, edit_card, visible, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, seen_of, suggestion
@@ -1414,7 +1414,7 @@ class Board:
             if not line.startswith(ANSWERS):
                 ranked += [((2 if i else 0) if keep else 6, plain(f" {part.text}")) for i, part in enumerate(wrapped(line, room)[: None if keep else BRIEF_ROWS])]
         for line in filter(None, (self.unshown.get(asking.command.partition(" ")[2], ("",))[0], *asking.own)):
-            ranked += [(OWN, plain(f" {part}")) for part in textwrap.wrap(clean(line), room // max(map(width_of, line)), break_on_hyphens=False)]
+            ranked += [(OWN, plain(f" {part.text}")) for part in wrapped(line, room)]
         ranked.append((6, plain()))
         for i, (number, (label, _, _)) in enumerate(zip(numbered(asking), asking.options)):
             parts = [part.text for part in wrapped(f"{number}. {label}" if asking.counted else label, room)]

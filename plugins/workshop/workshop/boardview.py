@@ -56,6 +56,7 @@ APPLY = "apply"  # the one word that applies a diff to a protected file
 EDIT_WARNING = ("`apply` puts this whole diff in the worktree. Anything else you type is a note.", "New rights can take effect at once in this run, before the PR is reviewed.")
 # Printable to Python, yet nothing a person can see.
 BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
+WIDE = re.compile("[\u1100-\U0010ffff]")  # may take two columns. Terminals disagree on which do, so `wrapped` allows two for each: see features/protected_edit.md
 TICKET_LINES = 8  # of the ticket under Needs you. All of it is in brief.md
 FINDINGS = 12  # lines of a stopped step's findings in the detail. The whole report is a click away
 BAD_VERDICTS = ("CHANGES_NEEDED", "BLOCKED", "FAILED")
@@ -130,7 +131,8 @@ def plain(text: str = "", style: str = "") -> Line:
 
 def wrapped(text: str, width: int, style: str = "") -> list[Line]:
     """For the detail views: lists stay one line per row, so the full text lives here."""
-    return [plain(part, style) for part in textwrap.wrap(clean(text), max(width, 20), break_on_hyphens=False)]
+    padded = WIDE.sub("\\g<0>\0", clean(text))
+    return [plain(part.replace("\0", ""), style) for part in textwrap.wrap(padded, max(width, 20) - ("\0" in padded), break_on_hyphens=False)]
 
 
 def clean(text: str) -> str:

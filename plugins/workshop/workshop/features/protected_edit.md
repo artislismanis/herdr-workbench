@@ -16,6 +16,7 @@ The card holds each hook whole. In a short window the reasons from the agent go 
 
 - `enter` on an empty line sends nothing. No row on the card applies the diff.
 - A character that wouldn't show has a code in its place, such as `<U+200B>`.
+- A character such as `漢` takes two columns. Terminals disagree on others, such as `☰`. Workshop leaves two columns for every character from `U+1100` up, so a row of them fits the window.
 - `workshop apply-edit <key>` does the same in your own terminal. It prints the diff and waits for the word.
 - `retry`, `pass` and a comment on the ticket never apply the diff. The next agent hears that it wasn't applied.
 
