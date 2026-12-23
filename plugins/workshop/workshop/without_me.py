@@ -72,7 +72,7 @@ def merge_refusal(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> s
     return merge_check(engine, cfg, name, url)[0]
 
 
-def not_ready(engine: Engine, url: str, admin: bool, drafts: bool = False) -> str:
+def not_ready(engine: Engine, url: str, admin: bool) -> str:
     """What a merge with no person still waits for: a review that asks for changes, one the branch rules ask for unless `admin` skips it, and whatever would stop a layer below it."""
     states = {layer: engine.tools.pr_state(layer, fresh=True) for layer in landing(engine, url)}
     for layer, pr in states.items():
@@ -80,7 +80,7 @@ def not_ready(engine: Engine, url: str, admin: bool, drafts: bool = False) -> st
             return f"{layer} has changes requested"
         if layer == url:
             continue
-        if pr["isDraft"] and not drafts:
+        if pr["isDraft"]:
             return f"{layer} is a draft"
         if ci_state(engine.tools.checks(layer)[1]) == "failed":
             return f"{layer} has checks failed"

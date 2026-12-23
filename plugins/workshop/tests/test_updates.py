@@ -16,8 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from board_fakes import run as saved_run  # noqa: E402
 from workshop import __main__ as cli  # noqa: E402
 from workshop import tools, updates  # noqa: E402
-from workshop.engine_base import INSTALL_DUE  # noqa: E402
-from workshop.features import land  # noqa: E402
 from workshop.shell import ToolError, Unanswered  # noqa: E402
 from workshop.doctor import up_to_date  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -193,30 +191,6 @@ class Update(unittest.TestCase):
         self.tools.agent_status.side_effect = lambda name: "blocked"
         self.store.save(saved_run("8", "waiting", agent="a8", preparing=True))
         self.refused("r/")
-
-    def test_the_ticks_install_runs_beside_agents_and_a_running_check_is_a_wait(self):
-        self.merge()
-        self.store.save(saved_run("7", "running", agent="a7"))
-        self.tools.agent_status.return_value = "working"
-        self.tools.commit_checks.return_value = [{"name": "ci", "state": "IN_PROGRESS", "link": ""}]
-        with self.assertRaises(updates.Waiting):
-            updates.update(self.store, self.tools, self.clone, self.link, agents=False)
-        self.tools.commit_checks.return_value = GREEN
-        self.assertTrue(updates.update(self.store, self.tools, self.clone, self.link, agents=False).startswith(updates.INSTALLED))
-
-    def due(self):
-        self.store.write(INSTALL_DUE, {"due": True})
-        engine = mock.Mock(store=self.store, tools=self.tools)
-        return engine, lambda: land.tick_last(engine, {"lead": {"act": ["land", "merge"]}, "repos": {}})
-
-    def test_the_tick_installs_once_main_passes_and_tells_a_failure_once(self):
-        engine, last = self.due()
-        with mock.patch.object(updates, "git", return_value="c1"), mock.patch.object(updates, "update", side_effect=updates.Waiting("running")) as update:
-            self.assertFalse(last())
-            update.side_effect = ToolError("install failed")
-            self.assertTrue(last())
-            self.assertFalse(last())
-        self.assertEqual((update.call_count, update.call_args.kwargs, engine.tools.notify.call_count), (2, {"agents": False}, 1))
 
     def test_a_finished_run_has_no_agent_to_ask_about(self):
         self.merge()
@@ -452,7 +426,7 @@ class Update(unittest.TestCase):
             self.update()
         self.assertEqual(self.head(self.clone), full)
 
-    def test_sample_and_advance_never_run_an_update(self):
+    def test_tick_sample_and_advance_never_run_an_update(self):
         source = Path(cli.__file__).read_text()
         self.assertEqual(source.count("updates.update("), 1)
         self.assertEqual(source.count("run_update("), 2)

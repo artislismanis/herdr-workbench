@@ -10,8 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine_base import CANCELLED, DROPPED, INSTALL_DUE, LANDING, LANDING_HELD, MERGING  # noqa: E402
-from workshop import merging  # noqa: E402
+from workshop.engine_base import CANCELLED, CI_MINUTES, DROPPED, LANDING_HELD, MERGING  # noqa: E402
 from workshop.__main__ import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
 from workshop.merging import cancel, finish_merges, merge  # noqa: E402
@@ -44,7 +43,7 @@ class Lands(Case):
         self.tools.merge = lambda url, admin, sha: self.merged.append((url, sha))
         self.tip, self.files, self.merged, self.labels = GREEN, ["a.py"], [], ["size-s", "risk-low"]
         ticket = mock.Mock(**{"labels.side_effect": lambda key: list(self.labels)})
-        for patch in (mock.patch("workshop.without_me.prepare_source", side_effect=lambda cfg, name: PrepareSource(ticket, {})), cli_patch("repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.github_repo", return_value="o/r")):
+        for patch in (mock.patch("workshop.without_me.prepare_source", side_effect=lambda cfg, name: PrepareSource(ticket, {})), cli_patch("repo_of", return_value=("repo", "9"))):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -67,10 +66,9 @@ class Lands(Case):
     def kinds(self, kind):
         return [e for e in self.engine.store.history() if e["type"] == kind]
 
-    def test_it_merges_at_the_head_it_read_logs_it_and_owes_an_install(self):
+    def test_it_merges_at_the_head_it_read_and_logs_it(self):
         self.assertEqual(self.tick(), [(URL, "a1")])
         self.assertEqual([(e["key"], e["pr"]) for e in self.kinds("landed_by_tick")], [("DE-1", URL)])
-        self.assertEqual(self.engine.store.read(INSTALL_DUE), {"due": True})
 
     def test_no_merge_in_act_makes_no_call_to_github(self):
         self.tools.pr_state = self.tools.checks = mock.Mock(side_effect=AssertionError)
@@ -415,11 +413,10 @@ class Lands(Case):
         self.engine.store.write(MERGING, {TOP: {}})
         self.assertEqual(self.tick(), [])
 
-    def test_another_repo_goes_ahead_and_owes_no_install(self):
+    def test_another_repo_goes_ahead(self):
         self.engine.store.write(MERGING, {TOP: {}})
-        with cli_patch("repo_of", side_effect=lambda cfg, url: ("other" if url == TOP else "repo", "9")), mock.patch("workshop.merging.github_repo", return_value="o/elsewhere"):
+        with cli_patch("repo_of", side_effect=lambda cfg, url: ("other" if url == TOP else "repo", "9")):
             self.assertEqual(self.tick(), [(URL, "a1")])
-        self.assertEqual(self.engine.store.read(INSTALL_DUE), {})
 
     def test_a_base_that_starts_running_holds_a_waiting_merge(self):
         self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", RUNNING))
@@ -442,63 +439,33 @@ class Lands(Case):
         self.assertEqual(self.tick(), [])
         self.assertEqual(self.tools.notes, [])
 
-    def test_a_stack_lands_whole_from_its_top_or_not_at_all(self):
-        self.engine.store.save(type(self.run_)(**{**self.run_.__dict__, "key": "DE-2", "pr": TOP}))
-        self.tools.stacked, self.tools.below = True, ()
-        self.tools.open_below = lambda url: [{"html_url": URL, "base": {"ref": "main"}}] if url == TOP else []
-        self.tools.stack_layers = lambda url: (3, [URL, TOP])
-        self.tools.stack_merge = lambda work, number, url: (self.merged.append(number), self.tools.pr.update(state="MERGED"))
-        self.tools.pr["isDraft"] = False
-        ready = [URL, TOP]
-        self.tools.pr_state = lambda url, fresh=False: {"state": "MERGED" if self.merged else "OPEN", "isDraft": url in ready, "baseRefName": "main", "reviewDecision": ""}
-        self.tools.mark_ready = lambda work, url: ready.remove(url)
-        self.files = [".github/x"]
-        self.assertEqual(self.tick(), [])
-        self.files = ["a.py"]
-        self.tools.timeline = lambda url: TO_DRAFT if url == URL else []
-        self.assertEqual((self.tick(), ready), ([], [URL, TOP]))
-        self.tools.timeline = lambda url: []
-        self.tools.open_threads = lambda url: int(url == TOP)
+    def test_a_pr_in_a_stack_is_left_to_the_lead(self):
+        self.tools.stacked = True
+        self.assertEqual((self.tick(), self.tools.pr["isDraft"], self.tools.notes), ([], True, []))
+        self.assertEqual(self.status(), ["unlanded repo/DE-1 it is in a stack"])
+
+    def test_checks_that_never_end_are_told_and_give_up_the_turn(self):
+        self.tools.mark_ready = lambda work, url: self.tools.pr.update(isDraft=False)
+        self.engine.wait = lambda seconds: setattr(self, "tip", RUNNING)
+        self.tick()
+        self.tip, self.tools.ci = GREEN, RUNNING
+        self.tick()
+        self.now += CI_MINUTES * 60 - 1
+        self.tick()
+        self.assertEqual(self.tools.notes, [])
+        self.now += 1
         self.tick()
         self.tick()
-        self.assertEqual((self.merged, ready, len(self.tools.notes)), ([], [URL, TOP], 1))  # one bad layer, told once
-        self.tools.open_threads = lambda url: 0
-        self.engine.store.write("landing.json", {})
-        self.assertEqual(self.tick(), [])  # marked ready, so it waits a tick
-        self.assertEqual((self.tick(), ready), ([3], []))
-        self.assertEqual({e["pr"] for e in self.kinds("landed_by_tick")}, {URL, TOP})
+        self.assertEqual((len(self.tools.notes), self.merged), (1, []))
 
-    def test_a_stack_head_that_moves_after_its_checks_stops_the_merge(self):
-        self.engine.store.save(type(self.run_)(**{**self.run_.__dict__, "key": "DE-2", "pr": TOP}))
-        self.tools.stacked, self.tools.below = True, ()
-        self.tools.pr["isDraft"] = False
-        self.engine.store.write("landing.json", {TOP: {"head": ""}})
-        self.tools.open_below = lambda url: [{"html_url": URL, "base": {"ref": "main"}}] if url == TOP else []
-        self.tools.stack_layers = lambda url: (3, [URL, TOP])
-        self.tools.stack_merge = lambda work, number, url: self.merged.append(number)
-        self.tools.stack_base = lambda url: "main"
-        real, held = merging.hold, []
+    def test_a_merge_of_yours_that_errors_after_landing_still_raises(self):
+        def merge_then_fail(url, admin, sha):
+            self.tools.pr["state"] = "MERGED"
+            raise ToolError("HTTP 502")
 
-        def moves_after_the_last_hold(*args, **kwargs):
-            found = real(*args, **kwargs)
-            held.append(found)
-            if len(held) == 4:  # both layers, before marking ready and again before the merge
-                self.tools.heads, self.tools.ci_head = ["a2"], "a2"
-            return found
-
-        with mock.patch("workshop.merging.hold", moves_after_the_last_hold):
-            self.assertEqual(self.tick(), [])
-        self.assertEqual(len(self.kinds("merge_refused")), 1)
-
-
-class StackCalls(unittest.TestCase):
-    def test_it_reads_the_open_layers_and_merges_by_the_stacks_number(self):
-        layers = {"pull_requests": [{"html_url": "a", "state": "merged"}, {"html_url": URL, "state": "open"}]}
-        with mock.patch.object(Tools, "_stack", return_value={"number": 3}), mock.patch("workshop.tools.run_json", return_value=layers):
-            self.assertEqual(Tools().stack_layers(URL), (3, [URL]))
-        with mock.patch.object(Tools, "_method", return_value="--squash"), mock.patch("workshop.tools.run") as ran:
-            Tools().stack_merge(Path("/w"), 3, URL)
-        ran.assert_called_once_with("gh", "stack", "merge", "3", "--yes", "--squash", cwd=Path("/w"))
+        self.tools.merge, self.engine.person, self.tools.pr["reviewDecision"] = merge_then_fail, True, "APPROVED"
+        with self.assertRaises(ToolError):
+            merge(self.engine, self.cfg(), URL)
 
 
 class ListedTwice(unittest.TestCase):

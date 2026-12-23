@@ -176,11 +176,11 @@ def _paths(compared: dict[str, Any]) -> list[str] | None:
 
 
 def _latest(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One of each check GitHub lists twice, by name and workflow: the run that started last. One yet to start is the newest."""
+    """One of each check GitHub lists twice, by name and workflow: the run that started last. One yet to start is the newest. One with no workflow is kept, as another app can use its name."""
     found: dict[tuple[str, ...], tuple[str, dict[str, Any]]] = {}
-    for c in checks:
+    for at, c in enumerate(checks):
         workflow = c.get("workflowName") or (((c.get("checkSuite") or {}).get("workflowRun") or {}).get("workflow") or {}).get("name", "")
-        key = (c.get("__typename", ""), workflow, c.get("name") or c.get("context", ""))
+        key = (c.get("__typename", ""), workflow, c.get("name") or c.get("context", "")) if workflow else ("", "", str(at))
         started = c.get("startedAt") or ""
         if started.startswith("0001") or not started and c.get("status") not in (None, "COMPLETED"):
             started = "~"  # after any date
@@ -1148,7 +1148,8 @@ class Tools:
 
     def merge(self, url: str, admin: bool, sha: str) -> None:
         """By the first method the repo allows, squash before a merge commit before a rebase. GitHub refuses it if the PR's head isn't sha."""
-        method = self._method(url)
+        allowed = run_json("gh", "repo", "view", url.split("/pull/")[0], "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
+        method = next(flag for key, flag in (("squashMergeAllowed", "--squash"), ("mergeCommitAllowed", "--merge"), ("rebaseMergeAllowed", "--rebase")) if allowed[key])
         try:
             try:
                 run("gh", "pr", "merge", url, method, "--match-head-commit", sha, *(["--admin"] if admin else []))
@@ -1159,14 +1160,6 @@ class Tools:
         except ToolError as refused:
             self._refuse_if_moved(url, sha, refused)
             raise
-
-    def _method(self, url: str) -> str:
-        allowed = run_json("gh", "repo", "view", url.split("/pull/")[0], "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
-        return next(flag for key, flag in (("squashMergeAllowed", "--squash"), ("mergeCommitAllowed", "--merge"), ("rebaseMergeAllowed", "--rebase")) if allowed[key])
-
-    def stack_merge(self, work: Path, number: int, url: str) -> None:
-        """Merges the whole stack of that number, all or nothing. url is any PR in its repo."""
-        run("gh", "stack", "merge", str(number), "--yes", self._method(url), cwd=work)
 
     def _refuse_if_moved(self, url: str, sha: str, refused: ToolError) -> None:
         """Raises HeadMoved where the PR's head isn't sha. Read again, not from gh's words, which vary. Where that fails too, the first error says more."""
@@ -1333,13 +1326,6 @@ class Tools:
         """The branch under the bottom layer of the PR's stack."""
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         return run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{self._stack(url)['number']}")["pull_requests"][0]["base"]["ref"]
-
-    def stack_layers(self, url: str) -> tuple[int, list[str]]:
-        """The number of the PR's stack, and its open PRs bottom first."""
-        owner, repo = url.rstrip("/").split("/")[-4:-2]
-        number = self._stack(url)["number"]
-        layers = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{number}")["pull_requests"]
-        return number, [layer["html_url"] for layer in layers if layer["state"] == "open"]
 
     def open_below(self, url: str) -> list[dict[str, Any]]:
         """The open PRs below this one in its GitHub stack, bottom first, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""

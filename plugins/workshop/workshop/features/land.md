@@ -9,7 +9,7 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 - At medium or high risk, an AI review passed on that exact commit. That is `ai-review` in a run on the PR, or an independent review.
 - No independent review of that commit says `CHANGES_NEEDED`.
 - Any independent review the run asks for has ended.
-- No PR it lands has an open thread.
+- The PR has no open thread.
 - Every other run on the PR has finished, with nothing unsent or unpushed.
 - No open gate, stop or question from the Lead names the ticket or the PR. These are in the [list of decisions](asks.md). A drafted follow-up ticket holds nothing.
 
@@ -23,9 +23,10 @@ One PR merges at a time in each repo. The next waits until the checks on the bas
 
 ### What waits and what is left to the Lead
 
-The tick waits, tells nobody and tries again while:
+The tick waits and tries again while the items below hold. It tells nobody, unless a merge under way fails as said further down.
 
 - A check on the PR or the base has not passed.
+- A check the base requires has not started on the PR, once it has left draft.
 - The PR sits on a lower layer or has a `merge-after` order.
 - Another run on the PR has not finished.
 - A gate, a stop or a question from the Lead names the ticket or the PR.
@@ -36,6 +37,7 @@ Where the checks on a held PR have passed, `workshop status` says why in one `un
 
 These are left to the Lead, also without a notice:
 
+- A PR in a stack on GitHub.
 - A Dependabot PR.
 - A PR that changes CI, or anything under `.github/`.
 - A PR with release steps.
@@ -47,14 +49,12 @@ These are left to the Lead, also without a notice:
 - A PR that was put back to draft, even where workshop did it after your self-review.
 - A PR no finished run delivered.
 
+A stack workshop built with `stack = true` is no GitHub stack. The tick lands it from the bottom, one PR at a time.
+
 An open thread, asked changes or a missing approval on GitHub is a failed merge. A failed merge is told once, with its reason. Where the merge was the tick's own, it leaves that PR alone until its head changes. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
 
-### A stack
+Once the tick has marked a PR ready, you are told of a failed check. You are also told if checks it waits for run too long. The tick then gives up, after the same time as any waiting merge.
 
-A stack on GitHub lands whole, from its top open PR, through `gh stack merge`. Every open layer has to pass the rules above. The tick marks the drafts ready, then merges once their checks pass. `gh stack merge` can't skip a missing review, so `admin` doesn't help here. A layer behind its base lands only where none of its files changed there. A failure is told once for each set of heads.
+Where GitHub reads a PR as merged, the tick counts its merge as landed. That holds even after an error.
 
-A stack workshop built with `stack = true` is no GitHub stack, so it lands from the bottom, one PR at a time.
-
-### The install after a merge
-
-Where the tick merges into `main` of the repo workshop is installed from, a later tick installs it. It waits for the checks on `main`. It runs while agents work, and it is the last thing that tick does. All the other checks of `workshop update` still apply. It runs the doctor and goes back if that fails. A failed install is told once and not tried again at the same commit.
+A `merge-listed` go takes over a waiting merge of the tick. The rules on this page then stop holding it.
