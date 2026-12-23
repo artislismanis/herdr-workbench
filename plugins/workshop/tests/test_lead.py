@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fakes import Case  # noqa: E402
 
-from workshop import lead, stopcards  # noqa: E402
+from workshop import boardview, lead, stopcards  # noqa: E402
 from workshop.__main__ import keep  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -299,6 +299,12 @@ class LeadOnStops(Lead):
         two = "Ask: Which port?\nWhy now: It matters.\nOption 1: 80. Open.\nRecommendation: 1, it is checked.\n"
         cards = self.card_of_a_repeat_stop("tasks ran past its time limit.", "tasks ran past its time limit.", one + two)
         self.assertEqual([(card.count(lead.AGAIN.format(step="tasks")), card.count("The lead agent")) for card in cards], [(1, 1), (1, 1)])
+
+    def test_the_board_doesnt_call_a_retry_a_suggestion(self):
+        run = self.parked()
+        shown = lambda said: str(boardview.needs_you(run, "", 200, said))
+        self.assertNotIn("suggests", shown(lead.AGAIN.format(step="tasks")))
+        self.assertIn("suggests", shown("Use v2."))
 
     def test_an_unsorted_reason_claims_no_same_reason(self):
         card = self.card_of_a_repeat_stop("tasks broke in a way nobody sorted.", "Something else went wrong.")[0]
