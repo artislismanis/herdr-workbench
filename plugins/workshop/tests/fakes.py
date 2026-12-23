@@ -852,6 +852,11 @@ class FakeTools:
     def planned_parts(self, work, planned):
         return plan_check.planned_parts(work, planned) if (work / ".git").exists() else planned
 
+    size = 0  # the lines the size flag counts
+
+    def sized_lines(self, work, base):
+        return self.size
+
     def changed_lines(self, work, base):
         if isinstance(self.diff, Exception):
             raise self.diff

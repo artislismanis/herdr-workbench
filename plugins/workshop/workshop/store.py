@@ -181,6 +181,7 @@ class Run:
     send_backs: dict[str, int] = field(default_factory=dict)  # by sending step, its send-backs in this attempt, which a retry keeps
     note: dict[str, Any] = field(default_factory=dict)  # the design note the builder owes: features/design_note.md
     noted: dict[str, Any] = field(default_factory=dict)  # the latest design note written, for `explain`
+    big_diff: dict[str, Any] = field(default_factory=dict)  # what the last build counted over the size target: features/big_diff.md
     guidance: list[dict[str, Any]] = field(default_factory=list)  # each note you left while it ran, and who has read it: features/note.md
     old_reports: list[int] = field(default_factory=list)  # the write times of files set aside at a restart
     premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
