@@ -15,12 +15,13 @@ from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .engine_base import MERGING
+from .engine_reviews import blocking_ids
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .remind import notice, remind
-from .review import needs_you
+from .review import finding_blocks, needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts, limited_by
 from .sources import ReplySource, failures, for_key, left_queue, make_source, needs_labels
@@ -499,7 +500,17 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")
     merged_prs = {pr["url"] for pr in engine.store.read(SNAPSHOT).get("prs", {}).get("items", []) if pr["state"] == "merged"}
     for run in engine.store.all():
-        blocking = engine.blocking(run) if run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed else []
+        if not (run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed):
+            continue
+        text, why = engine.reviewer_report(run)
+        blocking, found = blocking_ids(text), "\n\n".join(finding_blocks(text).values())  # the notes too
+        if why:
+            run.handed = True
+            engine.save(run)
+            why = "Its report changed after the verdict was taken, so no reply starts."
+            engine.store.event(run, "check_failed", reason=why)
+            engine.tools.notify(f"Workshop: the reply to {run.key} didn't start", f"{why} {run.pr}")
+            continue
         if not blocking:
             continue
         if run.pr not in merged_prs and no_room(engine, cfg):
@@ -510,7 +521,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             engine.store.event(run, "check_failed", reason=f"reading {run.pr} before a reply to its independent review: {failed}")
             continue
         if merged:
-            engine.card_late(run)
+            engine.card_late(run, text)
             continue
         if run.pr in merged_prs and no_room(engine, cfg):
             continue
@@ -518,7 +529,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
         engine.save(run)
         print(f"{run.repo}: starting a reply on {run.pr} for the independent review's findings")
         try:
-            begin_reply(engine, cfg, run.pr, engine.all_found(run))
+            begin_reply(engine, cfg, run.pr, found)
             engine.store.event(run, "independent_reply", pr=run.pr, findings=blocking)
         except (Park, PipelineError, *STOPS) as failed:
             if limited_by(failed):

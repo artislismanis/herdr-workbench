@@ -210,7 +210,10 @@ def verdict_key(run: Run) -> str:
 
 def second_verdicts(store: Store) -> dict[str, dict[str, str]]:
     """Each record with its text values alone, so one edited by hand holds a merge and never fails a tick."""
-    return {key: {name: value for name, value in said.items() if isinstance(value, str)} if isinstance(said, dict) else {} for key, said in store.read(SECOND_VERDICTS).items()}
+    found = store.read(SECOND_VERDICTS)
+    if not isinstance(found, dict):
+        raise ValueError("it holds no records")
+    return {key: {name: value for name, value in said.items() if isinstance(value, str)} if isinstance(said, dict) else {} for key, said in found.items()}
 
 
 def last_verdict(store: Store, run: Run) -> dict[str, str]:

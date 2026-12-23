@@ -1,12 +1,14 @@
 """Shared by the tests split out of test_engine.py: fakes and helpers, never tests of their own."""
 
 import json
+import os
 import re
 import sys
 import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -666,6 +668,11 @@ class FakeTools:
     def background(self, work, since):
         return getattr(self, "pending", set())
 
+    turn_over = float("inf")  # when the last turn ended: as it stands, no report ever changed after it
+
+    def turn_end(self, work, files, since):
+        return self.turn_over
+
     resets = 0.0  # when the limit that cut the last turn off resets
 
     def cut_off(self, work, since):
@@ -747,7 +754,8 @@ class FakeTools:
         self.kinds.append((how, read_only))
         return json.dumps((extra or {}) | ({"env": {"GH_TOKEN": "read" if read_only else "build"}} if self.read_token else {}))
 
-    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl="", launch=None, read_only=False):
+    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl="", launch=None, read_only=False, run_folder=None):
+        self.kept_folders = [*getattr(self, "kept_folders", []), run_folder]
         self.kept_launches.append(launch)
         self.kept.append((before, model, advisor, effort, ttl))
         self.local = self._local("keep", read_only, {"model": model, "effortLevel": effort, "promptCacheTtl": ttl})
@@ -759,7 +767,8 @@ class FakeTools:
     def redacted(self, text):
         return text.replace("build", "<token>").replace("read", "<token>") if self.read_token else text
 
-    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, handover=False, *, flag, read_only=False):
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, handover=False, *, flag, read_only=False, own=None):
+        self.owns = {**getattr(self, "owns", {}), name: own}
         self.handovers = [*getattr(self, "handovers", []), handover]
         self.efforts[name], self.ttls[name] = effort, ttl
         self.launches[name] = launch
@@ -931,6 +940,23 @@ def stacked_on_a_conflict(case, run):
 
 class Case(unittest.TestCase):
     writes_notes = False  # set where a test about something else is asked for a design note
+
+    def change_later(self, path, text):
+        """Rewrites a file but keeps its modified time. Until the test ends, `Path.stat` and `Path.lstat` read a change time a second on."""
+        modified, real = path.stat().st_mtime_ns, Path.stat
+        path.write_text(text, encoding="utf-8")
+        os.utime(path, ns=(modified, modified))
+
+        def stat(file, **kwargs):
+            found = real(file, **kwargs)
+            if file != path:
+                return found
+            fields = {name: getattr(found, name) for name in dir(found) if name.startswith("st_")}
+            return SimpleNamespace(**{**fields, "st_ctime": found.st_ctime + 1, "st_ctime_ns": found.st_ctime_ns + 10**9})
+
+        later = mock.patch.multiple(Path, stat=stat, lstat=lambda file: stat(file, follow_symlinks=False))
+        later.start()
+        self.addCleanup(later.stop)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

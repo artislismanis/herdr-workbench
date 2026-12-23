@@ -1,5 +1,10 @@
 import isolation  # noqa: F401
+import ast
+import io
 import json
+import os
+import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -9,9 +14,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import launch, lead, learn, profiles  # noqa: E402
+from workshop import launch, lead, learn, profiles, transcripts  # noqa: E402
 from workshop.card import parse  # noqa: E402
 from workshop.engine_base import MERGE_HEADS, MERGES  # noqa: E402
+from workshop.engine_reviews import blocking_ids  # noqa: E402
 from workshop.merging import merge_listed  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.pipeline import prompt_text  # noqa: E402
@@ -19,7 +25,7 @@ from workshop.tick import advance_all, check_tickets  # noqa: E402
 from workshop.sources import IndependentSource, ReplySource, Ticket  # noqa: E402
 from workshop.tick import start_reviews  # noqa: E402
 from workshop.shell import Limited  # noqa: E402
-from workshop.tools import ToolError  # noqa: E402
+from workshop.tools import ToolError, Tools  # noqa: E402
 from fakes import Case, FakeSource  # noqa: E402
 from test_cli import merging_engine  # noqa: E402
 
@@ -170,6 +176,192 @@ class Review(Case):
         self.assertEqual([(e["verdict"], e["blocking"], e["head"]) for e in verdict], [("PASS", [], run.read_head)])
         self.assertEqual(self.replies, [])
 
+    def test_a_report_that_changed_after_the_reviewer_ended_its_turn_is_not_acted_on(self):
+        for text in (CLEAN, BLOCKED):
+            with self.subTest(text):
+                self.setUp()
+                self.draft()
+                self.tick()
+                (run,) = self.reviews()
+                report = self.engine.store.files(run) / "independent-review.md"
+                report.write_text(text, encoding="utf-8")
+                self.tools.turn_over = report.stat().st_ctime
+                self.change_later(report, text + "\n")
+                self.tools.statuses[run.step_agent] = "idle"
+                run = self.engine.advance(run)
+                self.tick()
+                self.assertEqual((run.status, run.offered, self.replies), ("parked", False, []))
+                self.assertIn("changed after its agent ended the turn", run.reason)
+                self.assertFalse((self.engine.store.files(run) / MERGES).exists())
+                self.engine.retry(run)
+                self.assertFalse(report.exists())  # set aside, so the new reviewer writes its own
+
+    def test_a_report_that_changed_after_its_verdict_was_taken_starts_no_reply(self):
+        run = self.review(BLOCKED)
+        self.change_later(self.engine.store.files(run) / "independent-review.md", BLOCKED + "\n")
+        self.tick()
+        self.tick()
+        self.assertEqual(self.replies, [])
+        said = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
+        self.assertEqual(said, ["Its report changed after the verdict was taken, so no reply starts."])
+
+    def test_a_retry_takes_the_folder_of_the_review_as_it_stands(self):
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        run.folder_ino = 0  # another folder than the one there, as on a run that noted none
+        self.engine.save(run)
+        run = self.report(run, CLEAN)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("isn't the one the run started with", run.reason)
+        self.engine.retry(run)
+        run = self.report(self.engine.store.load("repo", run.key), CLEAN)
+        self.assertTrue(run.offered)
+
+    def test_a_retry_that_runs_no_reviewer_refuses_a_swapped_folder(self):
+        run = self.review("VERDICT: PASS\n")
+        folder = self.engine.store.files(run)
+        planted = shutil.copytree(folder, folder.with_name("planted"), symlinks=True)
+        (planted / "independent-review.md").write_text(CLEAN, encoding="utf-8")
+        folder.rename(folder.with_name("read"))
+        planted.rename(folder)
+        run = self.engine.retry(run)
+        self.assertFalse(run.offered)
+        self.assertIn("isn't the one the run started with", run.reason)
+
+    def test_a_retry_with_a_note_to_a_live_reviewer_refuses_a_swapped_folder(self):
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        folder = self.engine.store.files(run)
+        (folder / "ask.md").write_text("Ask: Which total?\nWhy now: It shows.\nOption 1: The gross one. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase), ("waiting", "prompted"))
+        planted = shutil.copytree(folder, folder.with_name("planted"), symlinks=True)
+        (planted / "independent-review.md").write_text(CLEAN, encoding="utf-8")
+        folder.rename(folder.with_name("read"))
+        planted.rename(folder)
+        run = self.engine.retry(run, "the gross one")
+        run = self.report(run, CLEAN)
+        self.assertFalse(run.offered)
+        self.assertIn("isn't the one the run started with", run.reason)
+
+    def asked(self, text):
+        """A review that wrote `text`, asked a question and ended its turn."""
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        (self.engine.store.files(run) / "ask.md").write_text("Ask: Which total?\nWhy now: It shows.\nOption 1: The gross one. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        run = self.report(run, text)
+        self.assertEqual(run.status, "waiting")
+        return run
+
+    def test_a_report_planted_between_two_turns_is_never_taken(self):
+        ways = {
+            "retry": lambda run: self.engine.retry(run, "the gross one"),
+            "answer": lambda run: self.engine.answer(run, "the gross one"),
+            "lead": lambda run: self.engine.answer(run, "the gross one", who="The lead agent", person=False),
+        }
+        for name, way in ways.items():
+            with self.subTest(name):
+                self.setUp()
+                run = self.asked(BLOCKED)
+                report = self.engine.store.files(run) / "independent-review.md"
+                report.write_text(CLEAN, encoding="utf-8")
+                run = way(run)
+                self.assertIn("Workshop set your report aside as", self.tools.prompts[-1][1])
+                self.tools.statuses[run.step_agent] = "idle"  # it replies and leaves the file alone
+                run = self.engine.advance(run)
+                self.assertEqual((run.status, run.offered), ("parked", False))
+                self.assertIn("finished without writing independent-review.md", run.reason)
+
+    def test_a_reviewer_sent_back_to_its_report_writes_it_again(self):
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        run = self.report(run, CLEAN.replace("VERDICT: PASS", ""))
+        report = self.engine.store.files(run) / "independent-review.md"
+        self.assertFalse(report.exists())
+        self.assertIn(f"Write `{report}` again in full", self.tools.prompts[-1][1])
+        self.assertTrue(self.report(run, CLEAN).offered)
+
+    def test_a_reviewers_report_is_read_for_a_verdict_in_one_place(self):
+        package = Path(__file__).resolve().parents[1] / "workshop"
+        readers, named, senders = set(), set(), set()
+        for path in package.rglob("*.py"):
+            for function in (n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(n, ast.FunctionDef)):
+                where = f"{path.stem}.{function.name}"
+                nodes = list(ast.walk(function))
+                routed = {id(n) for call in nodes if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "_new_turn" for argument in call.args for n in ast.walk(argument)}
+                for node in nodes:
+                    if isinstance(node, ast.Constant) and node.value == "independent-review.md":
+                        named.add(where)
+                    if not isinstance(node, ast.Attribute):
+                        continue
+                    if node.attr == "reviewer_report":
+                        readers.add(where)
+                    if node.attr in ("prompt", "tell", "nudge") and getattr(node.value, "attr", "") == "tools" and id(node) not in routed:
+                        senders.add(where)
+        self.assertEqual(readers, {"engine_reviews._finish_independent", "engine_reviews._finish_check", "engine_reviews.end_if_merged", "tick.start_reviews"})
+        self.assertEqual(named, set())  # the path comes from the step, so no code builds its own
+        # A new turn sets the report aside, as `_prompt_agent` does itself. A self-review is the builder's.
+        self.assertEqual(senders, {"engine_steps._new_turn", "engine_steps._prompt_agent", "engine_steps._brief_lead"})
+
+        opened, real = set(), io.open
+
+        def spy(file, *args, **kwargs):
+            name, mode = os.path.basename(str(file)), args[0] if args else kwargs.get("mode", "r")
+            if name.startswith("independent-review") and name.endswith(".md") and Path(file).parent != package / "prompts" and "r" in mode:
+                frame = sys._getframe(1)
+                while frame and package not in Path(frame.f_code.co_filename).parents:
+                    frame = frame.f_back
+                if frame:
+                    opened.add(frame.f_code.co_name)
+            return real(file, *args, **kwargs)
+
+        with mock.patch("io.open", spy), mock.patch("builtins.open", spy):  # `Path.open` goes through the first
+            self.walk_the_paths()
+        # The others read it to learn whether the turn wrote a verdict, and act on none.
+        self.assertEqual(opened, {"reviewer_report", "_agreed", "_agent_finished", "_verdict_missing"})
+
+    def walk_the_paths(self):
+        """Takes reviews down each way to their report: a turn that ends, `retry`, `answer` and a merge."""
+        self.review(BLOCKED)
+        self.tick()
+        self.setUp()
+        self.engine.retry(self.review("VERDICT: PASS\n"))
+        ways = (
+            lambda run: self.engine.retry(run, "the gross one"),
+            lambda run: self.engine.answer(run, "the gross one"),
+            lambda run: self.engine.answer(run, "the gross one", who="The lead agent", person=False),
+        )
+        for way in ways:
+            self.setUp()
+            run = way(self.asked(BLOCKED))
+            self.assertTrue(self.report(run, CLEAN).offered)
+        for set_aside in (False, True):
+            self.setUp()
+            run = self.asked(BLOCKED)
+            if set_aside:
+                run = self.engine.answer(run, "the gross one")
+            self.tools.statuses[run.step_agent] = "idle"
+            self.tools.pr = {"state": "MERGED"}
+            self.assertTrue(self.engine.end_if_merged(run).found_late)
+
+    def test_the_folder_is_noted_only_where_an_agent_is_given_work(self):
+        package = Path(__file__).resolve().parents[1] / "workshop"
+        set_in = [path.name for path in package.rglob("*.py") for line in path.read_text(encoding="utf-8").splitlines() if re.search(r"folder_ino\s*=(?!=)", line)]
+        self.assertEqual(set_in, ["engine_steps.py"])
+
+    def test_a_review_that_ends_writes_the_settings_of_the_delivery_again(self):
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        self.tools.kept_folders = []  # the delivery wrote these settings before the review started
+        self.report(run, CLEAN)  # its leave to write its report was in the file the two share
+        self.assertIn(self.engine.store.files(self.engine.store.load("repo", "DE-1")), [kept.path for kept in self.tools.kept_folders])
+
     def test_the_offer_closes_without_asking_the_reviewer_again(self):
         run = self.review(CLEAN)
         before = len(self.tools.prompts)
@@ -225,7 +417,7 @@ class Review(Case):
     def test_a_pass_with_a_blocking_finding_is_not_offered(self):
         run = self.review(BLOCKED.replace("CHANGES_NEEDED", "PASS"))
         self.assertFalse(run.offered)
-        self.assertEqual(self.engine.blocking(run), ["F1"])
+        self.assertEqual(blocking_ids(self.engine.reviewer_report(run)[0]), ["F1"])
 
     def test_the_lead_agent_never_answers_the_offer(self):
         run = self.review(CLEAN)
@@ -470,6 +662,24 @@ class Findings(Case):
     def test_a_reply_no_review_started_has_no_findings(self):
         launch.begin_reply(self.engine, self.cfg, URL)
         self.assertEqual(self.brief(), "# reply-9: T\n\nTHE PR BODY\n")
+
+
+class TurnEnd(unittest.TestCase):
+    def test_only_a_reply_of_an_agent_given_the_folder_ends_the_turn(self):
+        config, state, work, files = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()), Path("/w/t"), Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config), "XDG_STATE_HOME": str(state), "WORKSHOP_OUTER_STATE_ROOT": ""}):
+            sessions, records = transcripts.transcripts(work), state / "workshop" / "agent-settings" / "sessions"
+            sessions.mkdir(parents=True)
+            records.mkdir(parents=True)
+            for name, role, added, minute in (("reviewer", "run", [str(files)], 1), ("talk", "talk", [str(files)], 5), ("yours", "", [str(files)], 7), ("builder", "run", [], 9)):
+                note = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"additionalWorkingDirectories": added}}}
+                reply = {"type": "assistant", "timestamp": f"2026-01-01T00:0{minute}:00Z", "message": {}}
+                (sessions / f"{name}.jsonl").write_text(f"{json.dumps(note)}\n{json.dumps(reply)}\n", encoding="utf-8")
+                if role:
+                    (records / f"{name}.guard").write_text(json.dumps({"role": role}), encoding="utf-8")
+            since = transcripts.when({"timestamp": "2026-01-01T00:00:00Z"})
+            self.assertEqual(Tools().turn_end(work, files, since), since + 60)
+            self.assertEqual(Tools().turn_end(work, files, since + 120), 0)  # no reply of its own since then
 
 
 class Offer(unittest.TestCase):

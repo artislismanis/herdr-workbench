@@ -672,7 +672,7 @@ class Interventions:
                     self.tools.close_pane(run.talk_pane)
                     run.talk_pane = ""
                     self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
-                self.tools.prompt(agent, prompt)
+                self._new_turn(run, agent, prompt)
                 run.started_at = self.clock()
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
             run.phase = ""

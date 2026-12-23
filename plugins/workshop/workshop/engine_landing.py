@@ -106,9 +106,9 @@ class Landing:
             self.save(run)
             for pane in panes:  # last, as one can be the pane this is running in
                 self.tools.close_pane(pane)
-            if delivery and self.tools.read_token:
+            if delivery and (self.tools.read_token or run.independent):
                 try:
-                    self._keep_lead(delivery)  # this run's builder token is in the file, and the delivery's own agent may be read-only
+                    self._keep_lead(delivery)  # this run's token and its leave to write its report are in the file
                 except STOPS as failed:
                     self.store.event(run, "check_failed", reason=str(failed))
         else:

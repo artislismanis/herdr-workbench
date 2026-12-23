@@ -4,6 +4,7 @@ import isolation  # noqa: F401
 import contextlib
 import io
 import sys
+import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -120,6 +121,12 @@ class MergedPr(Case):
         self.assertIn("the total is wrong", said)
         self.assertEqual(self.replies, [])
 
+    def assert_no_verdict(self, why):
+        (card,) = self.cards()
+        self.assertIn("its review gives no verdict", card.ask)
+        self.assertIn(why, " ".join(card.why_now))
+        self.assertEqual(self.replies, [])
+
 
 class Starts(MergedPr):
     def test_none_starts_while_a_merge_waits(self):
@@ -218,12 +225,43 @@ class Gap(MergedPr):
 
 
 class Ends(MergedPr):
-    def test_a_working_review_ends_and_its_agent_goes(self):
+    def test_a_review_at_work_is_left_until_its_turn_ends(self):
+        for report, carded in ((None, True), (CLEAN, False)):
+            with self.subTest(carded=carded):
+                self.setUp()
+                agent = self.begin().step_agent
+                self.merged()
+                for status, pending in (("working", set()), ("blocked", set()), ("idle", {"a subagent"})):
+                    self.tools.statuses[agent], self.tools.pending = status, pending
+                    self.tick()
+                    self.assertEqual((self.review().status, self.review().step_agent), ("running", agent))
+                self.tools.statuses[agent], self.tools.pending = "idle", set()
+                if report:
+                    self.report(report)
+                self.tick()
+                self.assertEqual((self.review().step_agent, len(self.cards())), ("", int(carded)))
+
+    def test_a_review_whose_pane_the_merge_closed_reaches_you(self):
         agent = self.begin().step_agent
-        self.tools.statuses[agent] = "working"
+        self.tools.statuses[agent] = "gone"
         self.merged()
         self.tick()
-        self.assert_ended()
+        self.assert_no_verdict("its reviewer gave none.")
+
+    def test_a_stopped_review_with_no_verdict_reaches_you(self):
+        for text in (None, "## Findings\n\nNone.\n"):
+            with self.subTest(text):
+                self.setUp()
+                run = self.begin()
+                if text:
+                    self.report(text)
+                for _ in range(3):
+                    self.tools.statuses[run.step_agent] = "idle"
+                    self.engine.advance(self.review())
+                self.assertEqual(self.review().status, "parked")
+                self.merged()
+                self.tick()
+                self.assert_no_verdict("workshop set it aside" if text else "its reviewer gave none.")
 
     def test_a_clean_report_when_the_merge_is_seen_makes_no_offer(self):
         self.begin()
@@ -265,6 +303,7 @@ class Ends(MergedPr):
         run.worktree = str(self.root / "own")
         Path(run.worktree).mkdir()
         self.engine.save(run)
+        self.report(CLEAN)
         self.merged()
         with mock.patch.object(self.tools, "remove_worktree", side_effect=ToolError("it has uncommitted changes")):
             self.engine.end_if_merged(run)
@@ -316,6 +355,42 @@ class Findings(MergedPr):
                 self.tick()
                 self.tick()
                 self.assert_carded()
+
+    def test_a_report_changed_since_the_turn_reaches_you_once_the_pr_merged(self):
+        self.begin()
+        self.report(BLOCKED)
+        report = self.engine.store.files(self.review()) / "independent-review.md"
+        self.tools.turn_over = report.stat().st_ctime
+        self.change_later(report, CLEAN)
+        self.merged()
+        self.tick()
+        self.tick()
+        self.assert_no_verdict("it changed after its agent ended the turn.")
+
+    def test_a_report_set_aside_and_not_written_again_reaches_you(self):
+        run = self.begin()
+        self.report(BLOCKED)
+        (self.engine.store.files(run) / "ask.md").write_text("Ask: Which total?\nWhy now: It shows.\nOption 1: The gross one. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tick()
+        self.engine.answer(self.review(), "the gross one")
+        self.tools.statuses[run.step_agent] = "idle"
+        self.merged()
+        self.tick()
+        self.assert_no_verdict("workshop set it aside and no new one came.")
+
+    def test_a_reviewer_that_waits_on_a_question_has_its_findings_read(self):
+        self.now = time.time() - 100
+        run = self.begin()
+        self.report(BLOCKED)
+        replied = time.time() + 1
+        self.tools.turn_end = lambda work, files, since: replied if since <= replied else 0.0
+        (self.engine.store.files(run) / "ask.md").write_text("Ask: Which total?\nWhy now: It shows.\nOption 1: The gross one. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.now = replied + 10  # the cost of the turn is logged after its last reply
+        self.tick()
+        self.assertEqual(self.review().status, "waiting")
+        self.merged()
+        self.tick()
+        self.assert_carded()
 
     def test_a_report_still_being_written_is_left_to_finish(self):
         self.begin()
@@ -400,7 +475,7 @@ class Findings(MergedPr):
         self.engine.store.write(SNAPSHOT, snapshot)
         self.engine.save(replace(self.delivery(), key="DE-2", pr=URL[:-1] + "8", reviewed_by=""))
         for number in "67":  # both sort ahead of rev-9: one open, one that only the snapshot has as merged
-            other = replace(self.review(), key=f"rev-{number}", pr=URL[:-1] + number)
+            other = replace(self.review(), key=f"rev-{number}", pr=URL[:-1] + number, judged_at=0)
             self.engine.save(other)
             (self.engine.store.files(other) / "independent-review.md").write_text(BLOCKED, encoding="utf-8")
         with mock.patch.object(self.tools, "pr_state", side_effect=lambda url, fresh=False: {"state": "MERGED" if url == URL else "OPEN", "isDraft": url != URL}) as read:
@@ -419,9 +494,11 @@ class Findings(MergedPr):
         self.report(BLOCKED, idle=False)
         run.old_reports = [(self.engine.store.files(run) / "independent-review.md").stat().st_mtime_ns]
         self.engine.save(run)
+        self.tools.statuses[run.step_agent] = "idle"
         self.merged()
         self.tick()
-        self.assert_ended()
+        self.assert_no_verdict("its reviewer gave none.")
+        self.assertNotIn("the total is wrong", " ".join([self.cards()[0].ask, *self.cards()[0].why_now]))
 
     def test_your_answer_closes_the_card(self):
         self.begin()

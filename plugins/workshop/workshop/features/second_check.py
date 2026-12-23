@@ -74,8 +74,8 @@ def holds(engine: Engine, run: Run, head: str) -> str:
     return ""
 
 
-def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: str) -> str:
-    """Why a merge with no person of url, at head, waits on a second check, or nothing. Only a safe lifts it."""
+def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: str, carried: str = "") -> str:
+    """Why a merge with no person of url, at head, waits on a second check, or nothing. Only a safe of that commit lifts it, or of `carried`, which head only adds the base to."""
     if not listed(cfg, name):
         return ""
     if why := _broken(engine):
@@ -85,8 +85,13 @@ def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: s
     for layer in landing(engine, url):  # GitHub merges the PRs below this one along with it
         record = said.get(pr_key(layer))
         why = "" if record is None else _against(engine, name, record)
-        if not why and barred and commit_key(head if pr_key(layer) == pr_key(url) else engine.tools.checks(layer)[0]) in barred:
-            why = NOT_SAFE
+        if not why and (barred or record is not None):
+            mine = pr_key(layer) == pr_key(url)
+            at = head if mine else engine.tools.checks(layer)[0]
+            if commit_key(at) in barred:
+                why = NOT_SAFE
+            elif record is not None and record.get("head") not in ((at, carried) if mine else (at,)):
+                why = "its second check is of another commit"
         if why:
             return f"{layer} waits for you: {why}. {YOURS}."
     return ""

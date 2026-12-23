@@ -5,12 +5,19 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
-from .engine_base import MERGE_HEADS, MERGES, MERGING, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, verdict_key
+from .engine_base import MERGE_HEADS, MERGES, MERGING, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, second_verdicts, verdict_key
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
 from .review import check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
+
+
+BLOCKS = ("blocking", "needs you")  # the kinds of finding that no clean verdict holds
+
+
+def blocking_ids(report: str) -> list[str]:
+    return [f["id"] for f in findings(report) or [] if f["kind"] in BLOCKS]
 
 
 class Reviews:
@@ -78,17 +85,27 @@ class Reviews:
         lines = [f"Loaded {len(placed)} note(s) into hunk. Full report: {self._last_report(run)}"]
         return "\n".join(lines + [f"  {n['file']}:{n['line']} {n['note']}" for n in outside])
 
-    def _independent_report(self, run: Run) -> str:
-        report = self.store.files(run) / "independent-review.md"
-        return report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+    def reviewer_report(self, run: Run) -> tuple[str, str]:
+        """The report of an independent review or a second check, or why it gives no verdict: features/second_check.md. A verdict comes from no other read."""
+        report = self._report(run, run.pipeline["steps"][-1])
+        text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+        if run.judged_at or run.landed:  # the verdict is taken, and its checkout can be gone
+            moved = run.judged_at and (not report.exists() or report.lstat().st_ctime_ns != run.judged_at)
+            why = "it changed after the verdict was taken." if moved else ""
+        else:
+            why = self._late_change(run, report) if report.exists() else ""
+        return "" if why else text, why
 
-    def blocking(self, run: Run) -> list[str]:
-        """The ids of an independent review's blocking findings."""
-        return [f["id"] for f in findings(self._independent_report(run)) or [] if f["kind"] in ("blocking", "needs you")]
-
-    def all_found(self, run: Run) -> str:
-        """The whole text of each finding of an independent review, notes too, as its report has them."""
-        return "\n\n".join(finding_blocks(self._independent_report(run)).values())
+    def _late_change(self, run: Run, report: Path) -> str:
+        """Why a report, already read, gives no verdict, or nothing: features/second_check.md."""
+        if report.parent.is_symlink() or report.is_symlink():
+            return "it or its folder is a link."
+        if report.parent.lstat().st_ino != run.folder_ino:
+            return "its folder isn't the one the run started with."
+        changed = report.lstat().st_ctime if report.exists() else 0.0  # before the transcripts, which take time to read
+        if not (ended := self.tools.turn_end(Path(run.worktree), self.store.files(run), run.begun)):  # not `started_at`, which moves on once a turn's cost is logged
+            return "the end of its agent's turn can't be read."
+        return "it changed after its agent ended the turn." if changed > ended else ""
 
     def _suite(self, run: Run) -> str:
         """What an independent review is told to run: less where CI passed on the very files it reads."""
@@ -111,23 +128,29 @@ class Reviews:
         if run.check_of:
             self._finish_check(run)
             return
-        report, text = self.store.files(run) / "independent-review.md", self._independent_report(run)
+        report = self._report(run, run.pipeline["steps"][-1])
+        stamp = report.lstat().st_ctime_ns if report.exists() else 0  # ahead of the read, so a later write shows
+        text, why = self.reviewer_report(run)
+        if why:
+            run.step, run.phase = 0, ""  # a retry runs the review afresh, which sets this report aside
+            raise Park(f"{report} gave no valid verdict: {why}")
         found, said = findings(text), (verdicts(text) or [""])[-1]
         if found is None or not run.read_head:
             raise Park(f"{report} has no readable `## Findings` section, so its verdict isn't acted on.")
-        blocking = self.blocking(run)
+        blocking = blocking_ids(text)
         if said != "PASS" and not blocking:
             raise Park(f"{report} says {said or 'nothing'} with no blocking finding.")
+        run.judged_at = stamp
         self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED" if blocking else "PASS", blocking=blocking, head=run.read_head)
         self._release(run)
         if blocking and self._pr_merged(run):
-            self.card_late(run)
+            self.card_late(run, text)
             return
         if blocking:
             run.status, run.landed = "done", "reviewed"
             self.save(run)
             return
-        notes = [f"{f['id']}: {f['summary']}" for f in found if f["kind"] != "blocking"]
+        notes = [f"{f['id']}: {f['summary']}" for f in found if f["kind"] not in BLOCKS]
         folder = self.store.files(run)
         (folder / MERGES).write_text(f"{run.pr}\n", encoding="utf-8")
         (folder / MERGE_HEADS).write_text(json.dumps({run.pr: run.read_head}, indent=2), encoding="utf-8")
@@ -150,59 +173,74 @@ class Reviews:
             return False
 
     def end_if_merged(self, run: Run) -> Run:
-        """Ends an independent review whose PR has merged. One that found something blocking goes to you instead."""
+        """Ends an independent review whose PR has merged. One that found something blocking, or owes a verdict, goes to you instead."""
         # A go that waits on this run's offer closes the offer itself, once it has said how the merge went.
         if not run.ends_on_merge or self.store.read(MERGING).get(run.pr, {}).get("run") == f"{run.repo}/{run.key}" or not self._pr_merged(run):
             return run
-        run.queued_at, run.queued_prompt, run.wake_at = 0.0, "", 0.0
-        report = self.store.files(run) / "independent-review.md"
-        earlier = report.exists() and report.stat().st_mtime_ns in run.old_reports
-        said = [] if earlier else verdicts(self._independent_report(run))
-        blocking = [] if earlier else self.blocking(run)
-        if not blocking and said[-1:] != ["CHANGES_NEEDED"]:
-            self._end_with_pr(run, "merged")
-            for name in (MERGES, MERGE_HEADS):
-                (self.store.files(run) / name).unlink(missing_ok=True)
-            return run
         try:
-            if run.status == "running" and not said and self.tools.agent_status(run.step_agent or run.agent) == "working":
-                return run  # still writing its report
+            if run.status == "running" and self._mid_turn(run):
+                return run  # its report is read once the turn ends
+            run.queued_at, run.queued_prompt, run.wake_at = 0.0, "", 0.0
+            report = self._report(run, run.pipeline["steps"][-1])
+            text, why = "", ""
+            if report.exists():
+                if report.stat().st_mtime_ns not in run.old_reports:
+                    text, why = self.reviewer_report(run)
+            elif kept := [path for _, path in sorted(self._numbered(report).items()) if path.stat().st_mtime_ns not in run.old_reports]:
+                report, why = kept[-1], "workshop set it aside and no new one came."
+            blocking = blocking_ids(text)
+            # `folder_ino` is noted as an agent gets work. One that got some and gave no verdict is never silent.
+            if not why and not blocking and not verdicts(text) and run.folder_ino:
+                why = "its reviewer gave none."
+            if not why and not blocking and verdicts(text)[-1:] != ["CHANGES_NEEDED"]:
+                self._end_with_pr(run, "merged")
+                for name in (MERGES, MERGE_HEADS):
+                    (self.store.files(run) / name).unlink(missing_ok=True)
+                return run
             self._let_go(run, keep=False)
             self._end_wait(run)
             self._end_github_wait(run)
             run.blocked_at, run.phase = 0.0, ""
             self._release(run)
-            self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED", blocking=blocking, head=run.read_head)
-            self.card_late(run)
+            if why:
+                self.store.event(run, "check_failed", reason=f"{report} gave no valid verdict: {why}")
+            else:
+                self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED", blocking=blocking, head=run.read_head)
+            self.card_late(run, text, why, report)
         except STOPS as failed:  # the next tick tries again
             self.store.event(run, "check_failed", reason=str(failed))
         return run
 
-    def card_late(self, run: Run) -> None:
-        """Puts what an independent review found to you, as no reply run can start on a merged PR."""
-        report = self.store.files(run) / "independent-review.md"
-        blocking = self.blocking(run)
-        found = [f"{f['id']}: {f['summary']}" for f in findings(self._independent_report(run)) or [] if f["id"] in blocking]
+    def _mid_turn(self, run: Run) -> bool:
+        status = self.tools.agent_status(run.step_agent or run.agent)
+        return status in ("working", "blocked") or self._in_background(run, run.pipeline["steps"][-1], status)
+
+    def card_late(self, run: Run, text: str, why: str = "", report: Path | None = None) -> None:
+        """Puts what an independent review found to you, or `why` it gives no verdict, as no reply run can start on a merged PR."""
+        report = report or self._report(run, run.pipeline["steps"][-1])
+        blocking = blocking_ids(text)
+        found = [f"{f['id']}: {f['summary']}" for f in findings(text) or [] if f["id"] in blocking]
         run.landed, run.offered, run.found_late = "", True, True
         self.ask_again(run, "\n".join([
-            f"Ask: {run.pr} merged with a fault its review found. Will you fix it?",
-            f"Why now: {'; '.join(found) or 'The review asks for changes'}.",
-            f"Why now: The full report is in {report}. No reply can start on a merged PR.",
-            "Option 1: Yes. You open a ticket for the fix, as workshop opens none.",
+            f"Ask: {run.pr} merged, and its review gives no verdict. Will you check it?" if why else f"Ask: {run.pr} merged with a fault its review found. Will you fix it?",
+            f"Why now: No verdict, as {why}" if why else f"Why now: {'; '.join(found) or 'The review asks for changes'}.",
+            f"Why now: {f'The full report is in {report}. ' if report.exists() else ''}No reply can start on a merged PR.",
+            "Option 1: Yes. You read what merged, as workshop can't judge it." if why else "Option 1: Yes. You open a ticket for the fix, as workshop opens none.",
             "Option 2: No. The code stays as it merged.",
-            "Recommendation: 1, as the review calls it blocking.",
+            "Recommendation: 1, as no review stands behind the merge." if why else "Recommendation: 1, as the review calls it blocking.",
         ]))
 
     def _finish_check(self, run: Run) -> None:
         """Writes what the second check said into the folder of the run it read, and records it, as only that lands the PR. The tick sends a not safe back."""
         report = self._report(run, run.pipeline["steps"][-1])
-        text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+        text, late = self.reviewer_report(run)
         said, untested = check_verdict(text), "\n".join(section(text, "not tested")).strip()
-        blocking = {f["id"]: block for f, block in zip(findings(text) or [], finding_blocks(text).values()) if f["kind"] == "blocking"}
+        blocking = {f["id"]: block for f, block in zip(findings(text) or [], finding_blocks(text).values()) if f["kind"] in BLOCKS}
         safe = said == "SAFE"
         why = "" if said else "it needs one verdict line outside code, and a `## Findings` section that holds findings alone."
         if safe and (not untested or blocking):
-            why = "a SAFE needs nothing blocking and a `## Not tested` section."
+            why = "a SAFE needs nothing blocking, no `needs you` and a `## Not tested` section."
+        why = late or why  # a refused report has no words, so what they lack says nothing
         if run.read_head != run.start:  # moved before the agent was first prompted
             why = "its checkout had moved to another commit."
         if why:
@@ -215,7 +253,7 @@ class Reviews:
             faults = f"## Findings\n\n{fault}\n\n" if fault else ""
             (self.store.files(delivery) / SECOND_CHECK).write_text(f"Verdict: {verdict}\nCommit: {run.start}\n\n{faults}## Not tested\n\n{untested or 'The check did not say.'}\n", encoding="utf-8")
             said_of = {"url": delivery.pr, "head": run.start, "verdict": verdict, "findings": fault}
-            records = self.store.read(SECOND_VERDICTS) | {verdict_key(delivery): said_of, commit_key(run.start): {"verdict": verdict}}
+            records = second_verdicts(self.store) | {verdict_key(delivery): said_of, commit_key(run.start): {"verdict": verdict}}
             if safe:  # lifts an earlier not safe of this commit, under any PR
                 del records[commit_key(run.start)]
             self.store.write(SECOND_VERDICTS, records)
