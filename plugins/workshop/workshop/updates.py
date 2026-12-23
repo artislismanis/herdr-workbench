@@ -1,5 +1,7 @@
 """Whether the installed workshop is behind its repo's `main`, and the move to its tip."""
 
+import os
+import re
 import subprocess
 import time
 from collections.abc import Callable
@@ -9,7 +11,7 @@ from .backlog import github_repo
 from .engine_base import FAILED_CHECKS, PASSED_CHECKS, STOPS, ci_state
 from .shell import ToolError, Unanswered, _run_bounded, run
 from .store import Store
-from .tools import Tools
+from .tools import Tools, tracking_ref, tracking_refspec
 
 STATE = "workshop-update.json"
 INSTALLED_STATE = "workshop-installed.json"
@@ -18,6 +20,9 @@ CHECKOUT = Path(__file__).resolve().parents[3]
 LINK = Path.home() / ".local/bin/workshop"
 INSTALLED = "Installed"
 FETCH_SECONDS, INSTALL_SECONDS, DOCTOR_SECONDS = 60, 900, 300
+UNDO_TRIES = 4
+ORIGIN_MAIN = tracking_ref("main")  # by its full name, as a tag can be named `origin/main`
+LOCKED = re.compile(r"\.lock': File exists")
 
 
 class Waiting(ToolError):
@@ -38,19 +43,19 @@ def since(store: Store, checkout: Path) -> str:
 
 
 def fetch(checkout: Path) -> None:
-    run("git", "-C", str(checkout), "fetch", "--quiet", "origin", "main", timeout=FETCH_SECONDS)
+    run("git", "-C", str(checkout), "fetch", "--quiet", "origin", tracking_refspec("main"), timeout=FETCH_SECONDS)
 
 
 def behind(checkout: Path) -> str:
     """The tip of `origin/main` as last fetched, where `HEAD` lacks it, else nothing."""
-    tip = git(checkout, "rev-parse", "origin/main")
+    tip = git(checkout, "rev-parse", ORIGIN_MAIN)
     return "" if ancestor(checkout, tip, "HEAD") else tip
 
 
 def missing(checkout: Path, base: str = "HEAD") -> list[str]:
     """The title of each commit on `main` after `base` that isn't installed, newest first."""
     fetch(checkout)
-    return run("git", "-C", str(checkout), "log", "--format=%s", f"{base}..origin/main").splitlines()
+    return run("git", "-C", str(checkout), "log", "--format=%s", f"{base}..{ORIGIN_MAIN}").splitlines()
 
 
 def look(store: Store, checkout: Path = CHECKOUT, clock: Callable[[], float] = time.time) -> None:
@@ -141,6 +146,37 @@ def go_back(checkout: Path, old: str, new: str, why: str) -> None:
     raise ToolError(f"{why} Went back to {old[:7]} and installed it.")
 
 
+def fast_forward(checkout: Path, head: str, new: str) -> None:
+    """Moves the clone from `head` to `new`. A git lock raises Waiting, with the clone as it was."""
+    english = {**os.environ, "LC_ALL": "C"}  # LOCKED matches the English words
+    index = git(checkout, "ls-files", "-s")
+    try:
+        run("git", "-C", str(checkout), "merge", "--ff-only", new, env=english)
+    except ToolError as failed:
+        if not LOCKED.search(str(failed)):
+            raise
+        why = f"Not updating: git met a lock in {checkout}. {failed}"
+        if git(checkout, "ls-files", "-s") != index:  # the same index means git moved no file
+            undo_merge(checkout, head, new, why, english)
+        raise Waiting(why) from failed
+
+
+def undo_merge(checkout: Path, head: str, new: str, why: str, env: dict[str, str]) -> None:
+    """Puts the files back where git moved them but not the branch. Where `HEAD` has moved, someone else's merge landed, and its files stay."""
+    for tried in range(1, UNDO_TRIES + 1):
+        if git(checkout, "rev-parse", "HEAD") != head:
+            return
+        try:
+            run("git", "-C", str(checkout), "read-tree", "-m", "-u", new, head, env=env)  # unlike a reset, this keeps a person's edits
+            break
+        except ToolError as stuck:
+            if tried == UNDO_TRIES or not LOCKED.search(str(stuck)):
+                raise ToolError(f"{why} Putting the files back failed too: {stuck}. The files are at {new[:7]} and HEAD is at {head[:7]}.") from stuck
+            time.sleep(tried / 2)
+    if git(checkout, "rev-parse", "HEAD") != head:
+        raise ToolError(f"{why} HEAD moved while the files went back to {head[:7]}, so they may be old. Check with: git -C {checkout} status")
+
+
 def installed_commit(store: Store, checkout: Path, head: str) -> str:
     """The commit last installed in full. Without a record, `head` counts only where `install.sh --check` finds nothing different."""
     if recorded := store.read(INSTALLED_STATE).get("commit", ""):
@@ -156,15 +192,16 @@ def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = L
     guard_clone(checkout, link)
     if not by_tick:
         fetch(checkout)
-    head, new = git(checkout, "rev-parse", "HEAD"), tip or git(checkout, "rev-parse", "origin/main")
+    head, new = git(checkout, "rev-parse", "HEAD"), tip or git(checkout, "rev-parse", ORIGIN_MAIN)
     installed = installed_commit(store, checkout, head)
     if installed == new and head == new:
         return f"Nothing to update: the installed workshop is at main, {new[:7]}."
     if not ancestor(checkout, head, new):
-        if tip and ancestor(checkout, new, head) and ancestor(checkout, head, "origin/main"):
+        if tip and ancestor(checkout, new, head) and ancestor(checkout, head, ORIGIN_MAIN):
             raise Waiting(f"{checkout} is already past {new[:7]}, so nothing was updated.")
         raise ToolError(f"{checkout} has commits of its own on main, so nothing was updated.")
-    cut_off = head == new or head == store.read(INSTALLED_STATE).get("trying")
+    record = store.read(INSTALLED_STATE)
+    cut_off = head == new or head == record.get("trying")
     old = installed if installed and cut_off and ancestor(checkout, installed, head) else head
     if not by_tick:
         guard_agents(store, tools)
@@ -172,7 +209,11 @@ def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = L
     if by_tick:
         by_tick()
     store.write(INSTALLED_STATE, {"commit": installed or head, "trying": new})
-    git(checkout, "merge", "--ff-only", new)
+    try:
+        fast_forward(checkout, head, new)
+    except Waiting:
+        store.write(INSTALLED_STATE, record)  # or an install cut off before this is forgotten
+        raise
 
     def fail(why: str) -> None:
         if old == new:
