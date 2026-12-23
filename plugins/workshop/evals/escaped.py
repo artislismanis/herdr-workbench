@@ -22,6 +22,7 @@ from promote import Refused, git
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+from workshop import ticket_copy  # noqa: E402
 from workshop.engine_base import STOPS  # noqa: E402
 from workshop.launch import config  # noqa: E402
 from workshop.outcomes import merged_prs  # noqa: E402
@@ -93,15 +94,21 @@ def reviewed(events: list[dict[str, Any]], escape: dict[str, Any], checkout: Pat
 
 
 def ticket(folder: Path, comments: list[Comment]) -> str:
-    """The run's ticket without its comments, which a source joins on as `<author>: <text>`. What workshop added after
-    them stays. A comment can quote such a part, so the search for one starts after the last comment found whole."""
-    text = (folder / "brief.md").read_text(encoding="utf-8")
-    starts = [at for c in comments if c.who and (at := text.find(f"\n\n{c.who}: ")) >= 0]
+    """The ticket of a run without its comments, which a source joins on as `<author>: <text>`. The parts workshop added
+    after them stay. A comment can quote such a part, so the end of the ticket comes from its copy where that matches."""
+    text, end = (folder / "brief.md").read_text(encoding="utf-8"), 0
+    if (copy := folder / ticket_copy.FILE).is_file():
+        read = json.loads(copy.read_text(encoding="utf-8"))["ticket"]
+        written = f"# {read['key']}: {read['title']}\n\n{read['body']}\n".replace("\r\n", "\n")
+        end = len(written) if text.startswith(written) else 0
+    starts = [at for c in comments if c.who and (at := text.find(f"\n\n{c.who}: ", 0, end or None)) >= 0]
     if not starts:
         return text
-    whole = [f"\n\n{c.who}: {c.text}".replace("\r\n", "\n") for c in comments if c.who]
-    added = ADDED.search(text, max([min(starts), *(text.find(said) + len(said) for said in whole if said in text)]))
-    return text[: min(starts)].rstrip() + "\n" + (f"\n{text[added.start() :]}" if added else "")
+    if not end:
+        whole = [f"\n\n{c.who}: {c.text}".replace("\r\n", "\n") for c in comments if c.who]
+        added = ADDED.search(text, max([min(starts), *(text.find(said) + len(said) for said in whole if said in text)]))
+        end = added.start() - 1 if added else len(text)
+    return text[: min(starts)].rstrip() + "\n" + text[end:]
 
 
 def told(escape: dict[str, Any], checkout: Path) -> str:

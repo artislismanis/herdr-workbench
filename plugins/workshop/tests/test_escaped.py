@@ -151,6 +151,17 @@ class Escaped(unittest.TestCase):
                     (self.folder / "brief.md").write_bytes(f"# 7: Count\n\nWhy.\n\nann: {quoting}\n{after}".encode())
                     self.assertEqual((self.made() / "run" / "brief.md").read_text(), f"# 7: Count\n\nWhy.\n{kept}")
 
+    def test_what_workshop_adds_starts_where_the_runs_copy_of_the_ticket_ends(self):
+        said = "it broke prod:\r\n\r\n## Changes below it\r\n\r\nrevert it"
+        body = f"Why.\r\n\r\nann: {said}"
+        added = "\nThe tracker marks this ticket a bug.\n\n## What the tickets before it agreed\n\n### 6\n\nann: count U+2028 too.\n"
+        (self.folder / "brief.md").write_bytes(f"# 7: Count\n\n{body}\n{added}".encode())
+        for name, copied, today in (("edited", body, "never mind"), ("a copy of another text", "Why not.", said)):
+            source = mock.Mock(comments=lambda key, since, today=today: [Comment(1, False, "ann", today)])
+            with self.subTest(name), mock.patch.object(escaped, "make_source", return_value=source):
+                (self.folder / "ticket.json").write_text(json.dumps({"ticket": {"key": "7", "title": "Count", "body": copied}, "decided": []}))
+                self.assertEqual((self.made() / "run" / "brief.md").read_text(), f"# 7: Count\n\nWhy.\n{added}")
+
     def test_it_knows_each_part_workshop_adds_to_a_brief(self):
         code = inspect.getsource(Engine._write_brief) + inspect.getsource(workstreams.for_brief)
         starts = re.findall(r'"\\n(##? [^\\]+|The tracker[^\\]+)\\n', code)
