@@ -16,6 +16,7 @@ class MovedStop(unittest.TestCase):
     stopped = stops.Card.stopped
     opened = stops.Card.opened
     type_in = stops.Card.type_in
+    later = stops.Card.later
     sent = stops.Card.sent
 
     def saved(self, key="1", step=0, status="waiting", reason="Right?"):
@@ -105,6 +106,7 @@ class MovedStop(unittest.TestCase):
         self.enter()
         self.assert_moved()
         self.assertEqual((self.board.asking.stop[1], self.answered()), ("1", []))
+        self.later()
         self.assertEqual(self.sent()[:2], ("approve", "r/1"))
 
     def test_a_run_that_goes_on_closes_the_card(self):
@@ -238,6 +240,7 @@ class MovedStop(unittest.TestCase):
 
     def test_typed_words_go_once_the_new_card_is_answered(self):
         self.go_stale()
+        self.later()
         self.queued()
         self.enter()
         self.opened()
