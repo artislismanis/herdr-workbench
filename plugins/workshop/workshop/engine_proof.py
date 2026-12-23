@@ -200,7 +200,6 @@ class Proof:
             found = weakenings(self.tools.test_edits(work, ours))
         if not (problems := self._unwaved(run, found)):
             return False
-        self._keep_earlier(self._report(run, step))
         listed = "\n".join(f"- {problem}" for problem in problems)
         report = self._fail_step(run, step, f"# Weakened tests\n\n{listed}\n\nTake each of these out and fix the cause instead. The `{step['id']}` command didn't run.")
         if rule := step.get("then", {}).get("FAILED"):

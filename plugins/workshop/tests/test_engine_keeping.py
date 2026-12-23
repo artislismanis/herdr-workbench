@@ -26,6 +26,8 @@ from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
 
 
 class FixingCi(OnAPr):
+    writes_notes = True
+
     def start(self, **extra):
         return self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True, **extra)
 
@@ -384,6 +386,8 @@ class FixingCi(OnAPr):
 class ThreePushes(OnAPr):
     """A watched PR whose CI fixes don't work."""
 
+    writes_notes = True
+
     def setUp(self):
         super().setUp()
         self.engine.keep_watched(self.URL, fresh("r", "7", self.now))
@@ -613,6 +617,8 @@ class GoneCheckout(OnAPr):
         self.assertNotIn(delivery.pane, self.tools.closed)
 
 class FixingConflicts(OnAPr):
+    writes_notes = True
+
 
     SIDES = "## Needs you\n- app.py: main has `retry(3)`, this branch `retry(5)`. Both change the same behaviour. I'd keep 5.\n"
 
@@ -1008,6 +1014,8 @@ class ForgettingUpdates(OnAPr):
 
 class TicketCi(Case):
     """A delivered draft waits for green CI before it reaches you."""
+
+    writes_notes = True
 
     RED = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
     GREEN = [{"name": "test", "state": "SUCCESS", "link": "https://ci.test/2"}]
@@ -1454,6 +1462,12 @@ class TicketCopilot(Case):
         self.assertEqual(run.status, "done")
         self.assertEqual(self.tools.answered_threads, {"T1": (11, "[ai] Fixed: the loop keeps the last row.")})
         self.assertEqual(self.tools.copilot_asked, 1)
+
+    def test_a_second_copilot_report_keeps_the_first(self):
+        run = self.at_copilot()
+        (self.kept() / "copilot.md").write_text("an earlier review\n")
+        self.reviewed(run)
+        self.assertEqual((self.kept() / "copilot-1.md").read_text(), "an earlier review\n")
 
     def test_a_thread_left_without_a_reply_stops_the_run(self):
         run = self.reviewed(self.at_copilot(), self.THREAD)

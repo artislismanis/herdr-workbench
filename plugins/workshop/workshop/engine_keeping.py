@@ -278,6 +278,7 @@ class Keeping:
             if partly:
                 raise Park("No checks ran on the PR, and qa ran only the tests that cover the change. Start CI, or take `touched` out of the repo's commands and start again.")
             self._fixed(run, head)  # first, so a failed read of GitHub leaves the step to run again
+            self._keep_earlier(self._report(run, step))
             self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
             self.store.event(run, "step", step=step["id"], state="done", verdict="SKIPPED")
             self._check_passed(run, step["id"])
@@ -291,6 +292,7 @@ class Keeping:
         if verdict == "PASS":
             self._fixed(run, head)
         report = self._report(run, step)
+        self._keep_earlier(report)
         report.write_text(f"{check_lines(checks)}\n\nVERDICT: {verdict}\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
@@ -449,6 +451,7 @@ class Keeping:
             if self.clock() - run.started_at > step.get("minutes", COPILOT_MINUTES) * 60:
                 raise Park(f"Copilot hasn't reviewed the draft after {step.get('minutes', COPILOT_MINUTES)} minutes. Retry asks it again.")
             return
+        self._keep_earlier(report)
         if not threads:
             report.write_text("Copilot reviewed the draft and left no threads.\n\nVERDICT: PASS\n", encoding="utf-8")
             self.store.event(run, "step", step=step["id"], state="done", verdict="PASS")
