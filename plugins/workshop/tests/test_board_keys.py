@@ -10,8 +10,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import board as boards  # noqa: E402
 from workshop.backlog import SNAPSHOT  # noqa: E402
-from workshop.board import BACKLOG, DELIVERY, MESSAGE_SECONDS, NOTE_ROWS, NOW, OPERATE, RELEASE_WAIT, REVIEW, USUAL, WHEEL, Ask, Board, message_rows  # noqa: E402
+from workshop.board import BACKLOG, DELIVERY, MESSAGE_SECONDS, NOTE_ROWS, NOW, OPERATE, RELEASE_WAIT, REVIEW, USUAL, WHEEL, Ask, Board  # noqa: E402
 from workshop.boardview import backlog, waiting, columns, deliveries, drill, refs  # noqa: E402
 from workshop.engine import APPROVALS, Engine  # noqa: E402
 from workshop.engine_base import BASES  # noqa: E402
@@ -1081,6 +1082,30 @@ class Keys(unittest.TestCase):
         self.board.press(ord("M"))
         self.assertEqual(self.board.asking.context, ("Fix the typo",))
 
+    def test_the_merge_card_says_what_the_second_check_holds_against_the_pr(self):
+        self.delivered_draft()
+        self.board.tab, self.board.picked = DELIVERY, ("r", "9")
+        for record, said in (
+            ({"verdict": "not safe"}, ("Note: its second check says not safe.",)),
+            ({"verdict": "safe", "checking": "abc1234def"}, ("Note: its second check gave no verdict.",)),
+            ({"verdict": "safe"}, ()),
+        ):
+            with self.subTest(record):
+                self.store.write("second-checks.json", {"o/r#9": record})
+                self.board.asking = None
+                self.board.press(ord("M"))
+                self.assertEqual(self.board.asking.context[1:], said)
+
+    def test_the_merge_card_says_a_second_check_is_still_going(self):
+        self.delivered_draft()
+        self.store.save(run("check-9", check_of="9", start="abc1234def"))
+        self.store.write("second-checks.json", {"o/r#9": {"checking": "abc1234def"}})
+        self.board.seen = None
+        self.board.reload()
+        self.board.tab, self.board.picked = DELIVERY, ("r", "9")
+        self.board.press(ord("M"))
+        self.assertIn("Note: its second check hasn't ended.", self.board.asking.context)
+
     LONG = "https://github.com/artislismanis/herdr-workshop/pull/1112"
     SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -1088,14 +1113,14 @@ class Keys(unittest.TestCase):
         command = f"workshop merge {self.LONG} {self.SHA}"
         for said, row in ((f"Check it, then run {command}", command), (f"Check it, then run `{command}`, once.", f"`{command}`"), (f"Merge it with: workshop merge {self.LONG}", f"workshop merge {self.LONG}")):
             with self.subTest(said):
-                self.assertIn(row, [line.text for line in message_rows(said, 56)])
+                self.assertIn(row, [line.text for line in boards.message_rows(said, 56)])
 
     def test_a_merge_after_command_is_one_row_too(self):
         said = "r/5 merges only after: the release Once that's true, clear it with workshop merge-after r/5."
-        self.assertIn("workshop merge-after r/5", [line.text for line in message_rows(said, 40)])
+        self.assertIn("workshop merge-after r/5", [line.text for line in boards.message_rows(said, 40)])
 
     def test_a_url_in_a_message_is_never_broken(self):
-        self.assertIn(self.LONG, [line.text for line in message_rows(f"{self.LONG} conflicts with main", 40)])
+        self.assertIn(self.LONG, [line.text for line in boards.message_rows(f"{self.LONG} conflicts with main", 40)])
 
     def test_the_command_in_a_reason_stays_and_is_drawn_and_copied_whole(self):
         self.on_pr(url=self.LONG, mine=True, state="draft")

@@ -719,7 +719,10 @@ class Board:
         question = f"#{number} changed since you approved it. Merge it at {head[:7]}{admin}?" if again else f"Merge #{number} at {head[:7]}{admin}?"
         pr, made = self.saved_pr(url) or {}, next((r for r in self.runs if r.pr == url and not r.on_a_pr), None)
         what = f"{named(made)}: {self.title(made) or pr.get('title', '')}" if made else pr.get("title", "")
-        return Ask(url, question + leaves, (what,) if what else (), (("Merge it", "merge", head),), "", "merge")
+        from .features import second_check  # here, as `workshop update` loads no feature file
+
+        why = second_check.said_of(self.engine, made.repo if made else "", url)
+        return Ask(url, question + leaves, tuple(filter(None, (what, f"Note: {why}." if why else ""))), (("Merge it", "merge", head),), "", "merge")
 
     def listed_heads(self, run: Run) -> tuple[str, ...]:
         return stopcards.listed_heads(self.engine, run)
@@ -1585,8 +1588,8 @@ class Board:
                 return
 
 
-# A command to copy, in backticks, before a URL or a `merge-after`: docs/reference/board.md
-COMMAND = re.compile(r"(`workshop [^`]+`|workshop [a-z-]+ https?://\S*[^\s,;.:](?: [0-9a-f]{40})?|workshop merge-after [\w.-]+/[\w-]+)")
+# A command to copy: in backticks, or with a `/` in its target: docs/reference/board.md
+COMMAND = re.compile(r"(`workshop [^`]+`|workshop [a-z-]+ \S*/\S*[^\s,;.:](?: [0-9a-f]{40})?)")
 
 
 def message_rows(text: str, width: int) -> list[Line]:

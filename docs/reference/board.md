@@ -17,7 +17,7 @@ Every tab draws a row the same way: the symbol of the tab it belongs to (`▸` D
 
 On your open PR, the title starts with what holds its merge, such as `(checks red)`. That covers red or pending checks and open threads. `(after 4)` means it sits on the PR for `4`, and `(merge order)` means it merges after another step. A draft with no approval says so, unless the repo sets `merge = "admin"`. The board saves nothing about a clash, so no row has one.
 
-In a board message, a command with a link or in backticks gets its own row. So does a `merge-after` command. Commands and URLs stay whole. A long one runs past the edge of the board, or wraps at the edge of the screen.
+In a board message, a `workshop` command in backticks gets its own row. So does one with a link or a `repo/ticket`. Commands and URLs stay whole. A long one runs past the edge of the board, or wraps at the edge of the screen.
 
 ### Sidebar, notices and keys
 
