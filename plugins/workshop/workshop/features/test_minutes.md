@@ -12,3 +12,4 @@ The figure can be low, or high:
 - It misses the tests `proof` runs, and the finding tests `qa` runs.
 - An agent that waits inside `workshop suite` has that wait counted.
 - A call that only prints help, such as `pytest --version`, counts.
+- A command over 64 KB counts no test time. Workshop does not read it here, as a slow read holds up the tick.

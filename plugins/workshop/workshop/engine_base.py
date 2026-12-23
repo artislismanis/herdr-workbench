@@ -4,6 +4,7 @@ import json
 import math
 import re
 import secrets
+from bisect import bisect_right
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -636,7 +637,36 @@ DENIED_TEXT = "<denied command>"
 NONCE = secrets.token_hex(16)  # new in each process, so no agent can type the marks
 SAID = f"\ue000{NONCE}", f"{NONCE}\ue001"  # round the words of a person or a label of workshop, which lose tokens alone. Every outlet takes the marks off
 MARKS = re.compile("[\ue000\ue001]")
-HEREDOC = re.compile(r"""((?<!<)<<-?[ \t]*(["']?)(\w+)\2[^\n]*)\n.*?^\t*\3$""", re.DOTALL | re.MULTILINE)  # its body is often a whole document, which text may rightly repeat
+OPENER = re.compile(r"""(?<!<)<<-?[ \t]*(["']?)(\w+)\1""")
+CLOSER = re.compile(r"^\t*(\w+)$", re.MULTILINE)
+
+
+def unbodied(command: str) -> str:
+    """Drops the body of each closed heredoc from a command, as text may repeat it.
+
+    The tick reads commands of any length, so one pass finds every closing line. A line with only the start of an unquoted delimiter closes it too, and the longest start wins.
+    """
+    closers: dict[str, list[re.Match[str]]] = {}
+    for found in CLOSER.finditer(command):
+        closers.setdefault(found[1], []).append(found)
+    sizes = sorted({len(word) for word in closers})
+    kept: list[str] = []
+    done, line_end = 0, -1
+    for opener in OPENER.finditer(command):
+        if opener.start() < done:  # inside a body
+            continue
+        if opener.end() > line_end:
+            line_end = command.find("\n", opener.end())
+            if line_end < 0:
+                break
+        quote, word = opener.groups()
+        for one in [word] if quote else (word[:size] for size in reversed(sizes[: bisect_right(sizes, len(word))])):
+            lines = closers.get(one, [])
+            if (at := bisect_right(lines, line_end, key=re.Match.start)) < len(lines):
+                kept.append(command[done:line_end])
+                done = lines[at].end()
+                break
+    return "".join([*kept, command[done:]])
 
 
 def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
@@ -663,7 +693,7 @@ def scrubbed(text: str, commands: dict[str, str]) -> str:
     spans: set[str] = set()
     for command in (MARKS.sub("", one) for one in commands.values()):  # stripped as the text is, so the two still match
         spans.add(command)
-        for line in re.sub(HEREDOC, r"\1", command).split("\n"):
+        for line in unbodied(command).split("\n"):
             spans.update(span for span in [line, *_parts(line)] if len(span.split()) > 1)  # a lone word, such as `implement` in a quoted pattern, would cut it from every event
         kept = hide(command).split(HIDDEN)  # what lies between these in the command is what the scanner took out
         at = len(kept[0])
