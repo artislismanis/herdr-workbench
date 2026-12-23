@@ -152,8 +152,16 @@ def clock_time(at: float) -> str:
     return f"{datetime.fromtimestamp(at):%H:%M}"
 
 
+def attach(root: Path, clock: Callable[[], float]) -> Meter:
+    """The meter of this store, on the engine's clock."""
+    if not (shell.METER and shell.METER.root == root):
+        shell.METER = Meter(root)
+    shell.METER.clock = clock
+    return shell.METER
+
+
 def start(root: Path, via: str, command: str) -> None:
-    shell.METER = Meter(root, probes=command == "tick")
+    shell.METER = Meter(root)
     shell.CALLER = "board" if via == "board" or command == "board" else "tick" if command in ("tick", "advance") else "command"
 
 

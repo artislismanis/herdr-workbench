@@ -153,9 +153,16 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._post(run, "Started an analysis. The report comes here when it's done." if run.analysing else f"Started, on branch workshop/{slug(key)}" + (f", on top of the PR for {below}." if below else "."))
         return self.advance(run)
 
+    def github_meter(self) -> Any:
+        """The wait for GitHub's limit, on this store and clock. A run can be moved with no command line to set one up."""
+        from .features import github_limit  # here, as `workshop update` loads no feature file
+
+        return github_limit.attach(self.store.root, self.clock)
+
     @calling("step")
     def advance(self, run: Run) -> Run:
         """Move a run as far as it can go now. Parked and finished runs stay put."""
+        self.github_meter()
         while run.status == "running":
             if run.queued_at or run.wake_at > self.clock() or run.github_until > self.clock() and github_held():
                 break

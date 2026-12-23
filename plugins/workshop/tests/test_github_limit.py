@@ -17,11 +17,11 @@ from test_github_limit_parks import GH
 from workshop import __main__ as cli
 from workshop import shell
 from workshop.board import Board
-from workshop.features.github_limit import Meter
+from workshop.features.github_limit import Meter, clock_time
 from workshop.merging import finish_merges
 from workshop.pipeline import load
 from workshop.sources import Ticket
-from workshop.tick import timed_tick
+from workshop.tick import tick, timed_tick
 
 RESET = 4000
 LOOK = "api graphql -f query=query { viewer { login } } -i"  # the one call that reads the counts
@@ -172,6 +172,45 @@ class Waits(FakeGitHub, Case):
             ready.side_effect = lambda: []
             timed_tick(self.engine, cfg, self.root / "state")
         self.assertEqual(self.engine.store.load(run.repo, run.key).phase, "prompted")
+
+
+class TickWithNoCommandLine(FakeGitHub, Case):
+    """Only what the engine and `tick` set up themselves: no meter is in place before the first refusal."""
+
+    def setUp(self):
+        super().setUp()
+        self.github()
+        shell.METER = None
+        ticket = self.source.get
+        self.source.get = lambda key: (shell.run("gh", "issue", "view", key), ticket(key))[1]
+        self.source.closed = lambda key: shell.run("gh", "issue", "view", key, "--json", "state") == ""
+
+    def held_tick(self):
+        sent = len(self.calls())
+        with mock.patch("workshop.launch.state_root", return_value=self.root / "state"), contextlib.redirect_stdout(io.StringIO()):
+            tick(self.engine, {"repos": {}})
+        return self.calls()[sent:]
+
+    def test_a_tick_with_two_held_runs_sends_one_read_and_no_other(self):
+        self.limit()
+        runs = [self.start(), self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source)]
+        self.assertEqual([self.held_tick() for _ in range(2)], [[LOOK], [LOOK]])
+        self.assertEqual([run.github_until for run in runs], [RESET, RESET])
+        (self.gh / "limited").unlink()
+        self.held_tick()
+        self.assertEqual([self.engine.store.load(run.repo, run.key).github_until for run in runs], [0.0, 0.0])
+
+    def test_status_keeps_the_reset_from_the_headers_through_each_refused_read(self):
+        self.limit()
+        run = self.start()
+        for _ in range(2):
+            self.now += 300
+            self.held_tick()
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            cli.show_status(self.engine, {"repos": {}})
+        self.assertIn(f"GitHub's hourly limit holds it, until {clock_time(RESET)} at the latest.", said.getvalue())
+        self.assertEqual(self.engine.store.load(run.repo, run.key).github_until, RESET)
 
 
 class Replies(FakeGitHub, Case):
