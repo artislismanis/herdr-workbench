@@ -198,8 +198,7 @@ class Line(unittest.TestCase):
             waiting.kill()
             waiting.wait(PATIENCE)
             counted = Tools().in_line(work, began, time.time())
-            time.sleep(0.5)
-            self.assertEqual(Tools().in_line(work, began, time.time()), counted)
+            self.assertEqual(Tools().in_line(work, began, time.time() + 9), counted)
             self.assertEqual((Tools().in_line(self.tmp / "other", began, time.time()), Tools().in_line(work, time.time(), time.time() + 9)), (0, 0))
             notes = list((suite.line_root() / suite.WAITS).iterdir())
             self.assertEqual([note.read_text(encoding="utf-8") for note in notes], [str(work / "sub")])  # no word of the command

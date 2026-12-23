@@ -32,11 +32,11 @@ os.replace("pids.new", "pids")
 time.sleep(60)
 """
 # Prints without end beside a child that burns CPU, and leaves the pid of both.
-BUSY = """import os, pathlib, subprocess, sys, time
+BUSY = """import os, pathlib, subprocess, sys
 child = subprocess.Popen([sys.executable, "-c", "while True: pass"])
 pathlib.Path("pids.new").write_text(f"{os.getpid()} {child.pid}")
 os.replace("pids.new", "pids")
-while True: print(".", flush=True); time.sleep(0.01)
+while True: print(".", flush=True)
 """
 
 
