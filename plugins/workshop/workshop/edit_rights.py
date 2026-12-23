@@ -17,14 +17,14 @@ RUNS, PLUGIN, TOP = "Sets a command that Claude Code runs:", "Turns on a plugin:
 NEW_SCRIPT, SCRIPT, OTHER, UNREAD = "Adds a script:", "Changes a script:", "Changes another setting:", "Can't read:"
 NONE = "Workshop found no change to an agent's rights."
 GONE = ", which the diff takes out"
-COMMANDS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "customHeadersHelper", "fileSuggestion", "gcpAuthRefresh", "otelHeadersHelper", "statusLine")
+COMMANDS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "customHeadersHelper", "fileSuggestion", "gcpAuthRefresh", "otelHeadersHelper", "statusLine", "subagentStatusLine")
 FIELDS = ("tools", "disallowedtools", "allowedtools", "permissionmode", "mcpservers", "hooks", "shell", "memory")  # as `_top` spells them. `memory` gives an agent Read, Write and Edit
 DATA = (".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".csv", ".png", ".jpg", ".svg", ".gitignore")
 PLUGIN_FILES = ("plugin.json", "marketplace.json", "hooks.json", "monitors.json", ".lsp.json")
 KEY = re.compile(r"([A-Za-z][\w-]*):(?: +(.*?))? *", re.ASCII)
 VALUE = re.compile(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|\[.*\]|\{.*\}|[^\s"'\[{&*!%@`#].*?|)(?:(?:^| +)#.*)?""")
 EMPTY = re.compile(r"""(?:""|''|null|~|[|>][-+\d]*)?""", re.IGNORECASE)
-SHELL = re.compile(r"(?<!\S)!`([^`]+)`|^[ \t]*(?:```+|~~~+)!(.*?)(?:^[ \t]*(?:```|~~~)|\Z)", re.MULTILINE | re.DOTALL)
+SHELL = [re.compile(form, re.MULTILINE | re.DOTALL) for form in (r"(?<!\S)!`([^`]+)`", r"```!(.*?)(?:```|\Z)", r"^[ \t]*~~~+!(.*?)(?:^[ \t]*~~~|\Z)")]
 
 Found = Iterator[tuple[str, str, str]]  # a label, what changed, and words for after the file's name
 
@@ -134,6 +134,11 @@ def _permissions(old: dict[str, Any], new: dict[str, Any]) -> Found:
             yield _other(f"permissions.{key}", now, key)
 
 
+def _plain(value: Any) -> bool:
+    """Whether it's a command and nothing more, so the command alone says it all."""
+    return isinstance(value, dict) and {**value, "command": ""} == {"type": "command", "command": ""} and isinstance(value.get("command"), str)
+
+
 def _each_hook(settings: dict[str, Any]) -> dict[str, list[str]]:
     """By event, each hook in words. All of it as JSON where it has more than a command."""
     found: dict[str, list[str]] = {}
@@ -142,8 +147,7 @@ def _each_hook(settings: dict[str, Any]) -> dict[str, list[str]]:
             rest = {key: value for key, value in _is(group, dict).items() if key != "hooks"}
             on = f" on `{_said(rest['matcher'] if [*rest] == ['matcher'] else rest)}`" if rest else ""
             for hook in _is(group.get("hooks"), list):
-                plain = {**_is(hook, dict), "command": ""} == {"type": "command", "command": ""} and isinstance(hook.get("command"), str)
-                found.setdefault(event, []).append(f"`{event}`{on} runs `{_said(hook['command'] if plain else hook)}`")
+                found.setdefault(event, []).append(f"`{event}`{on} runs `{_said(hook['command'] if _plain(_is(hook, dict)) else hook)}`")
     return found
 
 
@@ -172,9 +176,8 @@ def _setting(key: str, old: dict[str, Any], new: dict[str, Any]) -> Found:
     if key not in _changed(old, new):
         return
     value, by = new.get(key), f", by `{key}`"
-    command = value.get("command") if isinstance(value, dict) else None
-    if key in new and (key in COMMANDS or isinstance(command, str)):
-        yield RUNS, f"`{_said(command or value)}`", by
+    if key in new and key in COMMANDS:
+        yield RUNS, f"`{_said(value['command'] if _plain(value) else value)}`", by
     elif key == "disableAllHooks" and value is True:
         yield NO_HOOK, "every hook", by
     elif key == "enableAllProjectMcpServers" and value is True:
@@ -204,8 +207,8 @@ def _script(name: str, old: list[Any], new: list[Any]) -> Found:
 
 
 def _shell(old: list[Any], new: list[Any]) -> Found:
-    was, now = (Counter((inline or block).strip() for inline, block in SHELL.findall(_text(side))) for side in (old, new))
-    yield from ((RUNS, f"`{command}`", "") for command in now - was)
+    was, now = (Counter((match[0], match[1].strip()) for form in SHELL for match in form.finditer(_text(side))) for side in (old, new))
+    yield from ((RUNS, f"`{command}`", "") for _, command in now - was)
 
 
 def _top(text: str) -> dict[str, tuple[str, str]]:

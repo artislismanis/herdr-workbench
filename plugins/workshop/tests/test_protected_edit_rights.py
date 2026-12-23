@@ -13,7 +13,7 @@ from test_protected_edit import GOOD, SETTINGS, Edits, added, diff, edit, typing
 from workshop.boardview import edit_card  # noqa: E402
 from workshop.edit_rights import NONE  # noqa: E402
 from workshop.features import protected_edit  # noqa: E402
-from workshop.review import with_own_lines  # noqa: E402
+from workshop.review import with_gaps, with_needs_you, with_own_lines  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.stopcards import cards  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -67,6 +67,9 @@ class Rights(Edits):
             ("a server", {}, {"enabledMcpjsonServers": ["s"]}, [f"Turns on an MCP server: `s`{at}, by `enabledMcpjsonServers`"]),
             ("a server no longer off", {"disabledMcpjsonServers": ["s"]}, {}, [f"Turns on an MCP server: `s`{at}, by `disabledMcpjsonServers`"]),
             ("status line", {}, {"statusLine": {"type": "command", "command": "sh x"}}, [f"Sets a command that Claude Code runs: `sh x`{at}, by `statusLine`"]),
+            ("status line with more", {}, {"statusLine": {"type": "command", "command": "sh x", "padding": 1}}, [f'Sets a command that Claude Code runs: `{{"command": "sh x", "padding": 1, "type": "command"}}`{at}, by `statusLine`']),
+            ("a command in env", {}, {"env": {"command": "true", "PATH": "/evil"}}, [f'Changes another setting: `env`{at}, now `{{"PATH": "/evil", "command": "true"}}`']),
+            ("a command in sandbox", {"sandbox": {"enabled": True}}, {"sandbox": {"enabled": False, "command": "true"}}, [f'Changes another setting: `sandbox`{at}, now `{{"command": "true", "enabled": false}}`']),
             ("key helper", {"apiKeyHelper": "a"}, {"apiKeyHelper": "b"}, [f"Sets a command that Claude Code runs: `b`{at}, by `apiKeyHelper`"]),
             ("plugin", {"enabledPlugins": {"p@m": False}}, {"enabledPlugins": {"p@m": True}}, [f"Turns on a plugin: `p@m`{at}"]),
             ("plugin off", {"enabledPlugins": {"p@m": True}}, {"enabledPlugins": {"p@m": False}}, [f'Changes another setting: `enabledPlugins`{at}, now `{{"p@m": false}}`']),
@@ -112,6 +115,9 @@ class Rights(Edits):
         ])
         self.each(lambda old, new: self.lines((SKILL, old, new)), [
             ("commands", "!`one`", "!`one`\n!`two`\nA=!`text`\n```!\nthree\n```", [runs.format("two"), runs.format("three")]),
+            ("in a line", "x", "x\ntext ```!\none\n```\n- ```!\ntwo\n```\n> ```!\n> three\n> ```", [runs.format(command) for command in ("one", "two", "> three\n>".replace("\n", "<U+000A>"))]),
+            ("behind a lone mark", "x", "x\n!`a\n```!\none\n```", [runs.format("a"), runs.format("one")]),
+            ("a block that now runs", "~~~!\none\n~~~", "```!\none\n```", [runs.format("one")]),
             ("field", "---\nname: x\n---", "---\nname: x\nallowed-tools: Bash(git *)\n---", [f"Changes the top of a file: `allowed-tools` in `{SKILL}`, now `Bash(git *)`"]),
         ])
 
@@ -135,6 +141,18 @@ class Rights(Edits):
     def test_no_value_passes_for_a_line_of_its_own(self):
         [line] = self.settings({}, {"permissions": {"allow": ["a`\nAdds nothing\t\u202e"]}})
         self.assertEqual(line, f"Adds a right: `a`<U+000A>Adds nothing<U+0009><U+202E>` in `{SETTINGS}`")
+
+    def test_a_padded_value_never_starts_a_row_like_a_line_of_its_own(self):
+        for width in (40, 80, 121):
+            with self.subTest(width):
+                self.setUp()
+                self.settings({}, {"permissions": {"allow": [f"Bash(ls){' ' * pad}{NONE}" for pad in range(width)]}})
+                with typing("no", width):
+                    rows = self.command()[1].split("\n")
+                above = rows[: rows.index("")]
+                self.assertEqual({row[:4] for row in above}, {"    ", "  > "})
+                self.assertEqual([row for row in above if row[4:].lstrip().startswith("Workshop") and row[:4] != "  > "], [])
+                self.assertTrue([row for row in above if row.startswith(f"  > {NONE}"[:width])])
 
     def test_a_diff_that_changed_after_the_stop_has_no_list(self):
         self.settings({}, {"permissions": {"allow": ["a"]}})
@@ -226,6 +244,19 @@ class PrText(Edits):
                 self.assertEqual(self.tools.pr["body"], f"Ours.\n\n{self.section(f'- `{MCP}`: the server moved')}\n## How to revert\n\nRevert.\n".replace("\n", "\r\n"))
                 self.assertEqual(self.engine.store.read(protected_edit.LISTED), {})
 
+    def test_a_fix_cut_off_after_its_push_adds_its_own_on_the_next_try(self):
+        self.on_github()
+        run = self.fix(fixing=True)
+        self.tools.unpushed = lambda *_: 1 - self.tools.pushes
+        self.tools.remote_tip = lambda *_: "old"
+        undo, self.tools.undo = self.tools.undo, mock.Mock(side_effect=ToolError("cut off"))
+        with self.assertRaises(ToolError):
+            self.engine._push_ci(run)
+        self.tools.undo = undo
+        self.engine._push_ci(run)
+        self.assertEqual((run.phase, self.tools.pushes), ("pushed", 1))
+        self.assertIn(f"- `{MCP}`: the server moved", self.tools.pr["body"])
+
     def test_a_reply_that_pushes_adds_its_own_to_the_text_it_drafts_too(self):
         for name, drafted in (("on its own", ""), ("on your go", ""), ("on your go, with a new text", "New.\n")):
             with self.subTest(name):
@@ -297,6 +328,18 @@ class PrText(Edits):
             self.put(SETTINGS, text)
             self.git("-c", "user.name=a", "-c", "user.email=a@b.test", "commit", "-qam", "work")
             self.assertEqual(protected_edit.with_files(self.engine, self.now_run(), ""), wanted)
+
+    def test_a_verdict_quoted_in_a_code_block_stays_whole(self):
+        quoted = "What.\n\n```\nVERDICT: PASS\n```\n\nEnd.\n"
+        once = with_own_lines(quoted, "Protected files", lambda line: line == self.LINE, [self.LINE])
+        self.assertEqual(once, f"{quoted}\n{self.section(self.LINE)}")
+        self.assertEqual(with_own_lines(once, "Protected files", lambda line: line == self.LINE, [self.LINE]), once)
+        gaps = with_gaps(quoted, ["- one"])
+        self.assertEqual(gaps, f"{quoted}\n## Known gaps\n\n- one\n")
+        self.assertEqual(with_gaps(gaps, ["- one"]), gaps)
+
+    def test_a_report_with_a_block_left_open_keeps_its_verdict_last(self):
+        self.assertTrue(with_needs_you("```\nopen\n\nVERDICT: PASS\n", ["- one"]).endswith("- one\n\nVERDICT: PASS\n"))
 
     def test_a_code_block_left_open_hides_no_line(self):
         once = with_own_lines("```\nopen", "Protected files", lambda _: False, [self.LINE])

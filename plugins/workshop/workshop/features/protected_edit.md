@@ -28,7 +28,7 @@ The list is above the diff, one line for each change. Workshop reads it from the
 | `Takes away a limit:` | A deny rule or an ask rule has gone |
 | `Adds a hook:`, `Changes a hook:`, `Takes away a hook:` | A hook in settings, or `disableAllHooks`, which turns off every hook |
 | `Adds an MCP server:`, `Changes an MCP server:`, `Turns on an MCP server:` | A server in `.mcp.json` that is new, changed or gone, or a setting that turns one on |
-| `Sets a command that Claude Code runs:` | A command in settings, such as `statusLine`, or a `!` command in a skill or command file |
+| `Sets a command that Claude Code runs:` | A command in settings, such as `statusLine`, or a `!` command in a skill or command file. The line has the whole setting where it holds more than a command |
 | `Turns on a plugin:` | A plugin in `enabledPlugins` |
 | `Changes the top of a file:` | A field for tools, hooks, servers, memory, shell or permission mode, in a skill, command or agent file |
 | `Adds a script:`, `Changes a script:` | A file in a `.claude` folder that an agent may run. It is new, changed or gone |
@@ -68,6 +68,7 @@ Where the checkout already holds hooks you haven't accepted, a yes accepts none.
 Workshop makes the diff from the bytes a yes writes. The new text of a copy or a rename is there in full.
 
 - Each line of the diff has its number in front. Workshop asks the terminal for its width and cuts a long line into rows. The first row alone has the number. So spaces can't push the end of a line into what looks like a new one.
+- Above the diff, each further row of a long line has a `>` in the left margin. The margin of a first row is blank.
 - A tab, a control code or a mark that turns text around prints as a code such as `<U+202E>`. That holds for all the text above the diff too.
 - A character such as `漢` takes two columns. Characters such as `☰`, `§` and `é` take two in some terminals and one in others. Workshop leaves two columns for each character from `U+00A1` up.
 - The question gives the number of lines. Scroll up to line 1 before you answer.

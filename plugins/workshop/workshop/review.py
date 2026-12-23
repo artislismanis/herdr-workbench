@@ -204,8 +204,10 @@ def as_notes(text: str, why: dict[str, str]) -> str:
 def _into_section(text: str, title: str, added: list[str], before: str = "") -> str:
     """The report with these lines at the end of a section, which it gains if there's none, ahead of the `before` section or the verdict. The verdict stays the last line."""
     lines = text.rstrip().splitlines()
-    marks = headings(lines) or []
-    verdict = next((n for n in reversed(range(len(lines))) if lines[n].startswith("VERDICT:")), len(lines))
+    marks = headings(lines)
+    code = fenced(lines) if marks is not None else {}  # a block left open would take in the verdict too
+    marks = marks or []
+    verdict = next((n for n in reversed(range(len(lines))) if n not in code and lines[n].startswith("VERDICT:")), len(lines))
     start = next((number for number, level, words in marks if level == 2 and words.lower() == title.lower()), None)
     if start is None:
         at = next((number for number, level, words in marks if level == 2 and words.lower() == before), verdict)

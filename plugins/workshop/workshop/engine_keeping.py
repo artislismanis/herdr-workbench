@@ -643,9 +643,9 @@ class Keeping:
                 self.store.event(run, "pushed")
             else:
                 self._push_fix(run, work, theirs)
-            from .features import protected_edit  # here, as `workshop update` loads no feature file
+        from .features import protected_edit  # here, as `workshop update` loads no feature file
 
-            protected_edit.list_files(self, run)
+        protected_edit.list_files(self, run)  # on a retry too, as a stop can come between the push and this
         if pushed or not run.fixing:
             self._start_draft_ci(run, work)
         run.phase, run.started_at, run.watch_until, run.clash_head = "pushed", self.clock(), 0.0, ""

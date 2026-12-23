@@ -153,8 +153,8 @@ def edit_text(run: Run, path: Path) -> str:
     return _shown(run.edit_shown["files"])
 
 
-def _rows(text: str, gutter: str, width: int) -> list[str]:
-    """One line cut to the width of the terminal. Only its first row has the gutter, so no text in it passes for a line of its own."""
+def _rows(text: str, gutter: str, more: str, width: int) -> list[str]:
+    """One line cut to the width of the terminal. Its first row has one gutter and the rest another of the same width, so no text in it passes for a line of its own."""
     rows, used, room = [""], 0, width - len(gutter)
     for c in text:
         takes = 2 if WIDE.match(c) else 1
@@ -163,7 +163,7 @@ def _rows(text: str, gutter: str, width: int) -> list[str]:
             used = 0
         rows[-1] += c
         used += takes
-    return [f"{' ' * len(gutter) if i else gutter}{row}" for i, row in enumerate(rows)]
+    return [f"{more if i else gutter}{row}" for i, row in enumerate(rows)]
 
 
 def _width() -> int:
@@ -181,8 +181,8 @@ def printed(engine: Engine, run: Run, text: str, width: int) -> list[str]:
     lines = text.removesuffix("\n").split("\n")
     wide = len(str(len(lines)))
     head = [f"{run.repo}/{run.key}  {title}".rstrip(), *edit_card(run, listed=text != CHANGED)]
-    rows = [row for line in head for row in _rows(visible(line).replace("\n", " ").replace("\t", TAB), " " * (wide + 3), width)]
-    return [*rows, "", *(row for n, line in enumerate(lines, 1) for row in _rows(line.replace("\t", TAB), f"{n:>{wide}} | ", width))]
+    rows = [row for line in head for row in _rows(visible(line).replace("\n", " ").replace("\t", TAB), " " * (wide + 3), " " * (wide + 1) + "> ", width)]
+    return [*rows, "", *(row for n, line in enumerate(lines, 1) for row in _rows(line.replace("\t", TAB), f"{n:>{wide}} | ", " " * (wide + 3), width))]
 
 
 def asked(engine: Engine, run: Run, step: dict[str, Any]) -> None:
