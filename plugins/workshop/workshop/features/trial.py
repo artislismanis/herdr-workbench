@@ -37,7 +37,7 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
         label, model = named(step, model)
         return found.setdefault((label, arm, model), {"runs": 0, "verdicts": 0, "passed": 0, "stops": 0, "failed_starts": 0, **dict.fromkeys(LATER, 0), "spent": []})
 
-    built: dict[tuple[str, str], list[tuple[str, str, str]]] = {}  # by PR, the rows of the run that opened it
+    built: dict[tuple[str, str], list[tuple[str, str, str]]] = {}  # by PR, the rows of the run that last built it
     for attempts in claims(events).values():
         for attempt in attempts:
             arms: dict[str, tuple[str, str]] = {}  # the arm in force for each step, from its first one on
