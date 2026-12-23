@@ -1904,6 +1904,10 @@ class Tools:
         for line in run("git", "ls-files", "-v", cwd=work).splitlines():
             if line[0].islower() or line[0] == "S":
                 return f"git status skips edits to {line[2:]}, which is marked assume-unchanged or skip-worktree"
+        return self.submodule_repo(work)
+
+    def submodule_repo(self, work: Path) -> str:
+        """Why a worktree with a submodule repo of its own must stay, or nothing."""
         modules = work / run("git", "rev-parse", "--git-path", "modules", cwd=work).strip()
         if modules.is_dir() and any(modules.iterdir()):
             return f"it has a submodule repo of its own, which would go with it, in {modules}"
