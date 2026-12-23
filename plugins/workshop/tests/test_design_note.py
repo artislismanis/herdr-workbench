@@ -204,7 +204,7 @@ class Plain(unittest.TestCase):
         self.assertEqual((first["tried"], first["small"], "small" in second), ("a guard", "yes", False))
 
     def test_each_review_prompt_says_when_to_mark(self):
-        for name in ("ai-review.md", "ai-re-review.md", "security.md", "security-re-review.md"):
+        for name in ("ai-review.md", "ai-re-review.md", "ai-review-light.md", "ai-re-review-light.md", "security.md", "security-re-review.md"):
             with self.subTest(name):
                 self.assertIn("`Small fix: yes`", contract_text(name))
 
