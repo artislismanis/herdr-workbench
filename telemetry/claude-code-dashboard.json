@@ -471,7 +471,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(10000, sum by (repo, ticket, cell) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | cell=~\".+-.+\" | ticket!=\"\" | unwrap cost_usd [$__range])))",
+          "expr": "topk(10000, sum by (repo, ticket, cell) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | cell=~\".+-.+\" | ticket!=\"\" | ticket!~\"(ci|conflict|pr|reply|rev)-[0-9]+\" | unwrap cost_usd [$__range])))",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true
@@ -482,7 +482,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(50, sum by (cell) (count_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | cell=~\".+-.+\" | ticket!=\"\" [$__range])))",
+          "expr": "topk(50, sum by (cell) (count_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | cell=~\".+-.+\" | ticket!=\"\" | ticket!~\"(ci|conflict|pr|reply|rev)-[0-9]+\" [$__range])))",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true
@@ -605,7 +605,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(50, sum by (kind) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | cell!~\".+-.+\" or ticket=\"\" | label_format kind=`{{ if .cell }}{{ .cell }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [$__range])))",
+          "expr": "topk(50, sum by (kind) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | cell!~\".+-.+\" or ticket=\"\" or ticket=~\"(ci|conflict|pr|reply|rev)-[0-9]+\" | label_format kind=`{{ if and .ticket (contains \"-\" .cell) }}PR run{{ else if .cell }}{{ .cell }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [$__range])))",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true

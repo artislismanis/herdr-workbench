@@ -89,7 +89,7 @@ Each panel answers one question.
 - **Spend by repo** (`repo`): where the money goes. The top five repos over the range, and the rest as `other`.
 - **Spend by step** (`step`): which step costs most. The top five steps, and the rest as `other`.
 - **Spend by size and risk** (`size` and `risk`, split from `cell`): what a ticket costs. One row for each size and risk, with the highest spend per ticket first. [Tickets in the spend panels](#tickets-in-the-spend-panels) says which tickets count.
-- **Spend outside a size and risk**: what the rest costs. One row for each gap name but `no host`, with its spend and share of the total.
+- **Spend outside a size and risk**: what the rest costs. One row for each gap name but `no host`, and one for `PR run`. Each has its spend and share of the total.
 - **Lead spend per merged ticket**: what the lead adds to each ticket. It divides all spend under `lead` by the number of tickets merged in the range.
 - **Spend by round** (`round`): how much rework costs. Rounds 4 and above sum into `4+`.
 - **Spend by ticket and step** (`ticket` and `step`): which tickets cost most. A table of the top 20 tickets, one row for each ticket and one column for each step.
@@ -101,11 +101,13 @@ Each panel answers one question.
 
 **Spend by size and risk** counts each ticket that has a size, a risk and a request in the range. It need not have merged. Two repos can use the same ticket number, and each pair of `repo` and `ticket` counts once.
 
+A run from a PR does not count as a ticket here. Its `ticket` tag holds the name of the run, such as `rev-12`, and not the key of its ticket. **Spend outside a size and risk** has the cost of these runs under `PR run`. One with no size or risk is under `none` or `no ticket` there.
+
 The `Middle ticket` column is the median spend. One dear ticket can sway a row with fewer than five tickets, and `Note` marks such a row.
 
 - A ticket that began before the range counts in part. Pick a long range.
 - A ticket that changed size or risk counts once in both rows.
-- **Spend outside a size and risk** has the cost of one-shot calls. Add its total to that of **Spend by size and risk** to get **Spend**.
+- **Spend outside a size and risk** has the cost of one-shot calls too. Add its total to that of **Spend by size and risk** to get **Spend**.
 - Loki gives an error past 5,000 tickets. To fix it, raise `max_query_series` in `telemetry/loki-config.yaml`. Keep the `topk` in **Spend by size and risk** higher than the new value.
 - **Lead spend per merged ticket** needs [the events of workshop](#workshops-events), and is blank where no ticket merged. Each event has the `host` of the machine that runs workshop. Pick All or that machine.
 

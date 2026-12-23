@@ -14,6 +14,7 @@ COMPOSE = ROOT / "telemetry" / "compose.yaml"
 DOC = ROOT / "docs" / "how-to" / "track-claude-code-spend.md"
 SELECTOR = '{service_name="claude-code"}'
 BARS = {5: "Spend by model", 6: "Spend by repo", 11: "Spend by round", 12: "Spend by step", 13: "Spend by host"}
+PR_RUN = "(ci|conflict|pr|reply|rev)-[0-9]+"  # the keys workshop/launch.py gives a run from a PR
 
 
 def panels():
@@ -104,7 +105,7 @@ class Dashboard(unittest.TestCase):
         self.assertIn("sum by (repo, ticket, cell) (sum_over_time(", spend)
         self.assertIn("sum by (cell) (count_over_time(", requests)
         for q in (spend, requests):
-            self.assertIn('| cell=~".+-.+" | ticket!=""', q)
+            self.assertIn(f'| cell=~".+-.+" | ticket!="" | ticket!~"{PR_RUN}"', q)
 
     def test_size_and_risk_works_out_what_a_ticket_costs(self):
         spend = [("S-low", c) for c in (10.0, 1.0, 3.0, 2.0)] + [("S-medium", c) for c in (100.0, 10.0, 16.0, 12.0, 14.0)]
@@ -121,7 +122,8 @@ class Dashboard(unittest.TestCase):
         self.assertEqual((panels()[14]["title"], panels()[14]["type"]), ("Spend outside a size and risk", "table"))
         gaps, total, share = queries(panels()[14])
         self.assertIn("sum by (kind)", gaps)
-        self.assertIn('| cell!~".+-.+" or ticket="" |', gaps)
+        self.assertIn(f'| cell!~".+-.+" or ticket="" or ticket=~"{PR_RUN}" |', gaps)
+        self.assertIn('kind=`{{ if and .ticket (contains "-" .cell) }}PR run{{ else if .cell }}{{ .cell }}', gaps)
         self.assertEqual(total, queries(panels()[1])[0])
         rows = run_sql(share, A=(("kind", "__value__"), [("one-shot", 1.0), ("lead", 5.0)]), B=(("__value__",), [(20.0,)]))
         self.assertEqual(rows, [{"Kind": "lead", "Spend": 5, "Share of total": 0.25}, {"Kind": "one-shot", "Spend": 1, "Share of total": 0.05}])
