@@ -448,9 +448,11 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False) -> lis
 
     A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it. `whole_state` denies the state folder, for a session with no run folder.
     """
+    from . import suite  # here, as it imports this file
+
     outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
     homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
-    folders, files, states, moves = [], [], [], []
+    folders, files, states, moves = [suite.line_root()], [], [], []
     for seen, (config, state) in enumerate(homes):
         state = Path(os.path.abspath(state))
         keep = [state, Path.home(), *([work] if work else [])]
@@ -506,7 +508,7 @@ def _unmarked() -> dict[str, tuple[str, ...]]:
 
 
 def behind_suite(rules: Iterable[str]) -> list[str]:
-    """Deny rules, and a form behind `workshop suite` for each on `uv run` or `uvx`, the two starts it accepts that run any program. One form for both, as settings on a command line have a size limit."""
+    """Deny rules, and a form behind `workshop suite` for each on `uv run` or `uvx`, two starts it accepts that run any program. One form for both, as settings on a command line have a size limit."""
     rules = list(rules)
     return list(dict.fromkeys([*rules, *(f"Bash(*workshop suite *uv*{rule.partition('*')[2]}" for rule in rules if rule.startswith(("Bash(uv run *", "Bash(uvx *")))]))
 

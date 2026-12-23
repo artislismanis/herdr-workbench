@@ -70,6 +70,12 @@ class Folders(unittest.TestCase):
 
 
 class Rules(Folders):
+    def test_no_tool_writes_the_line_for_full_test_suites(self):
+        deny, note = self.deny(), self.state.parent / "workshop-suite" / "waits" / "1-1"
+        self.assertTrue(refused(deny, "Write", str(note)))
+        self.assert_refused(deny, f"echo x > {note}", f"rm {note}", "touch x | tee ~/.local/state/workshop-suite/waits/1-1")
+        self.assert_allowed(deny, "workshop suite -- pytest", f"cat {note}")
+
     def test_no_tool_writes_the_config_or_the_state(self):
         deny = self.deny()
         for path in (self.config / "config.toml", self.config / "repos" / "r" / "workflow.md", self.config / "prompts" / "qa.md", self.state / "events.jsonl", self.state / "usage.jsonl", self.state / "queue.json", self.state / "lock", self.state / "agent-settings" / "a.json", self.state / "lead" / "CLAUDE.md", self.state / "workstreams" / "r--7" / "record.json", self.state / "runs" / "my.repo--5.json"):

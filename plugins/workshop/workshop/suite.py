@@ -70,7 +70,7 @@ def _mark_wait(note: Path, folder: str) -> None:
     except FileNotFoundError:
         note.parent.mkdir(exist_ok=True)
         for old in note.parent.iterdir():
-            with contextlib.suppress(FileNotFoundError):  # another one cleared it
+            with contextlib.suppress(OSError):  # another one cleared it, or it is no note
                 if time.time() - old.stat().st_mtime > WAITS_KEPT:
                     old.unlink()
         note.write_text(folder, encoding="utf-8")
@@ -80,7 +80,7 @@ def waits(worktree: Path, since: float) -> list[tuple[float, float]]:
     """The start and end of each wait in line from this worktree that ended after `since`."""
     found = []
     for note in (line_root() / WAITS).glob("*-*"):
-        with contextlib.suppress(FileNotFoundError):  # cleared meanwhile
+        with contextlib.suppress(OSError, ValueError):  # cleared meanwhile, or no note of ours, which must not stop every step
             if (until := note.stat().st_mtime) > since and _inside(note.read_text(encoding="utf-8"), worktree):
                 found.append((float(note.name.partition("-")[0]), until))
     return found

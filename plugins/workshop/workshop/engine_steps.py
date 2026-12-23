@@ -455,7 +455,7 @@ class Steps:
         head = self.tools.head(Path(run.worktree))
         if head != run.stall_head:
             run.stall_head, run.stall_since, run.stalled = head, self.clock(), False
-        if not run.stalled and self.clock() - max(run.stall_since, run.started_at) > self.stall_minutes * 60:
+        if not run.stalled and (now := self.clock()) - (since := max(run.stall_since, run.started_at)) - self.tools.in_line(Path(run.worktree), since, now) > self.stall_minutes * 60:
             run.stalled = True
             self.store.event(run, "stalled", step=step["id"], minutes=self.stall_minutes)
 

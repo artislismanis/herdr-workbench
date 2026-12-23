@@ -283,6 +283,13 @@ class StallMark(Case):
         run = self.later(run, 60)
         self.assertEqual((run.status, run.stalled, doing(run), len(self.stalls(run))), ("running", True, "stalled", 1))
 
+    def test_time_in_line_for_a_full_test_suite_is_no_stall(self):
+        run = self.later(self.build(), 1)
+        self.tools.lined.append((self.now, self.now + 10 * 60))
+        run = self.later(run, 14 * 60)
+        self.assertFalse(run.stalled)
+        self.assertTrue(self.later(run, 60 + 1).stalled)
+
     def test_a_commit_clears_the_mark_and_a_second_stall_logs_again(self):
         run = self.build()
         run = self.later(run, 1)

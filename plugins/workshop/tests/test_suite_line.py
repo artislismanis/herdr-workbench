@@ -206,6 +206,19 @@ class Line(unittest.TestCase):
             suite._mark_wait(suite.line_root() / suite.WAITS / "2-2", "/x")
             self.assertFalse(notes[0].exists())
 
+    def test_a_wait_note_that_cannot_be_read_is_skipped(self):
+        with mock.patch.dict(os.environ, {"HOME": self.env["HOME"]}):
+            notes, now = suite.line_root() / suite.WAITS, time.time()
+            suite.line_root().mkdir(parents=True)
+            suite._mark_wait(notes / f"{now - 60}-1", str(self.tmp))
+            (notes / f"{now - 50}-2").write_bytes(b"\xff\xfe")
+            (notes / "no-time").write_text(str(self.tmp), encoding="utf-8")
+            (notes / "3-3").mkdir()
+            self.assertAlmostEqual(Tools().in_line(self.tmp, now - 90, now), 60, delta=5)
+            os.utime(notes / "3-3", (1, 1))
+            suite._mark_wait(notes / "4-4", "/x")  # which clears old notes, and that one is none
+            self.assertTrue((notes / "4-4").exists())
+
     def test_a_deny_rule_of_a_step_holds_behind_the_wrapper(self):
         step = {"deny": ["Bash(aws s3 rm:*)", "mcp__x__write"]}
         deny = launch_profile(step, self.tmp, skills=True).settings["permissions"]["deny"]
