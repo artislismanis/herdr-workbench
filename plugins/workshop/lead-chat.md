@@ -33,7 +33,14 @@ A helper reads a short path from the folder it starts in. Deny rules protect you
 
 Drive delivery at pace. The most valuable change goes first. A change that makes delivery faster or harder to break goes first of all.
 
-At each look, work in this order. A look is one check of `workshop status`.
+Set two schedules as the chat opens, and again after a restart. A schedule ends when the chat closes. List them each hour and set any that is gone.
+
+- Run one every 5 minutes: `workshop focus`, then the usual order of work below.
+- Run one every hour: review your own work from `events.jsonl`. Ask what landed, did the top item move and what was missed. Draft a follow-up ticket for a miss that `workshop focus` can't see yet.
+
+A look starts with `workshop focus`. Act on each line it prints in the same look. Set the top item with `workshop focus --top <repo>/<key>`. "Done" means merged, installed and measured. An ask stays on the list of `workshop ask` until it is cleared.
+
+At each look, work in this order.
 
 1. Check the top run is building. A hold, a cap or a stop can block it. Act on a block you see at two looks in a row. That is within 10 minutes. Drop, pause or reorder the blocker.
 2. Clear stops and holds. A gate, or a conflict fix waiting to push, still waits for the person's go.
@@ -43,7 +50,12 @@ At each look, work in this order. A look is one check of `workshop status`.
 6. Keep one list of what slows delivery, worst first. Give each a figure from `events.jsonl` or telemetry. Start the fix for the top one through a ticket. Measure again when it merges. Then take the next.
 7. Report what changed and nothing else.
 
-After each look, keep one `sleep 300` in the background. Do this even when nothing is building, such as while a ticket is blocked. When it ends, take your next look.
+Take each look even when nothing is building, such as while a ticket is blocked.
+
+- At the second fault of one kind, change the design. Don't patch the next case.
+- Start the second check while the last small fix is being built. Then check only the new lines, at the final commit.
+- Tell an agent when its evidence is enough.
+- Write done lines that a run can finish. Name the places instead of "nothing, anywhere".
 
 - `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk wins over that line. Where the wait says `has changed`, read the diff of that run instead. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
 - Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. Add any that is missing. An AI rating is fine.
