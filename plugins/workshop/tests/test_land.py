@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine_base import CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
+from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
 from workshop.__main__ import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
 from workshop.merging import cancel, finish_merges, hold, merge, merge_listed  # noqa: E402
@@ -429,6 +429,16 @@ class Lands(Case):
         self.tip = GREEN
         finish_merges(self.engine, self.cfg())
         self.assertEqual(self.merged, [(URL, "a1")])
+
+    def test_status_says_why_a_waiting_merge_waits_out_a_red_base(self):
+        self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", RUNNING))
+        self.tick()
+        other, slug = URL + "0", "/".join(URL.split("/")[-4:-2])
+        self.engine.store.write(BASES, {other: {"repo": "repo", "slug": slug, "branch": "main", "commit": "c0", "files": [], "at": self.now, "red": ["ci"], "red_at": self.now, "done": False}})
+        self.tools.ci, self.tip, self.tools.behind, self.now = GREEN, RED, lambda url, commit, head: 1, self.now + 200
+        finish_merges(self.engine, self.cfg())
+        self.tick()
+        self.assertIn(f"CI on main is red after {other}", " ".join(self.status()))
 
     def test_an_open_thread_leaves_the_draft_as_it_is(self):
         self.tools.open_threads = lambda url: 1

@@ -607,7 +607,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
                         drop(engine, url)
                     continue
                 # An approval goes on whatever is there, so a push already made stops before yours does.
-                if head != approved and not (pending and carries(engine, cfg, url, pending, head)):
+                if head != approved and not (pending and names(approved, pending["approved"]) and carries(engine, cfg, url, pending, head)):
                     raise head_moved(engine, repo_of(cfg, url)[0], url, approved, head)
                 if not alone(engine, pending):  # an approval is in your name
                     engine.tools.approve(url, f"{engine.mark}Approved for {run.key} on your go in workshop.")
@@ -767,7 +767,9 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
     elif head != pending["from"] and not updated:
         pushed_over(engine, cfg, url, pending, head)
     elif red:
-        if not tick:  # the tick waits out a red base
+        if tick:  # it waits out a red base
+            engine.holds[url] = red
+        else:
             give_up(engine, cfg, url, pending, red)
     elif ci_state(checks) == "failed":
         red = ", ".join(c["name"] for c in checks if c["state"] in FAILED_CHECKS)
