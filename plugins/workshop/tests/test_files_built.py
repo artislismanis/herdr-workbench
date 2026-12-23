@@ -63,6 +63,22 @@ class BuiltParts(Case):
         run = self.engine.advance(run)
         self.assertEqual((run.reason, run.phase), ("", "prompted"))
 
+    def test_a_waiting_run_counts_by_its_diff_at_the_priority_hold_and_at_pass(self):
+        self.other(step=1, plan=("a.py#one",))
+        self.source.labels = lambda key: ["priority"] if key == "DE-0" else []
+        work = Path(self.root) / "mine"
+        repo(work, BEFORE, AFTER)
+        steps = [s | {"kind": "agent"} for s in PIPELINE["steps"]]
+        run = Run("repo", "DE-1", "/x", "main", PIPELINE | {"steps": steps}, step=2, worktree=str(work), files_planned=["a.py#two"])
+        self.assertTrue(self.engine._held_for_files(run))
+        self.assertEqual(self.engine.accept(run).waived, ["DE-0"])
+
+    def test_committed_parts_still_hold_beside_uncommitted_work(self):
+        other = self.other(plan=("b.py",))
+        (Path(other.worktree) / "new.py").write_text("x = 1\n", encoding="utf-8")
+        self.tools.changes = lambda work: ["?? new.py"]
+        self.assertIn("a.py#one", self.tasks_ends("a.py#one").reason)
+
     def test_a_later_commit_counts(self):
         other = self.other()
         self.assertEqual(built_parts(self.engine.store, self.tools, other), ["a.py#one"])

@@ -421,7 +421,7 @@ def files_of(store: Store, run: Run) -> list[str]:
 
 
 def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
-    """The parts changed by the branch of a run that has left `implement`, or None where its plan counts.
+    """The parts changed by the branch of a run that has left `implement`, or None where its plan counts, as with uncommitted work.
 
     Kept by head and base, as reading a diff is slow and a checkout can go before its run lands.
     """
@@ -439,6 +439,8 @@ def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
         if now != at:
             at, parts = now, tools.changed_parts(Path(run.worktree), run.base)
             store.write(BUILT, known | {name: [at, parts, ""]})
+        if run.worktree and tools.changes(Path(run.worktree)):
+            return None
     except Exception as failed:  # `ast` raises MemoryError on a long enough file
         if (reason := f"built parts: {failed!r}") != said:  # once, as each tick would log it again
             store.note(run.repo, run.key, "check_failed", reason=reason)
@@ -450,7 +452,10 @@ def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
 def counted(store: Store, tools: Any, run: Run) -> tuple[list[str], bool]:
     """The list a run shares files by, and whether it's what its branch changes rather than its plan."""
     built = built_parts(store, tools, run)
-    return (files_of(store, run), False) if built is None else (built, True)
+    if built is not None:
+        return built, True
+    last = store.read(BUILT).get(f"{run.repo}/{run.key}", ["", None, ""])[1]  # committed parts still hold beside the plan
+    return files_of(store, run) + (last or []), False
 
 
 def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str, bool]]:
