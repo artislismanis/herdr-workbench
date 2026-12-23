@@ -231,6 +231,42 @@ class Stop(Edits):
             asks.decide(self.engine, {}, str(one.number), "Keep the old value")
         self.assertEqual(sent, [("retry", "repo/DE-1", "Keep the old value")])
 
+    def leaves(self, status, **tools):
+        """The run at the next look, with a diff in its folder and its agent in this status."""
+        run = self.now_run()
+        (self.kept() / "protected-edit.md").write_text(GOOD)
+        self.tools.statuses[run.agent] = status
+        for name, value in tools.items():
+            setattr(self.tools, name, value)
+        return self.engine.advance(run)
+
+    def test_a_diff_proves_the_turn_ended_as_a_question_does(self):
+        for status, tools in (("unknown", {}), ("idle", {"resets": self.now + 3600})):  # the second is a usage limit that hit after the diff
+            with self.subTest(status):
+                self.setUp()
+                run = self.leaves(status, **tools)
+                self.assertEqual((run.status, bool(run.edit_digest), run.resumes_at), ("waiting", True, 0))
+                self.assertEqual([e["asked"] for e in self.events("spent")], [True])
+
+    def test_a_diff_stops_a_restart_as_a_question_does(self):
+        for status, minutes, reason in (("gone", 0, "has gone"), ("working", 46, "ran past its time limit")):
+            with self.subTest(status):
+                self.setUp()
+                self.now += minutes * 60
+                run = self.leaves(status)
+                self.assertEqual((run.status, run.ruled), ("parked", {}))
+                self.assertIn(reason, run.reason)
+
+    def test_only_a_yes_that_applies_the_diff_is_logged_as_an_answer(self):
+        self.ask()
+        (self.kept() / "protected-edit.md").write_text(edit(diff(SETTINGS, "{}", "[]"), SETTINGS))
+        for code, logged in ((1, []), (0, [("apply", "card")])):  # the first yes finds a changed diff, which is a new stop
+            digest = self.now_run().edit_digest
+            answered = asks.watch(self.engine, {}, self.engine.store, ["apply-edit", "repo/DE-1", digest], "board")
+            self.assertEqual(self.command(digest)[0], code)
+            answered(code)
+            self.assertEqual([(e["choice"], e["via"]) for e in self.events("decided")], logged)
+
     def test_a_yes_applies_it_logs_it_and_the_step_goes_on(self):
         self.assertEqual(self.command(self.ask().edit_digest)[0], 0)
         self.assertEqual(self.text(), '{"a": 1}\n')

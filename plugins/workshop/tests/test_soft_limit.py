@@ -98,6 +98,12 @@ class SoftLimit(Case):
         self.after(run, 31)
         self.assertEqual(self.sent(), [])
 
+    def test_a_step_that_has_asked_for_a_protected_edit_is_not_told(self):
+        run = self.begin()
+        self.engine._edit_file(run).write_text("- `.mcp.json`: the step needs it\n", encoding="utf-8")
+        self.after(run, 31)
+        self.assertEqual(self.sent(), [])
+
     def test_a_talk_is_not_told(self):
         self.after(self.begin(interactive=True), 31)
         self.assertEqual(self.sent(), [])

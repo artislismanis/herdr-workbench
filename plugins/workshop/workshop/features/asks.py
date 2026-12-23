@@ -30,7 +30,7 @@ from . import Command
 STATE, LOCK = "asks.json", "asks.lock"
 TOP = 999
 SELF_REVIEW_KEY, MERGE_KEY, ANSWER_KEY = "prefix+shift+u", "M", "a"
-RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop", "merge-listed")
+RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop", "merge-listed", APPLY_EDIT)
 ANSWERING = (*RUN_ANSWERS, "merge", "follow-ups", "finish")  # every command besides `decide` that can answer a listed decision
 NAMED = re.compile(r"[\w.-]+/[\w.-]+")
 HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)
@@ -311,7 +311,7 @@ def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], vi
     runs = store.all()
     if command in RUN_ANSWERS:
         targets = {f"run|{name(run)}|" for run in runs if words[0] in (run.key, name(run))}
-        choice = " ".join(words[1:] if command == "answer" else [command, *words[1:]])
+        choice = APPLY if command == APPLY_EDIT else " ".join(words[1:] if command == "answer" else [command, *words[1:]])
     elif command == "merge":
         known = {p["url"] for p in read_state(store, SNAPSHOT).get("prs", {}).get("items", [])} | set(read_state(store, DROPPED)) | {run.pr for run in runs}
         targets = {f"pr|{word.rstrip('/')}|" for word in words if word.rstrip("/") in known}
@@ -340,8 +340,8 @@ def watch(engine: Engine, cfg: dict[str, Any], store: Store, argv: list[str], vi
                 went_in(engine, [one.url for one in before.values()])
             left = open_now() if before else {}
             for ident, one in before.items():
-                # A merge that fails also forgets a dropped go, so only a go that took counts.
-                took = not one.url or code == 0 or one.url in read_state(store, MERGING) or read_state(store, LANDED).get(one.url) != landed.get(one.url)
+                # A merge that fails also forgets a dropped go, and a yes to a changed diff makes a new stop, so only a go that took counts.
+                took = not one.url and command != APPLY_EDIT or code == 0 or one.url in read_state(store, MERGING) or read_state(store, LANDED).get(one.url) != landed.get(one.url)
                 if ident not in left and took:
                     record(engine, one, choice, via)
 
