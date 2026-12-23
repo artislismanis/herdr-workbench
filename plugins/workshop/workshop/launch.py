@@ -124,12 +124,12 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
         fields[name] = lines.pop(0).partition(":")[2].strip()
     if "labels" in fields:
         fields["labels"] = [label.strip() for label in fields["labels"].split(",") if label.strip()]
-    source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
+    source = engine.outlet(run, PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {})))
     rating = source.rating(size_named(fields.get("size", "")), fields.pop("risk", "").lower())
     fields["labels"] = list(dict.fromkeys([*fields.get("labels", []), *rating]))
     if needs_labels(cfg["repos"][run.repo], run.key) and (why := source.unrated(fields["labels"])):
         raise KeyError(f"{path} {why} Add a `size:` line, a choice of the estimate or else S, M or L, and a `risk:` line of low, medium or high. Where the estimate has no such size, name the size label on the `labels:` line.")
-    key = source.hand_on_new(run.key, "", engine._scrub(run, title), engine._scrub(run, "\n".join(lines).strip()), **fields)
+    key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), **fields)
     engine.store.event(run, "follow_up_filed", ticket=key)
     return key
 

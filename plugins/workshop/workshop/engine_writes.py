@@ -14,7 +14,6 @@ class Writes:
     source_for: Callable[[Run], Source]
     clock: Callable[[], float]
     _notify: Callable[[Run, str, str], None]
-    _scrub: Callable[[Run, str], str]
 
     def _send(self, run: Run, kind: str, payload: str) -> None:
         """Written down before it's sent. The ticket's earlier writes go first, and one that fails holds this one back."""
@@ -24,7 +23,7 @@ class Writes:
         ident = uuid.uuid4().hex[:8]
         entry: dict[str, Any] = {"id": ident, "repo": run.repo, "key": run.key, "kind": kind, "first_at": self.clock(), "tries": 0, "next_at": 0, "reason": "", "gave_up": False, "told": False}
         if kind == "comment":
-            entry["text"] = f"{self._scrub(run, payload)}\n\n<!-- workshop:{ident} -->"
+            entry["text"] = f"{payload}\n\n<!-- workshop:{ident} -->"
         else:
             entry["move"] = payload
         # A newer move replaces a pending one, which would otherwise take the ticket backwards.

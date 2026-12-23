@@ -521,6 +521,27 @@ def scrubbed(text: str, commands: dict[str, str]) -> str:
     return hide("".join(pieces))
 
 
+# The methods of a ticket source that send text out.
+TEXT_WRITES = {"add_part", "attach", "close", "close_ticket", "comment", "create", "hand_on", "hand_on_new", "note", "publish", "reply", "report", "retitle", "rewrite", "signed"}
+
+
+class Outlet:
+    """A ticket source whose writes are cleaned on the way out."""
+
+    def __init__(self, source: Any, clean: Callable[[dict[Any, Any]], dict[Any, Any]]) -> None:
+        self.source, self.clean = source, clean
+
+    @property
+    def __class__(self) -> type:
+        return type(self.source)  # `sources.owner` tells a MultiSource by `isinstance`
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self.source, name)
+        if name not in TEXT_WRITES:
+            return found
+        return lambda *args, **kwargs: found(*self.clean(dict(enumerate(args))).values(), **self.clean(kwargs))
+
+
 def refused_note(denied: list[str], worktree: str) -> str:
     """A yes can't lift a deny rule, so the person runs it or names another way."""
     shown = "\n".join(f"- {label}" for label in list(dict.fromkeys(denied))[:3])

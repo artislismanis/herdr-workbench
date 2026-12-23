@@ -13,7 +13,7 @@ from typing import Any
 
 from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, scrubbed, sharing, step_prompt, waits_reason
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, scrubbed, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -122,11 +122,13 @@ class Steps:
     def _flag(self, agent: str) -> Path:
         return self.store.root / "agent-settings" / f"{agent}.json"
 
-    def _scrub(self, run: Run, text: str) -> str:
-        work = run.worktree or run.tidied_from
-        return scrubbed(text, self.tools.denied_commands(Path(work))) if work else text
+    def outlet(self, run: Run, source: Any) -> Any:
+        return Outlet(source, lambda fields: self._cleaned(run.worktree or run.tidied_from, fields))
 
-    def _cleaned(self, worktree: str, fields: dict[str, Any]) -> dict[str, Any]:
+    def _scrub(self, run: Run, text: str) -> str:
+        return self._cleaned(run.worktree or run.tidied_from, {"": text})[""]
+
+    def _cleaned(self, worktree: str, fields: dict[Any, Any]) -> dict[Any, Any]:
         """Each text in `fields`, less what a denied command in this worktree holds."""
         commands = self.tools.denied_commands(Path(worktree)) if worktree else {}
         if not commands:
@@ -258,7 +260,7 @@ class Steps:
             if run.below
             else ""
         )
-        decided = source.upstream(run.key) if hasattr(type(source), "upstream") else []
+        decided = source.upstream(run.key) if hasattr(source.__class__, "upstream") else []
         workstream, decided = workstreams.for_brief(self.store, run.repo, run.key.removeprefix("prep-"), ticket.body, decided)
         before = (
             "\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n"

@@ -85,7 +85,7 @@ class Planning:
     def _sign_off(self, run: Run, step: dict[str, Any]) -> None:
         """Your go: only now does what you agreed reach the ticket. A failed write stops here, so nothing is lost."""
         report = self._report(run, run.pipeline["steps"][run.index_of(step.get("report", step["id"]))])
-        text = re.sub(r"^## Decision\n.*?(?=^#|^VERDICT|\Z)", "", self._scrub(run, report.read_text(encoding="utf-8")), flags=re.MULTILINE | re.DOTALL)  # it's for you, not the ticket
+        text = re.sub(r"^## Decision\n.*?(?=^#|^VERDICT|\Z)", "", report.read_text(encoding="utf-8"), flags=re.MULTILINE | re.DOTALL)  # it's for you, not the ticket
         text = re.sub(r"^(VERDICT|QUEUE): \w+\s*$", "", text, flags=re.MULTILINE)
         source = self.source_for(run)
         parts = [part(line) for line in re.findall(r"^PR: (.+?)\s*$", text, re.MULTILINE)]
@@ -364,9 +364,7 @@ class Planning:
         key = found.get("key", "")
         if found["action"] == "decision":  # before the checks on its ticket, as it has none
             self._decide(run, found)
-            return
-        found = self._cleaned(run.worktree or run.tidied_from, found)  # the rest goes onto tickets
-        if found["action"] == "create":
+        elif found["action"] == "create":
             body, one = found["body"], learn.correction(self.store, run, found)
             if one:  # written here, as is what it was seen in, so a learn sweep's ticket can't leave them out
                 body += (

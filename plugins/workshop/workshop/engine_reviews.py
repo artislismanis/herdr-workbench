@@ -266,7 +266,7 @@ class Reviews:
         source = self.source_for(run)
         fix = self.tools.head(work)[:7]
         for reply in self.replies(run)[run.sent:]:
-            source.reply(run.key, reply["comment"], self._marked(self._scrub(run, reply["reply"])) + (f"\n\nFixed in {fix}." if reply.get("fixed") else ""))
+            source.reply(run.key, reply["comment"], self._marked(reply["reply"]) + (f"\n\nFixed in {fix}." if reply.get("fixed") else ""))
             run.sent += 1
             self.save(run)
         run.replied = True

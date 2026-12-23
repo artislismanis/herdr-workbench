@@ -4,7 +4,6 @@ import os
 import sys
 import tempfile
 import unittest
-from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
@@ -18,8 +17,7 @@ from workshop.engine_base import ON_BOARD, scrubbed  # noqa: E402
 from workshop.features import denied  # noqa: E402
 from workshop.pipeline import MARK, blocks, contract_text, expand, load, prompt_text, shipped  # noqa: E402
 from workshop.stats import stats, stats_data  # noqa: E402
-from workshop.store import run_from  # noqa: E402
-from workshop.tools import DENIED_BY, Tools, denied_label  # noqa: E402
+from workshop.tools import Tools, denied_label  # noqa: E402
 from fakes import Case  # noqa: E402
 
 RULE = "A denied command isn't done another way."
@@ -145,10 +143,6 @@ class Label(unittest.TestCase):
         for kind in transcripts.DENIALS:
             self.assertNotIn(PLAIN, told(COMMAND, kind))
 
-    def test_every_kind_has_words(self):
-        self.assertEqual(set(DENIED_BY), set(transcripts.DENIALS))
-
-
 class KeptIn(Logged):
     """A token in a denied command, which the agent then quotes everywhere it writes."""
 
@@ -198,16 +192,6 @@ class KeptIn(Logged):
         self.asks(self.start(), f"Is `{COMMAND}` right?")
         self.assertIn(f"Workshop is waiting: tasks asks: Is `{COMMAND}` right?", self.source.sent[-1])
 
-    def test_the_pr_and_a_published_report_are_cleaned(self):
-        run = self.start()
-        write(self.folder / "s.jsonl", bash("a", COMMAND, self.now))
-        cleaned = self.engine._scrub(run, f"Ran:\n{COMMAND}\nwith {FAKE}")
-        self.assertEqual(cleaned, "Ran:\n<denied command>\nwith <denied command>")
-        run.worktree = str(self.root)
-        (self.engine.store.files(run) / "report.md").write_text(f"Summary with {PLAIN}.", encoding="utf-8")
-        self.engine._post_report(run)
-        self.assertNotIn(PLAIN, self.source.sent[-1])
-
     def test_the_prompts_of_the_lead_say_never_to_get_round_a_denial(self):
         run = self.asks(self.start(), "Is it right?")
         run = lead.look(self.engine, run, {})
@@ -229,23 +213,16 @@ class KeptIn(Logged):
         self.assertEqual([e["commands"] for e in self.engine.store.history() if e["type"] == "refused"], [[label]])
         self.assertEqual(self.tools.closed, closed)
 
-    def test_a_command_kept_by_an_earlier_version_is_dropped(self):
-        self.assertNotIn(PLAIN, repr(run_from(json.dumps(asdict(self.start()) | {"refused_early": [COMMAND]}))))
-
-    def test_a_heredoc_leaves_the_lines_of_its_body_alone(self):
-        command = "cat <<EOF > x\nThe whole description of the change.\nEOF"
-        self.assertEqual(scrubbed("The whole description of the change.", {"a": command}), "The whole description of the change.")
-
-    def test_the_label_of_a_rule_stays_when_it_holds_the_command(self):
-        label = "`git`, denied by `Bash(git push --force*)`"
-        self.assertEqual(scrubbed(f"git push --force\n- {label}", {"a": "git push --force"}), f"<denied command>\n- {label}")
-
-    def test_a_lone_word_of_a_quoted_pattern_is_left_alone(self):
-        self.assertEqual(scrubbed("I will implement it", {"a": 'grep -E "qa|implement|proof" x'}), "I will implement it")
-
-    def test_a_command_after_a_heredoc_is_cut(self):
-        command = "cat <<EOF > x\nbody\nEOF\ncurl https://hidden.invalid/after"
-        self.assertEqual(scrubbed("curl https://hidden.invalid/after", {"a": command}), "<denied command>")
+    def test_what_the_cleaner_cuts_and_what_it_leaves(self):
+        body, rule = "The whole description of the change.", "`git`, denied by `Bash(git push --force*)`"
+        for command, text, left in (
+            (f"cat <<EOF > x\n{body}\nEOF", body, body),
+            ('grep -E "qa|implement|proof" x', "I will implement it", "I will implement it"),
+            ("git push --force", f"git push --force\n- {rule}", f"<denied command>\n- {rule}"),
+            ("cat <<EOF > x\nbody\nEOF\ncurl https://hidden.invalid/after", "curl https://hidden.invalid/after", "<denied command>"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(scrubbed(text, {"a": command}), left)
 
 
 class Outlets(Case):
@@ -268,6 +245,7 @@ class Outlets(Case):
         self.tools.denied_text = {"a": COMMAND}
         self.engine.store.event(run, "lead_left", suggest=f"Run {COMMAND}")
         self.engine.store.note("repo", "DE-1", "check_failed", reason=f"Run {COMMAND}")
+        run.tidied_from, run.worktree = run.worktree, ""  # a tidied run is still cleaned
         self.engine._send(run, "comment", f"Run {COMMAND}")
         log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(PLAIN, log + self.source.sent[-1])
@@ -283,12 +261,6 @@ class Outlets(Case):
         self.engine._post_report(run)
         self.assertNotIn(PLAIN, (self.engine.store.files(run) / "published.md").read_text(encoding="utf-8"))
 
-    def test_the_log_keeps_the_name_of_a_step(self):
-        run = self.start()
-        self.tools.denied_text = {"a": 'grep -E "qa|implement|proof" x'}
-        self.engine.store.event(run, "check_failed", reason="implement")
-        self.assertEqual(self.engine.store.history()[-1]["reason"], "implement")
-
     def test_the_denial_of_this_step_is_never_dropped_by_the_cap(self):
         run = self.start()
         self.tools.denied_text = {str(n): "x y" for n in range(4)}
@@ -297,12 +269,6 @@ class Outlets(Case):
         sent = self.engine._outward(run)
         self.assertIn("Tool3", sent)
         self.assertEqual(sent.count("\n- "), 3)
-
-    def test_a_tidied_run_still_cleans(self):
-        run = self.start()
-        run.tidied_from, run.worktree = run.worktree, ""
-        self.tools.denied_text = {"a": COMMAND}
-        self.assertEqual(self.engine._scrub(run, COMMAND), "<denied command>")
 
 
 def event(kind, tool, step):

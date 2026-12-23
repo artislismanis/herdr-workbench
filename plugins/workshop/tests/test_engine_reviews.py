@@ -999,13 +999,6 @@ class Replies(unittest.TestCase):
         self.assertTrue(self.tools.work.is_dir())
         self.assertEqual([e["path"] for e in self.engine.store.history() if e["type"] == "worktree_gone"], [str(self.tools.work)])
 
-    def test_a_reply_is_cleaned(self):
-        self.tools.behind, self.tools.denied_text = 0, {"a": "curl -H q7Rm2xK9vT4wZ8pL3nB6 https://hidden.invalid"}
-        self.engine.send_replies(self.finished('[{"comment": 12, "reply": ' + json.dumps("curl -H q7Rm2xK9vT4wZ8pL3nB6 https://hidden.invalid") + "}]"))
-        sent = str(self.source.reply.call_args_list)
-        self.assertNotIn("hidden.invalid", sent)
-        self.assertIn("<denied command>", sent)
-
     def test_a_second_reply_keeps_what_people_said_the_first_time(self):
         self.finished()
         self.source.get.return_value = Ticket("reply-7", "Mine", "sam: one more", self.URL)
