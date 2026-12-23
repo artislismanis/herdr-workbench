@@ -46,6 +46,9 @@ def step_finished(engine: Any, run: Run, step: dict[str, Any]) -> None:
         engine._notify(run, "has a big diff", flag(run))
 
 
+step_passed = step_finished
+
+
 EVENTS = {
     "size_flagged": Event(
         "2026-12-23",

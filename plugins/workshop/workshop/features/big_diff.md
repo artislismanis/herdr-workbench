@@ -6,6 +6,8 @@ Reviewers miss faults in a big diff. Workshop flags a build that ends over 500 c
 
 Lines added and lines deleted against the base both count, committed or not. Tests and docs count. Workshop counts a moved file twice. Binary files add nothing.
 
+Workshop counts a build you pass by hand too.
+
 These are left out:
 
 - Files marked `linguist-generated` in `.gitattributes`. The mark is read from the commit the branch started at. A mark the branch adds does not count.
