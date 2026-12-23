@@ -13,7 +13,8 @@ from ..stats import _totals
 
 RUNS = 50  # runs of a step since the last read before the doctor warns, for a trial that sets no `runs`
 EVENTS = {"trial_read": Event("2026-12-22", "`workshop stats --by-arm` printed the result of the trials, which is logged under `workshop` and `trial`."),
-          "trial_start_failed": Event("2026-12-22", "A trial start failed, so the run took the main arm for that step.", {"step": Field("the step on trial"), "model": Field("the trial model"), "reason": REASON})}
+          "trial_start_failed": Event("2026-12-22", "A trial start failed, so the run took the main arm for that step.", {"step": Field("the step on trial"), "model": Field("the trial model"), "reason": REASON}),
+          "trial_left": Event("2026-12-23", "A run left the trial of a step for good, so it counts for neither arm.", {"step": Field("the step on trial"), "reason": REASON})}
 PASSED = ("PASS", "READY", "DONE", "FIXED", "REPLIED", "REWORK", "TALK", "TALK_LARGE", "RERUN")  # the round did its job
 UNGRADED = ("APPROVE", "COMMENT", "REQUEST_CHANGES", "SKIPPED", "", None)  # no pass or fail of the round, as a review verdict judges the PR
 STOPPING = ("BLOCKED", "CHANGES_NEEDED", "FAILED", "NOT_SHOWN", "COULD_NOT_RUN", "NEEDS_YOU", "RERUN", "REJECTED")  # a `done` the run can stop after
@@ -40,9 +41,10 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
     builds: dict[int, tuple[tuple[str, str, str], ...]] = {}  # by the event that opened or rebuilt a PR, its run's rows
     for attempts in claims(events).values():
         for attempt in attempts:
+            left = {e["step"] for e in attempt if e["type"] == "trial_left"}  # whenever it left, so `since` doesn't matter
             arms: dict[str, tuple[str, str]] = {}  # the arm in force for each step, from its first one on
             for e in attempt:
-                if e["type"] == "step" and "arm" in e:
+                if e["type"] == "step" and "arm" in e and e["step"] not in left:
                     arms.setdefault(e["step"], (e["arm"], e["model"]))
             mine: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
             skipped: set[str] = set()
@@ -50,11 +52,11 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
             for e in attempt:
                 if e["type"] == "step":
                     at = e["step"] if e["state"] == "running" or e.get("verdict") in STOPPING else ""
-                    if "arm" in e:
+                    if "arm" in e and e["step"] not in left:
                         arms[e["step"]] = (e["arm"], e["model"])
                 elif e["type"] in ("sent_back", "passed"):
                     at = ""
-                elif e["type"] == "trial_start_failed" and e["at"][:10] >= since:
+                elif e["type"] == "trial_start_failed" and e["step"] not in left and e["at"][:10] >= since:
                     row(e["step"], "trial", e["model"])["failed_starts"] += 1
                 step = at if e["type"] in ("parked", "waiting") and "step" not in e else e.get("step", "")
                 if step not in arms:
@@ -144,5 +146,7 @@ def overdue(pipelines: list[dict[str, Any]], events: list[dict[str, Any]]) -> di
             attempt[run] += 1
         elif e["type"] == "step" and "arm" in e:
             first.setdefault((*run, attempt[run], e["step"]), n)
+        elif e["type"] == "trial_left":
+            first.pop((*run, attempt[run], e["step"]), None)
     runs = Counter(step for (*_, step), n in first.items() if n > read)
     return {step: runs[step] for step, limit in limits.items() if runs[step] > limit}

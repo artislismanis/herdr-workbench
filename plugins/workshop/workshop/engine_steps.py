@@ -23,6 +23,8 @@ from .tools import HUNG, PREFLIGHT_SECONDS, launch_profile
 
 
 
+SECURITY_NOTE = re.compile(r"(unconfirmed:\s*)?security:", re.IGNORECASE)
+LEFT_OUT = "left out here. The report of the review holds"
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
 
 
@@ -83,7 +85,9 @@ class Steps:
 
     def _fresh_agent(self, run: Run, step: dict[str, Any]) -> None:
         """A new agent for a fresh step. A trial start gets two tries, then the run takes the main arm for this step. See features/trial.md."""
-        if "trial" in step and step["id"] not in run.arms and not run.cell.endswith("-high"):
+        if step["id"] == "ai-review" and "prompt" in step.get("trial", {}) and step["id"] not in run.off_trial and (why := self._light_refused(run, step)):
+            self._leave_light(run, step, why)
+        if "trial" in step and step["id"] not in run.arms and step["id"] not in run.off_trial and not run.cell.endswith("-high"):
             from .features import trial  # here, as `workshop update` loads no feature file
 
             run.arms[step["id"]] = trial.draw(step)
@@ -100,6 +104,37 @@ class Steps:
                     reason = str(failed)
             self._leave_trial(run, step, reason)
         self._new_agent(run, step)
+
+    def _light_refused(self, run: Run, step: dict[str, Any]) -> str:
+        """Why this review round may not use the trial prompt, or nothing where it may. See features/trial.md."""
+        if "pr-text" not in [s["id"] for s in run.pipeline["steps"][run.index_of(step["id"]) + 1 :]]:
+            return "no `pr-text` step comes after the review"
+        if run.cell.endswith("-high"):
+            return f"the run is in cell {run.cell}"
+        rated = self.store.rated(run.repo, run.key)
+        risks = [rated] if rated == "high" else [rated, self.risk_for(run)]  # the ticket is read only where it can matter
+        if "high" in risks:
+            return "the ticket is high risk"
+        return "" if any(risks) else "the ticket has no risk rating"
+
+    def _leave_light(self, run: Run, step: dict[str, Any], reason: str) -> None:
+        """Takes the step off its trial for the rest of the run, which then counts for neither arm."""
+        drawn = run.arms.pop(step["id"], None)
+        run.off_trial[step["id"]] = self._round(run, step) if drawn and drawn["arm"] == "trial" else 0
+        run.model_refused.pop(step["id"], None)
+        if drawn:
+            self.store.event(run, "trial_left", step=step["id"], reason=reason)
+        self.save(run)
+
+    def _rejudge(self, run: Run, step: dict[str, Any]) -> str:
+        """Asks the first full review after the trial prompt to judge that prompt's notes again, until a round ends."""
+        if step["id"] != "ai-review" or not run.off_trial.get(step["id"]):
+            return ""
+        events = self.store.events(run)
+        left = max((n for n, e in enumerate(events) if e["type"] == "trial_left"), default=0)
+        if any(e["type"] == "step" and e["step"] == step["id"] and e["state"] == "done" for e in events[left:]):
+            return ""
+        return f"\n\nEarlier rounds used a lighter rule, which filed real faults as `note`. Read each earlier `{self.store.files(run)}/ai-review-*.md` report. Judge each `note` still open in them by the rule in this prompt, even where its code hasn't changed. One that blocks goes under `## Findings` as `blocking`, with the same id. A heading that starts `Security:` keeps that start."
 
     def _leave_trial(self, run: Run, step: dict[str, Any], reason: str) -> None:
         """The main arm for this step from here on, counted as one failed trial start."""
@@ -795,6 +830,9 @@ class Steps:
             records += self._pack(run, step, prompt, lambda: since or start())
         if step["id"] == "pr-text" and (gaps := self._gaps(run)):
             records += "\n\nAdd a `## Known gaps` section to the description, with each line below word for word:\n\n" + "\n".join(gaps)
+            if LEFT_OUT in gaps[-1]:
+                records += "\n\nNever describe the notes left out anywhere in the title or description, as the repo can be public."
+        records += self._rejudge(run, step)
         text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
@@ -824,13 +862,19 @@ class Steps:
         return run.arms.get(step.get("id"), {}).get("arm") == "trial" and "prompt" in step.get("trial", {})
 
     def _gaps(self, run: Run) -> list[str]:
-        """The notes a review on a trial prompt left open, a line each, for the PR text to list."""
+        """The notes a review on a trial prompt left open, a line each, for the PR text to list. A security one is only counted."""
         review = next((s for s in run.pipeline["steps"] if s["id"] == "ai-review"), {})
-        if not self._on_trial_prompt(run, review):
+        light = run.off_trial.get("ai-review", 0)  # the rounds before the run left, as the full prompts mark no security note
+        if not light and not self._on_trial_prompt(run, review):
             return []
         found = ledger.load(self.store.files(run) / ledger.FILE).values()
         # `accepted` stays in: a pass accepts every open note.
-        return [f"- {e['summary']}" for e in found if e["step"] == "ai-review" and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed")]
+        notes = [e["summary"] for e in found if e["step"] == "ai-review" and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed") and (not light or e["round"] <= light)]
+        lines = [f"- {summary}" for summary in notes if not SECURITY_NOTE.match(summary)]
+        if held := len(notes) - len(lines):
+            said = "1 note about a suspected security fault is" if held == 1 else f"{held} notes about suspected security faults are"
+            lines.append(f"- {said} {LEFT_OUT} {'it' if held == 1 else 'them'}.")
+        return lines
 
     def _agent_finished(self, run: Run, step: dict[str, Any]) -> None:
         if run.phase != "finished":
@@ -1265,7 +1309,8 @@ class Steps:
         """The findings raised again after an earlier round settled them, on code that hasn't changed since. A finding is the same one by id, or, under a new id, by a file it shares with a settled one and a claim the judge calls the same."""
         known = ledger.load(self.store.files(run) / ledger.FILE)
         round_ = self._round(run, step)
-        settled = [e for e in known.values() if e["step"] == step["id"] and e["outcome"] in ledger.SETTLED and e["settled"] < round_ and e["tree"]]
+        light = run.off_trial.get(step["id"], 0)  # a note the trial prompt filed may be raised again, as blocking
+        settled = [e for e in known.values() if e["step"] == step["id"] and e["outcome"] in ledger.SETTLED and e["settled"] < round_ and e["tree"] and not (e["kind"] == "note" and e["round"] <= light)]
         raised = findings(text) or []
         if not settled or not raised:
             return []

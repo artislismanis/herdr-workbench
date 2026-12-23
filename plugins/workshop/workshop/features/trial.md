@@ -21,8 +21,10 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 - `prompt` is the prompt file of the `trial` arm. `again` is its file for later rounds. If the step has its own `again`, the trial needs `prompt` and `again`.
 - `share` is a percentage above 0 and below 100.
 - `runs` is how many runs can pass unread before a warning. It defaults to 50.
-- A high-risk run takes no part in the trial or its figures. A run in a cell such as `M-high` never draws an arm. A repo with its own `pipeline` has no cell, so its runs all draw.
-- Each run draws an arm as the step first starts, and keeps it. `start --restart` is a new run, so it draws again.
+- A run in a cell such as `M-high` never draws an arm, and takes no part in the figures. A repo with its own `pipeline` has no cell. Its runs draw, unless the next point refuses them.
+- A trial `prompt` on `ai-review` is for low and medium-risk runs. Before each round, workshop reads the logged rating and the risk label. The higher one wins. A run rated high, or not rated, gets the full review from then on. So does a run with no `pr-text` step after the review. Such a run counts for neither arm.
+- A ticket raised to high after its last review round is not reviewed again.
+- Each run draws an arm as the step first starts, and keeps it. A run refused by the rule above leaves its arm. `start --restart` is a new run, so it draws again.
 - A trial with no `model` can't fail a start, so the run never moves to `main`.
 - A failed start of a trial model gets one more try in a new agent. Any error earns that second try, save a silent herdr. If that fails too, the run takes the `main` arm for that step.
 - A herdr that gives no answer is no error of the model, and no failed start. The run keeps its arm and the next tick tries again.
@@ -37,7 +39,7 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 - Something that works at the base and breaks with the change.
 - A security problem, lost or corrupt data, or a test that tests nothing.
 
-Other faults are a `note`, unless they are `needs you` or `pre-existing`. The PR text lists the open notes of `ai-review` under `## Known gaps`. A pipeline with no `pr-text` step lists none.
+Other faults are a `note`, unless they are `needs you` or `pre-existing`. The PR text lists the open notes of `ai-review` under `## Known gaps`. A note about a suspected security fault stays out of the PR text. The text gives only the number of such notes.
 
 To turn it on for half the runs, save this as `~/.config/workshop/pipelines/ticket.toml`:
 

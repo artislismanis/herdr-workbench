@@ -27,7 +27,8 @@ class LightReviewAndAdrs(Case):
         self.engine.keeps_adrs = lambda run: True
         self.tools.files_at = {("origin/main", "docs/adr/0001-keep.md"): "# Keep it\n\nPaths: `app.py`\n"}
         self.tools.touched_files = ["app.py"]
-        pipeline = validate(expand({"steps": ["implement", "ai-review"], "step": {"ai-review": {"model": "opus", "trial": TRIAL}}}, "mine"))
+        pipeline = validate(expand({"steps": ["implement", "ai-review", "pr-text"], "step": {"ai-review": {"model": "opus", "trial": TRIAL}}}, "mine"))
+        self.engine.store.note("repo", "prep-DE-1", "rated", risk="low", by="you", suggested="")
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
         with mock.patch.object(scoring.RNG, "random", return_value=0.1):
             run = self.finish_agent(run, run.step_agent, "implement")

@@ -20,7 +20,7 @@ from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .engine_base import has_priority, holding, sharing, size_named, waits_reason
 from .keep import WATCH_DAYS
-from .pipeline import PipelineError, config_path, load, state_root, whole
+from .pipeline import RISKS, PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
@@ -139,6 +139,18 @@ def budget_for(cfg: dict[str, Any]) -> Callable[[Run], float]:
     def find(run: Run) -> float:
         repo = cfg.get("repos", {}).get(run.repo)
         return 0 if repo is None else repo.get("max_usd", cfg.get("max_usd", run.cell_usd))
+
+    return find
+
+def risk_for(cfg: dict[str, Any]) -> Callable[[Run], str]:
+    """The highest risk the run's ticket is labelled with, or none. A PR's run has no ticket, and one whose repo has left the config has none."""
+
+    def find(run: Run) -> str:
+        if run.on_a_pr or run.repo not in cfg.get("repos", {}):
+            return ""
+        source = prepare_source(cfg, run.repo)
+        held = {label.lower() for label in source.ticket.labels(run.key)}
+        return next((risk for risk in reversed(RISKS) if source._risk_label(risk).lower() in held), "")
 
     return find
 

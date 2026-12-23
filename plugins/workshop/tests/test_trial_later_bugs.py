@@ -58,6 +58,16 @@ class LaterBugs(unittest.TestCase):
         row = trial.rows(log)[0]
         self.assertEqual((row["second_checks"], row["second_check_bugs"]), (1, 1))
 
+    def test_a_run_that_left_the_trial_counts_for_neither_arm(self):
+        leaving = ev("trial_left", step="ai-review", reason="the ticket is high risk")
+        for arm in ("trial", "main"):
+            with self.subTest(arm=arm):
+                log = [*built(arm, "1", PR)[:3], leaving, *built(arm, "1", PR)[3:], step("ci", verdict="FAILED"), ev("independent_verdict", "rev-7", 11, blocking=["F1"], head="a")]
+                self.assertEqual(trial.rows(log), [])
+                pipelines = [{"steps": [{"id": "ai-review", "trial": {"runs": 0}}]}]
+                self.assertEqual(trial.overdue(pipelines, log), {})
+                self.assertEqual(trial.overdue(pipelines, [*log, *built(arm, "1", PR)]), {"ai-review": 1})
+
     def test_they_print_beside_the_rounds(self):
         self.assertIn("later bugs: 3 from the second check of 1 PRs, 2 CI failures, 1 follow-up fixes", trial.render(trial.rows(LOG)))
 

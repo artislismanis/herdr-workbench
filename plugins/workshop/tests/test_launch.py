@@ -21,7 +21,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop import risk  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
-from workshop.launch import adrs_for, budget_for  # noqa: E402
+from workshop.launch import adrs_for, budget_for, risk_for  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
@@ -65,6 +65,20 @@ class StackOn(unittest.TestCase):
 
     def test_run_files_below_each_other_in_a_loop_end_the_walk(self):
         self.assertIsNotNone(self.stack_on([self.layer("DE-0", below="DE-1"), self.layer("DE-1", below="DE-0")]))
+
+class RiskFor(unittest.TestCase):
+    def test_it_takes_the_highest_label_and_reads_none_for_a_pr(self):
+        labels = mock.Mock(return_value=["Risk-Medium", "risk-high"])
+        source = PrepareSource(SimpleNamespace(labels=labels), {})
+        find = risk_for({"repos": {"repo": {}}})
+        with mock.patch("workshop.launch.prepare_source", return_value=source):
+            self.assertEqual(find(SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False)), "high")
+            labels.return_value = ["size-s"]
+            self.assertEqual(find(SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False)), "")
+            labels.reset_mock()
+            self.assertEqual(find(SimpleNamespace(repo="repo", key="o/r#1", on_a_pr=True)), "")
+            self.assertEqual(find(SimpleNamespace(repo="gone", key="DE-1", on_a_pr=False)), "")
+            labels.assert_not_called()
 
 class StartOnAStack(unittest.TestCase):
     """A start by hand stacks a blocked ticket as the tick does."""

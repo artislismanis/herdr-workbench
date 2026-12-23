@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import profiles, scoring  # noqa: E402
 from workshop.doctor import models  # noqa: E402
 from workshop.engine_base import RETHINK, RETHINK_OPEN, Park, pr_text  # noqa: E402
-from workshop.pipeline import PipelineError, contract_text, expand, prompt_text, prompts_of, validate  # noqa: E402
+from workshop.pipeline import PipelineError, contract_text, expand, load, prompt_text, prompts_of, validate  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 from fakes import Case  # noqa: E402
 
@@ -23,7 +23,7 @@ TRIAL = {**PAIR, "share": 50}
 LIGHT, STRICT = "nothing else", "however rare its input"
 
 
-def reviewed(trial=TRIAL, steps=("implement", "ai-review"), **settings):
+def reviewed(trial=TRIAL, steps=("implement", "ai-review", "pr-text"), **settings):
     step = {"ai-review": {"model": "opus", "trial": trial, **settings}}
     return validate(expand({"steps": list(steps), "step": step}, "mine"))
 
@@ -83,7 +83,12 @@ class Running(Case):
         env.start()
         self.addCleanup(env.stop)
 
-    def to_review(self, arm, pipeline=None, cell=""):
+    def rate(self, risk):
+        self.engine.store.note("repo", "prep-DE-1", "rated", risk=risk, by="you", suggested="")
+
+    def to_review(self, arm, pipeline=None, cell="", risk="low"):
+        if risk:
+            self.rate(risk)
         run = self.engine.start("repo", "DE-1", self.root, "main", pipeline or reviewed(), self.source, cell=cell)
         with drawing(arm):
             return self.finish_agent(run, run.step_agent, "implement")
@@ -133,7 +138,7 @@ class Running(Case):
                 self.assertIn(STRICT, self.sent(run, 1))
 
     def test_open_notes_reach_the_text_pr_text_is_told_to_carry(self):
-        pipeline = reviewed(steps=("implement", "ai-review", "pr-text"))
+        pipeline = reviewed()
         for arm, gaps in (("trial", ["- a slow loop"]), ("main", [])):
             with self.subTest(arm=arm):
                 self.setUp()
@@ -156,7 +161,7 @@ class Running(Case):
         return (self.engine.store.files(run) / f"prompt-{step}-1.md").read_text(encoding="utf-8").replace(str(self.engine.store.files(run)), "")
 
     def test_a_note_closed_after_the_review_passed_is_left_out(self):
-        pipeline = reviewed(steps=("implement", "ai-review", "security"), then={"CHANGES_NEEDED": {"goto": "implement", "max": 2}})
+        pipeline = reviewed(steps=("implement", "ai-review", "security", "pr-text"), then={"CHANGES_NEEDED": {"goto": "implement", "max": 2}})
         security = next(s for s in pipeline["steps"] if s["id"] == "security")
         security["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 2}}
         run = self.to_review("trial", pipeline)
@@ -185,7 +190,7 @@ class Running(Case):
     def test_the_main_arm_is_sent_what_no_trial_is_sent(self):
         texts = []
         plain = validate(expand({"steps": ["implement", "ai-review", "pr-text"], "step": {"ai-review": {"model": "opus"}}}, "mine"))
-        for pipeline in (plain, reviewed(steps=("implement", "ai-review", "pr-text"))):
+        for pipeline in (plain, reviewed()):
             self.setUp()
             run = self.to_review("main", pipeline)
             run = self.review(run, ("F1", "note", "a slow loop"))
@@ -196,6 +201,118 @@ class Running(Case):
         with self.assertRaisesRegex(Park, "made-up.md"):
             self.engine.start("repo", "DE-1", self.root, "main", reviewed({**TRIAL, "prompt": "made-up.md"}), self.source)
         self.assertNotIn("claimed", [e["type"] for e in self.engine.store.history()])
+
+
+class Refused(Running):
+    """The one rule on which review round may use the trial prompt."""
+
+    def second_round(self, run):
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual(run.current["id"], "ai-review")
+        return run
+
+    def assert_full(self, run, round_=1):
+        self.assertIn(STRICT, self.sent(run, round_))
+        self.assertNotIn(LIGHT, self.sent(run, round_))
+        self.assertNotIn("ai-review", run.arms)
+
+    def left(self):
+        return [e["type"] for e in self.engine.store.history()].count("trial_left")
+
+    def test_a_high_rating_with_no_cell_gets_the_full_prompt(self):
+        self.assert_full(self.to_review("trial", risk="high"))
+
+    def test_a_high_label_beats_a_low_rating(self):
+        self.engine.risk_for = lambda run: "high"
+        self.assert_full(self.to_review("trial"))
+
+    def test_no_rating_and_no_label_gets_the_full_prompt(self):
+        self.assert_full(self.to_review("trial", risk=""))
+
+    def test_a_label_alone_rates_the_run(self):
+        self.engine.risk_for = lambda run: "medium"
+        self.assertIn(LIGHT, self.sent(self.to_review("trial", risk=""), 1))
+
+    def test_a_ticket_raised_midway_gets_the_full_prompt_from_the_next_round_and_keeps_it(self):
+        for by in ("label", "log"):
+            with self.subTest(by=by):
+                self.setUp()
+                label = [""]
+                self.engine.risk_for = lambda run: label[0]
+                run = self.review(self.to_review("trial"), ("F1", "blocking", "it breaks"))
+                if by == "label":
+                    label[0] = "high"
+                else:
+                    self.rate("high")
+                run = self.second_round(run)
+                self.assert_full(run, 2)
+                self.assertIn("Earlier rounds used a lighter rule", self.sent(run, 2))
+                self.assertEqual(run.off_trial, {"ai-review": 1})
+                label[0] = ""
+                self.rate("low")
+                run = self.second_round(self.review(run, ("F1", "blocking", "it breaks")))
+                self.assert_full(run, 3)
+                self.assertNotIn("Earlier rounds used a lighter rule", self.sent(run, 3))
+                self.assertEqual(self.left(), 1)
+
+    def test_a_retry_of_the_first_full_round_is_still_told_of_the_notes(self):
+        run = self.review(self.to_review("trial"), ("F1", "blocking", "it breaks"))
+        self.rate("high")
+        run = self.engine.retry(self.park_gone(self.second_round(run)))
+        self.assertIn("Earlier rounds used a lighter rule", max(self.engine.store.files(run).glob("prompt-ai-review-*.md")).read_text(encoding="utf-8"))
+
+    def at_review(self, pipeline):
+        self.rate("low")
+        with drawing("trial"):
+            return self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, at=[s["id"] for s in pipeline["steps"]].index("ai-review"))
+
+    def test_the_shipped_gated_pipeline_gets_the_full_prompt(self):
+        gated = load("gated")
+        next(s for s in gated["steps"] if s["id"] == "ai-review")["trial"] = TRIAL
+        self.assertNotIn("pr-text", [s["id"] for s in gated["steps"]])
+        self.assert_full(self.at_review(gated))
+
+    def test_a_pr_text_before_the_review_doesnt_count(self):
+        pipeline = reviewed(steps=("implement", "ai-review"))
+        pipeline["steps"].insert(0, next(s for s in reviewed()["steps"] if s["id"] == "pr-text"))
+        self.assert_full(self.at_review(pipeline))
+
+    def test_a_low_or_medium_run_keeps_its_arm_over_two_rounds(self):
+        for risk in ("low", "medium"):
+            with self.subTest(risk=risk):
+                self.setUp()
+                run = self.second_round(self.review(self.to_review("trial", risk=risk), ("F1", "blocking", "it breaks")))
+                self.assertIn(LIGHT, self.sent(run, 2))
+                self.assertEqual((run.arms["ai-review"]["arm"], run.off_trial, self.left()), ("trial", {}, 0))
+
+    def test_a_security_note_is_only_counted_in_the_pr_text(self):
+        run = self.to_review("trial")
+        run = self.review(run, ("F1", "note", "Security: a token in the log"), ("F2", "note", "Security: Unconfirmed: an open redirect"), ("F3", "note", "a slow loop"))
+        self.assertEqual(run.current["id"], "pr-text")
+        self.assertEqual(self.engine._gaps(run), ["- a slow loop", "- 2 notes about suspected security faults are left out here. The report of the review holds them."])
+        text = (self.engine.store.files(run) / "prompt-pr-text-1.md").read_text(encoding="utf-8")
+        self.assertIn("2 notes about suspected security faults", text)
+        self.assertIn("Never describe the notes left out", text)
+        self.assertNotIn("a token in the log", text)
+        self.assertNotIn("open redirect", text)
+
+    def test_one_security_note_is_counted_in_the_singular(self):
+        run = self.review(self.to_review("trial"), ("F1", "note", "security: a token in the log"))
+        self.assertEqual(self.engine._gaps(run), ["- 1 note about a suspected security fault is left out here. The report of the review holds it."])
+
+    def test_a_note_from_a_light_round_can_block_after_the_switch_and_others_stay_listed(self):
+        pipeline = reviewed(steps=("implement", "ai-review", "security", "pr-text"))
+        next(s for s in pipeline["steps"] if s["id"] == "security")["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 2}}
+        run = self.to_review("trial", pipeline)
+        Path(run.worktree, "file.py").write_text("x\n", encoding="utf-8")  # so a repeat on unchanged code can be told
+        run = self.review(run, ("F1", "note", "a slow loop"), ("F2", "note", "a lost row"))
+        run = self.finish_agent(run, run.step_agent, "security", "## Findings\n\n### S1 blocking: a leak\n\nfile.py:1\n\nVERDICT: CHANGES_NEEDED\n")
+        self.rate("high")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.assertEqual(self.engine._gaps(run), ["- a slow loop", "- a lost row"])
+        run = self.review(run, ("F2", "blocking", "a lost row"))
+        self.assertEqual(run.current["id"], "implement")
+        self.assertEqual(self.engine._gaps(run), ["- a slow loop"])
 
 
 class OwnPrompt(Running):
