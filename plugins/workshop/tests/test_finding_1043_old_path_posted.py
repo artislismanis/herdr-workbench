@@ -15,7 +15,7 @@ class OldPathPosted(Hidden):
             run = self.finish_agent(run, run.step_agent, "acceptance-tests", f"{CODE}\nVERDICT: READY\n")
         self.assertEqual(run.status, "parked", run.reason)
         posted = "\n".join(self.source.sent)
-        self.assertIn("test code", posted)
+        self.assertIn("test code", self.file("hidden-tests/stop-reason.md"))
         for entry in ENTRIES[:2]:
             self.assertNotIn(entry["files"][0], posted)
 
