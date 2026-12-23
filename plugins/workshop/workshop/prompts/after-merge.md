@@ -12,6 +12,8 @@
 
 You may run read-only `gh` and `git` commands and push your fix branch. Don't open its PR: write `{run}/fix-pr.json`, a JSON object with `branch`, `title` and `body` as text, and workshop opens the draft when you finish. The body links {pr} and says which check it fixes, with the output that shows it. Do not merge, deploy, post a comment or change any setting on GitHub.
 
+{own-tests}
+
 Write your report to `{out}`:
 
 - For each check: the check, the command you ran, the output that decides it, and which of the three it is.

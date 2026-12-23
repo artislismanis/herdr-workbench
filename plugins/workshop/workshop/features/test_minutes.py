@@ -17,6 +17,7 @@ TAKES_VALUE = {"--with", "--from", "--project", "--directory", "--extra", "--gro
 SUBCOMMANDS = {"bun", "cargo", "dotnet", "go", "gradle", "gradlew", "make", "mvn", "npm", "pnpm", "yarn"}
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"}
 SEPARATORS = ";&|()\n"
+HUGE = 64 * 1024  # a longer command counts as no test run: test_minutes.md
 # An escape or a quoted string, kept as written, or else a comment: a `#` that starts a word.
 COMMENT = re.compile(r""" \\. | '[^']*' | "(?:\\.|[^"\\])*" | (?<![^\s;&|()])\#[^\n]* """, re.DOTALL | re.VERBOSE)
 
@@ -39,9 +40,11 @@ def _named(command: str | list[str] | None, counts: Callable[[list[str], str], b
 
 def _calls(command: str) -> Iterator[list[str]]:
     """The words of each simple command in a shell line. Text in quotes or a heredoc starts none."""
-    from ..engine_base import HEREDOC  # here, as `workshop update` loads no feature file
+    from ..engine_base import unbodied  # here, as `workshop update` loads no feature file
 
-    text = HEREDOC.sub(r"\1", command.replace("\\\n", " "))
+    if len(command) > HUGE:  # the reads below would hold up the tick
+        return
+    text = unbodied(command.replace("\\\n", " "))
     text = COMMENT.sub(lambda found: "" if found[0].startswith("#") else found[0], text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars=SEPARATORS)
     lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
