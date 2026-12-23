@@ -91,7 +91,7 @@ class Help(unittest.TestCase):
         program = self.home / "stand-in"
         program.write_text('#!/bin/sh\necho "$@"\n', encoding="utf-8")
         program.chmod(0o755)
-        for argv in (["suite", "--", str(program), "--help"], ["suite", str(program), "-h"]):
+        for argv in (["suite", "--", "sh", str(program), "--help"], ["suite", "sh", str(program), "-h"]):
             with self.subTest(argv):
                 done = subprocess.run([str(BIN), *argv], capture_output=True, text=True)
                 self.assertEqual(done.stdout, f"{argv[-1]}\n", done.stderr)

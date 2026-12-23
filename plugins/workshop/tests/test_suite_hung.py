@@ -20,7 +20,7 @@ from workshop.__main__ import show_status  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import HUNG, Tools  # noqa: E402
 from test_board_scale import fake_engine  # noqa: E402
-from test_suite_line import PATIENCE, STAND_IN, WORKSHOP, until  # noqa: E402
+from test_suite_line import PATIENCE, STAND_IN, WORKSHOP, scripted, until  # noqa: E402
 
 IDLE = 3  # seconds, as a busy machine can leave a healthy command without CPU for one
 # Hangs with a child that ignores a plain stop, and leaves the pid of both.
@@ -30,6 +30,13 @@ child.stdout.readline()
 pathlib.Path("pids.new").write_text(f"{os.getpid()} {child.pid}")
 os.replace("pids.new", "pids")
 time.sleep(60)
+"""
+# Prints without end beside a child that burns CPU, and leaves the pid of both.
+BUSY = """import os, pathlib, subprocess, sys, time
+child = subprocess.Popen([sys.executable, "-c", "while True: pass"])
+pathlib.Path("pids.new").write_text(f"{os.getpid()} {child.pid}")
+os.replace("pids.new", "pids")
+while True: print(".", flush=True); time.sleep(0.01)
 """
 
 
@@ -59,11 +66,11 @@ class Hung(unittest.TestCase):
                     os.kill(pid, signal.SIGKILL)
 
     def spawn(self, code, *args, **env):
-        return subprocess.Popen([WORKSHOP, "suite", "--", sys.executable, "-c", code, *args], cwd=self.work, env=self.env | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        return subprocess.Popen([WORKSHOP, "suite", "--", *scripted(self.home, code, *args)], cwd=self.work, env=self.env | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def hold(self, then=""):
         """A command that has the line until `release` and the end of `then`, with a secret in its arguments."""
-        first = self.spawn(f"# s3cret\n{STAND_IN}{then}", str(self.work / "first"), **{suite.IDLE: "0"})
+        first = self.spawn(f"{STAND_IN}{then}", str(self.work / "first"), "s3cret", **{suite.IDLE: "0"})
         until((self.work / "order").exists)
         return first
 
@@ -88,12 +95,34 @@ class Hung(unittest.TestCase):
         second = self.spawn("print('ran')", **{suite.IDLE: "60"})
         _, said = first.communicate(timeout=PATIENCE)
         self.assertEqual(first.returncode, 128 - HUNG)  # Popen's form of a signal, which a shell reports as HUNG
-        self.assertRegex(said, rf"\nworkshop suite: stopped python\S*, as it made no progress for {IDLE} seconds\. .*\n$")
+        self.assertRegex(said, rf"\nworkshop suite: stopped bash, as it made no progress for {IDLE} seconds\. .*\n$")
         self.assertEqual(second.communicate(timeout=PATIENCE)[0], "ran\n")
         self.assertFalse([pid for pid in (self.work / "pids").read_text().split() if alive(pid)])
         event = self.logged()
-        self.assertEqual((event["repo"], event["key"], event["command"]), ("r", "1", Path(sys.executable).name))
+        self.assertEqual((event["repo"], event["key"], event["command"]), ("r", "1", "bash"))
         self.assertGreaterEqual(event["held"], IDLE)
+        self.assertEqual(event["why"], "idle")
+
+    def test_a_busy_command_is_stopped_at_the_total_limit_and_the_next_one_runs(self):
+        # With no idle stop, as that leaves the total limit on.
+        first = self.spawn(BUSY, **{suite.IDLE: "0", suite.LIMIT: "6"})
+        until((self.work / "pids").exists)
+        second = self.spawn("print('ran')")
+        _, said = first.communicate(timeout=PATIENCE)
+        self.assertEqual(first.returncode, 128 - HUNG)
+        self.assertRegex(said, r"\nworkshop suite: stopped bash, as it ran past the total limit of 6 seconds\. It had the line for \d+ seconds\. Exit code 192\.\n$")
+        self.assertEqual(second.communicate(timeout=PATIENCE)[0], "ran\n")
+        self.assertFalse([pid for pid in (self.work / "pids").read_text().split() if alive(pid)])
+        event = self.logged()
+        self.assertEqual((event["command"], event["why"]), ("bash", "limit"))
+        self.assertGreaterEqual(event["held"], 6)
+
+    def test_a_qa_has_no_total_limit_here(self):
+        finished = self.home / "qa.exit"
+        with mock.patch.dict(os.environ, self.env | {suite.LIMIT: "1"}, clear=True):
+            Tools().start_command("sleep 2.5", self.work, self.home / "qa.md", finished, line=self.home / "qa.line")
+        until(lambda: finished.exists() and finished.read_text())
+        self.assertEqual(finished.read_text().strip(), "0")
 
     def test_a_command_that_works_or_prints_or_waits_a_short_while_is_left_alone(self):
         # Each runs for longer than the idle time, with no pause near it.
@@ -113,8 +142,8 @@ class Hung(unittest.TestCase):
                 self.assertEqual((process.communicate(timeout=PATIENCE)[1].count("stopped"), process.returncode), (0, 0))
 
     def test_the_wait_in_line_does_not_count(self):
-        first = self.hold(then=f"time.sleep({IDLE + 1})")
-        second = self.spawn("import time; time.sleep(1); print('ran')")
+        first = self.hold(then=f"time.sleep({IDLE + 2})")
+        second = self.spawn("import time; time.sleep(1); print('ran')", **{suite.LIMIT: str(IDLE + 1)})
         self.queued(second)
         self.release()
         self.assertEqual(second.communicate(timeout=PATIENCE)[0], "ran\n")
@@ -133,7 +162,7 @@ class Hung(unittest.TestCase):
 
     def test_a_job_the_caller_started_first_is_left_alone(self):
         # The shell becomes the suite, as this is its last command, so the job is a child of the suite.
-        said = subprocess.run(["bash", "-c", 'sleep 300 >/dev/null 2>&1 & echo $!; exec "$@"', "bash", WORKSHOP, "suite", "--", "sleep", "60"], env=self.env, cwd=self.work, capture_output=True, text=True, timeout=PATIENCE)
+        said = subprocess.run(["bash", "-c", 'sleep 300 >/dev/null 2>&1 & echo $!; exec "$@"', "bash", WORKSHOP, "suite", "--", *scripted(self.home, "import time; time.sleep(60)")], env=self.env, cwd=self.work, capture_output=True, text=True, timeout=PATIENCE)
         job = int(said.stdout)
         self.logged()
         left = alive(job)
@@ -146,9 +175,9 @@ class Hung(unittest.TestCase):
         process.communicate(timeout=PATIENCE)
         self.assertEqual(process.returncode, 128 - HUNG)
 
-    def test_an_idle_time_of_0_turns_the_watch_off(self):
+    def test_an_idle_time_and_a_limit_of_0_turn_the_watch_off(self):
         with mock.patch.object(suite, "_hung") as hung, mock.patch.object(suite.select, "select"), mock.patch.object(suite.os, "_exit"):
-            suite._watch(1, 1, "x", 0, set(), 0)
+            suite._watch(1, 1, "x", 0, 0, set(), 0)
         hung.assert_not_called()
 
     def test_those_who_wait_see_the_program_and_not_its_arguments(self):
@@ -160,11 +189,12 @@ class Hung(unittest.TestCase):
         said += second.stderr.read()
         second.communicate()
         first.communicate(timeout=PATIENCE)
-        self.assertIn(f"held for {Path(sys.executable).name} for", said)
+        self.assertIn("held for bash for", said)
         self.assertNotIn("s3cret", said)
 
     def test_status_says_who_holds_the_line(self):
         engine = fake_engine(self.store)
+        engine.qa_waits.return_value = False
         self.store.save(Run("r", "1", "/r", "main", {"steps": []}, worktree=str(self.work)))
         process = self.spawn("import time; time.sleep(60)", **{suite.IDLE: "60"})
         self.addCleanup(process.communicate)
@@ -176,7 +206,7 @@ class Hung(unittest.TestCase):
                 show_status(engine, {"repos": {}})
                 show_status(engine, {"repos": {}}, as_json=True)
         text, data = said.getvalue().split("{", 1)
-        self.assertRegex(text, rf"(?m)^suite    r/1 has run {Path(sys.executable).name} in the line for full test suites for ")
+        self.assertRegex(text, rf"(?m)^suite    r/1 has run bash in the line for full test suites for ")
         self.assertEqual(json.loads("{" + data)["suite"]["run"], "r/1")
         self.assertLess(time.time() - json.loads("{" + data)["suite"]["since"], 60)
 

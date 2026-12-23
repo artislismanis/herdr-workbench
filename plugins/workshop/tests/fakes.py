@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
 from workshop.features import plan_check  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop import shell, transcripts  # noqa: E402
+from workshop import shell, suite, transcripts  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 
 Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
@@ -179,6 +179,7 @@ class FakeTools:
         self.commands, self.stopped, self.limits = [], [], []
         self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails, self.blocked, self.edited_under = [], [], [], [], False, [], []
         self.dead = set()  # pids of commands that were killed
+        self.lined = []  # the start and end of each wait in line for a full suite
         self.touched_files, self.touched_between, self.held = [], (), {}  # held: name -> what HEAD holds there
         self.edited_files = []
         self.changed, self.commits, self.pushes = [], [], 0
@@ -296,6 +297,9 @@ class FakeTools:
         self.then = then
         self.limits.append((limit, stack_dump))
         return 4242
+
+    def in_line(self, work, since, until):
+        return suite.in_line(self.lined, since, until)
 
     def running(self, pid):
         return pid not in self.dead

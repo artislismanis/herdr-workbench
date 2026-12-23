@@ -702,8 +702,8 @@ class Turn:
         self.place: Path | None = None
         self.mine: Any = None
 
-    def take(self, patience: float = 0, say: Callable[[str], None] | None = None, saving: bool = False) -> bool:
-        """Without patience it never goes ahead of one waiting. With it, it waits its turn, and says who holds the lock once. Where the code on disk changed since this started, it lets go and says no: a tick or an update ran meanwhile, and the next run picks the work up with the new code. A save of an act already done (`saving`) runs whatever the code."""
+    def take(self, patience: float = 0, say: Callable[[str], None] | None = None, saving: bool = False, waiting: Callable[[], None] | None = None) -> bool:
+        """Without patience it never goes ahead of one waiting. With it, it waits its turn, and says who holds the lock once. Where the code on disk changed since this started, it lets go and says no: a tick or an update ran meanwhile, and the next run picks the work up with the new code. A save of an act already done (`saving`) runs whatever the code. `waiting` is called at each look that finds the lock taken."""
         deadline = time.monotonic() + patience
         if patience:
             self._join()
@@ -718,6 +718,8 @@ class Turn:
                 if patience and not told and say:
                     told = True
                     say(busy(self.root))
+                if waiting:
+                    waiting()
                 if time.monotonic() >= deadline:
                     return False  # another tick has this, or this one waited long enough
                 time.sleep(0.2)

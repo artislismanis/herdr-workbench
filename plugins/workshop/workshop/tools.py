@@ -119,7 +119,7 @@ KILLS = (
     "Bash(*kill 0*)", "Bash(*kill * 0*)", "Bash(*kill * -$*)", *(f"Bash(*kill * -{digit}*)" for digit in "123456789"), "Bash(*kill -- -*)",
 )
 # Run by path, so the repo's command gets no PYTHONPATH of workshop's.
-HUNG = 128 + signal.SIGRTMAX  # the exit code a shell gives a suite that workshop stopped for no progress
+HUNG = 128 + signal.SIGRTMAX  # the exit code a shell gives a suite that workshop stopped
 HOLD = "import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import hold; sys.exit(hold(sys.argv[1:]))"
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
 RESET_RULE = "Bash(*{} reset-auto*)"
@@ -505,6 +505,12 @@ def _unmarked() -> dict[str, tuple[str, ...]]:
     return {name: ("", " *", "'*", '"*', ">*", "<*", "&*", "\t*") for name, one in added.items() if not one.reads and name not in ACTING}
 
 
+def behind_suite(rules: Iterable[str]) -> list[str]:
+    """Deny rules, and a form behind `workshop suite` for each on `uv run` or `uvx`, the two starts it accepts that run any program. One form for both, as settings on a command line have a size limit."""
+    rules = list(rules)
+    return list(dict.fromkeys([*rules, *(f"Bash(*workshop suite *uv*{rule.partition('*')[2]}" for rule in rules if rule.startswith(("Bash(uv run *", "Bash(uvx *")))]))
+
+
 def acting_rules(grant: Iterable[str] = (), spared: tuple[str, ...] = (), scans: bool = True) -> list[str]:
     """The deny rules on the commands that act for the person, less those of the commands in `grant`, and on the herdr commands that type into a pane, as written plain or with a flag. `spared` lifts the plain form only."""
     trailing = [f"{words}* --session{end}*" for words in dict.fromkeys((*KEPT_DRIVES, *spared)) for end in (" ", "=")]  # herdr reads --session after them too
@@ -521,7 +527,7 @@ def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     forms = (command, re.sub(r"[ \t]+", " ", command))
     split = (part.strip() for form in forms for part in [*_parts(form), *re.split(r"[&|;()\n]", form)])  # docs/reference/safety.md: both splits, as the finer one cuts through quotes
     parts = {part for part in split if "workshop" in part or "herdr" in part}  # every acting rule names one
-    patterns = [rule[len("Bash("):-1] for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW)]
+    patterns = [rule[len("Bash("):-1] for rule in behind_suite(rule for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW))]
     return any(_glob(pattern, part) for pattern in patterns for part in parts)
 
 
@@ -646,7 +652,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     pushes = _base_pushes((base, *(BASES if bases else ())))
-    deny = [rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
+    deny = behind_suite(rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)) + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "hooks": hide_hooks(), "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -794,7 +800,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     # An earlier read-only step's, which would lock a builder out of the code, and another's on hidden tests, which would lock out their writer.
     kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
     # The acting rules ride in the launch flags alone: deny rules from the flags and this file add up, so a talk session in the worktree would be refused them.
-    acting = set(acting_rules())
+    acting = set(behind_suite(acting_rules()))
     kept = [rule for rule in kept if rule not in acting]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, acting=False)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
@@ -1104,7 +1110,7 @@ class Tools:
         settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
-        settings["permissions"]["deny"] = [*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())]
+        settings["permissions"]["deny"] = behind_suite([*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())])
         settings["hooks"] |= LEAD_HOOK if resume else {}
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
@@ -2117,6 +2123,12 @@ class Tools:
             watch = [LINE_WATCH, "sh", str(pid), str(finished), str(math.ceil(limit) + 1), then, str(line)] if line else [WATCH, "sh", str(pid), str(finished), str(math.ceil(time.time() + limit) + 1), then]
             subprocess.Popen(["sh", "-c", *watch], cwd=work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return pid
+
+    def in_line(self, work: Path, since: float, until: float) -> float:
+        """The seconds between the two that commands of this worktree stood in line for a full test suite."""
+        from . import suite  # here, as it imports this file
+
+        return suite.in_line(suite.waits(work, since), since, until)
 
     def running(self, pid: int) -> bool:
         """Whether a command started here is still there. One that ended has written its exit code, unless it was killed."""

@@ -912,6 +912,7 @@ class Status(unittest.TestCase):
         engine.store.all.return_value = [run]
         engine.store.exists.return_value = False
         engine.throttle.hold_new.return_value = "5h pace"
+        engine.qa_waits.return_value = False
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}), contextlib.redirect_stdout(io.StringIO()) as out:
             cli.state_root().mkdir(parents=True)
             (cli.state_root() / "skipped.json").write_text('{"r/9": "blocked by #3."}', encoding="utf-8")
@@ -920,7 +921,7 @@ class Status(unittest.TestCase):
         self.assertEqual(shown["held"], "5h pace")
         self.assertEqual(shown["skipped"], {"r/9": "blocked by #3."})
         self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
-        self.assertEqual(set(shown), {"runs", "held", "skipped", "kept", "unpushed", "suite"})
+        self.assertEqual(set(shown), {"runs", "held", "skipped", "kept", "unpushed", "suite", "suite_waits"})
         self.assertEqual(set(shown["runs"][0]), RUN_KEYS)
 
     def test_a_held_run_is_listed_as_held_with_the_run_it_waits_on_and_for_how_long(self):
@@ -929,6 +930,7 @@ class Status(unittest.TestCase):
         engine.clock.return_value = 7300.0
         engine.throttle.hold_new.return_value = ""
         engine.kept_why.return_value = ""
+        engine.qa_waits.return_value = False
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": tempfile.mkdtemp()}), mock.patch.multiple(cli, your_pile=mock.Mock(return_value=""), running=mock.Mock(return_value=[])), mock.patch.object(cli.lead, "pending", return_value=[]), mock.patch.object(cli.reconcile, "pending", return_value=[]), mock.patch.object(cli.followups, "waiting", return_value=[]), contextlib.redirect_stdout(io.StringIO()) as out:
             cli.show_status(engine, {})
         self.assertEqual(out.getvalue(), "held      r/7 qa Waits for 8. Held for 2h.\n")
