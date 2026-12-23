@@ -1737,7 +1737,7 @@ class Tools:
         run("herdr", "agent", "prompt", name, text, "--wait", "--until", "working", "--timeout", "60000")
 
     def changes(self, work: Path) -> list[str]:
-        lines = run("git", "status", "--porcelain", "--untracked-files=all", cwd=work, timeout=pack.SECONDS).splitlines()
+        lines = run("git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", cwd=work, timeout=pack.SECONDS).splitlines()
         return sorted(line for line in lines if not any(f"{g}/" in line for g in GENERATED))
 
     def unseen_work(self, work: Path, main: Path) -> str:
