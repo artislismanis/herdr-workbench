@@ -101,7 +101,7 @@ def consult(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
                 copy.unlink()
         except STOPS as why:
             if copy.is_dir():
-                stays[str(copy)] = " ".join(str(why).split())
+                stays[str(copy)] = " ".join(str(why).encode(errors="backslashreplace").decode().split())
     engine.store.write(STATE, {"looked": looked, "stays": stays})
     return {"closed": over} if over else {}
 
