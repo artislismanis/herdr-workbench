@@ -109,6 +109,13 @@ class Running(Case):
         verdict = "CHANGES_NEEDED" if any(kind == "blocking" for _, kind, _ in findings) else "PASS"
         return self.finish_agent(run, run.step_agent, step, f"## Findings\n\n{blocks}VERDICT: {verdict}\n")
 
+    def fixed(self, run):
+        """A build that changes a file `ai-review` reviewed, so it reads again."""
+        self.tools.touched_files = ["file.py"]
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.tools.touched_files = []
+        return run
+
     def test_each_round_gets_the_prompt_of_its_arm(self):
         for arm, has, lacks in (("trial", LIGHT, STRICT), ("main", STRICT, LIGHT)):
             with self.subTest(arm=arm):
@@ -176,11 +183,11 @@ class Running(Case):
         run = self.review(run, ("F1", "note", "a slow loop"))
         self.assertEqual((run.current["id"], self.engine._gaps(run)), ("security", ["- a slow loop"]))
         run = self.finish_agent(run, run.step_agent, "security", "## Findings\n\n### F1 blocking: a leak\n\nfile.py:1\n\nVERDICT: CHANGES_NEEDED\n")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.fixed(run)
         run = self.review(run, ("F2", "note", "a vague name"))
         self.assertEqual(self.engine._gaps(run), ["- a slow loop", "- a vague name"])
         run = self.finish_agent(run, run.step_agent, "security", "## Findings\n\n### F2 blocking: a leak\n\nfile.py:2\n\nVERDICT: CHANGES_NEEDED\n")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.fixed(run)
         self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n## Addressed\n\n- F1 fixed: a\n\nVERDICT: PASS\n")
         self.assertEqual(self.engine._gaps(run), ["- a vague name"])
 
@@ -408,9 +415,10 @@ class Refused(Running):
         run = self.review(run, ("F1", "note", "a slow loop"), ("F2", "note", "a lost row"))
         run = self.finish_agent(run, run.step_agent, "security", "## Findings\n\n### S1 blocking: a leak\n\nfile.py:1\n\nVERDICT: CHANGES_NEEDED\n")
         self.rate("high")
-        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.fixed(run)
         self.assertEqual(self.engine._gaps(run), ["- a slow loop", "- a lost row"])
         run = self.review(run, ("F2", "blocking", "a lost row"))
+        run = self.finish_agent(run, run.step_agent, "security", "## Findings\n\nVERDICT: PASS\n")
         self.assertEqual(run.current["id"], "implement")
         self.assertEqual(self.engine._gaps(run), ["- a slow loop"])
 

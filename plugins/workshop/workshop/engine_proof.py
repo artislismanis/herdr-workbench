@@ -9,7 +9,7 @@ from typing import Any
 from . import hidden
 from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
 from .pipeline import REPO_STANDARDS
-from .proof import criteria, regression, resolved, table_problems, weakened, weakenings
+from .proof import criteria, regression, resolved, table_problems, weakened, weakenings, from_another
 from .review import section, with_needs_you
 from .shell import Offline
 from .store import Run
@@ -335,10 +335,9 @@ class Proof:
         """
         self._keep_section(run, "Disputed", DISPUTED)
         kept = self.store.files(run) / DISPUTED
-        others = "|".join(re.escape(s["id"]) for s in run.pipeline["steps"] if s["id"] != step["id"])
-        if not kept.exists() or not others:
+        named = from_another(run.pipeline["steps"], step["id"])
+        if not kept.exists() or not named:
             return
-        named = re.compile(rf"[-*] +F\d+ +from +`?(?:{others})(?![\w-])", re.IGNORECASE)
         heading, *lines = kept.read_text(encoding="utf-8").splitlines()
         mine: list[str] = []
         dropping = False

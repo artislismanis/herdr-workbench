@@ -338,6 +338,7 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
         if found is None:
             return None
         retry, seen["suggest"] = found.get("retry") is True, str(found.get("why") or "").strip()
+        blocking += engine._held_blocking(run, "ai-review")
         note = "\n".join(["The builder must fix each of these blocking findings. They stay blocking until the code does:", *(f"- {f['id']}: {f['summary']}" for f in blocking)])
         posted = f"The lead agent sent it back to fix {', '.join(f['id'] for f in blocking)}."
     return {"seen": seen, "retry": retry, "note": note, "posted": posted, "step": "ai-review"}

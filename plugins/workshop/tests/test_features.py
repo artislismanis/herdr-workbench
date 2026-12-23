@@ -150,17 +150,6 @@ class OnTheEngine(Case):
                 self.assertIn(f"features/abad.py {hook} failed: ValueError: boom", [line.get("reason") for line in self.engine.store.history()])
 
 
-def entries(text):
-    """Each usage entry, as ` | ` also splits the flags inside square brackets."""
-    found, word = [], ""
-    for part in text.removeprefix("Usage: workshop ").split(" | "):
-        word = f"{word} | {part}" if word else part
-        if word.count("[") == word.count("]"):
-            found.append(word)
-            word = ""
-    return found
-
-
 PLUGIN = Path(__file__).resolve().parents[1]
 ECHO = """from . import Command
 
@@ -212,7 +201,7 @@ class Added(unittest.TestCase):
     def test_its_command_runs_and_help_prints_its_usage(self):
         with added(echo=ECHO):
             self.assertEqual(run("echo", "hi"), (0, "echo hi", ""))
-            self.assertIn("echo <word>", entries(run("help")[1]))
+            self.assertIn("echo <word>", cli.forms(run("help")[1]))
             code, out, err = run("echo")
         self.assertEqual((code, out), (2, ""))
         self.assertIn("echo <word>", err)

@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import answers, lead, merging, rules, tick, transcripts, workstreams  # noqa: E402
+from workshop import answers, lead, merging, profiles, rules, tick, transcripts, workstreams  # noqa: E402
 from workshop.tools import Uncompared  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
@@ -1293,6 +1293,30 @@ class TicketCi(Case):
         self.assertEqual((run.current["id"], run.phase, run.started_at, self.tools.pushes), ("ci", "pushed", self.now, pushes + 1))
         self.assertEqual([s["id"] for s in run.pipeline["steps"]].count("fix-conflict"), 0)
         self.assertEqual(run.base_tip, "")
+        self.tools.mergeable, self.tools.ci = "MERGEABLE", self.GREEN
+        self.assertEqual(self.later(run).status, "done")
+
+    def test_a_fixed_clash_is_read_by_both_reviewers_before_its_checks(self):
+        run = self.clashing()
+        cell = profiles.build("M-medium", profiles.shipped()["M-medium"])
+        run.pipeline["steps"].insert(run.index_of("ai-review") + 1, next(s for s in cell["steps"] if s["id"] == "security"))
+        run.step += 1
+        run.reads = {"ai-review": ["before", "PASS"], "security": ["before", "PASS"]}
+        self.engine.store.save(run)
+        self.tools.tree = "merged"
+        self.tools.touched = lambda work, before, after: [] if before == after else ["a.py"]
+        pushes, prompted = self.tools.pushes, len(self.tools.prompts)
+        run = self.resolved(self.later(run))
+        self.tools.behind = 1  # `ci` has the merge to push
+        run = self.qa_passes(run)
+        for reviewer in ("ai-review", "security"):
+            self.assertEqual(run.current["id"], reviewer)
+            if reviewer == "security":
+                self.assertIn("- PASS: goes on to ci", (self.kept() / "where.md").read_text(encoding="utf-8"))
+            run = self.finish_agent(run, run.step_agent, reviewer, "VERDICT: PASS\n")
+        self.assertEqual((run.status, run.current["id"], run.phase, self.tools.pushes - pushes, run.base_tip), ("running", "ci", "pushed", 1, ""))
+        self.assertEqual(len(self.tools.prompts) - prompted, 3)  # the clash fix, then one read each
+        self.assertNotIn("fix-conflict", [s["id"] for s in run.pipeline["steps"]])
         self.tools.mergeable, self.tools.ci = "MERGEABLE", self.GREEN
         self.assertEqual(self.later(run).status, "done")
 
