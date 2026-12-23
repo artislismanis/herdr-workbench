@@ -26,7 +26,7 @@ Commit: <full sha>
 
 The verdict is `safe` or `not safe`. The check stops and writes nothing if its report has no clear verdict. A report needs one verdict line outside code. Its `## Findings` section holds findings alone. A `safe` also needs `## Not tested`, and no finding that blocks or `needs you`.
 
-A finding blocks only where it says [why it blocks](blocking_lines.md). Workshop turns the others into notes, under `## Turned into notes` in `second-check.md`. The report of the checker does not change.
+A finding blocks only where it says [why it blocks](blocking_lines.md). It needs all three of the lines `Reached by:`, `Costs:` and `Caused by:`. Four kinds of fault need none of them, and say so on an `Always blocks:` line. Workshop turns the others into notes, under `## Turned into notes` in `second-check.md`. The report of the checker does not change.
 
 A `NOT_SAFE` with nothing but notes counts as `safe`. One with no finding at all stays `not safe`.
 

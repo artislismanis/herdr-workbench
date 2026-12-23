@@ -53,6 +53,15 @@ class Prompts(unittest.TestCase):
         for name in ("ai-review.md", "ai-re-review.md", "security.md", "security-re-review.md", "independent-review.md"):
             self.assertNotIn(ASKED, contract_text(name))
 
+    def test_the_pages_and_the_row_name_the_lines(self):
+        root = Path(__file__).resolve().parents[3]
+        pages = {name: (root / "plugins/workshop/workshop/features" / name).read_text(encoding="utf-8") for name in ("trial.md", "second_check.md")}
+        pages["workflow.md"] = next(line for line in (root / "docs/reference/workflow.md").read_text(encoding="utf-8").splitlines() if line.startswith("| Second check |"))
+        for page, text in pages.items():
+            for name in (*LINES, "Always blocks"):
+                with self.subTest(page=page, name=name):
+                    self.assertIn(f"`{name}:`", text)
+
 
 class Lines(unittest.TestCase):
     def lacks(self, *body, **how):
