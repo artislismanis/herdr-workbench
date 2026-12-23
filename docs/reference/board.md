@@ -61,11 +61,11 @@ A stop's card numbers its rows. A number picks a row and `enter` sends it. With 
 
 A card stays until you close it or answer it. While a card is open, the next question of a run you answered waits. So does the offer to keep an answer. A recommended row ends in `(recommended)`. The mark is never sent.
 
-`enter` sends your answer only while the run is still at that stop. Your answer waits its turn while another command runs. The board checks the stop again before it sends. If the run has moved on, the board sends nothing and says so. The message holds the words you typed, so you can copy them. If the run has stopped again, the board opens the card for that stop. That card waits while another card is open. Nothing is typed in it. A `You typed:` line shows your old words until the card closes. This can reopen a card you've closed.
-
-A card that opens by itself takes no `enter` for its first second. Other keys work at once, and a card you open with a key has no wait. A `d` card on a run that waits for your turn holds to that turn. A new turn counts as moved on.
+`enter` sends your answer only while the run is still at that stop. Your answer waits its turn while another command runs. The board checks the stop again before it sends. If the run has moved on, the board sends nothing and says so. The drop card from `d` follows the same rule on your turn. A new turn there counts as moved on. The message holds the words you typed, so you can copy them. If the run has stopped again, the board opens the card for that stop. That card waits while another card is open. Nothing is typed in it. A `You typed:` line shows your old words until the card closes. This can reopen a card you've closed.
 
 That message and a failure message stay until you press a key. Resizing the window leaves them up. Until you press a key, any later message is added to it. So you don't lose one you haven't read.
+
+Some cards open by themselves and ignore `enter` for one second. These are the card for a new stop, a next question, the keep offer, the size card and the second merge ask. Other keys work at once, and a card you open has no wait.
 
 A stop's card also has links, each only where it has something to open. Each takes a click or a key, and the card stays.
 
