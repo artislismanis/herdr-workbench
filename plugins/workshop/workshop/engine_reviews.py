@@ -442,6 +442,7 @@ class Reviews:
         """A delivery goes back into the pipeline on your word in self-review."""
         self._end_review(run.repo, run.pr, run)
         self._cost_self_review(run)
+        self._end_github_wait(run)
         self._lose_go(run, "went back to work after self-review")
         if run.opened:  # back to a draft, so reviewers wait and the result comes back to you before it reopens
             self.tools.mark_draft(Path(run.worktree), run.pr)

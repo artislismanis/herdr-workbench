@@ -84,6 +84,7 @@ def back_to_build(engine: Engine, run: Run, step: dict[str, Any] | None) -> bool
         return False
     run.step, run.phase, run.next_prompt, run.sent_back, run.senders = ran[-1], "", "", "", []
     run.rounds += 1
+    engine._end_github_wait(run)
     engine.store.event(run, "sent_back", step=steps[ran[-1]]["id"], by="note", verdict="REJECTED")
     return True
 
@@ -110,7 +111,8 @@ def _end_work(engine: Engine, run: Run) -> str:
     if step and step["kind"] in ("agent", "command", "proof"):
         run.phase = ""
     engine._end_wait(run)
-    run.queued_at, run.queued_prompt, run.held, run.wake_at, run.deadline_from, run.agent_seen, run.stalled = 0.0, "", "", 0.0, 0.0, "", False
+    engine._end_github_wait(run)
+    run.queued_at, run.queued_prompt, run.wake_at, run.deadline_from, run.agent_seen, run.stalled = 0.0, "", 0.0, 0.0, "", False
     run.end_hold()
     return wrong
 

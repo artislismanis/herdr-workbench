@@ -332,6 +332,7 @@ class Interventions:
 
     def _drop(self, run: Run, reason: str, person: bool) -> Run:
         run.queued_at, run.queued_prompt = 0.0, ""
+        self._end_github_wait(run)
         self._rearm(run)
         if person:
             self._intervened(run, "drop")
@@ -558,6 +559,7 @@ class Interventions:
             run.end_hold()
             run.deadline_from, run.agent_seen, run.stalled = 0.0, "", False
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
+        self._end_github_wait(run)
         run.sent_to(at)
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         if not go:  # features/note.md, "A note cut short can leave the run stopped"

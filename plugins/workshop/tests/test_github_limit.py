@@ -20,6 +20,7 @@ from workshop import shell, sources
 from workshop.board import Board
 from workshop.engine_base import MOVED
 from workshop.engine_keeping import UPDATES
+from workshop.features import note
 from workshop.features.github_limit import Meter, clock_time
 from workshop.merging import finish_merges
 from workshop.pipeline import load
@@ -316,6 +317,79 @@ class CiAnswer(test_engine_keeping.FixingCi):
                 self.assertEqual((run.status, run.head_owed), ("parked", ""), run.reason)
                 self.assertIn(MOVED, run.reason)
                 self.assertEqual((self.tools.pushes, self.tools.followed, getattr(self.tools, "merged_in", [])), before)
+
+    def test_your_answer_does_not_push_the_fix_a_note_sends_the_run_back_for(self):
+        run = self.held_answer("")
+        pushes = self.tools.pushes
+        note.note(self.engine, ["note", run.key, "Fix it another way."])
+        run = self.later(self.engine.store.load("r", run.key))
+        self.assertEqual(run.current["id"], "fix-ci", run.reason)
+        self.tools.edited_checks["origin/their-branch"], self.tools.behind = ["pytest.ini"], 1
+        run = self.agent_says(run, "FIXED")
+        self.assertEqual((run.status, run.current["id"], self.tools.pushes), ("waiting", "ci", pushes), run.reason)
+
+    def test_each_way_off_a_step_ends_the_whole_wait(self):
+        def note_back(run):
+            run.guidance = [{"text": "Again.", "read": False, "planned": False}]
+            self.assertTrue(note.back_to_build(self.engine, run, run.current))
+            return run
+
+        def note_end(run):
+            note._end_work(self.engine, run)
+            return run
+
+        def reviews(run):
+            run.reads = {"fix-ci": ["tree", "PASS"]}
+            with mock.patch("workshop.engine_together.is_security", lambda step: step["id"] == "fix-ci"), mock.patch.object(self.engine, "_act_on_reviews", return_value=True):
+                self.assertTrue(self.engine._reviews_hold(run, run.current))
+            return run
+
+        def take_back(run):
+            self.engine._take_back(run, "Back.")
+            return run
+
+        def clash(run):
+            self.engine._add_clash_fix(run, self.root, "newbase", [])
+            return run
+
+        def end_fixes(run):
+            self.engine._end_fixes(run.pr, "merged")
+            return self.engine.store.load("r", run.key)
+
+        def end_review(run):
+            run.independent = True
+            self.engine.save(run)
+            self.engine._end_review("r", run.pr)
+            return self.engine.store.load("r", run.key)
+
+        def restart(run):
+            ended = lambda: sum(e["type"] == "held" and not e["reason"] for e in self.engine.store.events(run))
+            before = ended()
+            self.engine.start("r", run.key, self.root, "main", load("fix-ci"), self.source, restart=True, pr=self.URL, fixing=True)
+            self.assertEqual(ended(), before + 1)  # the run replaced leaves no wait open in the log
+            return self.engine.store.load("r", run.key)
+
+        ways = {
+            "park": lambda run: (self.engine._park(run, "Stop."), run)[1],
+            "note back to build": note_back,
+            "note ends the work": note_end,
+            "send back": lambda run: self.engine._send_back(run, "", "fix-ci", stopped=True, go=False),
+            "drop": lambda run: self.engine._drop(run, "", person=False),
+            "restart": restart,
+            "reviews": reviews,
+            "take back": take_back,
+            "clash fix": clash,
+            "PR over": end_fixes,
+            "review ended": end_review,
+        }
+        for way, leave in ways.items():
+            with self.subTest(way):
+                self.setUp()
+                run = self.held_answer("")
+                run.ci_owed = True
+                self.assertTrue(run.held and run.github_until and run.head_owed)
+                run = leave(run)
+                self.assertEqual((run.held, run.github_until, run.head_owed, run.ci_owed), ("", 0.0, "", False))
 
     def test_workshops_update_during_the_wait_is_taken(self):
         run = self.held_answer()

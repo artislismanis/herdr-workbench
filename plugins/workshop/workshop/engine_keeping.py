@@ -111,7 +111,8 @@ class Keeping:
                 continue
             self._end_wait(review)
             review.status, review.landed, review.reason, review.phase = "done", "dropped", "", ""
-            review.held, review.blocked_at, review.queued_at, review.queued_prompt, review.wake_at = "", 0.0, 0.0, "", 0.0
+            self._end_github_wait(review)
+            review.blocked_at, review.queued_at, review.queued_prompt, review.wake_at = 0.0, 0.0, "", 0.0
             self.store.event(review, "dropped", reason="Another run is changing the PR. The review starts again after it.")
             self.save(review)
             self._release(review)
@@ -211,6 +212,7 @@ class Keeping:
         run.base_tip, run.clash_head, run.clashes = tip, self.tools.head(work), run.clashes + 1
         run.step, run.phase, run.next_prompt, run.sent_back, run.rerun_red, run.qa_failed_tree = start, "", "", "", "", ""
         run.loops.pop("qa", None)  # rounds the build used up aren't this merge's
+        self._end_github_wait(run)
         run.fix_read = False
         if not files:
             try:

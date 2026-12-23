@@ -105,6 +105,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent, together=True)
         if old:
+            self._end_github_wait(old)  # the new run starts with none of it
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
@@ -634,13 +635,17 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         run.held = f"GitHub's hourly limit holds it, until {datetime.fromtimestamp(run.github_until):%H:%M} at the latest."
         self.store.event(run, "held", reason=run.held)
 
-    def _park(self, run: Run, reason: str, yours: bool = False) -> None:
-        # Reported once: a parked run waits for a person, it never retries by itself.
-        self._end_wait(run)
+    def _end_github_wait(self, run: Run) -> None:
+        """Ends the whole wait, as each way off a step must: features/github_limit.md."""
         if run.held or run.github_until:  # or `status` would give the wait over why it stopped
             run.held, run.github_until = "", 0.0
             self.store.event(run, "held", reason="")
-        run.head_owed = ""
+        run.head_owed, run.ci_owed = "", False
+
+    def _park(self, run: Run, reason: str, yours: bool = False) -> None:
+        # Reported once: a parked run waits for a person, it never retries by itself.
+        self._end_wait(run)
+        self._end_github_wait(run)
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)
