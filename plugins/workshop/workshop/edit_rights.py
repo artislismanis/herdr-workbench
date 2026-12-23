@@ -24,7 +24,8 @@ PLUGIN_FILES = ("plugin.json", "marketplace.json", "hooks.json", "monitors.json"
 KEY = re.compile(r"([A-Za-z][\w-]*):(?: +(.*?))? *", re.ASCII)
 VALUE = re.compile(r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|\[.*\]|\{.*\}|[^\s"'\[{&*!%@`#].*?|)(?:(?:^| +)#.*)?""")
 EMPTY = re.compile(r"""(?:""|''|null|~|[|>][-+\d]*)?""", re.IGNORECASE)
-SHELL = [re.compile(form, re.MULTILINE | re.DOTALL) for form in (r"(?<!\S)!`([^`]+)`", r"```!(.*?)(?:```|\Z)", r"^[ \t]*~~~+!(.*?)(?:^[ \t]*~~~|\Z)")]
+SHELL = [re.compile(form, re.MULTILINE | re.DOTALL) for form in (r"(?<![^\s\ufeff])(?=!`([^`]+)`)", r"(?=```!(.*?)(?:```|\Z))", r"^(?=[ \t]*~~~+!(.*?)(?:^[ \t]*~~~|\Z))")]  # each match is empty, so no mark hides another
+MARKS = ("!`", "```!")  # the marks of the first two forms
 
 Found = Iterator[tuple[str, str, str]]  # a label, what changed, and words for after the file's name
 
@@ -52,15 +53,15 @@ def counted(found: list[tuple[str, str]]) -> str:
 
 def _parts(path: str, old: list[Any], new: list[Any]) -> list[Callable[[], Found]]:
     *folders, name = path.split("/")
-    inside = folders[len(folders) - folders[::-1].index(".claude") :] if ".claude" in folders else []
     if name == ".mcp.json" or name == "settings.json" and folders[-1:] == [".claude"]:
         was, now = _settings(old), _settings(new)
         own = {"mcpServers": _servers} if name == ".mcp.json" else {"permissions": _permissions, "hooks": _hooks}
         return [partial(_unread, old, new), *(partial(own.get(key, partial(_setting, key)), was, now) for key in dict.fromkeys([*own, *was, *now]))]
     parts = [partial(_script, name, old, new)]
-    if name.lower() == "skill.md" or name.endswith(".md") and inside[:1] in (["commands"], ["agents"]):
-        agent = inside[:1] == ["agents"]
-        parts += [partial(_tops, old, new, agent), *([] if agent else [partial(_shell, old, new)])]
+    if name.lower().endswith(".md") and ".claude" in folders:
+        agent = "/.claude/agents/" in f"/{path}"
+        command = name.lower() == "skill.md" or "/.claude/commands/" in f"/{path}"
+        parts += [*([partial(_tops, old, new, agent)] if agent or command else []), partial(_shell, old, new, command)]
     return parts
 
 
@@ -206,9 +207,13 @@ def _script(name: str, old: list[Any], new: list[Any]) -> Found:
         yield SCRIPT if old else NEW_SCRIPT, "", ", which an agent may run" if new else GONE
 
 
-def _shell(old: list[Any], new: list[Any]) -> Found:
-    was, now = (Counter((match[0], match[1].strip()) for form in SHELL for match in form.finditer(_text(side))) for side in (old, new))
-    yield from ((RUNS, f"`{command}`", "") for _, command in now - was)
+def _shell(old: list[Any], new: list[Any], command: bool) -> Found:
+    """The new commands. Unread where the file has more marks than that, so a form this doesn't know is never no change."""
+    was, now = (Counter((form, match[1].strip()) for form in SHELL * command for match in form.finditer(_text(side))) for side in (old, new))
+    came = now - was
+    yield from ((RUNS, f"`{said}`", "") for _, said in came)
+    if sum(_text(new).count(mark) for mark in MARKS) > sum(count for (form, _), count in came.items() if form in SHELL[:2]):
+        raise Unread
 
 
 def _top(text: str) -> dict[str, tuple[str, str]]:

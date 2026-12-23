@@ -45,6 +45,7 @@ Read the diff too, even where the list is empty.
 - The list has the name of a script, and not what it does.
 - A script is a file you can execute or one that starts with `#!`. A file whose name lacks a data ending, such as `.md` or `.json`, is one too. A hook can run a data file, and the list doesn't call that a script.
 - At the top of a skill, command or agent file, workshop reads simple `key: value` lines. A key in quotes or a key given twice gives `Can't read:`.
+- Workshop counts each `` !` `` and `` ```! `` in a changed Markdown file under `.claude`. Where they outnumber the new commands in the list, it prints `Can't read:`. Plain text counts, and so does a mark from before the diff.
 - A changed `plugin.json`, `marketplace.json`, `hooks.json`, `monitors.json` or `.lsp.json` gives `Can't read:`.
 
 ### The PR text names each file a yes changed

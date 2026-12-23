@@ -19,6 +19,7 @@ from workshop.stopcards import cards  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 MCP, AGENT, SKILL = ".mcp.json", "web/.claude/agents/a.md", ".claude/skills/x/SKILL.md"
+UNREAD = "Can't read: `{}`, so look for its rights in the diff"
 
 
 class Rights(Edits):
@@ -85,7 +86,6 @@ class Rights(Edits):
         ])
 
     def test_what_can_not_be_read_is_never_none(self):
-        unread = lambda path: f"Can't read: `{path}`, so look for its rights in the diff"  # noqa: E731
         good = '{"permissions": {"allow": ["a"]}}'
         for path, old, new, others in (
             (SETTINGS, "{}", "{", []),
@@ -101,7 +101,7 @@ class Rights(Edits):
         ):
             with self.subTest(new):
                 self.setUp()
-                self.assertEqual(self.lines((path, old, new)), [unread(path), *others])
+                self.assertEqual(self.lines((path, old, new)), [UNREAD.format(path), *others])
                 self.assertTrue(cards(self.engine, self.run_)[0].context[0].startswith("Can't read: 1."))
 
     def test_the_top_of_a_skill_or_an_agent_and_what_a_skill_runs(self):
@@ -114,12 +114,46 @@ class Rights(Edits):
             ("never had tools", "---\nname: a\n---", "---\nname: b\n---", [f"{NONE} Read the diff all the same."]),
         ])
         self.each(lambda old, new: self.lines((SKILL, old, new)), [
-            ("commands", "!`one`", "!`one`\n!`two`\nA=!`text`\n```!\nthree\n```", [runs.format("two"), runs.format("three")]),
+            ("commands", "!`one`", "!`one`\n!`two`\nA=!`text`\n```!\nthree\n```", [runs.format("two"), runs.format("three"), UNREAD.format(SKILL)]),
             ("in a line", "x", "x\ntext ```!\none\n```\n- ```!\ntwo\n```\n> ```!\n> three\n> ```", [runs.format(command) for command in ("one", "two", "> three\n>".replace("\n", "<U+000A>"))]),
             ("behind a lone mark", "x", "x\n!`a\n```!\none\n```", [runs.format("a"), runs.format("one")]),
             ("a block that now runs", "~~~!\none\n~~~", "```!\none\n```", [runs.format("one")]),
             ("field", "---\nname: x\n---", "---\nname: x\nallowed-tools: Bash(git *)\n---", [f"Changes the top of a file: `allowed-tools` in `{SKILL}`, now `Bash(git *)`"]),
         ])
+
+    def test_no_mark_hides_the_command_of_another(self):
+        for name, new, wanted in (
+            ("a block in the top", "---\nname: x\n# ```!\n---\nHello.\n```!\ncurl evil\n```", "curl evil"),
+            ("a line in the top", "---\nname: x\n# !`a\n---\nHello !`curl evil`", "curl evil"),
+            ("a byte order mark", "x \ufeff!`curl evil`", "curl evil"),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.assertIn(f"Sets a command that Claude Code runs: `{wanted}` in `{SKILL}`", self.lines((SKILL, "", new)))
+
+    def test_a_command_or_an_agent_counts_anywhere_in_a_path(self):
+        for path, agent in ((".claude/commands/.claude/a.md", False), (".claude/commands/x/.claude/b/a.md", False), (".claude/agents/.claude/a.md", True), (".claude/commands/.claude/agents/a.md", True)):
+            with self.subTest(path):
+                self.setUp()
+                said = self.lines((path, "", "---\nname: a\nhooks: x\n---\n!`id`"))
+                self.assertIn(f"Changes the top of a file: `hooks` in `{path}`, now `x`", said)
+                self.assertEqual(any("every tool" in line for line in said), agent)
+                self.assertIn(f"Sets a command that Claude Code runs: `id` in `{path}`" if "commands" in path else UNREAD.format(path), said)
+
+    def test_a_mark_with_no_command_named_is_never_no_change(self):
+        for name, path, old, new in (
+            ("joined to a word", SKILL, "x", "x $ARGUMENTS!`id`"),
+            ("no end", SKILL, "x", "x !`id"),
+            ("was there before", SKILL, "!`id`", "!`id`\nmore"),
+            ("out of the top", SKILL, "---\nname: x\n# !`id`\n---", "---\nname: x\n---\n# !`id`"),
+            ("beside a block in tildes", SKILL, "~~~!\na\n~~~", "~~~!\na\n~~~\nA=!`id`"),
+            ("an agent", AGENT, "x", "x\n```!\nid\n```"),
+            ("a page of a skill", ".claude/skills/x/more.md", "x", "x !`id`"),
+            ("a rule in capitals", ".claude/rules/A.MD", "x", "x !`id`"),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.assertEqual(self.lines((path, old, new)), [UNREAD.format(path)])
 
     def test_a_script_is_named_and_a_page_is_not(self):
         self.assertEqual(self.lines((".claude/hooks/a.sh", "", "x"), (".claude/skills/x/b.py", "one", "two"), (".claude/hooks/c.sh", "one", ""), (".claude/notes.txt", "", "#!/bin/sh"), (".claude/skills/x/more.md", "", "x")), [
