@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
-from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _review_files, _risk_line, hidden_notes
+from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, SECOND_CHECK, STOPS, _review_files, _risk_line, hidden_notes
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
 from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
@@ -103,6 +103,9 @@ class Reviews:
 
     def _finish_independent(self, run: Run) -> None:
         """A clean verdict is offered for merge at the commit the reviewer read. A blocking one waits for the tick to start a reply run. Nothing here approves or merges."""
+        if run.check_of:
+            self._finish_check(run)
+            return
         report = self.store.files(run) / "independent-review.md"
         text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
         found, said = findings(text), (verdicts(text) or [""])[-1]
@@ -130,6 +133,43 @@ class Reviews:
             "Option 2: Leave it unmerged, and say what to change.",
             "Recommendation: 1, as the review is clean.",
         ]))
+
+    def _finish_check(self, run: Run) -> None:
+        """Writes what the second check said into the folder of the run it read, and records it, as only that lands the PR. The tick sends a not safe back."""
+        report = self._report(run, run.pipeline["steps"][-1])
+        text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+        said, untested = (verdicts(text) or [""])[-1], "\n".join(section(text, "not tested")).strip()
+        blocking = {f["id"]: block for f, block in zip(findings(text) or [], finding_blocks(text).values()) if f["kind"] == "blocking"}
+        safe = said == "SAFE"
+        why = "gives no clear verdict, so it gives no `safe`." if said not in ("SAFE", "NOT_SAFE") else ""
+        if safe and (not untested or blocking or findings(text) is None):
+            why = "says SAFE, but it needs a `## Findings` section with nothing blocking and a `## Not tested` section."
+        if why:
+            run.step, run.phase = 0, ""  # so a retry reads the change again
+            raise Park(f"{report} {why}")
+        fault = "" if safe else "\n\n".join(blocking.values()) or "\n".join(section(text, "findings")).strip()
+        delivery = self.store.load(run.repo, run.check_of) if self.store.exists(run.repo, run.check_of) else None
+        if delivery and delivery.begun <= run.begun:
+            verdict = "safe" if safe else "not safe"
+            faults = f"## Findings\n\n{fault}\n\n" if fault else ""
+            (self.store.files(delivery) / SECOND_CHECK).write_text(f"Verdict: {verdict}\nCommit: {run.start}\n\n{faults}## Not tested\n\n{untested or 'The check did not say.'}\n", encoding="utf-8")
+            delivery.checked = {"head": run.start, "verdict": verdict, "findings": fault}
+            self.save(delivery)
+        self.store.event(run, "independent_verdict", verdict="PASS" if safe else "CHANGES_NEEDED", blocking=list(blocking), head=run.start, delivery=run.check_of)
+        self._release(run)
+        run.status, run.landed = "done", "reviewed"
+        self.save(run)
+
+    def _scope(self, run: Run) -> str:
+        """What a second check is told to read: the lines added since the last one, or the whole change."""
+        work, last = Path(run.worktree), self.store.load(run.repo, run.check_of).checked
+        tree = self.tools.since_checked(work, run.base, last["head"]) if last else ""
+        read = (
+            f"An earlier check read `{last['head']}`. Read only the lines added since: `git diff {tree} HEAD`, which leaves out what came in from `{run.base}`."
+            if tree
+            else f"The change is `git diff {self.tools.fork_point(work, run.base)} HEAD`."
+        )
+        return f"{read}\n\nThat check found the faults below. Say whether each still holds.\n\n{last['findings']}" if last.get("findings") else read
 
     def close_offer(self, run: Run, text: str) -> Run:
         """The merge was settled, or ended unmerged. This run has nothing else to do, so its reviewer is not asked again."""

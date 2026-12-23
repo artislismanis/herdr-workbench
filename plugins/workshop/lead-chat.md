@@ -57,7 +57,8 @@ Take each look even when nothing is building, such as while a ticket is blocked.
 Keep the work short:
 
 - At the second fault of one kind, change the design. Don't patch the next case.
-- Start the second check of a fix while the last small fix is being built. Then check only the new lines, at the final commit.
+- Where the repo sets `second_check` for the risk, workshop checks the PRs its build runs open. Don't check those by hand.
+- For any other fix, start the second check while the last small fix is being built. Then check only the new lines, at the final commit.
 - Tell an agent when its evidence is enough.
 - Write done lines that a run can finish. Name the places instead of "nothing, anywhere".
 

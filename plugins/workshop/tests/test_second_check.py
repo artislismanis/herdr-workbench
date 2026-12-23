@@ -1,0 +1,439 @@
+"""Workshop starts the second check of a medium or high risk PR itself: features/second_check.md."""
+
+import isolation  # noqa: F401
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workshop import tools  # noqa: E402
+from workshop.engine_base import LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
+from workshop.launch import begin  # noqa: E402
+from workshop.features import focus, land, second_check, trial  # noqa: E402
+from workshop.merging import hold, merge, merge_listed  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.tick import start_reviews, warm_watched  # noqa: E402
+from fakes import Case, to_draft  # noqa: E402
+
+URL = "https://github.com/o/r/pull/9"
+GREEN = [{"name": "ci", "state": "SUCCESS", "link": ""}]
+SAFE = "## Findings\n\n## Not tested\n\nThe browser.\n\nVERDICT: SAFE\n"
+NOT_SAFE = "## Findings\n\n### F1 blocking: the total is wrong\n\nIn `total.py:12`, a zero total divides.\n\n## Not tested\n\nNothing.\n\nVERDICT: NOT_SAFE\n"
+
+
+class Checks(Case):
+    """A delivery run on an S-medium ticket, past its last review, in a repo that sets `second_check`."""
+
+    def setUp(self):
+        super().setUp()
+        self.full = False
+        self.cfg = {
+            "max_active": 5,
+            "lead": {"act": ["land", "merge"]},
+            "repos": {"repo": {"path": str(self.root), "second_check": ["medium", "high"], "without_me": {"merge": ["S-medium"], "admin": ["S-medium"]}}},
+        }
+        for patch in (
+            mock.patch("workshop.launch.make_source", return_value=self.source),
+            mock.patch("workshop.features.second_check.no_room", side_effect=lambda engine, cfg: self.full),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.tools.heads = ["one"]
+
+    def delivery(self, cell="S-medium", **fields):
+        run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        for name, value in {"pr": URL, "cell": cell, "pushed": "one", "opened": False, **fields}.items():
+            setattr(run, name, value)
+        self.engine.save(run)
+        return run
+
+    def tick(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            start_reviews(self.engine, self.cfg)
+
+    def run_(self):
+        return self.engine.store.load("repo", "DE-1")
+
+    def checks(self):
+        return [r for r in self.engine.store.all() if r.check_of]
+
+    def report(self, text):
+        (check,) = self.checks()
+        (self.engine.store.files(check) / "check.md").write_text(text, encoding="utf-8")
+        self.tools.statuses[check.step_agent] = "idle"
+        return self.engine.advance(check)
+
+    def checked(self, text=SAFE, **fields):
+        self.delivery(**fields)
+        self.tick()
+        return self.report(text)
+
+    def written(self):
+        return (self.engine.store.files(self.run_()) / "second-check.md").read_text(encoding="utf-8")
+
+    def github(self, head="one", draft=True):
+        """A green PR at head, as GitHub answers for one."""
+        self.tools.pr = {"isDraft": draft, "reviewDecision": "", "baseRefName": "main"}
+        self.tools.ci_head, self.tools.ci, self.tools.required = head, GREEN, ("ci",)
+        self.tools.open_threads = lambda url: 0
+        self.tools.commit_checks = lambda repo, sha: GREEN
+        self.tools.against_base = lambda url, head: {"behind": 0, "base": "b1", "branch": "main", "mergeable": "MERGEABLE", "files": ["a.py"], "theirs": None}
+
+    def held(self, head="one"):
+        self.github(head)
+        with mock.patch("workshop.merging.repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.merge_check", return_value=("", ["S-medium"])):
+            return hold(self.engine, self.cfg, URL, head)
+
+    def kinds(self, kind):
+        return [e for e in self.engine.store.history() if e["type"] == kind]
+
+
+class Settings(Checks):
+    def test_only_a_list_of_medium_and_high_is_taken(self):
+        for value in ("high", ["low"], ["medium", "huge"], True):
+            with self.subTest(value):
+                said = second_check.check_config({"repos": {"web": {"second_check": value}}})
+                self.assertIn("repos.web.second_check", said)
+        for value in ([], ["high"], ["medium", "high"]):
+            self.assertEqual(second_check.check_config({"repos": {"web": {"second_check": value}}}), "")
+
+    def test_a_risk_the_list_leaves_out_gets_no_check(self):
+        self.delivery(cell="S-low")
+        self.tick()
+        self.assertEqual(self.checks(), [])
+
+    def test_with_nothing_set_the_tick_reads_no_pr_for_it(self):
+        del self.cfg["repos"]["repo"]["second_check"]
+        self.delivery()
+        self.tick()
+        self.assertEqual((self.checks(), second_check.watched(self.engine, self.cfg)), ([], []))
+        warm_watched(self.engine, self.cfg)
+        self.assertNotIn(URL, [url for urls, _ in self.tools.batched for url in urls])
+
+
+    def test_a_repo_with_its_own_pipeline_still_records_the_risk_as_the_run_starts(self):
+        self.cfg["repos"]["repo"]["pipeline"] = "ticket"
+        ticket = mock.Mock(**{"lacks.return_value": "", "analysis.return_value": False})
+        with mock.patch("workshop.launch.prepare_source", return_value=ticket), mock.patch("workshop.launch.floor_of", return_value=""), mock.patch("workshop.launch.risk_of", return_value=("high", "a label")), mock.patch("workshop.launch.ticket_pipeline", return_value=to_draft()):
+            run = begin(self.engine, self.cfg, "repo", "DE-1")
+        self.assertEqual((run.cell, run.risk), ("", "high"))
+        self.assertTrue(second_check.covers(self.engine, self.cfg, run))
+
+
+class Starts(Checks):
+    def test_a_covered_pr_gets_one_fresh_check_in_a_checkout_of_its_own_and_no_independent_review(self):
+        run = self.delivery(wants_review=True)
+        self.tick()
+        self.tick()
+        (check,) = self.checks()
+        self.assertEqual([r.key for r in self.engine.store.all() if r.independent], [check.key])
+        self.assertEqual((check.key, check.check_of, check.start, check.pr), ("check-DE-1", "DE-1", "one", ""))
+        self.assertNotEqual(check.worktree, run.worktree)
+        self.assertEqual(self.tools.checkouts, [(Path(check.worktree), "one")])
+        self.assertNotIn(check.agent, (run.agent, run.step_agent))
+        prompt = self.tools.prompts[-1][1]
+        self.assertIn("git diff abc123 HEAD", prompt)
+        for name in ("tasks.md", "implement.md", "ai-review.md"):
+            self.assertNotIn(name, prompt)
+
+    def test_it_starts_beside_the_steps_left_once_the_work_is_committed(self):
+        self.delivery(pr="", status="running")
+        self.tools.changed = ["a.py"]
+        self.tick()
+        self.assertEqual(self.checks(), [])
+        self.tools.changed = []
+        before = self.run_()
+        self.tick()
+        self.assertEqual(len(self.checks()), 1)
+        self.assertEqual((self.run_().step, self.run_().status), (before.step, "running"))
+
+    def test_it_waits_for_the_last_review(self):
+        self.to_verify()
+        run = self.run_()
+        run.cell = "S-high"
+        self.engine.save(run)
+        self.tick()
+        self.assertEqual(self.checks(), [])
+
+    def test_it_waits_for_room(self):
+        self.delivery()
+        self.full = True
+        self.tick()
+        self.assertEqual(self.checks(), [])
+
+    def test_the_checker_is_refused_every_push_and_write_and_reads_with_the_read_token(self):
+        self.tools.read_token = "x"
+        self.delivery()
+        self.tick()
+        (check,) = self.checks()
+        deny = self.tools.launches[check.step_agent].settings["permissions"]["deny"]
+        for rule in ("Bash(git push*)", "Bash(gh pr create*)", "Bash(gh pr -* merge*)", "Bash(gh -* api *)"):
+            self.assertIn(rule.replace("-* merge*", "-* merge *"), deny)
+        for rule in ("Bash(gh pr merge *)", "Bash(gh pr review *)", "Bash(gh pr comment *)", "Bash(gh issue comment *)", "Bash(gh api -X*)"):
+            self.assertIn(rule, tools.DENY)
+        self.assertTrue(check.pipeline["steps"][0]["read_only"])
+        self.assertNotIn("workshop_commands", check.pipeline["steps"][0])  # so it keeps the rules on commands that act for you
+        self.assertEqual(self.tools.kinds[-1][1], True)
+
+
+    def test_a_risk_only_a_merge_sees_gets_a_check(self):
+        self.delivery(cell="", status="done")
+        self.tick()
+        self.assertEqual(self.checks(), [])
+        self.assertEqual(self.held()[1], "it has no second check yet")
+        self.tick()
+        self.assertEqual(len(self.checks()), 1)
+
+    def test_a_base_the_waiting_merge_brought_in_keeps_the_check(self):
+        self.checked()
+        self.engine.store.write(MERGING, {URL: {"approved": "one"}})
+        self.tools.heads = ["two"]
+        self.tick()
+        self.assertEqual(len(self.kinds("independent_review")), 1)
+        self.engine.store.write(MERGING, {URL: {"approved": "one", "fixed": "two"}})  # a conflict fix does need one
+        self.tick()
+        self.assertEqual(len(self.kinds("independent_review")), 2)
+
+
+class Verdicts(Checks):
+    def test_it_writes_the_verdict_beside_the_building_run_and_its_checkout_goes(self):
+        check = self.checked()
+        self.assertEqual(self.written(), "Verdict: safe\nCommit: one\n\n## Not tested\n\nThe browser.\n")
+        self.assertEqual((check.status, check.worktree), ("done", ""))
+        self.assertEqual(self.tools.removed, [self.engine.store.files(check) / "checkout"])
+        self.assertEqual(self.run_().checked["verdict"], "safe")
+
+    def test_a_report_with_no_clear_verdict_or_nothing_untested_gives_no_safe(self):
+        for text in ("## Findings\n\nVERDICT: SAFE\n", "## Findings\n\n## Not tested\n\nNothing.\n\nVERDICT: PASS\n", NOT_SAFE.replace("VERDICT: NOT_SAFE", "VERDICT: SAFE")):
+            with self.subTest(text):
+                self.setUp()
+                self.assertNotEqual(self.checked(text).status, "done")
+                self.assertFalse((self.engine.store.files(self.run_()) / "second-check.md").exists())
+                self.assertIn("hasn't ended", self.held()[1])
+
+    def test_a_retry_of_a_stopped_check_reads_the_change_again(self):
+        stopped = self.checked("## Findings\n\nVERDICT: SAFE\n")
+        self.assertEqual(stopped.status, "parked")
+        self.engine.resume(stopped)
+        self.assertEqual(self.report(SAFE).status, "done")
+        self.assertIn("Verdict: safe", self.written())
+
+    def test_a_later_push_gets_a_new_check_told_what_to_read(self):
+        self.checked(NOT_SAFE.replace("blocking", "note").replace("NOT_SAFE", "SAFE"))
+        self.tools.heads = ["two"]
+        self.tick()
+        (check,) = self.checks()
+        self.assertEqual((check.start, check.status), ("two", "running"))
+        prompt = self.tools.prompts[-1][1]
+        self.assertIn("Read only the lines added since: `git diff tree1 HEAD`", prompt)
+        self.report(SAFE)
+        self.assertIn("Commit: two\n", self.written())
+
+    def test_where_the_last_commit_left_the_history_it_reads_the_whole_change(self):
+        self.checked()
+        self.tools.heads, self.tools.absent = ["two"], {"one"}
+        self.tick()
+        self.assertIn("git diff abc123 HEAD", self.tools.prompts[-1][1])
+
+    def test_focus_and_the_trial_figures_count_it_as_an_independent_review(self):
+        self.delivery(status="done")
+        self.tick()
+        look = focus.Look.__new__(focus.Look)
+        look.runs = self.engine.store.all()
+        self.assertTrue(look.checking(URL))
+        self.report(SAFE)
+        look.runs, look.events = self.engine.store.all(), self.engine.store.history()
+        self.assertEqual((look.passed(URL, "repo", "one") > 0, look.checking(URL)), (True, False))
+
+    def test_the_trial_figures_count_what_a_check_found_before_the_pr_opened(self):
+        def ev(kind, key="1", **fields):
+            return {"at": "2026-12-10T00:00:00Z", "type": kind, "repo": "alpha", "key": key, **fields}
+
+        drawn = {"step": "ai-review", "arm": "main", "model": "opus", "share": 50}
+        log = [ev("claimed"), ev("step", state="running", **drawn), ev("step", state="done", verdict="PASS", **drawn)]
+        log += [ev("independent_verdict", "check-1", blocking=["F1"], head="a"), ev("step", step="open-pr", state="done", pr=URL)]
+        row = trial.rows(log)[0]
+        self.assertEqual((row["second_checks"], row["second_check_bugs"]), (1, 1))
+
+
+class Lands(Checks):
+    def test_a_covered_pr_waits_until_the_file_says_safe_for_the_commit_reviewed(self):
+        self.delivery(status="done")
+        self.assertEqual(self.held(), ("held", "it has no second check yet"))
+        self.tick()
+        self.assertEqual(self.held(), ("held", "its second check hasn't ended"))
+        self.report(SAFE)
+        self.assertEqual(self.held()[1], "")
+        self.assertEqual(self.held("two"), ("held", "its second check is of another commit"))
+        path = self.engine.store.files(self.run_()) / "second-check.md"
+        path.write_text("nothing to see\n", encoding="utf-8")
+        self.assertEqual(self.held()[1], "its second-check.md can't be read")
+
+    def test_a_file_workshop_did_not_write_lands_nothing(self):
+        self.delivery()
+        (self.engine.store.files(self.run_()) / "second-check.md").write_text("Verdict: safe\nCommit: one\n", encoding="utf-8")
+        self.assertEqual(self.held()[1], "its second-check.md isn't what workshop recorded")
+
+    def test_a_merge_with_no_person_stops_at_a_not_safe(self):
+        self.checked(NOT_SAFE)
+        with self.assertRaisesRegex(ToolError, "second check says not safe"):
+            self.merged()
+        self.assertEqual(self.held(), ("held", "its second check says not safe"))  # the tick's own hold
+
+    def test_your_own_merge_goes_over_a_not_safe(self):
+        self.checked(NOT_SAFE)
+        self.engine.person = True
+        self.assertEqual(self.merged(), [(URL, "one")])
+
+    def merged(self):
+        self.github(draft=False)
+        merged = []
+        self.tools.merge = lambda url, admin, sha: merged.append((url, sha))
+        with mock.patch("workshop.merging.repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.skips_review", return_value=True), mock.patch("workshop.merging.end_ticks"), contextlib.redirect_stdout(io.StringIO()):
+            merge(self.engine, self.cfg, URL)
+        return merged
+
+
+    def test_the_tick_says_why_it_waits_and_merges_once_the_check_says_safe(self):
+        self.delivery(status="done")
+        self.github()
+        merged = []
+        self.tools.merge = lambda url, admin, sha: merged.append((url, sha))
+        self.tools.mark_ready = lambda work, url: self.tools.pr.update(isDraft=False)
+        self.engine.wait = lambda seconds: None
+        with mock.patch("workshop.merging.repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.merge_check", return_value=("", ["S-medium"])), mock.patch("workshop.without_me.merge_check", return_value=("", ["S-medium"])), contextlib.redirect_stdout(io.StringIO()):
+            land.tick_ended(self.engine, self.cfg)
+            self.assertEqual((merged, self.engine.store.read(LANDING_HELD)), ([], {URL: "it has no second check yet"}))
+            self.tick()
+            self.report(SAFE)
+            land.tick_ended(self.engine, self.cfg)
+        self.assertEqual(merged, [(URL, "one")])
+
+    def test_a_listed_merge_from_the_lead_stops_at_a_not_safe(self):
+        self.checked(NOT_SAFE)
+        listing = type(self.run_())(**{**self.run_().__dict__, "key": "DE-5", "pr": "", "status": "waiting", "independent": True, "offered": True, "checked": {}})
+        self.engine.save(listing)
+        folder = self.engine.store.files(listing)
+        (folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")
+        (folder / MERGE_HEADS).write_text(json.dumps({URL: "one"}), encoding="utf-8")
+        self.github(draft=False)
+        merged = []
+        self.tools.merge = lambda url, admin, sha: merged.append((url, sha))
+        with mock.patch("workshop.merging.repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.skips_review", return_value=True), mock.patch("workshop.merging.end_ticks"), mock.patch.object(self.engine, "answer") as answer, mock.patch.object(self.engine, "ask_again") as asked:
+            merge_listed(self.engine, self.cfg, listing)
+        self.assertEqual(merged, [])
+        self.assertIn("second check says not safe", str(answer.call_args_list + asked.call_args_list))
+
+
+class SendsBack(Checks):
+    def test_not_safe_goes_back_to_implement_with_the_fault(self):
+        self.checked(NOT_SAFE, status="done")
+        self.tools.statuses[self.run_().agent] = "idle"
+        self.tick()
+        run = self.run_()
+        self.assertEqual((run.status, run.current["id"], run.rounds), ("running", "implement", 1))
+        (sent,) = self.kinds("sent_back")
+        self.assertEqual((sent["step"], sent["by"]), ("implement", "second-check"))
+        prompt = self.tools.prompts[-1][1]
+        self.assertIn("The second check of this change says it is not safe", prompt)
+        self.assertIn("a zero total divides", self.written())
+        self.tick()
+        self.assertEqual(len(self.kinds("sent_back")), 1)
+
+    def test_it_sends_back_from_the_last_steps_too(self):
+        self.delivery(pr="", status="running")
+        self.tick()
+        self.report(NOT_SAFE)
+        self.tick()
+        self.assertEqual(self.run_().current["id"], "implement")
+
+    def test_past_the_rounds_the_run_stops_for_you(self):
+        run = self.delivery(status="done")
+        self.tools.statuses[run.agent] = "idle"
+        run.loops["second-check"] = 2
+        self.engine.save(run)
+        self.tick()
+        self.report(NOT_SAFE)
+        self.tick()
+        run = self.run_()
+        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+        self.assertIn("after 2 rounds", run.reason)
+
+    def test_a_pr_that_left_draft_only_tells_you(self):
+        self.checked(NOT_SAFE, status="done")
+        self.tools.pr = {"isDraft": False}
+        self.tick()
+        self.assertEqual((self.run_().status, self.kinds("sent_back")), ("done", []))
+        self.assertIn("a zero total divides", self.tools.bodies[-1])
+
+    def test_a_dropped_delivery_ends_its_check_and_its_checkout(self):
+        self.delivery()
+        self.tick()
+        run = self.run_()
+        run.landed = "closed"
+        self.engine.save(run)
+        self.tick()
+        (check,) = self.checks()
+        self.assertEqual((check.landed, check.worktree), ("dropped", ""))
+
+
+class Checkout(unittest.TestCase):
+    """The git it asks for, on a real clone."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.origin, self.work = self.root / "origin", self.root / "work"
+        self.git(self.root, "init", "-q", "-b", "main", str(self.origin))
+        self.commit(self.origin, "a", "1\n")
+        self.git(self.root, "clone", "-q", str(self.origin), str(self.work))
+        self.git(self.work, "checkout", "-q", "-b", "topic")
+        self.first = self.commit(self.work, "mine", "one\n")
+        self.tools = tools.Tools()
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, cwd, name, text):
+        (cwd / name).write_text(text)
+        self.git(cwd, "add", name)
+        self.git(cwd, "commit", "-qm", name)
+        return self.git(cwd, "rev-parse", "HEAD")
+
+    def added(self, tree):
+        return self.git(self.work, "diff", "--name-only", tree, "HEAD").split()
+
+    def test_lines_from_the_base_do_not_count_as_new(self):
+        self.commit(self.origin, "theirs", "base\n")
+        self.git(self.work, "fetch", "-q", "origin")
+        self.git(self.work, "merge", "-q", "--no-edit", "origin/main")
+        self.commit(self.work, "mine", "one\ntwo\n")
+        self.assertEqual(self.added(self.tools.since_checked(self.work, "main", self.first)), ["mine"])
+
+    def test_after_a_rebase_it_reads_the_whole_change(self):
+        self.commit(self.origin, "theirs", "base\n")
+        self.git(self.work, "fetch", "-q", "origin")
+        self.git(self.work, "rebase", "-q", "origin/main")
+        self.assertEqual(self.tools.since_checked(self.work, "main", self.first), "")
+
+    def test_the_checkout_holds_one_commit_and_goes(self):
+        path = self.root / "check"
+        self.tools.checkout_at(self.work, path, self.first, "main", "topic")
+        self.commit(self.work, "mine", "changed by the builder\n")
+        self.assertEqual((path / "mine").read_text(), "one\n")
+        (path / "scratch").write_text("left by the checker")
+        self.tools.remove_checkout(self.work, path)
+        self.assertFalse(path.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

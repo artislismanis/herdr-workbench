@@ -140,6 +140,11 @@ class Run:
     wants_review: bool = False  # a delivery whose cell asks for an independent review
     reviewed_by: str = ""  # the key of that review run, once it has started, so a delivery gets one
     independent: bool = False  # an independent review of a delivery's draft PR, which reads the ticket and the diff alone
+    risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`
+    check_of: str = ""  # a second check: the key of the run whose commit it reads
+    check_due: bool = False  # a merge found its PR needs a second check, which its start didn't show
+    check_tried: str = ""  # the commit its last second check started on, so each gets one
+    checked: dict[str, str] = field(default_factory=dict)  # the last second check: head, verdict, findings, and acted once its not safe was handled
     offered: bool = False  # its clean verdict was put to you as a merge offer
     handed: bool = False  # its blocking finding went to a reply run
     over_budget: bool = False  # stopped for what it has spent, until you answer

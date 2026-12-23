@@ -100,7 +100,7 @@ class Keeping:
     def _end_review(self, repo: str, pr: str, delivery: Run | None = None) -> None:
         """A run about to write ends the independent review in its checkout, and the tick starts it again on the head the writer leaves. One that changed a file stops for you instead."""
         for review in self.store.all():
-            if not review.independent or (review.repo, review.pr) != (repo, pr) or review.landed or review.offered or review.status not in ("running", "waiting"):
+            if not review.independent or review.check_of or (review.repo, review.pr) != (repo, pr) or review.landed or review.offered or review.status not in ("running", "waiting"):
                 continue
             step = review.current
             self._let_go(review, keep=False)

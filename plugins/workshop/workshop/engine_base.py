@@ -162,6 +162,9 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
     return text + after
 
 
+SECOND_CHECK = "second-check.md"  # in the delivery's run folder: features/second_check.md
+
+
 # The review prompts that judge a diff, so each gets a pack of it.
 PACKED = ("ai-review.md", "ai-re-review.md", "security.md", "security-re-review.md", "independent-review.md", "review-pr.md", "re-review-pr.md")
 

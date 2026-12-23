@@ -26,7 +26,7 @@ def check_settings(table: Any) -> str:
 
 def sent_back(engine: Any, run: Run, step: dict[str, Any], target: dict[str, Any], verdict: str) -> None:
     run.note = {}
-    if verdict == "REJECTED" or target["kind"] != "agent" or target.get("read_only"):
+    if verdict == "REJECTED" or target["kind"] != "agent" or target.get("read_only") or step["id"] not in [s["id"] for s in run.pipeline["steps"]]:
         return
     by = step["id"]
     run.send_backs[by] = count = run.send_backs.get(by, 0) + 1
