@@ -87,6 +87,35 @@ class Hooks(unittest.TestCase):
         self.assertNotIn("sekrit-token", said)
 
 
+class Checks(unittest.TestCase):
+    """A settings check that raises stops every command but doctor, with the file named."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        config = Path(folder.name) / "config.toml"
+        config.write_text("[repos]\n[abad]\n", encoding="utf-8")
+        patch = mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": folder.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_check_that_raises_stops_a_command_with_one_line(self):
+        for hook in ("check_settings", "check_config"):
+            for command in ("list", "tick"):
+                with self.subTest(hook=hook, command=command), added(abad=broken(hook)):
+                    self.assertEqual(run(command), (1, "", f"workshop: features/abad.py {hook} failed: ValueError: boom"))
+
+    def test_doctor_names_it_and_still_prints_the_rest(self):
+        objects = "def check_config(cfg):\n    return 'zz objects'\n"
+        fine = workshop.doctor.Result("s", True)
+        with added(abad=broken("check_config"), zbad=objects), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=fine), mock.patch("workshop.doctor.models", return_value=[]):
+            code, out, _ = run("doctor")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL feature abad: features/abad.py check_config failed: ValueError: boom", out)
+        self.assertIn("FAIL feature zbad: zz objects", out)
+        self.assertIn("ok   s", out)
+
+
 class OnTheEngine(Case):
     def test_a_tick_ended_that_raises_leaves_the_others_and_the_tick_finishes(self):
         names = ("advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "watch_prs", "check_outcomes", "start_reviews", "check_chat", "start_ready", "start_sweeps", "note_herdr")

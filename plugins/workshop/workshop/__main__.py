@@ -381,7 +381,14 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
     except ValueError as bad:
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
-    if scans and (bad := features.bad_settings(cfg)):
+    try:
+        bad = features.bad_settings(cfg) if scans else ""
+    except ToolError as broken:
+        if command != "doctor":  # doctor names it among its results
+            print(f"workshop: {broken}", file=sys.stderr)
+            return 1
+        bad = ""
+    if bad:
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     root = state_root()

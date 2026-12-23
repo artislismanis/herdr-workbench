@@ -27,7 +27,7 @@ A file in `features/` can hold any of these names:
 - `pr_opened(engine, run, work)`: work as a run opens its PR. Workshop calls it again for a new PR.
 - `stats_lines(events)` and `stats_figures(events)`: lines for `workshop stats`, and a dict to add to its `--json`.
 
-An error in `consult`, `settle`, `tick_ended` or `pr_opened` costs that feature alone. Workshop prints it and logs `check_failed`. On a tick, a repeat of an error is not logged. Workshop logs again when the message differs, or when it comes back after the hook has worked. An error in `doctor` is a failed result, and the rest still print. A file that won't import still stops `workshop` commands with its name.
+An error in `consult`, `settle`, `tick_ended` or `pr_opened` costs that feature alone. Workshop prints it and logs `check_failed`. On a tick, a repeat of an error is not logged. Workshop logs again when the message differs, or when it comes back after the hook has worked. An error in `doctor` is a failed result, and the rest still print. An error in `check_settings` or `check_config` stops most commands. Workshop prints the file and the error. `workshop doctor` carries on and shows a failed result. A file that won't import still stops `workshop` commands with its name.
 
 ### Starting work
 

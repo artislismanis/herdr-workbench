@@ -5,8 +5,9 @@ Import no feature file when this module loads. `store.py` imports `events.py`, w
 
 import importlib
 import pkgutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from functools import partial
 from types import ModuleType
 from typing import Any
 
@@ -36,10 +37,25 @@ def having(hook: str) -> dict[str, ModuleType]:
     return {module.__name__.rpartition(".")[2]: module for module in modules() if hasattr(module, hook)}
 
 
+def checks(cfg: Mapping[str, Any]) -> Iterator[tuple[str, str, bool]]:
+    """Each objection of a settings check, as its file's name, what's wrong and whether the check raised."""
+    asked = [(name, "check_settings", partial(module.check_settings, cfg[name])) for name, module in having("check_settings").items() if name in cfg]
+    asked += [(name, "check_config", partial(module.check_config, cfg)) for name, module in having("check_config").items()]
+    for name, hook, check in asked:
+        try:
+            if bad := check():
+                yield name, bad, False
+        except Exception as failed:
+            yield name, failure(name, hook, failed), True
+
+
 def bad_settings(cfg: Mapping[str, Any]) -> str:
-    """What the first feature file that objects says about the config table of its own name, or about the whole config."""
-    own = next((bad for name, module in having("check_settings").items() if name in cfg and (bad := module.check_settings(cfg[name]))), "")
-    return own or next((bad for module in having("check_config").values() if (bad := module.check_config(cfg))), "")
+    """What the first feature file that objects says about its table or the whole config. A check that raises is a ToolError."""
+    for _, bad, raised in checks(cfg):
+        if raised:
+            raise ToolError(bad)
+        return bad
+    return ""
 
 
 def doctor_results(cfg: dict[str, Any]) -> list[Any]:
@@ -51,6 +67,7 @@ def doctor_results(cfg: dict[str, Any]) -> list[Any]:
             found.extend(module.doctor(cfg))
         except Exception as failed:
             found.append(Result(f"feature {name}", False, failure(name, "doctor", failed)))
+    found.extend(Result(f"feature {name}", False, bad) for name, bad, _ in checks(cfg))
     return found
 
 

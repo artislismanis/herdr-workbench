@@ -23,7 +23,7 @@ from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
 from .sources import ReplySource, failures, for_key, make_source
-from .store import HERDR, SNAPSHOT, Run
+from .store import HERDR, SNAPSHOT, Run, read_state
 from .tools import owner_repo
 
 
@@ -500,7 +500,7 @@ def hooked(engine: Engine, name: str, hook: str, act: Callable[[], Any]) -> Any:
     except Exception as failed:
         why = features.failure(name, hook, failed)
         print(why)
-    seen = engine.store.read(HOOKS)
+    seen = read_state(engine.store, HOOKS)
     if why != seen.get(at, ""):
         if why:
             engine.store.note("workshop", name, "check_failed", reason=why)
