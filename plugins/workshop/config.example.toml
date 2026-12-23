@@ -324,5 +324,5 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # [repos.my-app.profiles.S-low]   # replaces a whole cell of the profile table: S, M or L, then -low, -medium or -high. docs/reference/pipelines.md, Pipelines
 # rounds = 1                      # times qa, proof, ai-review or a failing CI can send the work back to implement
 # max_usd = 5                     # the run's budget, which a max_usd above beats
-# step.implement = { model = "sonnet", effort = "medium", advisor = "" }
+# step.implement = { model = "sonnet", effort = "medium" }
 # steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci"]

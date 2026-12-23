@@ -2401,6 +2401,7 @@ class Stacked(Case):
         self.assertEqual((run.status, run.current["id"]), ("running", "restack"))
         self.assertIn("git rebase --onto origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
         run = self.engine.advance(run)
+        self.assertEqual((self.tools.models["ws-fd420d-de-1-restack-1"], self.tools.advisors["ws-fd420d-de-1-restack-1"]), ("sonnet", ""))
         reports, kept = len(self.source.reports), len(self.tools.kept)
         run = self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")
         self.assertEqual(run.status, "done")

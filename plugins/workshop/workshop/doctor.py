@@ -404,6 +404,8 @@ def settings_check(title: str, found: Any, checkout: Path | None = None) -> Resu
         said.append(f"model is {found['model']}, which is Sonnet outside plan mode, so a step that names no model quietly runs on Sonnet")
     if isinstance(rules, dict) and rules.get("defaultMode") == "plan":
         said.append("permissions.defaultMode is plan, which stops an agent at \"Claude has written up a plan\"")
+    if advisor := found.get("advisorModel"):
+        said.append(f"advisorModel is {advisor}, which agents inherit")
     if checkout and (run_here := [key for key in COMMAND_SETTINGS if any(_in_checkout(command, checkout) for command in _commands(found.get(key)))]):
         said.append(f"{', '.join(run_here)} runs a file in the checkout, which an agent can edit to write workshop's config or state, past its deny list")
     return Result(title, True, note=f"warning: {'; '.join(said)}" if said else "")
@@ -418,9 +420,9 @@ def repo_settings(name: str, path: Path) -> Result:
 
 
 def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> Iterator[Result]:
-    """That each model and advisor a step names is yours to use, and that no advisor is weaker than its step's model."""
+    """That each model a step names is yours to use, and that no step names an advisor."""
     named: dict[str, dict[str, None]] = {}
-    weaker: dict[str, str] = {}
+    advised: dict[tuple[str, str], None] = {}
     same: dict[str, None] = {}
     for pipeline in [*loaded, {"name": "workshop", "steps": [RESTACK_STEP, AFTER_MERGE_STEP, LIVE_CHECK_STEP]}]:
         for step in pipeline["steps"]:
@@ -428,16 +430,14 @@ def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> Itera
                 continue
             where = f"{pipeline['name']}.{step['id']}"
             trial = step.get("trial", {}).get("model", "")
-            for used_model in (step.get("model"), step.get("advisor"), trial):
+            if step.get("advisor"):
+                advised[(f"{where} in cell {pipeline['cell']}" if "cell" in pipeline else where, step["advisor"])] = None
+            for used_model in (step.get("model"), trial):
                 if used_model:
                     named.setdefault(used_model, {})[where] = None
-            model, advisor, trial = (str(found).removesuffix("[1m]") for found in (step.get("model", ""), step.get("advisor", ""), trial))
-            for label, asked, whose in ((where, model, "step's"), (f"{where} trial", trial, "trial's")):
-                if asked in RANK and advisor in RANK and RANK.index(advisor) < RANK.index(asked):
-                    weaker[label] = f"warning: advisor {advisor} ranks below the {whose} model {asked}, so Claude Code drops it without a word"
-            if trial and trial == model:
+            if trial and trial.removesuffix("[1m]") == step.get("model", "").removesuffix("[1m]"):
                 same[where] = None
-    yield from (Result(f"advisor {where}", True, note=note) for where, note in weaker.items())
+    yield from (Result(f"advisor {where}", True, note=f"warning: advisor is {advisor}. Claude Code turns the advisor off on 5 January 2027, so take the line out") for where, advisor in advised)
     yield from (Result(f"trial {where}", True, note="warning: the trial model is the step's own, so both arms run on it and the trial measures nothing") for where in same)
     if not launch:
         yield Result("models", True, note="not probed under --no-launch")
@@ -488,7 +488,7 @@ def profiles(name: str, repo: dict[str, Any], path: Path) -> tuple[Result, list[
         agents = {step["id"]: f"{step.get('model', '-')} {step.get('effort', EFFORT)}" + (f" + {step['advisor']} advisor" if step.get("advisor") else "") for step in pipeline["steps"] if step["kind"] == "agent"}
         lines.append(f"{cell}{' (replaced)' if replaced else ''}: {', '.join(f'{id} {agents[id]}' for id in ('tasks', 'implement', 'ai-review') if id in agents)}; rounds {settings.get('rounds', '-')}, ${settings.get('max_usd', 0):g}; prepare {settings.get('prepare', '-')}; steps {' '.join(step['id'] for step in pipeline['steps'])}")
     unused = "unused, as this repo sets pipeline\n" if "pipeline" in repo else ""
-    return Result(f"{name} profiles", True, note=unused + "\n".join(lines)), [pipeline for _, pipeline, _ in cells.values()]
+    return Result(f"{name} profiles", True, note=unused + "\n".join(lines)), [pipeline | ({"cell": cell} if replaced else {}) for cell, (_, pipeline, replaced) in cells.items()]
 
 
 def common_profiles(shown: dict[str, Result]) -> tuple[Result | None, dict[str, Result]]:

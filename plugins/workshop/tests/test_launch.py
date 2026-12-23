@@ -854,7 +854,7 @@ class BeginByProfile(unittest.TestCase):
         call, event = self.begin(sized="S")
         by = self.steps(call)
         self.assertNotIn("copilot", by)
-        self.assertEqual((by["tasks"]["model"], by["tasks"]["effort"], by["implement"]["model"], by["implement"]["advisor"], by["ai-review"]["model"], by["ai-review"]["effort"]), ("sonnet", "medium", "sonnet", "", "sonnet", "high"))
+        self.assertEqual((by["tasks"]["model"], by["tasks"]["effort"], by["implement"]["model"], by["implement"].get("advisor"), by["ai-review"]["model"], by["ai-review"]["effort"]), ("sonnet", "medium", "sonnet", None, "sonnet", "high"))
         self.assertEqual(by["ai-review"]["then"]["CHANGES_NEEDED"]["max"], 1)
         self.assertEqual(call.kwargs["budget"], 5)
         self.assertEqual(event.args[1:], ("profiled",))

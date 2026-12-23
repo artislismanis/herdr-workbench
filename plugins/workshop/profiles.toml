@@ -19,7 +19,7 @@ drop = ["copilot"]
 rounds = 1
 max_usd = 5
 step.tasks = { model = "sonnet", effort = "medium" }
-step.implement = { model = "sonnet", effort = "medium", advisor = "" }
+step.implement = { model = "sonnet", effort = "medium" }
 
 [S-medium]
 prepare = "none"
@@ -56,7 +56,7 @@ rounds = 3
 max_usd = 25
 independent_review = true
 step.tasks = { effort = "xhigh" }
-step.implement = { model = "opus", effort = "medium", advisor = "" }
+step.implement = { model = "opus", effort = "medium" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
 step.security = { rubric = "high-risk" }
 
@@ -65,7 +65,7 @@ prepare = "prepare"
 rounds = 2
 max_usd = 20
 independent_review = true
-step.implement = { model = "opus", effort = "medium", advisor = "" }
+step.implement = { model = "opus", effort = "medium" }
 
 [L-medium]
 prepare = "prepare"
@@ -73,7 +73,7 @@ insert = { acceptance-tests = "tasks", security = "ai-review" }
 rounds = 3
 max_usd = 30
 independent_review = true
-step.implement = { model = "opus", effort = "medium", advisor = "" }
+step.implement = { model = "opus", effort = "medium" }
 
 [L-high]
 prepare = "prepare"
@@ -82,6 +82,6 @@ rounds = 3
 max_usd = 50
 independent_review = true
 step.tasks = { effort = "xhigh" }
-step.implement = { model = "opus", effort = "high", advisor = "" }
+step.implement = { model = "opus", effort = "high" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
 step.security = { rubric = "high-risk" }

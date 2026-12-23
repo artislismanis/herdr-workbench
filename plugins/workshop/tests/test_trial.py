@@ -333,9 +333,8 @@ class Doctor(unittest.TestCase):
 
     def test_it_checks_the_trial_model_as_it_does_a_steps(self):
         with mock.patch("workshop.doctor.probe", side_effect=lambda model, steps, token: model):
-            found = list(models([reviewed(advisor="sonnet", trial={"model": "fable", "share": 30})], True))
+            found = list(models([reviewed(trial={"model": "fable", "share": 30})], True))
             same = list(models([reviewed(trial={"model": "opus", "share": 30})], False))
         self.assertIn("fable", found)
         notes = {r.name: r.note for r in [*found, *same] if not isinstance(r, str)}
-        self.assertIn("ranks below the trial's model fable", notes["advisor mine.ai-review trial"])
         self.assertIn("measures nothing", notes["trial mine.ai-review"])
