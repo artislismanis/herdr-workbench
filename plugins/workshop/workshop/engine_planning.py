@@ -574,15 +574,16 @@ class Planning:
                     run.phase = ""  # or a resume would take the report written while the name was there
                 raise
         # Each part records what it made, so a resume skips what already exists.
-        if run.worktree and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run)):
+        again = bool(run.worktree) and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run))
+        if again:
             self._regrow(run)
-        if not run.worktree:
+        if again or not run.worktree:  # the old path stays until there's a new one, as a blank one reads as the current folder
             if run.on_a_pr:
-                path, run.branch = self._pr_checkout(run)
+                path, run.branch = self._pr_checkout(run, hooks=not again)
                 run.start = ""  # a checkout made again holds whatever the PR has now
             else:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
-                path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
+                path = self.tools.worktree(Path(run.repo_path), run.branch, run.base, hooks=not again)
             self._park_look_alikes(run)  # the branch is known now, and ahead of the save so a retry comes back here
             run.worktree = str(path)
             if self.tools.local_settings(path) is None:  # a new checkout, even where an earlier one had this path

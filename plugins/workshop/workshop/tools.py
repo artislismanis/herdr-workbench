@@ -964,16 +964,37 @@ class Tools:
         settings = ("user.name", "user.email")
         return all(subprocess.run(["git", "config", s], cwd=repo, capture_output=True).returncode == 0 for s in settings)
 
-    def worktree(self, repo: Path, branch: str, base: str, hooks: bool = True) -> Path:
-        # wt, not herdr's own worktree command, so the setup hooks run. They run code of the branch, so a drop leaves them out: features/leftovers.md.
+    def worktree(self, repo: Path, branch: str, base: str, hooks: bool = False) -> Path:
+        # wt, not herdr's own worktree command, so the setup hooks can run. They run code of the branch, so a caller asks for them: features/leftovers.md.
         known = subprocess.run(["git", "rev-parse", "--verify", "--quiet", branch], cwd=repo, capture_output=True)
         args = [branch] if known.returncode == 0 else ["--create", branch, "--base", base]
-        return Path(run_json("wt", "switch", *args, "--no-cd", "--yes", *([] if hooks else ["--no-hooks"]), "--format=json", cwd=repo)["path"])
+        return self._switched(repo, args, hooks)
 
-    def pr_worktree(self, repo: Path, number: str, base: str) -> tuple[Path, str]:
+    def _switched(self, repo: Path, args: list[str], hooks: bool) -> Path:
+        """The worktree wt gives. One made without its setup hooks is marked, so they can run once work goes on in it."""
+        found = run_json("wt", "switch", *args, "--no-cd", "--yes", *([] if hooks else ["--no-hooks"]), "--format=json", cwd=repo)
+        path = Path(found["path"])
+        if not hooks and found["action"] == "created":
+            self._setup_owed(path).touch()
+        return path
+
+    def _setup_owed(self, work: Path) -> Path:
+        """In git's own folder for the worktree, so the mark goes when the worktree does, and any run that shares it sees it."""
+        return Path(run("git", "rev-parse", "--path-format=absolute", "--git-path", "workshop-setup-owed", cwd=work).strip())
+
+    def lacks_setup(self, work: Path) -> bool:
+        return self._setup_owed(work).exists()
+
+    def set_up(self, work: Path) -> None:
+        """Runs what `wt switch` runs in a new worktree. Where a hook fails, the mark stays and the next try runs them again."""
+        for hook in ("pre-start", "post-start"):
+            run("wt", "hook", hook, "--yes", cwd=work)
+        self._setup_owed(work).unlink()
+
+    def pr_worktree(self, repo: Path, number: str, base: str, hooks: bool = False) -> tuple[Path, str]:
         """The PR's own branch, which is how hunk-pr-push finds the PR."""
         run("git", "fetch", "origin", base, cwd=repo)
-        path = Path(run_json("wt", "switch", f"pr:{number}", "--no-cd", "--yes", "--format=json", cwd=repo)["path"])
+        path = self._switched(repo, [f"pr:{number}"], hooks)
         return path, run("git", "branch", "--show-current", cwd=path).strip()
 
     def look_alikes(self, repo: Path, *branches: str) -> None:

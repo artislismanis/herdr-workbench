@@ -647,7 +647,7 @@ class Interrupted(Proving):
         shutil.rmtree(run.worktree)
         self.tools.worktree = fails
         run = self.engine.advance(run)
-        self.assertEqual((run.status, run.worktree, run.proof_laid, self.tools.stopped), ("parked", "", False, [4242]))
+        self.assertEqual((run.status, run.worktree, run.proof_laid, self.tools.stopped), ("parked", str(self.tools.work), False, [4242]))
         self.engine.drop(run)
         self.assertEqual(self.tools.laid, ["base-tree"])
 

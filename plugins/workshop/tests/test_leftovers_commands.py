@@ -15,7 +15,7 @@ import test_leftovers as leftovers_tests  # noqa: E402
 from test_engine_dropping import PR, git  # noqa: E402
 from workshop import __main__ as cli, features  # noqa: E402
 from workshop.boardview import edit_digest  # noqa: E402
-from workshop.features import hold, protected_edit  # noqa: E402
+from workshop.features import hold, note, protected_edit  # noqa: E402
 from workshop.pipeline import ACTING, load  # noqa: E402
 
 SETTINGS = ".claude/settings.json"
@@ -59,36 +59,37 @@ class EveryCommand(leftovers_tests.ClosedTickets):
     locals().update(dict.fromkeys((name for name in dir(leftovers_tests.ClosedTickets) if name.startswith("test_"))))  # its tests run in their own file
 
     def rows(self):
-        """Each command with the state of the run, the call and how often it makes the worktree."""
+        """Each command with the state of the run, the call, how often it makes the worktree, and whether an agent then goes to work there."""
         engine, at_ci = self.engine, {"step": "ci", "phase": "pushed", "pr": PR}
         gate, end = {"step": "sign", "status": "waiting", "pr": PR}, {"step": "", "pr": PR}
         edit = {"step": "implement", "status": "waiting", "edit": True}
         return [
-            ("answer", {}, lambda run: engine.answer(run, "go"), 1),
-            ("answer", at_ci, lambda run: engine.answer(run, "watch again"), 1),
-            ("answer", edit | {"edit_write": True}, lambda run: engine.answer(run, "not that one"), 1),
-            ("retry", {}, engine.retry, 1),
-            ("retry", {}, lambda run: engine.retry(run, "again", to="tasks"), 1),
-            ("retry", end, engine.retry, 1),
-            ("pass", {}, engine.accept, 1),
-            ("rethink", {"built": False}, engine.rethink, 1),
-            ("resume", {}, engine.resume, 1),
-            ("resume", end, engine.resume, 1),
-            ("drop", {}, engine.drop, 1),
-            ("approve", gate, engine.approve, 1),
-            ("approve", at_ci | {"status": "waiting"}, engine.approve, 1),
-            ("reject", gate, lambda run: engine.reject(run, "no", to="implement"), 1),
-            ("reject", at_ci | {"status": "waiting"}, lambda run: engine.reject(run, "no"), 1),
-            ("review", {}, engine.review, 1),
-            ("apply-edit", edit, lambda run: self.assertEqual(protected_edit.apply(engine, run, run.edit_digest), ""), 1),
-            ("start", {}, lambda run: engine.start("r", "7", self.repo, "main", load("ticket"), self.source, restart=True), 1),
-            ("talk", {}, engine.talk, 0),  # it opens in the main checkout
-            ("claim", {"reviewing": True}, engine.claim, 0),
-            ("cause", {}, lambda run: self.refused(engine.cause, run, "flaky"), 0),
-            ("tidy", {}, lambda run: self.refused(engine.tidy, run), 0),
-            ("keep", {}, lambda run: cli.keep(engine, run, "always"), 0),
-            ("merge-after", {}, lambda run: cli.merge_after(engine, run, "the build"), 0),
-            ("hold", {}, lambda run: hold.hold(engine, ["hold", "r/7", "later"]), 0),
+            ("answer", {}, lambda run: engine.answer(run, "go"), 1, True),
+            ("answer", at_ci, lambda run: engine.answer(run, "watch again"), 1, False),
+            ("answer", edit | {"edit_write": True}, lambda run: engine.answer(run, "not that one"), 1, True),
+            ("retry", {}, engine.retry, 1, True),
+            ("retry", {}, lambda run: engine.retry(run, "again", to="tasks"), 1, True),
+            ("retry", end, engine.retry, 1, False),
+            ("pass", {}, engine.accept, 1, True),
+            ("rethink", {"built": False}, engine.rethink, 1, True),
+            ("resume", {}, engine.resume, 1, True),
+            ("resume", end, engine.resume, 1, False),
+            ("drop", {}, engine.drop, 1, False),
+            ("approve", gate, engine.approve, 1, False),
+            ("approve", at_ci | {"status": "waiting"}, engine.approve, 1, False),
+            ("reject", gate, lambda run: engine.reject(run, "no", to="implement"), 1, True),
+            ("reject", at_ci | {"status": "waiting"}, lambda run: engine.reject(run, "no"), 1, True),
+            ("review", {}, engine.review, 1, False),
+            ("apply-edit", edit, lambda run: self.assertEqual(protected_edit.apply(engine, run, run.edit_digest), ""), 1, True),
+            ("start", {}, lambda run: engine.start("r", "7", self.repo, "main", load("ticket"), self.source, restart=True), 1, True),
+            ("talk", {}, engine.talk, 0, False),  # it opens in the main checkout
+            ("claim", {"reviewing": True}, engine.claim, 0, False),
+            ("cause", {}, lambda run: self.refused(engine.cause, run, "flaky"), 0, False),
+            ("tidy", {}, lambda run: self.refused(engine.tidy, run), 0, False),
+            ("keep", {}, lambda run: cli.keep(engine, run, "always"), 0, False),
+            ("merge-after", {}, lambda run: cli.merge_after(engine, run, "the build"), 0, False),
+            ("hold", {}, lambda run: hold.hold(engine, ["hold", "r/7", "later"]), 0, False),
+            ("note", {}, lambda run: note.note(engine, ["note", "r/7", "smaller", "--no-done-line"]), 0, False),
         ]
 
     @contextlib.contextmanager
@@ -130,20 +131,30 @@ class EveryCommand(leftovers_tests.ClosedTickets):
         for name, text in {"tasks.md": "the plan", "protected-edit.md": CHANGE if edit else ""}.items():
             if text:
                 (files / name).write_text(text)
-        self.source.is_closed, self.engine.person, self.tools.missed, self.tools.worktrees = False, True, [], 0
+        self.source.is_closed, self.engine.person, self.tools.missed, self.tools.worktrees, self.tools.hooked = False, True, [], 0, []
         self.tools.checks = lambda url: (git(self.repo, "rev-parse", "workshop/7"), [])
         return run
 
-    def test_none_reads_the_missing_folder(self):
+    def each(self, closed):
+        """Runs each command on a run of its own, and says what it's to do."""
         for at, (name, *_) in enumerate(self.rows()):
             self.doCleanups()
             self.setUp()
-            _, state, command, made = self.rows()[at]
+            _, state, command, made, works = self.rows()[at]
             with self.subTest(name, **state):
                 run = self.taken(**state)
+                self.source.is_closed = closed
                 with self.watched():
                     command(run)
-                self.assertEqual((self.tools.missed, self.tools.worktrees), ([], made))
+                yield name, made, works
+
+    def test_none_reads_the_missing_folder_and_only_work_runs_the_setup_hook(self):
+        for _, made, works in self.each(closed=False):
+            self.assertEqual((self.tools.missed, self.tools.worktrees, any(self.tools.hooked)), ([], made, works))
+
+    def test_none_runs_the_setup_hook_on_a_closed_ticket(self):
+        for name, *_ in self.each(closed=True):
+            self.assertEqual((self.tools.missed, any(self.tools.hooked)), ([], False), name)
 
     def test_an_answer_never_says_a_missing_folder_holds_part_of_a_diff(self):
         run = self.engine.answer(self.taken(status="waiting", edit=True, edit_write=True), "not that one")

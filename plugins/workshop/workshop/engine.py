@@ -114,7 +114,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
             run.bug = old.bug  # a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
-            run.worktree, run.branch, run.pane, run.agent = "" if old.cleared else old.worktree, old.branch, old.pane, old.agent
+            run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
+            run.tidied_from = old.tidied_from  # or a worktree the hourly look took would pass for one still there
             run.talk_pane, run.agent_kind = old.talk_pane, old.agent_kind  # the pane is still open, and the agent still holds its token
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
@@ -122,9 +123,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 for name in ("answers.md", "feedback.md", "qa.md", "ci.md"):
                     self._keep_earlier(self.store.files(run) / name)
             if run.reviewing:
-                if run.worktree:
+                if run.worktree and Path(run.worktree).is_dir():
                     self._catch_up(run, old.reviewed)
-                else:  # it went when the last review was posted, and a new one is made below
+                else:  # it went when the last review was posted, say, and a new one is made below
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
@@ -214,6 +215,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
+                if run.phase == "" and step["kind"] in ("agent", "command", "proof"):
+                    self._set_up(run)
                 if run.phase == "" and (self._reviews_hold(run, step) or guidance.back_to_build(self, run, step)):
                     pass  # the run is at a review or a build again, or stopped on one
                 elif step["kind"] == "agent":
@@ -333,7 +336,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._let_go_of_step(run, keep=False)
         if run.pane and not self._shares_pane(run):
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
-        run.worktree, run.pane = "", ""
+        run.pane = ""
         run.proof_laid = False  # the base's files went with the folder
         self._end_phase(run)
 
@@ -341,13 +344,17 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         """A command on a run whose worktree the hourly look took makes it again first, or refuses."""
         if not run.cleared:
             return
-        was = run.worktree
         try:
             self._prepare(run)
         except (Park, *STOPS) as failed:
-            run.worktree = was
             raise ToolError(f"{run.key} needs its worktree again, and it can't be made: {failed}") from failed
         self.save(run)
+
+    def _set_up(self, run: Run) -> None:
+        """Work is about to go on in a worktree made again, so its setup hooks run now. They run code of the branch, so never on a closed ticket: features/leftovers.md."""
+        work = Path(run.worktree)
+        if self.tools.lacks_setup(work) and not self.source_for(run).closed(run.key):
+            self.tools.set_up(work)
 
     def _end_phase(self, run: Run) -> None:
         """The folder has gone, so the step under way there starts afresh, or a retry would take its old report."""

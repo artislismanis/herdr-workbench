@@ -192,6 +192,7 @@ class FakeTools:
         self.reloads, self.threads_loaded, self.followed = [], 0, 0
         self.snapshots, self.tree = 0, None  # a tree set here is every snapshot's, as with no change
         self.removed, self.closed_workspaces, self.remove_fails, self.beside = [], [], False, False
+        self.hooked = []  # whether each worktree made had its setup hooks run, and True again where they ran later
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denials, self.denied_text = [], {}
         self.hidden_calls, self.hidden_refused = [], []
@@ -316,8 +317,9 @@ class FakeTools:
     def identity_ok(self, repo):
         return self.identity
 
-    def pr_worktree(self, repo, number, base):
+    def pr_worktree(self, repo, number, base, hooks=False):
         self.work.mkdir(exist_ok=True)
+        self.hooked.append(hooks)
         return self.work, "their-branch"
 
     shadow = ""  # why the clone's names can't be trusted, where it has a tag or branch named like one on origin
@@ -492,10 +494,17 @@ class FakeTools:
     def tracked_changes(self, work):
         return list(self.tracked)
 
-    def worktree(self, repo, branch, base, hooks=True):
+    def worktree(self, repo, branch, base, hooks=False):
         self.worktrees, self.made_branch = self.worktrees + 1, branch
         self.work.mkdir(exist_ok=True)
+        self.hooked.append(hooks)
         return self.work
+
+    def lacks_setup(self, work):
+        return bool(self.hooked) and not self.hooked[-1]
+
+    def set_up(self, work):
+        self.hooked.append(True)
 
     def linked(self, repo, path, label):
         if not Path(path).is_dir():  # as herdr refuses it
