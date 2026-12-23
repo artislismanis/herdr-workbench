@@ -22,7 +22,7 @@ from workshop import risk  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
 from workshop.engine_base import Outlet  # noqa: E402
-from workshop.launch import adrs_for, budget_for, risk_for  # noqa: E402
+from workshop.launch import adrs_for, budget_for, needs_labels_for, risk_for  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
@@ -104,6 +104,19 @@ class RiskFor(unittest.TestCase):
         source = PrepareSource(SimpleNamespace(labels=lambda key: ["risk-high"]), {})
         with mock.patch("workshop.launch.prepare_source", return_value=source):
             self.assertEqual(engine.call_args.kwargs["risk_for"](a_run("repo", "DE-1")), "high")
+
+class NeedsLabelsFor(unittest.TestCase):
+    def test_labels_are_needed_as_the_ticket_of_the_run_needs_them(self):
+        find = needs_labels_for({"repos": {"r": {"sources": [{"provider": "github"}, {"provider": "jira"}]}}})
+        runs = [a_run("r", "prep-gh:7", preparing=True), a_run("r", "prep-jira:DE-1", preparing=True), a_run("gone", "7")]
+        self.assertEqual([find(run) for run in runs], [True, False, False])
+
+    def test_the_command_line_hands_it_to_the_engine(self):
+        home = Path(tempfile.mkdtemp())
+        (home / "config.toml").write_text('[repos.repo]\npath = "/nowhere"\nsources = [{ provider = "github" }]\n')
+        with mock.patch.dict("os.environ", {"WORKSHOP_CONFIG": str(home / "config.toml"), "XDG_STATE_HOME": str(home)}), cli_patch("Engine") as engine, contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["stats"])
+        self.assertTrue(engine.call_args.kwargs["needs_labels_for"](a_run("repo", "7")))
 
 class StartOnAStack(unittest.TestCase):
     """A start by hand stacks a blocked ticket as the tick does."""

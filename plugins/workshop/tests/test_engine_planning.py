@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -1373,7 +1374,7 @@ class Prepare(unittest.TestCase):
     def handing(self):
         handed, filed = [], []
         self.ticket.hand_on = lambda origin, target, what: handed.append((origin, target, what))
-        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append((origin, repo, title, what, drop)) or "12"
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop, **_: filed.append((origin, repo, title, what, drop)) or "12"
         return handed, filed
 
     def test_work_handed_on_lands_on_the_ticket_that_takes_it(self):
@@ -1384,6 +1385,43 @@ class Prepare(unittest.TestCase):
         self.assertEqual(filed, [("7", "infra", "Grant the read", "Grant SELECT on both catalogs.", ["planned", "designed", "size-s", "size-m", "size-l", "risk-low", "risk-medium", "risk-high", "priority"])])
         self.assertNotIn("HANDOFF", self.ticket.text)
         self.assertIn("### Handed on\n\n- 9: Test the edge cases end to end.\n- 12: Grant SELECT on both catalogs.", self.ticket.text)
+
+    def hand_on_rated(self, line, names=None, needed=True):
+        self.ticket.hand_on_new = mock.Mock(return_value="12")
+        self.source.names, self.engine.needs_labels_for = names or {}, lambda run: needed
+        run = self.agree(self.start(), text=f"### What\n\nA.\n\n{line}\nVERDICT: READY\n")
+        self.assertNotEqual(run.status, "parked")
+        return self.ticket.hand_on_new.call_args
+
+    def test_a_new_ticket_is_filed_with_the_agreed_size_and_risk(self):
+        filed = self.hand_on_rated("HANDOFF: new infra, size=M, risk=Low | Grant it | Grant a | b.", {"medium": "t-shirt-m", "low_risk": "safe"})
+        self.assertEqual(filed.args[1:4], ("infra", "Grant it", "Grant a | b."))
+        self.assertEqual(filed.kwargs, {"labels": ["t-shirt-m", "safe"]})
+
+    def test_a_new_ticket_says_which_label_it_still_needs(self):
+        for rating, labels, size, risk in (("", [], True, True), (", size=S", ["size-s"], False, True), (", risk=high", ["risk-high"], True, False), (", size=Huge risk=low", ["risk-low"], True, False)):
+            with self.subTest(rating=rating):
+                self.setUp()
+                filed = self.hand_on_rated(f"HANDOFF: new{rating} | Grant it | Grant it.")
+                self.assertEqual((filed.args[1], filed.kwargs["labels"]), ("", labels))
+                self.assertEqual(("`size-s`, `size-m`, `size-l`" in filed.args[3], "`risk-low`, `risk-medium`, `risk-high`" in filed.args[3]), (size, risk))
+                self.assertNotIn("Before work", self.ticket.text)
+
+    def test_a_repo_that_needs_no_labels_adds_nothing_to_the_text(self):
+        self.assertEqual(self.hand_on_rated("HANDOFF: new | Grant it | Grant it.", needed=False).args[3], "Grant it.")
+
+    def test_a_size_the_estimate_offers_sets_the_field_too(self):
+        self.source.estimate_choices = lambda key: ["Small (3 Days)", "L"]
+        filed = self.hand_on_rated("HANDOFF: new, size=Small (3 Days), risk=low | Grant it | Grant it.")
+        self.assertEqual(filed.kwargs, {"labels": ["size-s", "risk-low"], "size": "Small (3 Days)"})
+
+    def test_each_talk_prompt_asks_for_a_size_and_a_risk_on_the_line(self):
+        for name in ("draft-plan", "grill-plan", "grill-design", "grill-requirements", "staged-join"):
+            with self.subTest(prompt=name):
+                self.setUp()
+                prompt = (Path(__file__).parent.parent / "workshop" / "prompts" / f"{name}.md").read_text(encoding="utf-8")
+                [example] = re.findall(r"`(HANDOFF: new, [^`]+)`", prompt)
+                self.assertEqual(self.hand_on_rated(example).kwargs["labels"], ["size-m", "risk-low"])
 
     def test_new_with_a_comma_still_files_a_ticket(self):
         _, filed = self.handing()
@@ -1401,7 +1439,7 @@ class Prepare(unittest.TestCase):
         self.ticket.hand_on_new = mock.Mock(side_effect=ToolError("Jira down"))
         run = self.agree(self.start(), text="### What\n\nA.\n\nHANDOFF: 9 | Do B.\nHANDOFF: new | C | Do C.\nVERDICT: READY\n")
         self.assertEqual(run.status, "parked")
-        self.ticket.hand_on_new = lambda origin, repo, title, what, drop: filed.append(title) or "12"
+        self.ticket.hand_on_new = lambda origin, repo, title, what, drop, **_: filed.append(title) or "12"
         self.engine.resume(run)
         self.assertEqual((len(handed), filed), (1, ["C"]))
 

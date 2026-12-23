@@ -16,6 +16,8 @@ from .sources import MultiSource, Source
 from .store import SNAPSHOT, Run
 from .tools import slug
 
+AGREED_RATING = re.compile(r"\b(size|risk)\s*[=:]\s*([^,]*?)\s*(?=,|$|\s(?:size|risk)\s*[=:])", re.IGNORECASE)  # on a `HANDOFF: new` line
+
 
 TOPIC = re.compile(r"^TOPIC:(.*)$", re.MULTILINE)
 TOPIC_STEP = re.compile(r"(light|explore)-(\d+)")  # a sub-topic's step, by its depth and its place in the outline
@@ -189,18 +191,32 @@ class Planning:
             target, *rest = [piece.strip() for piece in line.split("|")]
             words = target.replace(",", " ").split()  # an agent writes "new, repo" as often as "new repo"
             fresh = words[:1] == ["new"]
+            if fresh:
+                words = AGREED_RATING.sub("", target).replace(",", " ").split()
             if not fresh and not re.fullmatch(prefix + r"(?:#?[A-Za-z][\w]*-\d+|#?\d+)", target) and not source.names_file(run.key, target):
                 raise Park(f"A HANDOFF line names {target!r}, which is neither a ticket key nor new. Fix that line in the report, then retry.")
             what = " | ".join(rest[1:] if fresh else rest)
             if line not in done:
                 if fresh:
-                    done[line] = source.hand_on_new(run.key, words[1] if len(words) > 1 else "", rest[0], what)
+                    done[line] = self._file_handed_on(run, source, words[1] if len(words) > 1 else "", rest[0], what, {name.lower(): value for name, value in AGREED_RATING.findall(target)})
                 else:
                     source.hand_on(run.key, target, what)
                     done[line] = target
                 noted.write_text(json.dumps(done), encoding="utf-8")
             handed.append((done[line], what))
         return handed
+
+    def _file_handed_on(self, run: Run, source: Source, repo: str, title: str, what: str, agreed: dict[str, str]) -> str:
+        """Filed with the size and risk the talk agreed. Where the repo needs one it lacks, the ticket's text says so."""
+        named, risk = agreed.get("size", ""), agreed.get("risk", "").lower()
+        size = size_named(named)
+        fields: dict[str, Any] = {"labels": source.rating(size, risk)}
+        if named and named in getattr(source, "estimate_choices", lambda key: [])(run.key):
+            fields["size"] = named  # sets Jira's estimate field too
+        missing = [f"a {kind} label ({', '.join(f'`{label}`' for choice in choices for label in source.rating(*pair(choice)))})" for kind, value, choices, pair in (("size", size, SIZES, lambda c: (c, "")), ("risk", risk, RISKS, lambda c: ("", c))) if value not in choices]
+        if missing and self.needs_labels_for(run):
+            what = f"{what}\n\nBefore work can start, this ticket still needs {' and '.join(missing)}."
+        return source.hand_on_new(run.key, repo, title, what, **fields)
 
     def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool, design: str) -> None:
         """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
