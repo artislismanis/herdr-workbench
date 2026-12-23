@@ -81,7 +81,7 @@ class Hooks(unittest.TestCase):
         self.assertTrue(found["zz fine"].ok)
 
     def test_an_agent_token_in_the_error_of_a_doctor_stays_masked(self):
-        with added(abad=broken("doctor", "ValueError('sekrit-token')")), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=workshop.doctor.Result("s", True)), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.token_file", return_value=workshop.doctor.Result("t", True)):
+        with added(abad=broken("doctor", "ValueError('sekrit-token')")), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=workshop.doctor.Result("x", True)), mock.patch("workshop.doctor.settings_check", return_value=workshop.doctor.Result("s", True)), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.token_file", return_value=workshop.doctor.Result("t", True)):
             found = workshop.doctor.doctor({"repos": {}, "github": {"agent_token_file": "/t"}}, launch=False, token="sekrit-token")
         said = next(result.detail for result in found if result.name == "feature abad")
         self.assertNotIn("sekrit-token", said)
