@@ -104,8 +104,8 @@ class Poll(unittest.TestCase):
 
 class GitHub(unittest.TestCase):
     def test_lists_open_issues_and_leaves_out_claimed_ones(self):
-        issues = [{"number": 1, "title": "x", "url": "u", "labels": [{"name": "ai"}]}, {"number": 2, "title": "y", "url": "v", "labels": [{"name": "ai-claimed"}]}, {"number": 3, "title": "z", "url": "w", "labels": []}]
-        with mock.patch("workshop.sources.run_json", return_value=issues):
+        issues = [{"number": 1, "title": "x", "html_url": "u", "labels": [{"name": "ai"}]}, {"number": 2, "title": "y", "html_url": "v", "labels": [{"name": "ai-claimed"}]}, {"number": 3, "title": "z", "html_url": "w", "labels": []}]
+        with mock.patch("workshop.etags.read", return_value=issues):
             found = GitHubSource(Path("."), "ai").backlog()
         self.assertEqual([(i.key, i.queued) for i in found], [("1", True), ("3", False)])
 

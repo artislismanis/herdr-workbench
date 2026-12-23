@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
+from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -182,6 +182,9 @@ BASE_RED = tuple(s for s in FAILED_CHECKS if s != "CANCELLED")  # a newer push c
 CODEQL_RUN = "dynamic/github-code-scanning/codeql"  # GitHub's own setup, which tests the head alone
 DEPENDABOT_RUN = "dynamic/dependabot/dependabot-updates"  # its update jobs: docs/how-to/deploy.md, "Checks against the base"
 RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
+CHECK_RUNS = {"check_runs": [dict.fromkeys(("name", "status", "conclusion", "details_url", "head_sha"))]}  # what `etags.read` keeps of each answer
+STATUSES = {"statuses": [dict.fromkeys(("context", "state", "target_url"))]}
+WORKFLOW_RUNS = {"workflow_runs": [dict.fromkeys(("id", "path"))]}
 
 
 def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]:
@@ -189,8 +192,8 @@ def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]
 
     GitHub's combined status reads pending for a commit with only check runs, so check runs and statuses are both read.
     """
-    runs = run_json("gh", "api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
-    statuses = run_json("gh", "api", f"repos/{repo}/commits/{sha}/status?per_page=100")["statuses"]
+    runs = etags.read(f"repos/{repo}/commits/{sha}/check-runs?per_page=100", CHECK_RUNS)["check_runs"]
+    statuses = etags.read(f"repos/{repo}/commits/{sha}/status?per_page=100", STATUSES)["statuses"]
     updates = _dependabot_checks(repo, runs)
     ignored = [c for c in updates if (c["conclusion"] or "").upper() in BASE_RED]
     kept = [{"name": c["name"], "state": (c["conclusion"] or c["status"]).upper(), "link": c.get("details_url") or ""} for c in runs if c not in ignored]
@@ -205,7 +208,7 @@ def _dependabot_checks(repo: str, checks: list[dict[str, Any]]) -> list[dict[str
     if not failed:
         return []
     try:  # by the full commit id, as the list is empty for a branch name
-        found = run_json("gh", "api", f"repos/{repo}/actions/runs?head_sha={failed[0][0].get('head_sha')}&per_page=100")["workflow_runs"]
+        found = etags.read(f"repos/{repo}/actions/runs?head_sha={failed[0][0].get('head_sha')}&per_page=100", WORKFLOW_RUNS)["workflow_runs"]
     except (ToolError, ValueError) as unread:
         print(f"reading the runs behind the failed checks of {repo}: {unread}", file=sys.stderr)
         return []

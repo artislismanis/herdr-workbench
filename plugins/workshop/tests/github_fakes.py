@@ -2,6 +2,7 @@
 
 from unittest import mock
 
+from workshop.etags import cut
 from workshop.shell import ToolError
 
 DEPENDABOT, CODEQL, OWN = "dynamic/dependabot/dependabot-updates", "dynamic/github-code-scanning/codeql", ".github/workflows/ci.yml"
@@ -14,21 +15,20 @@ def job(number, name="Dependabot", conclusion="failure", link=None):
 
 
 def github(commits, runs, asked=None):
-    """Stands in for run_json. commits maps a ref to its check runs, and runs a run's id to its path, or is the error that read gives."""
+    """Stands in for etags.read. commits maps a ref to its check runs, and runs a run's id to its path, or is the error that read gives."""
 
-    def answer(*argv):
-        url = argv[2]
+    def answer(url, shape, cwd=None):
         if asked is not None:
             asked.append(url)
         if "/actions/runs?" in url:
             if isinstance(runs, Exception):
                 raise runs
             listed = [{"id": number, "event": "dynamic", "path": path} for number, path in runs.items()] if f"head_sha={FULL}&" in url else []
-            return {"total_count": len(listed), "workflow_runs": listed}
+            return cut({"total_count": len(listed), "workflow_runs": listed}, shape)
         ref = url.split("/commits/")[1].split("/")[0]
-        return {"check_runs": commits.get(ref, [])} if "/check-runs" in url else {"statuses": []}
+        return cut({"check_runs": commits.get(ref, [])} if "/check-runs" in url else {"statuses": []}, shape)
 
-    return mock.patch("workshop.tools.run_json", side_effect=answer)
+    return mock.patch("workshop.etags.read", side_effect=answer)
 
 
 OFFLINE = ToolError("gh api failed: offline")

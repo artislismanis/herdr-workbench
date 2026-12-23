@@ -39,12 +39,13 @@ class Held(unittest.TestCase):
         self.cfg["repos"]["r"] = self.repo
         issue = {"createdAt": "2026-01-01T00:00:00Z", "author": {"__typename": "User", "login": "me"}, "lastEditedAt": None, "editor": None} | {part: {"nodes": []} for part in ("comments", "timelineItems", "blockedBy")}
         issue["labels"] = {"nodes": [{"name": "size-s"}]}
-        answers = {"repo": {"owner": {"login": "o"}, "name": "r"}, "api": {"data": {"repository": {"issue": issue}}}, "issue": {"body": "", "labels": issue["labels"]["nodes"]}}
+        answers = {"api": {"data": {"repository": {"issue": issue}}}, "issue": {"body": ""}}
         for name, read in READS.items():
             mock.patch.object(GitHubSource, name, read).start()
-        with mock.patch("workshop.sources.run_json", side_effect=lambda *argv, **_: answers[argv[1]]) as asked, mock.patch("workshop.sources.run", return_value="me"):
+        with mock.patch("workshop.sources.run_json", side_effect=lambda *argv, **_: answers[argv[1]]) as asked, mock.patch("workshop.etags.read", return_value={"login": "me"}) as read:
             runs, skipped = self.start_ready()
         self.assertEqual([call.args[1:3] for call in asked.call_args_list if call.args[1] == "issue"], [])
+        self.assertEqual([call.args[0] for call in read.call_args_list], ["user"])
         self.assertEqual((runs, skipped), ({}, {"r/gh:7": "gh:7 needs one size label and one risk label, and has no single risk label."}))
 
     def test_a_tick_reads_no_labels_of_a_held_jira_ticket(self):
@@ -103,7 +104,7 @@ class Filed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             note = Path(folder) / "follow-up.md"
             note.write_text("# Tidy up\nsize: S\nrisk: low\n\nIt is untidy.\n", encoding="utf-8")
-            with mock.patch("workshop.launch.make_source", return_value=GitHubSource(Path(folder), "ai")), mock.patch("workshop.sources.run", side_effect=lambda *argv, **_: made.append(argv) or "u/12"), mock.patch("workshop.sources.run_json", return_value={"labels": [{"name": "size-l"}]}):
+            with mock.patch("workshop.launch.make_source", return_value=GitHubSource(Path(folder), "ai")), mock.patch("workshop.sources.run", side_effect=lambda *argv, **_: made.append(argv) or "u/12"), mock.patch("workshop.etags.read", return_value={"labels": [{"name": "size-l"}]}):
                 launch.follow_up(mock.Mock(**{"outlet.side_effect": lambda run, source: source}), {"repos": {"r": {"source": "github"}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
         [create] = [argv for argv in made if argv[1:3] == ("issue", "create")]
         self.assertEqual([create[i + 1] for i, word in enumerate(create) if word == "--label"], ["size-s", "risk-low"])
@@ -111,7 +112,7 @@ class Filed(unittest.TestCase):
     def test_labels_passed_for_work_handed_on_survive_the_drop_of_the_origins(self):
         made = []
         source = PrepareSource(GitHubSource(Path("."), "ai"), {})
-        with mock.patch("workshop.sources.run", side_effect=lambda *argv, **_: made.append(argv) or "u/12"), mock.patch("workshop.sources.run_json", return_value={"labels": [{"name": "size-l"}, {"name": "risk-low"}]}):
+        with mock.patch("workshop.sources.run", side_effect=lambda *argv, **_: made.append(argv) or "u/12"), mock.patch("workshop.etags.read", return_value={"labels": [{"name": "size-l"}, {"name": "risk-low"}]}):
             source.hand_on_new("prep-7", "", "Grant it", "Grant it.", labels=["size-s", "risk-low"])
         [create] = [argv for argv in made if argv[1:3] == ("issue", "create")]
         self.assertEqual([create[i + 1] for i, word in enumerate(create) if word == "--label"], ["risk-low", "size-s"])

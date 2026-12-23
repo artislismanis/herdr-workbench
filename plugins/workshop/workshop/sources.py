@@ -2,6 +2,7 @@
 
 import base64
 import contextlib
+import itertools
 import json
 import os
 import re
@@ -15,6 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol, TypeVar
 
+from . import etags
 from .chat import Chat
 from .engine_base import PRIORITY, STOPS
 from .prs import FAILING
@@ -248,6 +250,10 @@ def _gh_change(at: str | None, who: dict[str, str] | None) -> list[Change]:
     return [Change(at, who["login"], who["__typename"] != "Bot")]
 
 
+ISSUE = {"state": None, "labels": [{"name": None}]}  # what `etags.read` keeps of one issue, and of a list of them
+ISSUES = [{"number": None, "title": None, "html_url": None, "labels": [{"name": None}], "pull_request": {}}]
+
+
 class GitHubSource:
     """Issues in the repo itself, picked up by label."""
 
@@ -256,15 +262,26 @@ class GitHubSource:
         self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as guard read them
 
     def ready(self) -> list[str]:
-        issues = run_json("gh", "issue", "list", "--label", self.label, "--limit", "200", "--json", "number", cwd=self.repo)
-        return sorted((str(i["number"]) for i in issues), key=int)
+        return sorted((str(i["number"]) for i in self._open(f"&labels={urllib.parse.quote(self.label, safe='')}")), key=int)
+
+    def _open(self, only: str = "") -> list[dict[str, Any]]:
+        """The open issues, the newest 200 at most. GitHub lists PRs among them, so a page of 100 can hold fewer."""
+        found: dict[int, dict[str, Any]] = {}  # by number, as a new issue between two reads moves one onto the next page
+        for page in itertools.count(1):
+            listed = etags.read(f"repos/{{owner}}/{{repo}}/issues?state=open&per_page=100&page={page}{only}", ISSUES, self.repo)
+            found |= {i["number"]: i for i in listed if "pull_request" not in i}
+            if len(listed) < 100 or len(found) >= 200:
+                break
+        return list(found.values())[:200]
+
+    def _issue(self, key: str) -> dict[str, Any]:
+        return etags.read(f"repos/{{owner}}/{{repo}}/issues/{key}", ISSUE, self.repo)
 
     def closed(self, key: str) -> bool:
-        return run_json("gh", "issue", "view", key, "--json", "state", cwd=self.repo)["state"] == "CLOSED"
+        return self._issue(key)["state"] == "closed"
 
     def backlog(self) -> list[Item]:
-        issues = run_json("gh", "issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,labels,url", cwd=self.repo)
-        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["url"]) for i in issues]
+        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open()]
         return [Item(i.key, i.title, i.labels, self.label in i.labels, i.url) for i in items if f"{self.label}-claimed" not in i.labels]
 
     def body(self, key: str) -> str:
@@ -327,7 +344,7 @@ class GitHubSource:
         run("gh", "issue", "edit", key, "--remove-label", label, cwd=self.repo)
 
     def labels(self, key: str) -> list[str]:
-        return [n["name"] for n in run_json("gh", "issue", "view", key, "--json", "labels", cwd=self.repo)["labels"]]
+        return [n["name"] for n in self._issue(key)["labels"]]
 
     def get(self, key: str) -> Ticket:
         i = run_json("gh", "issue", "view", key, "--json", "title,body,url,comments,labels", cwd=self.repo)
@@ -370,10 +387,9 @@ class GitHubSource:
         return found
 
     def _history(self, key: str) -> tuple[dict[str, Any], str]:
-        repo = run_json("gh", "repo", "view", "--json", "owner,name", cwd=self.repo)
-        fields = ["-F", f"owner={repo['owner']['login']}", "-F", f"name={repo['name']}", "-F", f"number={key}"]
+        fields = ["-F", "owner={owner}", "-F", "name={repo}", "-F", f"number={key}"]
         issue = run_json("gh", "api", "graphql", "-f", f"query={GITHUB_HISTORY}", *fields, cwd=self.repo)
-        me = run("gh", "api", "user", "--jq", ".login", cwd=self.repo).strip()
+        me = etags.read("user", {"login": None}, self.repo)["login"]
         return issue["data"]["repository"]["issue"], me
 
     def timeline(self, key: str) -> list[dict[str, Any]]:
