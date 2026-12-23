@@ -2497,6 +2497,21 @@ class Tools:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
         return _numstat(work, f"origin/{base}...HEAD")
 
+    def sized_lines(self, work: Path, base: str) -> int:
+        """Lines the branch adds and deletes, committed or not, with lockfiles and generated files left out: features/big_diff.md."""
+        from .app_evidence import LOCKFILES  # here, as it imports a module that imports this one
+
+        fork = self.fork_point(work, base)
+        rows = _numstat(work, fork, self.proof_snapshot(work))  # not `snapshot`, which drops tracked files in the folders it skips
+        # The marks are read at the fork point, so the branch can't mark its own files.
+        asked = subprocess.run(["git", "check-attr", f"--source={fork}", "-z", "--stdin", "linguist-generated"], cwd=work, input=os.fsencode("".join(f"{path}\0" for path, _, _ in rows)), capture_output=True)
+        if asked.returncode != 0:
+            raise ToolError(f"git check-attr failed: {asked.stderr.decode(errors='replace').strip()}")
+        fields = os.fsdecode(asked.stdout).split("\0")
+        generated = {path for path, value in zip(fields[::3], fields[2::3]) if value in ("set", "true")}
+        locks = LOCKFILES - {"requirements.txt"}  # often written by hand
+        return sum((added or 0) + (deleted or 0) for path, added, deleted in rows if path not in generated and Path(path).name not in locks)
+
     def changed_parts(self, work: Path, base: str, ref: str = "HEAD") -> list[str]:
         """Each part of a file the branch changes, as `path#name` or a bare path. A new class field, method or dict row ends in `NEW`."""
         from .features.plan_check import changed  # a feature file imports the engine, which imports this

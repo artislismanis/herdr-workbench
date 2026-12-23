@@ -1353,6 +1353,9 @@ def drill(run: Run, events: list[dict[str, Any]], title: str, next_action: str, 
         lines += [plain(), head, *context, *rest]
     elif run.reason:
         lines += wrapped(run.reason, width, "dim")
+    from .features.big_diff import flag  # here, as feature files are imported late
+
+    lines += wrapped(flag(run), width, "yellow")
     lines += wrapped(f"Held: {run.held}" if run.held else "", width, "yellow")
     lines += [line for note in hidden_notes(events) for line in wrapped(f"Hidden tests: {note}", width, "yellow")]
     lines += wrapped(f"Merge only after: {run.merge_after}" if run.merge_after else "", width, "yellow")
