@@ -11,7 +11,7 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 - Any independent review the run asks for has ended.
 - The PR has no open thread.
 - Every other run on the PR has finished, with nothing unsent or unpushed.
-- No open gate, stop or question from the Lead names the ticket or the PR. These are in the [list of decisions](asks.md). A drafted follow-up ticket holds nothing.
+- No open gate, stop or question from the Lead names the ticket or the PR. These are in the [list of decisions](asks.md). A ticket key that is a bare number counts only as `#3` or `<repo>/3`. A plain `3` holds nothing. A drafted follow-up ticket holds nothing.
 
 The tick checks all of this before the PR leaves draft. It checks all of it again right before the merge. An open offer to merge after a clean independent review holds nothing. Nor does the offer to review the draft yourself.
 
@@ -60,3 +60,5 @@ Where GitHub reads a PR as merged, the tick counts its merge as landed. That hol
 You give a go with `M`, `workshop merge` or `merge-listed`. Where a waiting merge of the tick names your commit, your go takes it over at once. The rules on this page then stop holding it.
 
 The tick may have updated the branch since. A go at the new head then takes over once GitHub confirms that head. A refused go hands the merge back to the tick. A go that has taken over stays yours when GitHub is offline.
+
+`merge-listed` differs in one way. It takes a waiting merge of the tick over at once, at any commit. The run that listed the PR then gets an answer.

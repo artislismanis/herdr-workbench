@@ -527,6 +527,37 @@ class Lands(Case):
         merge(self.engine, self.cfg(), URL)
         self.assertEqual((seen[0].keys() & {"tick", "lead"}), set())
 
+    def test_a_listed_go_of_the_lead_stays_held_to_without_me(self):
+        self.tick_waits()
+        self.engine.person = False
+        listing = self.other("DE-5", status="waiting", independent=True, offered=True, read_head="a1")
+        folder = self.engine.store.files(listing)
+        (folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")
+        (folder / MERGE_HEADS).write_text(json.dumps({URL: "a1"}), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            merge_listed(self.engine, self.cfg(), listing)
+        entry = self.engine.store.read(MERGING)[URL]
+        self.assertEqual(("tick" in entry, entry["lead"], entry["run"]), (False, True, "repo/DE-5"))
+
+    def test_a_merge_of_the_tick_put_back_to_draft_ends_no_go(self):
+        self.tick_waits()
+        self.tools.pr["isDraft"] = True
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual(self.engine.store.read(DROPPED)[URL]["why"], "The tick left it, as the PR is a draft again.")
+
+    def test_a_wait_for_the_base_has_no_time_limit(self):
+        self.tick_waits()
+        self.tools.ci, self.tip, self.now = GREEN, RUNNING, self.now + 2 * CI_MINUTES * 60
+        finish_merges(self.engine, self.cfg())
+        self.assertIn(URL, self.engine.store.read(MERGING))
+
+    def test_a_number_key_is_named_with_a_hash_or_its_repo(self):
+        self.change(key="3")
+        for text, merged in (("see #3", []), ("repo/3 failed", []), ("see #30 and repo/30", [(URL, "a1")])):
+            with self.subTest(text):
+                self.other("DE-7", pr="", status="parked", reason=text)
+                self.assertEqual(self.tick(), merged)
+
     def test_a_refused_go_puts_the_entry_of_the_tick_back(self):
         entry = self.tick_waits()
         with self.assertRaises(ToolError):
@@ -581,8 +612,9 @@ class Lands(Case):
         self.tools.pr_state = mock.Mock(side_effect=Offline("offline"))
         merge_listed(self.engine, self.cfg(), listing)
         entry = self.engine.store.read(MERGING)[URL]
-        self.assertEqual((entry["run"], entry["tick"]), ("repo/DE-5", True))
+        self.assertEqual((entry["run"], "tick" in entry), ("repo/DE-5", False))
         self.tools.pr_state, self.engine.person, self.now = real, False, self.now + 200
+        self.tools.approve = mock.Mock()
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(self.engine, "answer") as answer:
             finish_merges(self.engine, self.cfg())
         answer.assert_called_once()

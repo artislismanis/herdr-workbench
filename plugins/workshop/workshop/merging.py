@@ -45,15 +45,13 @@ def key_of(engine: Engine, url: str) -> str:
 def take_over(engine: Engine, url: str, sha: str | None = None, run: str = "") -> dict[str, Any] | None:
     """Your go replaces a saved merge of the tick at once, before anything can fail. Gives the tick's entry, to put back where the go is refused: features/land.md.
 
-    A go at sha replaces it only where the entry names that commit.
+    A go at sha with no run replaces it only where the entry names that commit. A listed one always does, so no saved merge has both "tick" and "run".
     """
     was = engine.store.read(MERGING).get(url)
     if not (was and was.get("tick")):
         return None
-    if sha is not None and not (names(sha, was["from"]) or names(sha, was["approved"])):
-        if run:  # so the run that listed it is still answered
-            engine.store.write(MERGING, engine.store.read(MERGING) | {url: was | {"run": run}})
-        return was
+    if sha is not None and not run and not (names(sha, was["from"]) or names(sha, was["approved"])):
+        return None
     yours = {key: value for key, value in was.items() if key != "tick" and not (key == "lead" and engine.person)}
     engine.store.write(MERGING, engine.store.read(MERGING) | {url: yours | ({"run": run} if run else {})})
     return was
@@ -244,8 +242,8 @@ def open_decision(engine: Engine, cfg: dict[str, Any], run: Run, url: str, revie
     """A gate, a stop or a question from the Lead that names the ticket or the PR. A clean review's offer doesn't count."""
     from .features import asks  # here, as features load this module
 
-    number = url.rsplit("/", 1)[-1]
-    named = re.compile(rf"(?<![\w-])(?:{re.escape(run.key)}|{re.escape(url)}|#{number})(?![\w-])")
+    keys = [f"{run.repo}/{run.key}", f"#{run.key}"] if run.key.isdigit() else [run.key]  # a bare number is in any count
+    named = re.compile(rf"(?<![\w-])(?:{'|'.join(map(re.escape, [*keys, url, '#' + url.rsplit('/', 1)[-1]]))})(?![\w-])")
     for one in asks.listing(engine, cfg):
         if one.kind not in ("gate", "stop", "lead") or one.run and offers(engine, one.run, url, reviewed):
             continue
@@ -588,7 +586,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
     moved: dict[str, tuple[str, str]] = {}  # each one's head now, and why it wasn't merged
     waiting: list[str] = []
     for url in urls:
-        was = take_over(engine, url, heads.get(url, ""), f"{run.repo}/{run.key}") if engine.person and url not in stopped else None
+        was = take_over(engine, url, heads.get(url, ""), f"{run.repo}/{run.key}") if url not in stopped else None
         pending = engine.store.read(MERGING).get(url)
         try:
             if engine.tools.pr_state(url)["state"] != "MERGED":
@@ -597,7 +595,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
                 if pending and url != ready:
                     if not pending["run"]:  # started by M or the tick, and the run must still hear how it ends
                         engine.store.write(MERGING, engine.store.read(MERGING) | {url: pending | {"run": f"{run.repo}/{run.key}"}})
-                    if not (was or pending.get("tick")):  # merge() below makes the tick's own yours
+                    if not was:  # merge() below asks GitHub about one taken from the tick
                         waiting.append(url)
                         continue
                 approved, head = heads.get(url, ""), engine.tools.checks(url)[0]
@@ -755,8 +753,8 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         give_up(engine, cfg, url, pending, "Your go ended, as `[lead] act` leaves out merge.")
     elif pending.get("fixing") and (held := merge_refusal(engine, cfg, repo_of(cfg, url)[0], url)):
         give_up(engine, cfg, url, pending, f"Your go ended, as the conflict fix is code you haven't seen: {held}.")
-    elif why := went_back(engine, pr, url, listed, pending.get("fixing", "")):
-        give_up(engine, cfg, url, pending, why)
+    elif back := went_back(engine, pr, url, listed, pending.get("fixing", "")):
+        give_up(engine, cfg, url, pending, back.replace("Your go ended", "The tick left it") if tick else back)
     elif pending.get("fixing") and not pending["fixed"]:
         fixer = engine.store.load(repo_of(cfg, url)[0], pending["fixing"])
         if fixer.landed or fixer.status == "done":
@@ -775,10 +773,11 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         red = ", ".join(c["name"] for c in checks if c["state"] in FAILED_CHECKS)
         when = "after workshop's conflict fix" if pending.get("fixed") else "after it was marked ready" if pending.get("ready") else f"once it was up to date with {pending['branch']}"
         give_up(engine, cfg, url, pending, f"Checks failed {when}: {red}.")
+    elif waited >= CI_MINUTES * 60 and (not done or kind and unfinished(checks)):
+        since = "marked ready" if pending.get("ready") else "brought up to date"
+        give_up(engine, cfg, url, pending, f"Its checks hadn't finished {CI_MINUTES} minutes after it was {since}.")
     elif not done:
-        if waited >= CI_MINUTES * 60:
-            since = "marked ready" if pending.get("ready") else "brought up to date"
-            give_up(engine, cfg, url, pending, f"Its checks hadn't finished {CI_MINUTES} minutes after it was {since}.")
+        return
     elif listed:
         tell_run(engine, cfg, url, listed)
     elif tick:
