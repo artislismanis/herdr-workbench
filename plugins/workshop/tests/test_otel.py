@@ -27,6 +27,10 @@ FIXTURE = """from ..events import ID, Event, Field
 
 EVENTS = {"noted": Event("2026-12-22", "A test logged it.", {"arm": Field("the arm of a trial", mark=ID), "words": Field("any text")})}
 """
+MADE_UP = """from ..events import ID, NAME, NUMBER, Event, Field
+
+EVENTS = {"made_up": Event("2026-12-22", "A test logged it.", {"run": Field("an id", mark=ID), "kind": Field("a name", mark=NAME), "count": Field("a number", mark=NUMBER)})}
+"""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -139,6 +143,13 @@ class Fields(Telemetry):
         self.assertEqual(attributes(self.sent()[0]), {"type": "noted", "repo": "r", "ticket": "7", "arm": "arm-b"})
         self.assertNotIn("words", json.dumps(self.server.got[0][2]))
 
+    def test_an_id_a_name_and_a_number_of_a_new_feature_all_go(self):
+        with added(made_up_for_this_test=MADE_UP):
+            self.on()
+            self.note("made_up", run="a1", kind="k", count=3)
+            self.tick()
+        self.assertEqual(attributes(self.sent()[0]), {"type": "made_up", "repo": "r", "ticket": "7", "run": "a1", "kind": "k", "count": "3"})
+
     def test_what_goes_out_for_events_that_mix_both(self):
         self.on()
         common = {"type", "repo", "ticket"}
@@ -151,6 +162,7 @@ class Fields(Telemetry):
             "created": ({"ticket": "8", "title": "secret"}, {"other_ticket"}),
             "committed": ({"rules": ["secret"], "held": ["secret"], "secrets": ["secret"], "checks": ["secret"]}, set()),
             "worktree": ({"path": "secret"}, set()),
+            "output_unhidden": ({"why": "secret"}, set()),
         }
         for kind, (fields, _) in cases.items():
             self.note(kind, **fields)

@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from ..events import NAME, Event, Field
+from ..events import Event, Field
 from ..leaks import ASSIGNED, HIDE_HOOK as HOOK, SHAPES, is_value
 
 HIDDEN = "<hidden secret>"
@@ -149,4 +149,4 @@ def settle(engine: Any, seen: dict[str, Any]) -> None:
         engine.tools.notify(f"Workshop: {repo}/{key} may have shown a token", f"Output reached the agent unhidden: {why}. If it holds a token, change that token.")
 
 
-EVENTS = {"output_unhidden": Event("2026-12-22", "What a tool of the agent printed reached it unchecked for tokens, or with one in it.", {"why": Field(f"`failed call` where {FAILED_CALL}, `broke` where {WHY['broke']}, or `stopped` where {WHY['stopped']}", mark=NAME)})}
+EVENTS = {"output_unhidden": Event("2026-12-22", "What a tool of the agent printed reached it unchecked for tokens, or with one in it.", {"why": Field(f"`failed call` where {FAILED_CALL}, `broke` where {WHY['broke']}, or `stopped` where {WHY['stopped']}")})}
