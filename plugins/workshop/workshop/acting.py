@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from . import tools
@@ -14,30 +15,35 @@ from .session_token import ID, held
 
 def refusal(argv: list[str]) -> str:
     """Why this command isn't run, or nothing. It is refused where a Claude session that started it is a run agent whose step doesn't grant it."""
-    words = [word for word in argv if word != "--json"]  # dropped before a command acts, so dropped before it is matched
-    if not words or not (sessions := _sessions()):
+    if not argv or argv[0] in ("acting-guard", "session-token") or not (sessions := _sessions()):  # hooks, run at each call, which load no feature file
         return ""
+    forms = [argv, [word for word in argv if word != "--json"]]  # some commands drop it before they act, and others take it as a word
+
+    def acts(grant: Iterable[str] = ()) -> bool:
+        return any(words and tools.refuses_words(words, grant) for words in forms)
+
     try:
         allow = config().get("agents", {}).get("allow", [])
     except (OSError, ValueError, AttributeError):
         allow = []  # a broken config must not lift the check
     tools.AGENT_ALLOW[:] = allow if isinstance(allow, list) else []
-    if not tools.refuses_words(words):
+    if not acts():
         return ""
     states = list(dict.fromkeys([*([Path(os.environ[OUTER_STATE])] if os.environ.get(OUTER_STATE) else []), state_root()]))
     for session, cwd in sessions:
         try:
-            why = held(session, states, [os.getcwd(), *([cwd] if cwd else [])], lambda grant: tools.refuses_words(words, grant))
+            why = held(session, states, [cwd or os.getcwd()], acts)  # where the session sits, as a `cd` of one command moves no session
         except (OSError, ValueError, AttributeError, TypeError, RuntimeError) as failed:
             why = f"Refused: the check can't tell whose session this is ({failed})."
         if why:
-            return f"workshop: `workshop {words[0]}` didn't run, for the Claude session {session or 'with no id'}. {why}"
+            return f"workshop: `workshop {argv[0]}` didn't run, for the Claude session {session or 'with no id'}. {why}"
     return ""
 
 
 def _sessions() -> list[tuple[str, str]]:
     """The id and folder of each Claude session this process runs under: every parent Claude Code holds a session file for, and the one the environment names. Either alone can be shaken off."""
-    mine = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "sessions"
+    usual = Path.home() / ".claude" / "sessions"  # looked in too, so a CLAUDE_CONFIG_DIR set on the command hides no parent
+    mine = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "sessions" if os.environ.get("CLAUDE_CONFIG_DIR") else usual
     found: list[tuple[str, str]] = []
     pid = os.getpid()
     while True:
@@ -46,14 +52,14 @@ def _sessions() -> list[tuple[str, str]]:
             if pid <= 1:
                 break
             started = _stat(pid)[19]
-        except FileNotFoundError:  # the parent has gone
+        except (FileNotFoundError, ProcessLookupError):  # the parent has gone
             break
-        for folder in dict.fromkeys([mine, *_folder_of(pid)]):
+        for folder in dict.fromkeys([mine, usual, *_folder_of(pid)]):
             if (record := _session_file(folder / f"{pid}.json")) is not None:
                 if record.get("procStart") in (None, started):  # else the file of an earlier process with this pid
                     found.append((_id(record.get("sessionId")), str(record.get("cwd") or "")))
     if session := _id(os.environ.get("CLAUDE_CODE_SESSION_ID")):
-        records = (_session_file(path) for path in mine.glob("*.json"))
+        records = (_session_file(path) for folder in dict.fromkeys([mine, usual]) for path in folder.glob("*.json"))
         found.append((session, next((str(r.get("cwd") or "") for r in records if r and r.get("sessionId") == session), "")))
     return found
 

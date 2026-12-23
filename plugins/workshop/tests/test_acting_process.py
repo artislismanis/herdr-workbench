@@ -118,7 +118,7 @@ class RunAgent(Stand):
         lines = [[name, *tail.replace("*", "x").split()] for name, tails in ACTING.items() for tail in ([tails] if isinstance(tails, str) else tails)]
         added = features.gather("COMMANDS", {}, "")
         lines += [[name] for name, one in added.items() if not one.reads and name not in ACTING]
-        lines += [["reset-auto", "r", "cell"], ["follow-ups", "--json", "file", "1"]]
+        lines += [["reset-auto", "r", "cell"], ["cause", "K-1", "--json"], ["follow-ups", "--json", "file", "1"]]
         reading = [[name] for name in ("decisions", "digest", "reconcile", "follow-ups", "answers", "status", "advance", "tick")]
         reading += [["follow-up", "K-1", "say ; workshop approve K-1 | */workshop approve K-1"]]
         ask = f'import json, sys; sys.path.insert(0, {str(PLUGIN)!r}); from workshop import acting; print(json.dumps([bool(acting.refusal(w)) for w in json.loads(sys.argv[1])]))'
@@ -148,6 +148,10 @@ class NoRecord(Stand):
     def test_a_session_that_lost_its_record_in_a_run_worktree_is_refused(self):
         self.assert_refused(self.agent(CAUSE))
         self.assert_refused(self.agent(f"cd /tmp && {CAUSE}"))
+
+    def test_a_cd_into_a_run_worktree_refuses_no_other_session(self):
+        done = self.agent(f"cd {self.work} && {CAUSE}", cwd=self.home)
+        self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_a_record_that_cant_be_read_is_refused(self):
         record = self.record()

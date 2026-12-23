@@ -67,7 +67,10 @@ def guard_pushes(work: Path, bases: Iterable[str]) -> None:
                 link.symlink_to(script)
         _git(work, "config", "--file", str(folder / "config"), "core.hooksPath", str(run))
         # Included for this worktree alone, and after the repo's own settings, so it wins over a core.hooksPath there.
-        _git(work, "config", "--file", str(common / "config"), "--replace-all", f"includeIf.gitdir:{re.sub(r'([*?\[\\])', r'\\\1', str(gitdir))}.path", str(folder / "config"))
+        pattern = re.sub(r"([*?\[\\])", r"\\\1", str(gitdir))  # the folder itself, where git would read a glob
+        entry, ours = f"includeIf.gitdir:{pattern}.path", str(folder / "config")
+        if _git(work, "config", "--file", str(common / "config"), "--get-all", entry, missing_ok=True) != ours:  # a write takes the lock on the repo's config
+            _git(work, "config", "--file", str(common / "config"), "--replace-all", entry, ours)
     except OSError as failed:
         raise ToolError(f"The push hook isn't in {work}: {failed}") from failed
     if (used := _git(work, "config", "--type=path", "--get", "core.hooksPath", missing_ok=True)) != str(run):
