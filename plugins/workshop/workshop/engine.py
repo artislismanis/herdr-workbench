@@ -39,10 +39,11 @@ REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub re
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", note_rounds: int = 2) -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", risk_for: Callable[[Run], str] = lambda run: "", note_rounds: int = 2) -> None:
         self.tools, self.store, self.throttle, self.clock = tools, store, throttle, clock
         self.source_for: Callable[[Run], Source] = lambda run: self.outlet(run, source_for(run))
         store.clean = self._cleaned  # the one way out for the event log
+        self.risk_for = risk_for  # the highest risk the run's ticket is labelled with now, or none
         self.auto_approve_for = auto_approve_for  # the sources your own config.toml switches on for the run's repo
         self.publishers = publishers or {}  # where an approved analysis report can go besides its ticket, by name
         self.keeps_adrs = keeps_adrs  # the repo's `decisions` key: a glossary and ADRs, not workflow.md's standing decisions
@@ -363,7 +364,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         ticket = self.source_for(run).get(run.key)
         title, body = f"{ticket.key}: {ticket.title}", ""
         if "pr-text" in [s["id"] for s in run.pipeline["steps"]]:
-            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run))
+            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run), self._gaps(run))
             if problem:
                 step = run.current
                 report = self._fail_step(run, step, problem)

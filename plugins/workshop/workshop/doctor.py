@@ -435,7 +435,7 @@ def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> Itera
             for label, asked, whose in ((where, model, "step's"), (f"{where} trial", trial, "trial's")):
                 if asked in RANK and advisor in RANK and RANK.index(advisor) < RANK.index(asked):
                     weaker[label] = f"warning: advisor {advisor} ranks below the {whose} model {asked}, so Claude Code drops it without a word"
-            if trial and trial == model:
+            if trial and trial == model and "prompt" not in step["trial"]:
                 same[where] = None
     yield from (Result(f"advisor {where}", True, note=note) for where, note in weaker.items())
     yield from (Result(f"trial {where}", True, note="warning: the trial model is the step's own, so both arms run on it and the trial measures nothing") for where in same)

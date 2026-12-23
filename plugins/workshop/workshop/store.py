@@ -59,6 +59,7 @@ class Run:
     loops: dict[str, int] = field(default_factory=dict)
     arms: dict[str, dict[str, Any]] = field(default_factory=dict)  # by step id, the arm, model and share of its trial
     model_refused: dict[str, str] = field(default_factory=dict)  # by step id, Claude Code's words where it can't use the trial model
+    off_trial: dict[str, int] = field(default_factory=dict)  # by step id, the rounds on the trial prompt before the run left for good
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
     reworking: list[str] = field(default_factory=list)  # the [sender, step, round] of a send-back, until that step ends, for where.md
@@ -214,6 +215,11 @@ class Run:
     def analysing(self) -> bool:
         """A ticket labelled analysis, which ends in a report on the ticket, not a PR."""
         return self.pipeline.get("name") == "analysis"
+
+    @property
+    def ticket(self) -> str:
+        """The key of the ticket the run is about. A planning run holds it behind `prep-`, which a ticket's own key can start with too."""
+        return self.key.removeprefix("prep-") if self.preparing else self.key
 
     @property
     def solo(self) -> bool:
