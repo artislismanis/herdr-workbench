@@ -88,7 +88,7 @@ class Stopped(Case):
         run = self.now_at()
         self.assertEqual((run.status, run.hooks_accepted, self.accepted()), ("parked", [], []))
         self.assertEqual((self.tools.started, len(self.tools.prompts)), self.before[1:])
-        mark = hashlib.sha256(hooks_of(SWAPPED).encode()).hexdigest()[:12]
+        mark = hashlib.sha256(hooks_of(SWAPPED).encode()).hexdigest()[:32]
         self.assertIn(f"The hooks changed since the last stop. Short hash: {mark} for .claude/settings.json.", run.reason)
 
     def test_hooks_swapped_before_your_retry_stop_it_again_and_say_so(self):

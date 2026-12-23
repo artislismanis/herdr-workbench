@@ -146,7 +146,7 @@ class Safety:
         run.hooks_pending = list(untrusted)
         if untrusted:
             since = "The hooks changed since the last stop. " if run.hooks_changed else ""
-            marks = "; ".join(f"{mark[:12]} for {' and '.join(places)}" for mark, places in untrusted.items())
+            marks = "; ".join(f"{mark[:32]} for {' and '.join(places)}" for mark, places in untrusted.items())
             where = ", ".join(sorted({place for places in untrusted.values() for place in places}))
             raise Park(
                 f"{where} adds or changes hooks, which run outside the deny list. {since}Short hash: {marks}. Restore the file in {run.worktree} and retry, "
@@ -162,7 +162,7 @@ class Safety:
         if accepted := [mark for mark in found if mark in run.hooks_pending]:
             run.hooks_accepted += accepted
             self.store.event(run, "hooks_accepted", hooks=accepted)
-        run.hooks_changed = bool(set(found) - set(run.hooks_pending))  # the guard can't tell, with the list cleared
+        run.hooks_changed = True  # whatever the guard finds after this is news to you, even a swap during this retry
         run.hooks_pending = []
 
     def _hooks_in_doubt(self, run: Run) -> bool:

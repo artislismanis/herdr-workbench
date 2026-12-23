@@ -189,7 +189,7 @@ class Budget(Case):
         self.assertEqual(self.stopped().status, "running")
 
 def short(settings):
-    return hashlib.sha256(hooks_of(settings).encode()).hexdigest()[:12]
+    return hashlib.sha256(hooks_of(settings).encode()).hexdigest()[:32]
 
 CHANGED_SINCE = "The hooks changed since the last stop."
 
@@ -767,6 +767,25 @@ class HooksGuard(Case):
                 self.assertIn(f"{CHANGED_SINCE} Short hash: {short(OTHER_HOOKS)} for .claude/settings.json.", run.reason)
                 run = self.engine.retry(run, accept_hooks=True)
                 self.assertEqual((run.status, self.tools.started), ("running", ["ws-fd420d-de-1"]))
+
+    def test_the_stop_shows_32_characters_of_the_hash(self):
+        self.assertRegex(self.parked().reason, r"Short hash: [0-9a-f]{32} for ")
+
+    def test_hooks_swapped_during_your_retry_give_a_stop_that_says_they_changed(self):
+        for before in (HOOKS, "{}"):
+            with self.subTest(before=before):
+                self.setUp()
+                run, accept = self.parked(), self.engine._accept_hooks
+                self.change(before)
+
+                def then_swap(run):
+                    accept(run)
+                    self.change(OTHER_HOOKS)
+
+                with mock.patch.object(self.engine, "_accept_hooks", then_swap):
+                    run = self.engine.retry(run, accept_hooks=True)
+                self.assertEqual((run.status, self.tools.started), ("parked", []))
+                self.assertIn(f"{CHANGED_SINCE} Short hash: {short(OTHER_HOOKS)}", run.reason)
 
     def test_the_stop_says_they_changed_through_retries_that_accept_nothing(self):
         run = self.parked()
