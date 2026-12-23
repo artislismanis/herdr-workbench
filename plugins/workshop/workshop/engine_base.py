@@ -6,14 +6,14 @@ import re
 import secrets
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text
 from .proof import criteria
 from .review import section
 from .shell import ToolError
-from .store import Run, Store
+from .store import Run, Store, read_state
 
 
 STEP_TIMEOUT = 45 * 60
@@ -24,6 +24,7 @@ WRAP_UP = "This step has passed its soft limit of {minutes} minutes. Finish what
 STALL_MINUTES = 45  # a working agent with no new commit for this long gets the stalled mark
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 PRIORITY = "priority"  # the label that puts a ticket ahead of file holds
+BUILT = "built_parts.json"  # by run, its start, the head and base last read, its changed parts and a failed read
 LABELS = "priority.json"  # what each ticket last answered, and when it was asked
 HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
@@ -117,6 +118,7 @@ SKILL_LINE = re.compile(r"/[\w:.-]+( .*)?")  # a prompt that opens with this sta
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
 AFTER_BRANCH = "-after-merge"
 FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open for its fix: branch, title and body
+REPLAN = "\n\nThis run is planning again, and the ticket may have changed. Read `{run}/brief.md` as it is now and plan afresh. Don't reuse an earlier plan, such as a `tasks-*.md` or `stale-*` file in `{run}`."  # after a restart or a rethink
 RETHINK = "rethink.md"  # the prompt that sends a builder back from a review stop to build another way
 RETHINK_OPEN = "rethink-open.md"  # the findings still open then, which the send-back would set aside
 CAPPED = re.compile(r"\S+ still says \S+ after \d+ rounds\.")  # how _follow words the stop at a round cap
@@ -296,6 +298,7 @@ def pr_text(path: Path, key: str, headings: list[str], built: str = "", gaps: li
 
 AFTER_MERGE_STEP = {"id": "after-merge", "stage": "Deploy", "kind": "agent", "prompt": "after-merge.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "LATER", "PERSON", "FAILED"], "then": {"LATER": {"wait": 6 * 3600, "max": 3}, "PERSON": {"hand": "Only you can do the checks left after the merge. The report says what to check, and when."}, "FAILED": {"park": "A check after the merge failed."}}}
 RESTACK_STEP = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "fresh": True, "model": "sonnet", "verdict": ["DONE", "FAILED"], "then": {"FAILED": {"park": "The branch couldn't move onto the PR below it."}}}
+STOPPED_HOLDS = 60 * 60  # seconds stopped for the person, after which a run holds no other on shared files
 RESTACKS = 3  # conflicts an agent resolves for one run before it waits on you
 ENVIRONMENTS = {"main": "prod", "master": "prod", "dev": "preprod", "preprod": "preprod"}  # a repo can name its own
 NO_STEPS = {"none", "n/a", "nothing", "no"}
@@ -395,9 +398,33 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
     return sum(not any(_within(path, owner) for owner in owned) for path in set(changed))
 
 
+def all_shared(ours: list[str], theirs: list[str]) -> list[str]:
+    """What both lists hold: for each pair that meets, the narrower entry, as a part, a file or a folder."""
+    return list(dict.fromkeys(max(a, b, key=len) for a in map(_whole, ours) for b in map(_whole, theirs) if _within(a, b) or _within(b, a)))
+
+
 def shared(ours: list[str], theirs: list[str]) -> str:
-    """What both lists hold: the narrower of the two entries, as a part, a file or a folder. Nothing where they share none."""
-    return next((max(a, b, key=len) for a in map(_whole, ours) for b in map(_whole, theirs) if _within(a, b) or _within(b, a)), "")
+    """The first thing both lists hold, or nothing."""
+    return next(iter(all_shared(ours, theirs)), "")
+
+
+def never_held(path: str, entries: list[str]) -> bool:
+    """Whether an entry of `never_holds` covers a shared part, file or folder."""
+    file = bare(path)
+    part = path[len(file) :]
+    for entry in (e.removeprefix("./") for e in entries):
+        named = bare(entry)
+        glob = re.escape(named).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*") + (".*" if named.endswith("/") else "")
+        wanted = entry[len(named) :]
+        if re.fullmatch(glob, file if "/" in named else file.rpartition("/")[2]) and (not wanted or part == wanted or part.startswith(f"{wanted}.")):
+            return True
+    return False
+
+
+def long_stopped(run: Run, now: float) -> bool:
+    """Whether a run has waited on the person for `STOPPED_HOLDS`. An answer that waits for a slot is no such wait."""
+    since = run.stopped_at or run.blocked_at  # a run parked before `stopped_at` was kept has the latter
+    return run.status in ("parked", "waiting") and not run.queued_at and 0 < since <= now - STOPPED_HOLDS
 
 
 def delivers(run: Run) -> bool:
@@ -405,10 +432,17 @@ def delivers(run: Run) -> bool:
     return not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent)
 
 
-def unbuilt(store: Store, run: Run) -> bool:
-    """Whether no agent that can write code has ever been prompted for this ticket. Read from the events, as a run can go back or restart."""
-    writers = {s["id"] for s in run.pipeline["steps"] if s.get("kind") == "agent" and not s.get("read_only")}
-    return not any(e["type"] == "step" and e.get("step") in writers for e in store.events(run))
+def unbuilt(tools: Any, run: Run) -> bool:
+    """Whether the checkout is on the branch of the run, with no commit past the base and no open edit. Where git can't say, it has code."""
+    name = f"{run.repo}/{run.key}"
+    if not run.worktree or name in tools.unread:
+        return False
+    try:
+        work = Path(run.worktree)
+        return tools.checked_out(work, run.branch) and not (tools.ahead(work, run.base) or tools.changes(work))
+    except (OSError, *STOPS):
+        tools.unread.add(name)
+        return False
 
 
 def planned(run: Run) -> bool:
@@ -416,9 +450,9 @@ def planned(run: Run) -> bool:
     return any(s["id"] == "tasks" for s in run.pipeline["steps"][: run.step])
 
 
-def holding(store: Store, repo: str, until: str) -> list[Run]:
+def holding(store: Store, repo: str, until: str, tools: Any) -> list[Run]:
     """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet. One at a gate with a plan from tasks and no code yet is left out."""
-    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr) or (r.status == "waiting" and r.current and r.current["kind"] == "gate" and planned(r) and unbuilt(store, r)))]
+    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr) or (r.status == "waiting" and r.current and r.current["kind"] == "gate" and planned(r) and unbuilt(tools, r)))]
 
 
 def awaits_files(run: Run) -> bool:
@@ -430,20 +464,97 @@ def files_of(store: Store, run: Run) -> list[str]:
     return [bare(entry) for entry in workstreams.talked(store, run.repo, run.key)] or run.files_planned
 
 
-def sharing(store: Store, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str]]:
-    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`, with that path."""
+def _last_read(known: dict[str, Any], run: Run) -> list[Any]:
+    """The [head and base, parts, failed read] kept for this start of the run, once it has left `implement`."""
+    entry = known.get(f"{run.repo}/{run.key}")
+    kept = isinstance(entry, list) and len(entry) == 4 and entry[0] == run.begun and "implement" in run.kept()
+    return entry[1:] if kept else ["", None, ""]
+
+
+def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
+    """The parts changed by the branch of a run that has left `implement`, or None where its plan counts, as with uncommitted work or no change.
+
+    Kept by the start of the run and its head, as reading a diff is slow and a checkout can go before its run lands.
+    """
+    name = f"{run.repo}/{run.key}"
+    if "implement" not in run.kept() or name in tools.unread:
+        return None
+    known = read_state(store, BUILT)
+    at, parts, said = last = _last_read(known, run)
+    built = None
+    try:
+        if run.worktree:
+            work = Path(run.worktree)
+            if not tools.checked_out(work, run.branch):
+                raise ToolError(f"the checkout isn't on {run.branch}")
+            if (now := f"{tools.head(work)} {run.base}") != at:
+                at, parts, said = now, None, ""
+            if parts is None:
+                found = tools.changed_parts(work, run.base, f"refs/heads/{run.branch}" if run.branch else "HEAD")
+                parts = found if found or tools.changed_lines(work, run.base) else None
+            built = None if parts is None or tools.changes(work) else parts
+        elif parts is None:
+            raise FileNotFoundError("the run has no checkout")
+        else:
+            built = parts
+    except Exception as failed:  # `ast` raises MemoryError on a long enough file
+        tools.unread.add(name)  # a hung git would stall each later look of this tick
+        if not said:  # once for each head, as each tick would log it again
+            said = f"built parts: {failed!r}"
+            store.note(run.repo, run.key, "check_failed", reason=said)
+    if [at, parts, said] != last:
+        store.write(BUILT, known | {name: [run.begun, at, parts, said]})
+    return built
+
+
+def counted(store: Store, tools: Any, run: Run) -> tuple[list[str], bool]:
+    """The list a run shares files by, and whether it's what its branch changes rather than its plan."""
+    built = built_parts(store, tools, run)
+    if built is not None:
+        return built, True
+    _, committed, _ = _last_read(read_state(store, BUILT), run)
+    return files_of(store, run) + (committed or []), False  # committed parts still hold beside the plan
+
+
+class Hit(NamedTuple):
+    run: Run
+    path: str
+    built: bool
+    left_out: str  # "" where it holds, else `listed` or `stopped`
+
+
+def note_left_out(found: list[dict[str, str]], hits: list[Hit]) -> None:
+    """Adds each hit that holds nothing to what `explain` names, once."""
+    for hit in hits:
+        entry = {"run": hit.run.key, "path": hit.path, "why": hit.left_out}
+        if hit.left_out and entry not in found:
+            found.append(entry)
+
+
+def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: set[str], now: float, never: list[str], before: float = math.inf) -> Iterator[Hit]:
+    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`.
+
+    A run gives one hit for each path it leaves out, and one for the first path that holds.
+    """
     for run in runs:
-        if run.key not in skip and (not run.files_due or run.files_at < before) and (both := shared(ours, files_of(store, run))):
-            yield run, both
+        if run.key in skip or run.files_due and run.files_at >= before:
+            continue
+        theirs, built = counted(store, tools, run)
+        stopped, held = long_stopped(run, now), False
+        for path in all_shared(ours, theirs):
+            why = "listed" if never_held(path, never) else "stopped" if stopped else ""
+            if why or not held:
+                yield Hit(run, path, built, why)
+            held = held or not why
 
 
-def waits_reason(key: str, path: str, until: str) -> str:
-    return f"Waits for {key}, which plans to change `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+def waits_reason(key: str, path: str, built: bool, until: str) -> str:
+    return f"Waits for {key}, which {'has changed' if built else 'plans to change'} `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
 
 
-def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
-    """Why a delivery with these files waits on the first run `sharing` gives. Nothing where it gives none."""
-    return next((waits_reason(run.key, path, until) for run, path in sharing(store, runs, ours, skip, before)), "")
+def waits_for(store: Store, tools: Any, runs: list[Run], ours: list[str], until: str, skip: set[str], now: float, never: list[str], before: float = math.inf) -> str:
+    """Why a delivery with these files waits on the first run that holds it. Nothing where none does."""
+    return next((waits_reason(hit.run.key, hit.path, hit.built, until) for hit in sharing(store, tools, runs, ours, skip, now, never, before) if not hit.left_out), "")
 
 
 def has_priority(store: Store, source_for: Callable[[], Any], repo: str, key: str, now: float) -> bool:

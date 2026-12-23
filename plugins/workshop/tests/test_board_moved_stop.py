@@ -210,6 +210,35 @@ class MovedStop(unittest.TestCase):
         self.enter()
         self.assert_printed("mind the gap")
 
+    def test_a_draft_is_kept_for_its_stop_only(self):
+        self.gate()
+        fresh = self.board.choice
+        self.type_in("mind the gap")
+        self.board.press(27)
+        self.opened()
+        self.assertEqual((self.board.typed, self.board.choice), ("mind the gap", len(self.board.asking.options)))
+        self.board.press(27)
+        self.gate(step=1)
+        self.assertEqual((self.board.typed, self.board.choice), ("", fresh))
+
+    def test_a_draft_left_on_the_step_card_does_not_fill_a_later_stop(self):
+        steps = [{"id": "a", "kind": "agent"}, {"id": "b", "kind": "agent"}, {"id": "g", "kind": "gate", "report": "a", "ask": "Right?", "then": {"REJECTED": {"goto": "b"}}}]
+        found = run("1", "waiting", step=2, reason="Right?", pane="w1:p1", worktree="/tmp/w")
+        found.pipeline = {"name": "x", "steps": steps}
+        self.store.save(found)
+        self.opened("1")
+        self.type_in("old note")
+        self.enter()
+        self.assertEqual(self.board.asking.command, "choose-step")
+        self.board.press(27)
+        self.opened("1")
+        self.assertEqual(self.board.typed, "old note")
+        self.board.press(27)
+        found.reason = "Still right?"
+        self.store.save(found)
+        self.opened("1")
+        self.assertEqual((self.board.asking.command, self.board.typed), ("reject", ""))
+
     def test_picks_of_a_stale_queued_set_are_not_printed(self):
         self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
         self.queued()

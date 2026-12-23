@@ -240,6 +240,7 @@ class GitHubSource:
 
     def __init__(self, repo: Path, label: str) -> None:
         self.repo, self.label = repo, label
+        self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as guard read them
 
     def ready(self) -> list[str]:
         issues = run_json("gh", "issue", "list", "--label", self.label, "--limit", "200", "--json", "number", cwd=self.repo)
@@ -372,7 +373,10 @@ class GitHubSource:
     def guard(self, key: str, below: str = "") -> str:
         """Below is the blocker whose open PR the ticket starts on top of, so it doesn't hold the ticket back."""
         issue, me = self._history(key)
-        if label_for(self.label) in [n["name"] for n in issue.get("labels", {}).get("nodes", [])]:
+        labels = [n["name"] for n in issue.get("labels", {}).get("nodes", [])]
+        if "labels" in issue:
+            self.guarded[key] = labels
+        if label_for(self.label) in labels:
             return refusal(self.label)
         open_blockers = [str(b["number"]) for b in issue["blockedBy"]["nodes"] if b["state"] == "OPEN" and str(b["number"]) != below]
         if open_blockers:
@@ -412,6 +416,7 @@ class JiraSource:
         self.unblocked = cfg.get("unblocked", [])
         self.estimate = cfg.get("estimate", "")  # the name of the field that holds the team's estimate, such as T-Shirt Size
         self.base = cfg["base_url"].rstrip("/")
+        self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as guard read them
         self.email, self.token = cfg["email"], os.environ.get("JIRA_TOKEN") or cfg["token"]
         pair = f"{self.email}:{self.token}".encode()
         self.auth = "Basic " + base64.b64encode(pair).decode()
@@ -729,6 +734,8 @@ class JiraSource:
         """Below is the blocker whose open PR the ticket starts on top of, so it doesn't hold the ticket back."""
         me = self._call("GET", "myself")["accountId"]
         f = self._call("GET", f"issue/{key}?fields=creator,created,comment,issuelinks,labels")["fields"]
+        if "labels" in f:
+            self.guarded[key] = f["labels"]
         if label_for(self.label) in f.get("labels", []):
             return refusal(self.label)
         blockers = [
@@ -1540,6 +1547,7 @@ class MultiSource:
         # A command and its trusted come from the entry alone, so a repo-level trusted can't opt in every source at once.
         self.tables = {_prefix(entry): shared | entry | {"source": entry["provider"]} | ({"prefix": _prefix(entry), "trusted": entry.get("trusted", False)} if entry["provider"] == "command" else {}) for entry in repo["sources"]}
         self.failed: dict[str, str] = {}  # why each source the last ready, held or backlog couldn't read failed
+        self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as its source's guard read them
 
     def child(self, prefix: str) -> EditableSource:
         return make_source(self.name, self.tables[prefix], self.jira)
@@ -1605,8 +1613,12 @@ class MultiSource:
     def guard(self, key: str, below: str = "") -> str:
         source, bare = self.owner(key)
         if not below:
-            return source.guard(bare)
-        return source.guard(bare, below.removeprefix(f"{key.partition(':')[0]}:"))  # type: ignore[call-arg]  # only ticket sources stack
+            reason = source.guard(bare)
+        else:
+            reason = source.guard(bare, below.removeprefix(f"{key.partition(':')[0]}:"))  # type: ignore[call-arg]  # only ticket sources stack
+        if bare in (read := getattr(source, "guarded", {})):
+            self.guarded[key] = read[bare]
+        return reason
 
     def comments(self, key: str, since: float) -> list[Comment]:
         source, bare = self.owner(key)

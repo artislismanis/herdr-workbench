@@ -5,6 +5,7 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub re
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", risk_for: Callable[[Run], str] = lambda run: "", note_rounds: int = 2) -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", never_holds_for: Callable[[Run], list[str]] = lambda run: [], risk_for: Callable[[Run], str] = lambda run: "", note_rounds: int = 2) -> None:
         self.tools, self.store, self.throttle, self.clock = tools, store, throttle, clock
         self.source_for: Callable[[Run], Source] = lambda run: self.outlet(run, source_for(run))
         store.clean = self._cleaned  # the one way out for the event log
@@ -52,6 +53,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.budget_stops = budget_stops  # false when the budget only warns
         self.qa_minutes_for = qa_minutes_for  # the repo's time limit for qa, 0 for the step's own
         self.overlap_waits_for = overlap_waits_for  # `merge` or `pr`: how long a run that shares a file with an earlier one waits after tasks
+        self.never_holds_for = never_holds_for
         self.flaky_for = flaky_for  # the repo's checks that get one rerun before the builder looks for a cause
         self.quiet_minutes = quiet_minutes  # how long a working agent's pane may hold still before it's told to carry on
         self.prompt_minutes = prompt_minutes  # how long an agent may sit at a prompt in its pane before the run stops for you
@@ -90,6 +92,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._end_review(repo, pr)
         # Asked before the claim, which takes the label off.
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
+        read = self._read_ticket(source, key) if old and old.worktree else None  # before anything changes, so a ticket that can't be read leaves the run as it was
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent)
         if old:
@@ -97,9 +100,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.below_head = below_head
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
                 self._cut_off_attempt(old, run)
+                run.replan = True
             run.brief_changed = old.brief_changed  # work sent back reads the brief again
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
-            run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
+            run.bug = old.bug  # a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.talk_pane, run.agent_kind = old.talk_pane, old.agent_kind  # the pane is still open, and the agent still holds its token
@@ -108,11 +112,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.fixing:  # a new red or a new conflict, so nothing said or found about the last one counts
                 for name in ("answers.md", "feedback.md", "qa.md", "ci.md"):
                     self._keep_earlier(self.store.files(run) / name)
-            if run.replying:
-                self.save(run)
-                self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
-                self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
-                self._write_brief(run)  # the comments have moved on
             if run.reviewing:
                 if run.worktree:
                     self._catch_up(run, old.reviewed)
@@ -134,8 +133,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._keep_earlier(self.store.files(run) / FINDING_TESTS)  # nor holds it to the last one's tests
         self._keep_earlier(self.store.files(run) / FINDING_TESTS_REPORT)
         self._forget_copies(run)
-        if old and below and below != old.below and run.worktree:
-            self._write_brief(run)  # its branch starts from somewhere new
+        if old:
+            if run.replying:
+                self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
+            self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
+            if run.worktree:  # a new checkout gets its brief when it's made
+                self._write_brief(run, read)
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)
         if override:
             self._intervened(run, "override", "")
@@ -248,6 +251,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def save(self, run: Run) -> None:
         """Every change goes through here, so herdr's sidebar shows the run's state as it changes."""
+        if not run.takes_word:
+            run.blocked_at = 0.0
         self.store.save(run)
         try:
             where.write(self.store.files(run), run)  # a convenience copy: the state file above is the record
@@ -345,8 +350,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         run.step, run.phase = target, ""
         if back:
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
-            for module in features.having("sent_back").values():
-                module.sent_back(self, run, step, run.pipeline["steps"][target], verdict)
+            for name, module in features.having("sent_back").items():
+                self._feature_hook(run, name, "sent_back", partial(module.sent_back, self, run, step, run.pipeline["steps"][target], verdict))
             self.store.event(run, "sent_back", step=rule["goto"], by=step["id"], verdict=verdict)
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])
@@ -399,8 +404,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.pr = self.tools.create_pr(work, run.branch, run.base, title, body)
         if run.pr != run.counted_pr:  # a round of rework keeps its PR, a closed one is replaced by a new one
             self._count_outside_plan(run, work)
-            for module in features.having("pr_opened").values():
-                module.pr_opened(self, run, work)
+            for name, module in features.having("pr_opened").items():
+                self._feature_hook(run, name, "pr_opened", partial(module.pr_opened, self, run, work))
             run.counted_pr = run.pr
         self.store.event(run, "step", step=run.current["id"], state="done", pr=run.pr)
         run.step, run.phase = run.step + 1, ""
@@ -583,6 +588,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
+        run.stopped_at = self.clock()
         run.said_outside = self._outward(run)
         self.store.event(run, "parked", reason=spoken(run.said_outside) or reason, yours=yours)  # a rule can hold the command it denied
         self._tell(run, f"Workshop stopped: {spoken(run.said_outside) or reason}")
@@ -590,7 +596,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._maybe_quarantine(run)
 
     def _wait(self, run: Run, reason: str) -> None:
-        run.status, run.reason, run.deadline_from = "waiting", reason, 0.0
+        run.status, run.reason, run.deadline_from, run.stopped_at = "waiting", reason, 0.0, self.clock()
         run.said_outside = self._outward(run)
         self.store.event(run, "waiting", reason=spoken(run.said_outside) or reason)
         asks = [item["Ask"] for item in decisions(reason)[1] if "Ask" in item]  # the brief is for the card, and the ticket keeps the record

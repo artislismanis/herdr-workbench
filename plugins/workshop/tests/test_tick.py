@@ -564,6 +564,7 @@ class Order(unittest.TestCase):
 
         engine = mock.Mock()
         engine.store.all.return_value = []
+        engine.store.read.return_value = {}
         with (
             mock.patch("workshop.lead.consult_proposals", step("consult lead", {"a": 1})),
             mock.patch("workshop.lead.settle_proposals", step("settle lead", None)),
@@ -1459,7 +1460,9 @@ class SharedFiles(unittest.TestCase):
 
         def begin(_engine, _cfg, name, key, below=None, floor=""):
             begun.append(key if below is None else f"{key} on {below.key}")
-            self.store.save(Run(name, key, "/x", "main", {"name": "ticket", "steps": []}, below=below.key if below else ""))
+            run = Run(name, key, "/x", "main", {"name": "ticket", "steps": []}, below=below.key if below else "")
+            self.store.save(run)
+            return run
 
         source = mock.Mock()
         source.ready.return_value, source.held.return_value, source.body.return_value = self.ready, [], ""
@@ -1476,6 +1479,13 @@ class SharedFiles(unittest.TestCase):
         self.assertEqual(begun, ["1"])
         self.assertEqual(skipped, {"r/2": "Waits for 1, which plans to change `src/a.py` too, until its PR merges."})
         self.assertEqual(self.tick(overlap_waits_for="merge"), ([], skipped))
+
+    def test_a_started_ticket_keeps_what_never_holds_left_out(self):
+        self.ready = ["1"]
+        self.started("9", tasks=["src/a.py"])
+        self.queued("1", "src/a.py")
+        self.assertEqual(self.tick(never_holds=["a.py"])[0], ["1"])
+        self.assertEqual(self.engine.save.call_args.args[0].left_out, [{"run": "9", "path": "src/a.py", "why": "listed"}])
 
     def test_a_queued_priority_ticket_starts_past_a_run_that_shares_a_file(self):
         self.started("9", tasks=["src/a.py"])
