@@ -48,8 +48,7 @@ def github(*, comments=(), timeline=(), blocked=(), labels=()):
 class GitHub(unittest.TestCase):
     def guard(self, payload, below=""):
         source = GitHubSource(Path("."), "ai")
-        repo = {"owner": {"login": "o"}, "name": "r"}
-        with mock.patch("workshop.sources.run_json", side_effect=[repo, payload]), mock.patch("workshop.sources.run", return_value="me\n"):
+        with mock.patch("workshop.sources.run_json", return_value=payload), mock.patch("workshop.etags.read", return_value={"login": "me"}):
             return source.guard("7", below)
 
     def test_a_quarantined_ticket_is_refused_before_its_blockers(self):

@@ -285,7 +285,7 @@ class Keys(unittest.TestCase):
     def test_what_a_step_was_told_stays_off_the_board(self):
         found = run("1", "parked")
         self.store.save(found)
-        for name in ("build.md", "prompt-build.md"):
+        for name in ("build.md", "prompt-build.md", "ticket.json"):
             (self.store.files(found) / name).write_text("x", encoding="utf-8")
         self.assertEqual([Path(p).name for p in self.board.reports(found)], ["build.md"])
 

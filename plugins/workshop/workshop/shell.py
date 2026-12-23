@@ -18,6 +18,7 @@ from urllib.parse import urlparse
 
 OFFLINE = re.compile(r"error connecting to|no such host|connection refused|TLS handshake timeout|dial tcp.*(i/o timeout|connection timed out)")  # before the request leaves, so a retry can't post twice
 RATE_LIMIT = re.compile(r"API rate limit (already )?exceeded")  # the hourly limit, not the secondary one
+UNCHANGED = re.compile(r"^gh: .*\bHTTP 304\b", re.MULTILINE)
 METER: Any = None  # holds calls and counts their points, set by features/github_limit.py
 CALLER = "command"  # who the points of the next call go to
 REFUSED_PAUSE = 5  # seconds. A refusal for the limit can be a one-off, so it gets one more try before any wait
@@ -51,6 +52,10 @@ def on_screen(text: str) -> str:
 
 class Unanswered(ToolError):
     """A lookup that got no answer, which is not the same as the answer no. The run is left as it was, to ask again next tick."""
+
+
+class Unchanged(ToolError):
+    """GitHub said 304: the answer is still the one whose `ETag` the call sent. It takes no point, so none is counted."""
 
 
 class Offline(ToolError):
@@ -216,7 +221,7 @@ def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env
             limited = Limited(said)
             limited.until = meter.used_up(argv) if meter else 0.0
             raise limited
-        raise (Offline if offline else ToolError)(said)
+        raise (Offline if offline else Unchanged if argv[0] == "gh" and UNCHANGED.search(done.stderr) else ToolError)(said)
     if meter:
         meter.answered(argv, done.stdout)
     return done.stdout

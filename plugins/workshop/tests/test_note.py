@@ -280,7 +280,7 @@ class DoneLines(Noted):
 
     def test_a_run_that_cannot_go_back_offers_only_the_way_to_new_tests(self):
         self.to_implement()
-        with mock.patch.object(self.engine, "_read_ticket", side_effect=ToolError("no ticket")), self.assertRaises(ToolError):
+        with mock.patch("workshop.ticket_copy.live", side_effect=ToolError("no ticket")), self.assertRaises(ToolError):
             self.leave("--done-line", "1", NEW)
         reason = self.load().reason
         self.assertIn("workshop retry repo/DE-1 --to acceptance-tests", reason)

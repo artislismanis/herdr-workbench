@@ -215,7 +215,7 @@ def top(look: Look) -> Iterator[str]:
 
 def red_base(look: Look) -> Iterator[str]:
     bases = {name: look.cfg["repos"][name].get("base", "main") for name in look.slugs}
-    reads = {name: look.pool.submit(look.engine.tools.commit_checks, look.slugs[name], base) for name, base in bases.items()}
+    reads = {name: look.pool.submit(look.engine.tools.commit_checks, look.slugs[name], base, stored=True) for name, base in bases.items()}
     for name, base in bases.items():
         if red := sorted({c["name"] for c in reads[name].result() if c["state"] in BASE_RED}):
             yield f"{name}: `{base}` is red: {', '.join(red)}"

@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
+from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -49,6 +49,7 @@ USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
 COMPARE_TIMEOUT = 60
 # 100 reviews, as each reply you make to a thread is a review too.
+WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")  # the author_association of someone with a part in the repo
 APPROVAL_REVIEWS = "reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } }"
 APPROVALS_QUERY = f"query($url: URI!) {{ resource(url: $url) {{ ... on PullRequest {{ author {{ login }} {APPROVAL_REVIEWS} }} }} }}"
 COPILOT ="""query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
@@ -182,16 +183,19 @@ BASE_RED = tuple(s for s in FAILED_CHECKS if s != "CANCELLED")  # a newer push c
 CODEQL_RUN = "dynamic/github-code-scanning/codeql"  # GitHub's own setup, which tests the head alone
 DEPENDABOT_RUN = "dynamic/dependabot/dependabot-updates"  # its update jobs: docs/how-to/deploy.md, "Checks against the base"
 RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
+CHECK_RUNS = {"check_runs": [{"name": str, "status": str, "conclusion": str | None, "details_url": str | None | etags.ABSENT, "head_sha": str | etags.ABSENT}]}  # what `etags.read` keeps of each answer
+STATUSES = {"statuses": [{"context": str, "state": str, "target_url": str | None | etags.ABSENT}]}
+WORKFLOW_RUNS = {"workflow_runs": [{"id": int, "path": str | etags.ABSENT}]}
 
 
-def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]:
+def _commit_checks(repo: str, sha: str, stored: bool = False) -> tuple[list[dict[str, str]], set[str]]:
     """A commit's checks, and the names that only Dependabot update jobs left out of them go by.
 
     GitHub's combined status reads pending for a commit with only check runs, so check runs and statuses are both read.
     """
-    runs = run_json("gh", "api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
-    statuses = run_json("gh", "api", f"repos/{repo}/commits/{sha}/status?per_page=100")["statuses"]
-    updates = _dependabot_checks(repo, runs)
+    runs = etags.read(f"repos/{repo}/commits/{sha}/check-runs?per_page=100", CHECK_RUNS, stored=stored)["check_runs"]
+    statuses = etags.read(f"repos/{repo}/commits/{sha}/status?per_page=100", STATUSES, stored=stored)["statuses"]
+    updates = _dependabot_checks(repo, runs, stored)
     ignored = [c for c in updates if (c["conclusion"] or "").upper() in BASE_RED]
     kept = [{"name": c["name"], "state": (c["conclusion"] or c["status"]).upper(), "link": c.get("details_url") or ""} for c in runs if c not in ignored]
     others = [{"name": s["context"], "state": s["state"].upper(), "link": s.get("target_url") or ""} for s in statuses]
@@ -199,13 +203,13 @@ def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]
     return kept + others, {c["name"] for c in ignored} - repos_own
 
 
-def _dependabot_checks(repo: str, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _dependabot_checks(repo: str, checks: list[dict[str, Any]], stored: bool) -> list[dict[str, Any]]:
     """The check runs of Dependabot update jobs, read only where a check failed. A check whose run can't be read isn't one, so it still counts."""
     failed = [(c, match[1]) for c in checks if (c["conclusion"] or "").upper() in BASE_RED and (match := RUN_ID.search(c.get("details_url") or ""))]
     if not failed:
         return []
     try:  # by the full commit id, as the list is empty for a branch name
-        found = run_json("gh", "api", f"repos/{repo}/actions/runs?head_sha={failed[0][0].get('head_sha')}&per_page=100")["workflow_runs"]
+        found = etags.read(f"repos/{repo}/actions/runs?head_sha={failed[0][0].get('head_sha')}&per_page=100", WORKFLOW_RUNS, stored=stored)["workflow_runs"]
     except (ToolError, ValueError) as unread:
         print(f"reading the runs behind the failed checks of {repo}: {unread}", file=sys.stderr)
         return []
@@ -330,9 +334,9 @@ def script(command: str | list[str]) -> str:
     return "\n".join([*lines, '[ -z "$failed" ] || { printf \'Failed:%s\\n\' "$failed"; exit 1; }'])
 
 
-def _names(work: Path, *args: str) -> list[str]:
+def _names(work: Path, *args: str, env: dict[str, str] | None = None) -> list[str]:
     """Paths from git, each as it is, however odd its name."""
-    done = subprocess.run(["git", args[0], "-z", *args[1:]], cwd=work, capture_output=True)
+    done = subprocess.run(["git", args[0], "-z", *args[1:]], cwd=work, capture_output=True, env=env)
     if done.returncode != 0:
         raise ToolError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
     # git log can put a newline between one commit's names and the next.
@@ -371,6 +375,31 @@ def _strays(work: Path, tree: str, paths: list[str]) -> list[tuple[str, str]]:
 
 def _session_records() -> Path:
     return Path(os.environ.get(livecheck.OUTER_STATE) or state_root()) / "agent-settings" / "sessions"  # a resume runs the hook on the outer state
+
+
+def marked(entries: list[str]) -> list[str]:
+    """The files in these lines of `git ls-files -v` that are marked assume-unchanged or skip-worktree."""
+    return [line[2:] for line in entries if line[0].islower() or line[0] == "S"]
+
+
+def skipped_edits(work: Path) -> list[str]:
+    """Marked files that differ on disk from the index, which `git status` leaves out. One not on disk has nothing to lose."""
+    names = [name for name in marked(_names(work, "ls-files", "-v")) if os.path.lexists(work / name)]
+    if not names:
+        return []
+    with tempfile.TemporaryDirectory() as folder:
+        shutil.copy2(work / run("git", "rev-parse", "--git-path", "index", cwd=work).strip(), f"{folder}/index")  # copy2 keeps its time, which git goes by to spot a rewrite within the same second
+        index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+        for flag in ("--no-assume-unchanged", "--no-skip-worktree"):
+            done = subprocess.run(["git", "update-index", flag, "-z", "--stdin"], cwd=work, input=b"".join(os.fsencode(name) + b"\0" for name in names), capture_output=True, env=index)
+            if done.returncode != 0:
+                raise ToolError(f"git update-index failed: {done.stderr.decode(errors='replace').strip()}")
+        return sorted(set(names) & set(_names(work, "diff", "--name-only", env=index)))
+
+
+def submodules(work: Path) -> list[str]:
+    """The folder of each submodule in the index."""
+    return [entry.split("\t", 1)[1] for entry in _names(work, "ls-files", "-s") if entry.startswith("160000 ")]
 
 
 def _numstat(work: Path, *revisions: str) -> list[tuple[str, int | None, int | None]]:
@@ -483,7 +512,7 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_fo
 
     A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it. `whole_state` denies the state folder, for a session with no run folder. `run_folder` is the agent's own, which decides what it may write of a check.
     """
-    from . import suite  # here, as it imports this file
+    from . import suite, ticket_copy  # here, as they import this file
 
     outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
     homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
@@ -516,7 +545,9 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_fo
         *(f"Edit(/{folder}/**)" for folder in folders),
         *(f"Edit(/{file})" for file in files),
         # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
-        *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
+        *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json", f"{etags.FOLDER}/**", f"runs/*/{ticket_copy.FILE}")),
+        # Any command that names a saved answer or a copy of a ticket, however the path starts. Short, as the settings of a one-off call have a size limit.
+        *(f"Bash(*workshop/{name})" for name in (f"{etags.FOLDER}/*", etags.FOLDER, f"{etags.FOLDER} *", f"runs/*/{ticket_copy.FILE}*")),
         *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
         *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
         *(f"Bash({verb} *{spelled}{end})" for state in [*states, *moves] for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
@@ -1481,7 +1512,7 @@ class Tools:
         """The tickets GitHub says the PR closes, by number, with the labels of each. Raises where one is in another repo, there are more than it lists, or the PR comes from someone with no part in the repo, as anyone can write "closes" on theirs."""
         query = "query($url:URI!){resource(url:$url){...on PullRequest{authorAssociation baseRepository{nameWithOwner} closingIssuesReferences(first:50){totalCount nodes{number repository{nameWithOwner} labels(first:100){nodes{name}}}}}}}"
         pr = run_json("gh", "api", "graphql", "-f", f"url={url}", "-f", f"query={query}")["data"]["resource"]
-        if pr["authorAssociation"] not in ("OWNER", "MEMBER", "COLLABORATOR"):
+        if pr["authorAssociation"] not in WRITERS:
             raise ToolError(f"{url} waits for you: its author has no part in the repo.")
         issues = pr["closingIssuesReferences"]
         if issues["totalCount"] > len(issues["nodes"]) or any(issue["repository"] != pr["baseRepository"] for issue in issues["nodes"]):
@@ -1554,9 +1585,9 @@ class Tools:
         found = run_json("gh", "pr", "view", url, "--json", "statusCheckRollup")["statusCheckRollup"] or []
         return max((stamp(at) for c in found if (at := c.get("completedAt") or c.get("startedAt"))), default=0.0)
 
-    def commit_checks(self, repo: str, sha: str) -> list[dict[str, str]]:
-        """A commit's checks, check runs and commit statuses alike, without its failed Dependabot update jobs."""
-        return _commit_checks(repo, sha)[0]
+    def commit_checks(self, repo: str, sha: str, *, stored: bool = False) -> list[dict[str, str]]:
+        """A commit's checks, check runs and commit statuses alike, without its failed Dependabot update jobs. `stored` is for a caller that only shows them, as in `etags.read`."""
+        return _commit_checks(repo, sha, stored)[0]
 
     def ignored_checks(self, repo: str, sha: str) -> set[str]:
         """The names that only the checks commit_checks leaves out go by."""
@@ -2000,9 +2031,8 @@ class Tools:
                 continue
             if not (main / path).is_file() or not filecmp.cmp(work / path, main / path, shallow=False):
                 return f"git ignores {path}, and {main} has no equal copy of it"
-        for line in run("git", "ls-files", "-v", cwd=work).splitlines():
-            if line[0].islower() or line[0] == "S":
-                return f"git status skips edits to {line[2:]}, which is marked assume-unchanged or skip-worktree"
+        if skipped := marked(run("git", "ls-files", "-v", cwd=work).splitlines()):
+            return f"git status skips edits to {skipped[0]}, which is marked assume-unchanged or skip-worktree"
         return self.submodule_repo(work)
 
     def submodule_repo(self, work: Path) -> str:
@@ -2010,10 +2040,10 @@ class Tools:
         modules = work / run("git", "rev-parse", "--git-path", "modules", cwd=work).strip()
         if modules.is_dir() and any(modules.iterdir()):
             return f"it has a submodule repo of its own, which would go with it, in {modules}"
-        for entry in filter(None, run("git", "ls-files", "-s", "-z", cwd=work).split("\0")):
-            mode, path = entry.split(" ", 1)[0], entry.split("\t", 1)[1]
-            if mode == "160000" and (work / path / ".git").is_dir():
-                return f"it has a submodule repo of its own, which would go with it, in {work / path / '.git'}"
+        for path in submodules(work):
+            if (work / path / ".git").is_dir():
+                where = str(work / path / ".git").encode(errors="backslashreplace").decode()
+                return f"it has a submodule repo of its own, which would go with it, in {where}"
         return ""
 
     def tracked_changes(self, work: Path) -> list[str]:

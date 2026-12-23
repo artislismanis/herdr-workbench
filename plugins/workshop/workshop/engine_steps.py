@@ -12,14 +12,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, pack, rules, workstreams
+from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, pack, rules, ticket_copy, workstreams
 from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag, form_problems
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
-from .sources import Source, Ticket
 from .store import Run
 from .tools import HUNG, PREFLIGHT_SECONDS, RunFolder, denied_label, launch_profile
 
@@ -317,12 +316,11 @@ class Steps:
 
         return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names))) or any(map(names_the_prose_skill, dict.fromkeys(names)))
 
-    def _read_ticket(self, source: Source, key: str) -> tuple[Ticket, list[tuple[str, str]]]:
-        """The ticket, and what the tickets before it agreed."""
-        return source.get(key), source.upstream(key) if hasattr(source.__class__, "upstream") else []  # type: ignore[attr-defined]  # only ticket sources have it
+    def _ticket(self, run: Run) -> ticket_copy.Read:
+        return ticket_copy.kept(self.store, run, lambda: self.source_for(run))
 
-    def _write_brief(self, run: Run, read: tuple[Ticket, list[tuple[str, str]]] | None = None) -> None:
-        ticket, decided = read or self._read_ticket(self.source_for(run), run.key)
+    def _write_brief(self, run: Run) -> None:
+        ticket, decided = self._ticket(run)
         run.bug = run.bug or ticket.bug
         marked = "\nThe tracker marks this ticket a bug.\n" if ticket.bug else ""
         stack = (

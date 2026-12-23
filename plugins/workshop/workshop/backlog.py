@@ -11,7 +11,7 @@ from .chat import CHAT
 from .engine_base import PRIORITY, STOPS
 from .prs import fetch
 from .shell import ToolError, run
-from .sources import Item, failures, make_source, together
+from .sources import Item, PrepareSource, failures, make_source, needs_labels, takes_labels, together
 from .store import SNAPSHOT, Store
 
 COLUMNS = ("new", "planned", "designed", "queued")
@@ -64,7 +64,7 @@ def poll(cfg: dict[str, Any], store: Store, clock: Callable[[], float] = time.ti
     for name, repo in cfg["repos"].items():
         try:
             source = make_source(name, repo, cfg.get("jira", {}))
-            found = [{"key": i.key, "title": i.title, "url": i.url, "column": column(i, labels)} | ({"priority": True} if PRIORITY in i.labels else {}) for i in source.backlog()]
+            found = [{"key": i.key, "title": i.title, "url": i.url, "column": column(i, labels)} | ({"priority": True} if PRIORITY in i.labels else {}) | ({"unrated": True} if i.queued and needs_labels(repo, i.key) and PrepareSource(source, labels).missing(i.labels) and takes_labels(source, i.key) else {}) for i in source.backlog()]
             failed = failures(source)  # of a repo's several sources, each that couldn't be read keeps its last good list
             found += [item for item in before.get(name, {}).get("items", []) if item["key"].partition(":")[0] in failed]
             repos[name] = {"polled_at": clock(), "error": together(failed), "items": found}
