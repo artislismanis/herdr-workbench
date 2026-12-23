@@ -89,7 +89,8 @@ def step_finished(engine: Any, run: Run, step: dict[str, Any]) -> None:
 
 def figures(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     """The rounds after a second or later send-back, with a note and without, and how many the same step sent back again."""
-    from ..stats import _machine_send_backs  # it imports the features
+    from ..engine_base import CAPPED  # it imports the features, as stats does
+    from ..stats import _machine_send_backs
 
     reads = {name for name, step in blocks().items() if step.get("read_only") or step.get("kind") != "agent"}
     found = {side: {"rounds": 0, "sent_back_again": 0} for side in ("with_note", "without_note")}
@@ -110,6 +111,9 @@ def figures(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
                     count, latest = {}, {}
                 elif e["type"] == "design_note" and latest.get(e["by"], {}).get("round") == e["round"]:
                     latest[e["by"]]["noted"] = True
+                elif e["type"] == "parked" and CAPPED.match(e["reason"]):  # the no at the cap logs no sent_back
+                    if one := latest.pop(e["reason"].split()[0], None):
+                        close(one | {"again": True})
                 elif _machine_send_backs([e]) and e.get("step") not in reads:
                     by = e["by"]
                     if by in latest:
@@ -128,8 +132,8 @@ def stats_figures(events: list[dict[str, Any]]) -> dict[str, Any]:
 
 def stats_lines(events: list[dict[str, Any]]) -> list[str]:
     found = figures(events)
-    lines = [f"  {side.replace('_', ' ')}: {one['rounds']} rounds, {one['sent_back_again']} sent back again" for side, one in found.items() if one["rounds"]]
-    return ["Rounds after a second or later send-back by one step:", *lines] if lines else []
+    lines = [f"  {side.replace('_', ' a design ')}: {one['rounds']} rounds, {one['sent_back_again']} sent back again" for side, one in found.items()]
+    return ["Rounds after a second or later send-back by one step:", *lines] if any(one["rounds"] for one in found.values()) else []
 
 
 EVENTS = {

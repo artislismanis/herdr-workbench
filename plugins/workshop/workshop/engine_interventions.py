@@ -759,8 +759,7 @@ class Interventions:
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
         lines += [f"Passed by hand: {line['line']} Note: {line['note'] or 'none'}" for line in facts["passed_lines"]]
         if note := facts["design_note"]:
-            lines.append(f"Design note, after send-back {note['round']} by {note['by']}:")
-            lines += [f"  {line}" for line in note["text"].splitlines()]
+            lines += [f"Design note from round {note['round']}, sent back by {note['by']}:", note["text"]]
         if run.pr:
             lines.append(f"PR: {run.pr}")
         lines += [f"  {e['at']} {e['type']} {e['step']}".rstrip() for e in facts["events"]]

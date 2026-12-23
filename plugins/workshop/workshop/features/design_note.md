@@ -12,7 +12,7 @@ The note is `design-note.md` in the run folder. Its `KIND:` line says if the fau
 
 Your own `reject`, `retry --to` and `rethink` don't count. Nor does work sent back to a step that writes no code.
 
-Workshop keeps each earlier note as `design-note-<n>.md`. `workshop explain <key>` prints the last one written. Each round with a note logs one `design_note` event. `workshop stats` compares rounds with a note and without.
+Workshop keeps each earlier note as `design-note-<n>.md`. `workshop explain <key>` prints the last one written. Each round with a note logs one `design_note` event. `workshop stats` compares rounds with a note and without. A step can stop the run at its limit. Its round before then counts as sent back again.
 
 ## Setting
 

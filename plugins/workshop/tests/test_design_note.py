@@ -139,8 +139,18 @@ class Rounds(Case):
         run = self.engine.advance(self.engine.advance(run))
         self.assertEqual(self.logged(run), [("implement", "ai-review", 2)])
         self.assertEqual(self.engine.facts(run)["design_note"], {"by": "ai-review", "round": 2, "text": NOTE.strip()})
-        self.assertIn("Design note, after send-back 2 by ai-review:\n  KIND: one\n  RULE: keep no text at all", self.engine.explain(run))
+        self.assertIn("Design note from round 2, sent back by ai-review:\n" + NOTE.strip(), self.engine.explain(run))
         self.assertNotIn("keep no text", (self.engine.store.root / "events.jsonl").read_text())
+
+    def test_stats_counts_the_no_that_stops_the_run_at_its_cap(self):
+        run = self.start()
+        for step in run.pipeline["steps"]:
+            for rule in step.get("then", {}).values():
+                rule["max"] = 2
+        run = self.build(self.review(self.build(self.review(run))), NOTE)
+        run = self.review(run)
+        self.assertEqual(run.status, "parked")
+        self.assertEqual(design_note.figures(self.engine.store.events(run))["with_note"], {"rounds": 1, "sent_back_again": 1})
 
     def test_the_setting_moves_the_first_note(self):
         for rounds, asked in ((1, [True]), (3, [False, False, True])):
@@ -189,7 +199,8 @@ class Plain(unittest.TestCase):
         log = [back(), back(), event("design_note", step="implement", by="ai-review", round=2), back()]
         log += [back("B"), back("B"), back("B", by="qa"), back("B", by="approve", verdict="REJECTED"), back("B", by="open-pr", step="pr-text")]
         self.assertEqual(design_note.figures(log), {"with_note": {"rounds": 1, "sent_back_again": 1}, "without_note": {"rounds": 2, "sent_back_again": 0}})
-        self.assertIn("  with note: 1 rounds, 1 sent back again", stats(log))
+        self.assertIn("  with a design note: 1 rounds, 1 sent back again", stats(log))
+        self.assertIn("  without a design note: 0 rounds, 0 sent back again", stats([back(), back(), event("design_note", step="implement", by="ai-review", round=2)]))
         self.assertEqual(stats_data(log)["design_note"], design_note.figures(log))
         self.assertNotIn("send-back by one step", stats([back()]))
 
