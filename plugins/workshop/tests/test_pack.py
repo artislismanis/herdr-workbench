@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import gc
 import subprocess
 import sys
 import tempfile
@@ -163,6 +164,74 @@ class Limits(Repo):
         with mock.patch.object(pack.time, "monotonic", clock), self.assertRaisesRegex(pack.ToolError, "ran past"):
             pack.build(self.work, self.base, after)
 
+    def late(self, name, within=None):
+        """The pack where time runs out as `pack.<name>` is called, or once `pack.<within>` has started."""
+        self.write(CHANGE)
+        after, clock, real = Tools().snapshot(self.work), [0.0], getattr(pack, name)
+
+        def run_out(*args):
+            clock[0] = pack.SECONDS + 1
+            return real(*args)
+
+        with mock.patch.object(pack.time, "monotonic", lambda: clock[0]), mock.patch.object(pack, name, run_out), self.assertRaises(pack.ToolError) as raised:
+            pack.build(self.work, self.base, after)
+        return getattr(raised.exception, "text", "")
+
+    def test_time_out_after_the_diff_gives_the_parts_built_so_far(self):
+        text = self.late("callees")
+        self.assertIn("Time ran out, so these parts are missing or incomplete: Callees.\n", text)
+        self.assertIn("+def fresh():", section(text, "The diff"))
+        self.assertIn("### app/money.py:5 total", section(text, "Changed functions"))
+        self.assertIn("### app/bill.py:4 bill", section(text, "Callers"))
+
+    def test_time_out_in_the_callers_names_each_part_not_built(self):
+        text = self.late("callers")
+        self.assertIn("missing or incomplete: Callers, Callees, Tests that name a changed function.\n", text)
+        self.assertIn("### app/money.py:5 total", section(text, "Changed functions"))
+
+    def test_callers_found_before_time_ran_out_are_kept(self):
+        self.write(CHANGE)
+        after, clock, real, hits = Tools().snapshot(self.work), [0.0], pack.Tree.grep_words, []
+
+        def run_out(tree, words):
+            found = real(tree, words)
+            hits.append(found)
+            return found
+
+        def parsed_then_late(module):
+            clock[0] = pack.SECONDS + 1 if hits else clock[0]
+            return called(module)
+
+        called = pack.called
+        with mock.patch.object(pack.time, "monotonic", lambda: clock[0]), mock.patch.object(pack.Tree, "grep_words", run_out), mock.patch.object(pack, "called", parsed_then_late), self.assertRaises(pack.Partial) as raised:
+            pack.build(self.work, self.base, after)
+        self.assertIn("### app/bill.py:4 bill", section(raised.exception.text, "Callers"))
+
+    def test_callees_found_before_time_ran_out_are_kept_and_the_collector_is_on_again(self):
+        self.write(CHANGE)
+        after, clock, real = Tools().snapshot(self.work), [0.0], pack.Tree.grep
+
+        def run_out(tree, *args, **options):
+            found = real(tree, *args, **options)
+            clock[0] = pack.SECONDS + 1 if pack.GREP_DEF in args else clock[0]
+            return found
+
+        with mock.patch.object(pack.time, "monotonic", lambda: clock[0]), mock.patch.object(pack.Tree, "grep", run_out), self.assertRaises(pack.Partial) as raised:
+            pack.build(self.work, self.base, after)
+        self.assertIn("### app/money.py:1 round_up", section(raised.exception.text, "Callees"))
+        self.assertTrue(gc.isenabled())
+
+    def test_the_collector_is_off_while_the_parts_are_gathered_and_on_again_after(self):
+        seen, real = [], pack.gather
+
+        def look(*args):
+            seen.append(gc.isenabled())
+            return real(*args)
+
+        with mock.patch.object(pack, "gather", look):
+            self.built(CHANGE)
+        self.assertEqual(([False], True), (seen, gc.isenabled()))
+
     def test_five_callees_of_one_name_are_shown_and_the_rest_counted(self):
         self.base = self.commit({f"use/h{n}.py": "def helper():\n    return 1\n" for n in range(6)})
         text = self.built({"app/x.py": "def go():\n    return helper()\n"})
@@ -184,6 +253,35 @@ class Limits(Repo):
             with self.subTest(name):
                 text = self.built({f"{name}.sh": f"{name}_run() {{\n  date\n}}\n{tail}\n"})
                 self.assertNotIn(f"{name}_run", section(text, "Changed functions"))
+
+
+class Search(Repo):
+    def test_the_callers_are_searched_for_with_one_pattern(self):
+        with mock.patch.object(pack.subprocess, "run", wraps=subprocess.run) as ran:
+            self.built(CHANGE)
+        (search,) = [call.args[0] for call in ran.call_args_list if call.args[0][:2] == ["git", "grep"] and "-n" in call.args[0] and pack.GREP_DEF not in call.args[0]]
+        self.assertIn("-P", search)
+        self.assertEqual(1, search.count("-e"))
+
+    def test_a_git_with_no_pcre_builds_the_same_pack(self):
+        first, real = self.built(CHANGE), subprocess.run
+
+        def no_pcre(args, **options):
+            return subprocess.CompletedProcess(args, 128, b"", b"cannot use Perl-compatible regexes") if "-P" in args else real(args, **options)
+
+        with mock.patch.object(pack.subprocess, "run", no_pcre):
+            self.assertEqual(first, self.built(CHANGE))
+
+    def test_a_pattern_too_long_to_run_builds_the_same_pack(self):
+        first, real = self.built(CHANGE), subprocess.run
+
+        def too_long(args, **options):
+            if "-P" in args:
+                raise OSError(7, "Argument list too long")
+            return real(args, **options)
+
+        with mock.patch.object(pack.subprocess, "run", too_long):
+            self.assertEqual(first, self.built(CHANGE))
 
 
 class Capped(Repo):
