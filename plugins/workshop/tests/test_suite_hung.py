@@ -156,7 +156,9 @@ class Hung(unittest.TestCase):
         second = self.spawn("pass")
         said = self.queued(second)
         self.release()
-        said += second.communicate(timeout=PATIENCE)[1]
+        second.wait(PATIENCE)
+        said += second.stderr.read()
+        second.communicate()
         first.communicate(timeout=PATIENCE)
         self.assertIn(f"held for {Path(sys.executable).name} for", said)
         self.assertNotIn("s3cret", said)
