@@ -408,7 +408,7 @@ class FakeTools:
 
     standing = {}  # by PR URL: who approves it
 
-    def read_watched(self, urls, approvals):
+    def read_watched(self, urls, approvals, healths):
         self.batched.append((list(urls), list(approvals)))
         return {}
 
