@@ -353,6 +353,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         back = target < run.step  # by place, as a clash fix adds a second `qa`
         run.step, run.phase = target, ""
         if back:
+            run.senders = [step["id"], *(also or [])]
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
             for name, module in features.having("sent_back").items():
                 self._feature_hook(run, name, "sent_back", partial(module.sent_back, self, run, step, run.pipeline["steps"][target], verdict))
@@ -362,7 +363,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             elif step["id"] == "ai-review":
                 self.store.event(run, "send_back_cause", source="ai-review", causes=causes.from_kinds(self.store.files(run) / FINDINGS, "ai-review"))
             run.rounds += 1
-            run.senders = [step["id"], *(also or [])]
             run.reworking = [step["id"], rule["goto"], str(run.loops.get(step["id"], 0))]
         # Sent back, the step is told who sent it and where its findings are, unless the rule names its own prompt.
         run.next_prompt, run.sent_back = rule.get("prompt") or ("fix.md" if back else ""), step["id"] if back else ""

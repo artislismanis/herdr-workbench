@@ -35,7 +35,7 @@ def sent_back(engine: Any, run: Run, step: dict[str, Any], target: dict[str, Any
     report = engine._report(run, step)
     found = findings(report.read_text(encoding="utf-8", errors="replace")) if report.exists() else None
     blocking = [one for one in found or [] if one["kind"] == "blocking"]
-    if len(blocking) == 1 and "small" in blocking[0]:
+    if len(run.senders) < 2 and len(blocking) == 1 and "small" in blocking[0]:  # a second sender has a finding too
         return
     engine._keep_earlier(engine.store.files(run) / NOTE)  # now, so an old note never passes for this round's
     run.note = {"step": target["id"], "by": by, "round": count}

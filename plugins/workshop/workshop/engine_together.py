@@ -24,6 +24,7 @@ class Together:
         stops = [one for one in pending if self._stops(run, one)]
         # A reviewer left out of a round reads before a stop, or once nothing is left to send back.
         if reads := due or (behind if stops or not pending else []):
+            reads = [one for one in reads if one == run.current] or reads  # as after `retry --to security`
             run.step, run.phase = run.index_of(reads[0]["id"]), ""
         elif pending:
             sends = stops[:1] or pending

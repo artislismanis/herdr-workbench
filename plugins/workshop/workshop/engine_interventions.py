@@ -9,10 +9,9 @@ from .cost import figures, summary
 from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
-from .pipeline import blocks
+from .pipeline import blocks, is_security as _is_security
 from .review import proposed_places, verdicts
 from .shell import Unanswered
-from .pipeline import is_security as _is_security
 from .store import Run, run_fields
 
 
@@ -281,7 +280,7 @@ class Interventions:
         elif self._paired(run, step):  # the other's findings still go back, so the next step isn't always next
             try:
                 tree = self.tools.snapshot(Path(run.worktree))
-                run.seen_by[step["id"]], run.reads[step["id"]] = tree, [tree, "PASS"]
+                run.reads[step["id"]] = [tree, "PASS"]  # not `seen_by`, as a hand pass read nothing
                 self._check_passed(run, step["id"])  # or its failed fixes hold back the next one
                 self._route_reviews(run)
             except (Park, *STOPS) as stop:

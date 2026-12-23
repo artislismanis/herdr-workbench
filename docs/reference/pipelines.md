@@ -45,19 +45,11 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 | L-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | opus high / opus medium / sonnet high | 3 | 30 |
 | L-high | `ticket` + `security`, your approval after `tasks`, then [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) | opus xhigh / opus high / opus high | 3 | 50 |
 
-Where `security` comes straight after `ai-review`, both read before anything goes back to `implement`. Both must be the steps workshop ships. Both must send work back to the same step.
+Where `security` comes straight after `ai-review`, both read first. Then one send-back goes to `implement`. Both must be the steps workshop ships, with the same step to send work back to.
 
-- `security` reads whatever `ai-review` says. Any `blocking` finding then sends the work back once, with both reports.
-- After a fix, a reviewer reads again if it had `blocking` findings or the fix changed a file it reviewed. One that passed and was left out reads once nothing else is left to send back. The run goes on only when both have passed.
-- A stop, `NEEDS_YOU` or the cap on rounds, comes after the other has read. `workshop pass` passes only the reviewer it stopped at.
-- A round from both counts as one failed fix for each. `workshop rethink` and the lead agent list the findings of both.
-- A run that began before this order keeps the one it began with.
-
-Where `security` comes straight after `ai-review`, both read before anything goes back to `implement`. Both must be the steps workshop ships. Both must send work back to the same step.
-
-- `security` reads whatever `ai-review` says. Any `blocking` finding then sends the work back once, with both reports.
-- After a fix, a reviewer reads again if it had `blocking` findings or the fix changed a file it reviewed. One that passed and was left out reads once nothing else is left to send back. The run goes on only when both have passed.
-- A stop, such as `NEEDS_YOU` or the cap on rounds, comes after the other has read. `workshop pass` passes only the reviewer it stopped at.
+- `security` reads whatever `ai-review` says. A `blocking` finding from either sends work back once. The builder gets both reports.
+- After a fix, a reviewer with `blocking` findings reads again. So does one whose reviewed files changed. The other reads once nothing is left to send back. Both must pass before the run goes on.
+- A `NEEDS_YOU` or a cap on rounds stops the run after the other has read. `workshop pass` passes the stopped reviewer alone.
 - A round from both counts as one failed fix for each. `workshop rethink` and the lead agent list the findings of both.
 - A run that began before this order keeps the one it began with.
 

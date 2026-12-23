@@ -32,12 +32,24 @@ PARKS = "parks the run, and a person decides"
 
 
 def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | None) -> str:
-    """Where one result of a step goes, as `_follow` takes it, and as the other kinds of step take it with no rule."""
+    """Where one result of a step goes, with what the other reviewer still has to do."""
     pair = run.reviewers()
-    if rule and pair and step["id"] == pair[0]["id"]:
-        return f"goes on to {pair[1]['id']}, which reads before anything goes back or stops"
-    if pair and step["id"] == pair[1]["id"] and rule is None and run.reads.get(pair[0]["id"], ["", ""])[1] in pair[0].get("then", {}):
-        return f"leads to what {pair[0]['id']} asked for, which is still held"
+    if rule and pair and step["id"] == pair[0]["id"]:  # `security` may have passed these files already
+        later = f", though {pair[1]['id']} reads first where it must" if pair[1]["id"] in run.reads else ""
+        if not later:
+            return f"goes on to {pair[1]['id']}, which reads before anything goes back or stops"
+        return _plain(run, step, verdict, rule) + later
+    if pair and step["id"] == pair[1]["id"] and rule is None:
+        first = run.reads.get(pair[0]["id"], ["", ""])[1]
+        if first in pair[0].get("then", {}):
+            return f"leads to what {pair[0]['id']} asked for, which is still held"
+        if not first:
+            return f"goes on to {pair[0]['id']}, which still has to read"
+    return _plain(run, step, verdict, rule)
+
+
+def _plain(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | None) -> str:
+    """Where one result of a step goes, as `_follow` takes it, and as the other kinds of step take it with no rule."""
     if rule is None:
         stops = step["kind"] in FAILS or (step["kind"] == "command" and verdict == "FAILED")  # these park where an agent's verdict goes on
         return PARKS if stops else f"goes on to {_next(run, run.step)}"

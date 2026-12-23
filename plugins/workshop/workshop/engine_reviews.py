@@ -6,9 +6,8 @@ from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
 from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _review_files, _risk_line, hidden_notes
-from .pipeline import is_security as _is_security
 from .engine_landing import unpushed_line
-from .pipeline import approvals_source
+from .pipeline import approvals_source, is_security as _is_security
 from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks

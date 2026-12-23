@@ -162,6 +162,34 @@ class Stops(Case):
         self.finish()
         self.assertEqual((self.at(), self.count("ai-review")), ("security", 3))
 
+    def test_both_at_their_cap_stop_at_ai_review_and_then_at_security(self):
+        self.tools.fixed = ["a.py", "b.py"]
+        self.through(*["Done\n", BLOCKS, INJECTS] * 3)
+        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+        self.run = self.engine.accept(self.run)
+        self.assertEqual((self.run.status, self.at()), ("parked", "security"))
+
+    def test_a_reviewer_left_out_reads_before_the_other_stops(self):
+        self.through("Done\n", PASS, INJECTS)
+        self.tools.fixed = ["b.py"]  # not a file `ai-review` reviewed
+        self.through("Done\n", INJECTS, "Done\n", INJECTS)
+        self.assertEqual((self.run.status, self.at()), ("running", "ai-review"))
+        self.finish(PASS)
+        self.assertEqual((self.run.status, self.at()), ("parked", "security"))
+
+    def test_a_hand_pass_of_a_reviewer_that_never_read_leaves_its_next_read_whole(self):
+        self.through("Done\n", PASS)
+        self.engine._park(self.run, "security ran past its time limit.")
+        self.run = self.engine.accept(self.run)
+        self.assertNotIn("security", self.run.seen_by)
+
+    def test_a_restarted_builder_is_still_told_both_reports(self):
+        self.through("Done\n", BLOCKS, INJECTS)
+        self.run.next_prompt, self.run.sent_back, _ = self.run.prompted_with
+        self.run.phase = ""
+        self.run = self.engine.advance(self.run)
+        self.assertIn("F1 from security", self.sent("implement"))
+
     def test_a_rethink_at_a_cap_lists_the_findings_of_both(self):
         self.cap()
         self.run = self.engine.rethink(self.run)
