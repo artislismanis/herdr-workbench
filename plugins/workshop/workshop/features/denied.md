@@ -35,13 +35,15 @@ A denied command can hold a token. Workshop keeps its text off tickets, PRs, rep
 - Workshop also cleans other text as it goes out. That covers the log, notices, comments, PRs, replies, reports and new tickets. It covers review notes in hunk too.
 - It cuts each denied command, its lines and its parts. Pieces under eight characters stay. So does the body of a heredoc.
 - The calls that workshop names keep their rules. Workshop cleans a rule that an agent writes.
-- The words you type at a stop stay. The scanner still hides any token in them.
+- The words you type at a stop stay, apart from tokens the scanner flags.
 - It also cuts each value the token scanner flags in the command, wherever it shows.
 - A stop never quotes the pane.
-- The log hides flagged tokens for every run, even where nothing was denied.
+- Tokens the scanner flags are cut from the text above, even with nothing denied.
 - A sweep cleans each report it copies by the denials of the run that wrote it.
 
 The scanner can't flag a password with no known shape. If an agent copies one into its own text, it goes out. So does a command the agent rewords. Commit messages and committed files aren't cleaned.
+
+Claude Code deletes old transcripts. After that, workshop can't cut the commands a run was denied.
 
 The pane of the agent has the full command, and stays open while the run waits.
 

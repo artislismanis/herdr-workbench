@@ -15,8 +15,10 @@ sys.path.insert(0, str(PLUGIN))
 
 from workshop import findings, lead, learn, remind, sources, transcripts  # noqa: E402
 from workshop import tools as tools_module  # noqa: E402
-from workshop.engine_base import ON_BOARD, SAID, scrubbed, spoken  # noqa: E402
+from workshop.engine_base import MARKS, NONCE, ON_BOARD, scrubbed, spoken  # noqa: E402
 from workshop.features import denied  # noqa: E402
+from workshop.features.hide_tokens import hide  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.pipeline import MARK, blocks, contract_text, expand, load, prompt_text, shipped  # noqa: E402
 from workshop.stats import stats, stats_data  # noqa: E402
 from workshop.tools import Tools, denied_label  # noqa: E402
@@ -193,7 +195,7 @@ class KeptIn(Logged):
 
     def test_a_run_with_no_denied_call_says_what_it_did(self):
         self.asks(self.start(), f"Is `{COMMAND}` right?")
-        self.assertIn(f"Workshop is waiting: tasks asks: Is `{COMMAND}` right?", self.source.sent[-1])
+        self.assertIn(f"Workshop is waiting: tasks asks: Is `{hide(COMMAND)}` right?", self.source.sent[-1])
 
     def test_the_prompts_of_the_lead_say_never_to_get_round_a_denial(self):
         run = self.asks(self.start(), "Is it right?")
@@ -332,7 +334,8 @@ class Outlets(Case):
                 # a send back from your review logs no note
                 for out in ("\n".join(self.source.sent), *([] if "review" in name else [log])):
                     self.assertIn(words, out)
-                    self.assertFalse(set(SAID) & set(out))
+                    self.assertNotRegex(out, MARKS)
+                    self.assertNotIn(NONCE, out)
                 if "finding" in name:
                     self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "finding"], [words])
 
@@ -365,7 +368,25 @@ class Outlets(Case):
     def test_a_mark_goes_where_nothing_was_denied(self):
         run = self.start()
         self.engine._post(run, spoken("my words"))
-        self.assertFalse(set(SAID) & set(self.source.sent[-1]))
+        self.assertNotRegex(self.source.sent[-1], MARKS)
+        self.assertNotIn(NONCE, self.source.sent[-1])
+
+    def test_a_mark_typed_inside_a_command_does_not_hide_it(self):
+        run = self.start()
+        self.tools.denied_text = {"a": "git push --force"}
+        self.engine._send(run, "comment", "Run git push \ue000--force")
+        self.assertNotIn("--force", self.source.sent[-1])
+
+    def test_a_comment_sent_again_by_a_later_process_keeps_the_words_of_a_person(self):
+        run = self.start()
+        self.tools.denied_text = {"a": "git push --force"}
+        with mock.patch.object(self.source, "report", side_effect=ToolError("down")):
+            self.engine._post(run, spoken("I ran git push --force"))
+        later = ("\ue000" + "0" * 32, "0" * 32 + "\ue001")
+        with mock.patch("workshop.engine_base.SAID", later), mock.patch.object(self.engine, "clock", return_value=time.time() + 10**9):
+            self.engine.retry_writes()
+        self.assertIn("I ran git push --force", self.source.sent[-1])
+        self.assertNotIn(NONCE, self.source.sent[-1])
 
     def test_the_notes_of_a_tidied_run_are_cleaned(self):
         run = self.start()

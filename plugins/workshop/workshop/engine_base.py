@@ -3,6 +3,7 @@
 import json
 import math
 import re
+import secrets
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -493,8 +494,9 @@ class Park(Exception):
 REFUSED = "The settings refused the agent"
 ON_BOARD = "The run needs you. Read the rest on the board."  # all a stop sends once a call is denied, with the labels
 DENIED_TEXT = "<denied command>"
-SAID = "\ue000", "\ue001"  # round the words of a person or a label of workshop, which lose tokens alone. Every outlet takes the marks off
-MARKS = re.compile(f"[{''.join(SAID)}]")
+NONCE = secrets.token_hex(16)  # new in each process, so no agent can type the marks
+SAID = f"\ue000{NONCE}", f"{NONCE}\ue001"  # round the words of a person or a label of workshop, which lose tokens alone. Every outlet takes the marks off
+MARKS = re.compile("[\ue000\ue001]")
 HEREDOC = re.compile(r"""((?<!<)<<-?[ \t]*(["']?)(\w+)\2[^\n]*)\n.*?^\t*\3$""", re.DOTALL | re.MULTILINE)  # its body is often a whole document, which text may rightly repeat
 
 
@@ -515,9 +517,7 @@ def spoken(text: str) -> str:
 
 
 def scrubbed(text: str, commands: dict[str, str]) -> str:
-    """Text on its way out, less each denied command, its lines and parts, and each value the token scanner flags in it. What `spoken` marked stays. With no denied call, only the marks of `spoken` go."""
-    if not commands:
-        return MARKS.sub("", text)
+    """Text on its way out, less each denied command, its lines and parts, and each value the token scanner flags in it. What `spoken` marked loses tokens alone, as all text does with no denied call."""
     from .features.hide_tokens import HIDDEN, hide  # here, as `workshop update` loads no feature file
     from .tools import _parts
 
@@ -532,11 +532,13 @@ def scrubbed(text: str, commands: dict[str, str]) -> str:
             end = command.index(piece, at) if piece else len(command)
             spans.add(command[at:end])
             at = end + len(piece)
-    pieces = re.split(rf"({SAID[0]}[^{''.join(SAID)}]*{SAID[1]})", text)
+    pieces = re.split(rf"({SAID[0]}.*?{SAID[1]})", text, flags=re.DOTALL)
+    pieces[::2] = [MARKS.sub("", piece) for piece in pieces[::2]]  # before the cut, as a typed mark inside a command would hide it
     for span in sorted({span.strip() for span in spans}, key=len, reverse=True):
         if len(span) >= 8:  # shorter, such as `fi` or `EOF`, would cut up ordinary words
             pieces[::2] = [piece.replace(span, DENIED_TEXT) for piece in pieces[::2]]
-    return hide(MARKS.sub("", "".join(pieces)))
+    pieces[1::2] = [piece[len(SAID[0]) : -len(SAID[1])] for piece in pieces[1::2]]
+    return hide("".join(pieces))
 
 
 # The methods of a ticket source that send text out.

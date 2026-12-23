@@ -1512,7 +1512,7 @@ class Prepare(unittest.TestCase):
         filed, _ = self.splitting()
         token = "ghp_" + "a1B2" * 9
         self.design(self.ALONE.replace("In three PRs.", f"Use {token} to call it."))
-        self.assertIn(token, self.ticket.text)
+        self.assertNotIn(token, self.ticket.text)
         self.assertEqual((len(filed), self.record()["design"], len(self.record()["tickets"])), (2, "", 3))
         failed = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
         self.assertIn("a GitHub token", failed[-1])
