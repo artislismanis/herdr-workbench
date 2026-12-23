@@ -31,6 +31,7 @@ class Entries(unittest.TestCase):
             ("a/store.py", "a/store.py", True),
             ("a/store.py", "b/a/store.py", False),
             ("docs/**", "docs/a/b.md#c", True),
+            ("./docs/**", "docs/a/b.md", True),
             ("docs/**", "docs/", True),
             ("docs/**", "src/docs/b.md", False),
             ("docs/", "docs/a/b.md", True),
@@ -95,6 +96,16 @@ class Holds(Case):
         self.assertEqual((run.current["id"], run.waits_on), ("implement", ""))
         self.assertEqual(self.engine.facts(run)["left_out"], [{"run": "DE-0", "path": "src/a.py", "why": "listed"}])
         self.assertIn("Held nothing: `src/a.py`, shared with DE-0, as it is on `never_holds`.", self.engine.explain(run))
+
+    def test_the_list_is_emptied_once_no_other_run_can_hold(self):
+        other = self.other("src/a.py")
+        self.never = ["a.py"]
+        run = self.planned("src/a.py")
+        other.landed = "merged"
+        self.engine.store.save(other)
+        run.underway = ""  # a step that starts checks holds again
+        self.engine._file_hold(run)
+        self.assertEqual(run.left_out, [])
 
     def test_a_pass_covers_only_what_holds(self):
         self.other("src/a.py")
