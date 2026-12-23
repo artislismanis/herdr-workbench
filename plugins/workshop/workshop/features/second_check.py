@@ -151,7 +151,7 @@ def _end_stale(engine: Engine) -> None:
 
 
 def _send_back(engine: Engine, run: Run) -> None:
-    """A not safe goes to implement, counted against the cell's rounds. It waits while anything else works in the checkout."""
+    """A not safe goes to implement, counted against the cell's rounds. It waits while anything else may write in the checkout."""
     steps = run.pipeline["steps"]
     ids = [step["id"] for step in steps]
     health = engine.tools.health(run.pr) if run.pr and not (run.landed or run.merged_by) else None
@@ -166,7 +166,7 @@ def _send_back(engine: Engine, run: Run) -> None:
     if run.status == "running" and (run.step <= ids.index("implement") or run.phase == "prompted" and step["kind"] == "agent" and not step.get("fresh")):
         return  # the run's own agent can't be stopped, so it ends its step first
     if run.status == "done":
-        if engine.tools.agent_status(run.agent) in ("working", "blocked"):  # your self-review is mid-turn
+        if not steps[ids.index("implement")].get("fresh") and engine.tools.agent_status(run.agent) in ("working", "blocked"):  # a fresh builder needn't wait: second_check.md
             return
         engine._cost_self_review(run)
         engine._lose_go(run, "was sent back by its second check")

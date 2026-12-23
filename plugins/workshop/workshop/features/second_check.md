@@ -37,6 +37,6 @@ A new commit gets a new check, unless a waiting merge made it by bringing in the
 
 ### Not safe
 
-The run goes back to `implement` with the faults. These send-backs have their own count, with the same limit as those of the reviews. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
+The run goes back to `implement` with the faults. These send-backs have their own count, with the same limit as those of the reviews. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A busy self-review agent holds it only where that agent also builds. Else that agent edits no file in the repo. A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
 
 The builder can leave the code as it is. No new check then starts, and the PR waits for you. A check you drop leaves its PR waiting too. Run `workshop retry check-<key>` to try a stopped check again.

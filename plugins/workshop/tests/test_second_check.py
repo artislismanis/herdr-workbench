@@ -348,6 +348,22 @@ class SendsBack(Checks):
         self.tick()
         self.assertEqual(len(self.kinds("sent_back")), 1)
 
+    def test_a_finished_run_goes_back_while_its_self_review_agent_is_busy(self):
+        self.checked(NOT_SAFE, status="done")
+        self.tools.statuses[self.run_().agent] = "working"
+        self.tick()
+        self.assertEqual((self.run_().status, self.run_().current["id"]), ("running", "implement"))
+
+    def test_it_waits_where_the_busy_agent_is_the_builder(self):
+        run = self.delivery(status="done")
+        next(step for step in run.pipeline["steps"] if step["id"] == "implement").pop("fresh")
+        self.engine.save(run)
+        self.tick()
+        self.report(NOT_SAFE)
+        self.tools.statuses[run.agent] = "working"
+        self.tick()
+        self.assertEqual((self.run_().status, self.kinds("sent_back")), ("done", []))
+
     def test_it_sends_back_from_the_last_steps_too(self):
         self.delivery(pr="", status="running")
         self.tick()
