@@ -71,7 +71,7 @@ class Dashboard(unittest.TestCase):
             with self.subTest(label=label):
                 loki, expression = queries(p[pid])
                 self.assertIn(f"sum by ({label})", loki)
-                self.assertIn(f'default "untagged" .{label}', loki)
+                self.assertIn(f"{{{{ .{label} }}}}", loki)
                 self.assertIn("ORDER BY SUM(__value__) DESC LIMIT 5", expression)
                 self.assertIn("ELSE 'other'", expression)
                 self.assertTrue(p[pid]["targets"][0]["hide"])
@@ -90,7 +90,6 @@ class Dashboard(unittest.TestCase):
         self.assertIn("size=", expr)
         self.assertIn("risk=", expr)
         self.assertNotIn("by (cell)", expr)
-        self.assertIn("untagged", expr)
         matrix = [t for t in panel["transformations"] if t["id"] == "groupingToMatrix"][0]["options"]
         self.assertEqual((matrix["rowField"], matrix["columnField"]), ("size", "risk"))
 
@@ -115,6 +114,37 @@ class Dashboard(unittest.TestCase):
                 self.assertTrue(panel["title"] in doc, panel["title"])
         for group in ("model", "repo", "step", "size", "risk", "round", "host"):
             self.assertRegex(doc, rf"(?m)^- .*`{group}`", group)
+
+
+class GapNames(unittest.TestCase):
+    SPLITS = {6: ("repo",), 7: ("ticket", "step"), 8: ("step",), 9: ("repo", "ticket", "step"), 10: ("size", "risk"), 11: ("round",), 12: ("step",), 13: ("host",)}
+
+    def templates(self):
+        for pid, labels in self.SPLITS.items():
+            for q in queries(panels()[pid]):
+                if "api_request" not in q:
+                    continue
+                for label in labels:
+                    found = re.search(rf"[ ,]{label}=`([^`]*)`", q)
+                    self.assertIsNotNone(found, (pid, label))
+                    yield pid, label, found[1]
+
+    def test_each_split_names_a_lead_and_your_own_session(self):
+        for pid, label, template in self.templates():
+            with self.subTest(panel=pid, label=label):
+                self.assertIn('{{ else if eq .role "lead" }}lead', template)
+                self.assertIn("{{ else if not (or .repo .ticket .step .role .cell .round) }}own session", template)
+
+    def test_each_split_but_host_names_a_one_shot_call(self):
+        for pid, label, template in self.templates():
+            with self.subTest(panel=pid, label=label):
+                self.assertEqual("{{ else if not (or .role .cell .round) }}one-shot" in template, label != "host")
+
+    def test_doc_explains_each_gap_name(self):
+        doc = DOC.read_text(encoding="utf-8")
+        for name in ("lead", "own session", "one-shot", "no host", "no ticket", "none", "untagged"):
+            with self.subTest(name=name):
+                self.assertRegex(doc, rf"(?m)^- `{name}`: ")
 
 
 class HostPicker(unittest.TestCase):
@@ -151,10 +181,10 @@ class HostPicker(unittest.TestCase):
                         if "unwrap" in part:
                             self.assertLess(part.index('host=~"$host"'), part.index("unwrap"))
 
-    def test_spend_by_host_defaults_a_blank_host_to_untagged(self):
+    def test_spend_by_host_names_a_blank_host(self):
         expr = queries(panels()[13])[0]
         self.assertIn("sum by (host)", expr)
-        self.assertIn('default "untagged" .host', expr)
+        self.assertIn("{{ else }}no host{{ end }}", expr)
         self.assertTrue(expr.startswith("topk("))
 
     def test_stats_and_spend_by_host_read_the_same_events(self):

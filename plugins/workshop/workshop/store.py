@@ -141,6 +141,7 @@ class Run:
     revised: bool = False  # the agent has acted on your guidance
     applied: list[int] = field(default_factory=list)  # proposals done, should a failure stop it halfway
     cell: str = ""  # the profile cell it was sized into, for telemetry tags
+    tag_cell: str = ""  # on a run from a PR, the size and risk of its ticket. Only its telemetry tags read it
     rounds: int = 0  # times the work went back, which a person stepping in does not clear
     cell_usd: float = 0.0  # the budget its profile cell gives it, where the repo and config set none
     wants_review: bool = False  # a delivery whose cell asks for an independent review
