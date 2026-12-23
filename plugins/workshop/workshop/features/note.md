@@ -24,7 +24,7 @@ Workshop treats this as a stop you made. It starts no agent and retries nothing.
 
 `--stop` also ends a running [second check](second_check.md) or independent review. No verdict is recorded and nothing goes on the ticket or PR. No agent gets your text, as a checker takes no word from a person.
 
-`workshop retry` starts it again and `workshop drop` ends it. A dropped check starts none on that commit, but a new commit gets one. A dropped review gets no new one. A merge that waited for the check still waits for you.
+`workshop retry` starts it again and `workshop drop` ends it. A dropped check starts none on that commit, but a new commit gets one. A dropped review gets no new one. A merge that waited for a check or review still waits for you.
 
 Workshop refuses a plain note to a check or review.
 
