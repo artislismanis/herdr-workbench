@@ -164,6 +164,7 @@ class Run:
     files_due: bool = False  # its tasks step ended with no talk list, and it has yet to pass its check of shared files
     waits_on: str = ""  # the run a file hold waits for, read through `on_hold`
     held_since: float = 0.0  # when this file hold began, kept while the run it waits on changes
+    files_passed: list[str] = field(default_factory=list)  # the runs a `pass` let this plan go ahead of
     waived: list[str] = field(default_factory=list)  # the runs a `pass` let this one go ahead of
     underway: int = -1  # the step that has started, which a priority run never stops
     no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing

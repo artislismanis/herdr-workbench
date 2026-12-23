@@ -406,12 +406,19 @@ def delivers(run: Run) -> bool:
 def unbuilt(store: Store, run: Run) -> bool:
     """Whether no agent that can write code has been prompted. Read from the events, as a run can go back to a step before its build."""
     writers = {s["id"] for s in run.pipeline["steps"] if s.get("kind") == "agent" and not s.get("read_only")}
-    return not any(e["type"] == "step" and e.get("step") in writers for e in store.events(run))
+    events = store.events(run)
+    since = max((n for n, e in enumerate(events) if e["type"] == "tidied"), default=0)  # a removed checkout took its code
+    return not any(e["type"] == "step" and e.get("step") in writers for e in events[since:])
+
+
+def planned(run: Run) -> bool:
+    """Whether its tasks step is behind it, so it can check its shared files."""
+    return any(s["id"] == "tasks" for s in run.pipeline["steps"][: run.step])
 
 
 def holding(store: Store, repo: str, until: str) -> list[Run]:
-    """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet. One at a gate with no code yet is left out."""
-    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr) or (r.status == "waiting" and r.current and r.current["kind"] == "gate" and unbuilt(store, r)))]
+    """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet. One at a gate with a plan from tasks and no code yet is left out."""
+    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr) or (r.status == "waiting" and r.current and r.current["kind"] == "gate" and planned(r) and unbuilt(store, r)))]
 
 
 def awaits_files(run: Run) -> bool:

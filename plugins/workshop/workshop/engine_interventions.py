@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, delivers, drop_merge, files_of, holding, no_rule, sharing, spoken, unbuilt
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, delivers, drop_merge, files_of, holding, no_rule, planned, sharing, spoken, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -219,7 +219,9 @@ class Interventions:
         self._intervened(run, "pass", said=note or "pass")
         if _on_files(run):  # the pass ends the wait on shared files, not the step after it
             others = holding(self.store, run.repo, self.overlap_waits_for(run))
-            run.waived += [other.key for other, _ in sharing(self.store, others, files_of(self.store, run), {run.key, *run.waived}) if self._priority(other)]
+            passed = [other for other, _ in sharing(self.store, others, files_of(self.store, run), {run.key, *run.waived})]
+            run.files_passed += [other.key for other in passed]
+            run.waived += [other.key for other in passed if self._priority(other)]
             run.files_due, run.reason, run.wake_at = False, "", 0.0
             run.end_hold()
             return self.advance(run)
@@ -416,7 +418,7 @@ class Interventions:
         run.status, run.reason = "running", ""
         self.store.event(run, "step", step=step["id"], state="done", verdict="APPROVED", **self._peak_context(run, step))
         run.step, run.phase = run.step + 1, ""
-        if delivers(run) and any(s["id"] == "tasks" for s in run.pipeline["steps"]) and unbuilt(self.store, run):
+        if delivers(run) and planned(run) and unbuilt(self.store, run):
             run.files_due = True  # it held nothing at the gate, so others can be building its files
         self.store.event(run, "approved")
         self.save(run)
