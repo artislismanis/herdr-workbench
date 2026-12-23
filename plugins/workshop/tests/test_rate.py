@@ -173,7 +173,20 @@ class Rate(unittest.TestCase):
     def test_a_folder_of_tickets_has_no_labels(self):
         self.cfg["repos"]["r"] = {"path": str(self.root), "source": "markdown", "intents": str(self.intents)}
         for words in (("r",), ("r", "dark-mode")):
-            self.assertIn("has no labels", self.rate(*words))
+            self.assertIn("can't label", self.rate(*words))
+        self.assertEqual(self.tools.asked, [])
+
+    def test_a_script_takes_no_label_so_nothing_is_read_or_flagged(self):
+        feed = self.root / "feed.sh"
+        feed.write_text("""#!/bin/sh\necho '[{"id": "a1", "title": "One", "body": "Do it."}]'\n""")
+        feed.chmod(0o755)
+        self.cfg["repos"]["r"] = {"path": str(self.root), "needs_labels": True, "sources": [{"provider": "command", "command": [str(feed)], "trusted": True}]}
+        with mock.patch("workshop.backlog.fetch", return_value=[]), mock.patch("workshop.backlog.github_repo", return_value=""):
+            [item] = poll(self.cfg, self.engine.store)["repos"]["r"]["items"]
+        self.assertEqual((item["column"], item.get("unrated")), ("queued", None))
+        self.assertEqual(self.rate(), "Nothing to rate.")
+        for words in (("r",), ("r", "cmd:a1")):
+            self.assertIn("can't label", self.rate(*words))
         self.assertEqual(self.tools.asked, [])
 
     def test_an_unsure_answer_adds_risk_high(self):

@@ -11,7 +11,7 @@ from ..engine_base import STOPS
 from ..finishing import on_its_own
 from ..launch import being_prepared, prepare_source, running
 from ..shell import ToolError
-from ..sources import MarkdownSource, PrepareSource, make_source, needs_labels, owner
+from ..sources import PrepareSource, make_source, needs_labels, takes_labels
 from ..store import SNAPSHOT, read_state
 from ..throttle import until
 from ..tick import in_turn
@@ -152,7 +152,7 @@ def _next(engine: Engine, cfg: dict[str, Any], repo: str) -> tuple[str, str, set
             continue
         try:
             prepared = prepare_source(cfg, name)
-            if isinstance(owner(source, key)[0], MarkdownSource) or not (missing := prepared.missing(source.labels(key))) or source.guard(key):
+            if not takes_labels(source, key) or not (missing := prepared.missing(source.labels(key))) or source.guard(key):
                 continue
             once = prepared.once_labelled(key)
             settled = _settled(history, name, key) if once is None else once
@@ -174,9 +174,9 @@ def rate(engine: Engine, cfg: dict[str, Any], argv: list[str]) -> str:
         raise ToolError(f"The config has no repo named {repo}.")
     if repo:
         table = cfg["repos"][repo]
-        folder = isinstance(owner(make_source(repo, table, cfg.get("jira", {})), key)[0], MarkdownSource) if key else all(one.get("provider", one.get("source")) == "markdown" for one in table.get("sources", [table]))
-        if folder:
-            return "A folder of Markdown tickets has no labels, so nothing was read."
+        takes = takes_labels(make_source(repo, table, cfg.get("jira", {})), key) if key else any(one.get("provider", one.get("source")) not in ("markdown", "command") for one in table.get("sources", [table]))
+        if not takes:
+            return "Workshop can't label tickets in a Markdown folder or from a `command` source, so nothing was read."
     with (engine.store.root / LOCK).open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

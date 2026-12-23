@@ -1814,6 +1814,11 @@ def owner(source: Any, key: str) -> tuple[Any, str]:
     return source.owner(key) if isinstance(source, MultiSource) else (source, key)
 
 
+def takes_labels(source: Any, key: str) -> bool:
+    """Whether workshop can label the ticket. It can't in a Markdown folder or from a `command` source."""
+    return not isinstance(owner(source, key)[0], (MarkdownSource, CommandSource))
+
+
 def failures(source: Any) -> dict[str, str]:
     """Why each of a repo's several sources that couldn't be read failed, by prefix. A single source raises instead."""
     return source.failed if isinstance(source, MultiSource) else {}

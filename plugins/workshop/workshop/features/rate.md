@@ -15,7 +15,9 @@ One call rates one ticket at most. A closed ticket is not rated. The last two sk
 - one the guard refuses, such as after another person's edit
 - one that has failed three times
 
-A run agent can't use this command. A folder of Markdown tickets has no labels to add.
+A run agent can't use this command.
+
+Workshop can't label tickets in a Markdown folder or from a `command` source. No command here rates those tickets. Where `needs_labels` is on for a `command` source, its script has to print both labels.
 
 ## A label you take off stays off
 
@@ -23,7 +25,6 @@ The last two commands in the table never rate a size or risk the ticket once had
 
 - GitHub and Jira keep a history of labels. Workshop reads it before it picks a ticket.
 - Where that read fails, it rates nothing on that ticket. No wait starts, and the log gets the reason.
-- A `command` source keeps no history. There workshop goes by its own log. A rating, `prepare` or a run writes to it.
 
 ## A GitHub rating drops comments from outsiders
 
@@ -31,7 +32,7 @@ A rating reads the title and body of the ticket. It takes comments from an `OWNE
 
 Say a person outside those three opened the ticket. The tick, `workshop rate` and `workshop rate <repo>` then add no risk label. `workshop rate <repo> <key>` still adds one. It reads the title and body that person wrote.
 
-A Jira rating reads every comment. A `command` source gives what its script prints.
+A Jira rating reads every comment.
 
 ## The tick rates queued tickets where `needs_labels` is on
 
