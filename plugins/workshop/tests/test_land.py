@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine_base import DROPPED, INSTALL_DUE, MERGING  # noqa: E402
 from workshop import merging  # noqa: E402
+from workshop.__main__ import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
 from workshop.merging import cancel, finish_merges, merge  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
@@ -107,12 +108,33 @@ class Lands(Case):
             with self.subTest(why), mock.patch.object(self.engine.store, "all", return_value=[self.run_, self.other("DE-7", **fields)]):
                 self.assertEqual((self.tick(), self.tools.notes), ([], []))
 
-    def test_an_open_decision_that_names_it_holds_it(self):
-        for named in ("DE-1", URL, "#9"):
-            with self.subTest(named), mock.patch("workshop.features.asks.listing", return_value=[asks.Found("x", "lead", f"Is {named} safe to merge?")]):
-                self.assertEqual(self.tick(), [])
+    def status(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            show_status(self.engine, self.cfg())
+        return [line for line in out.getvalue().splitlines() if line.startswith("unlanded")]
+
+    def test_a_gate_a_stop_or_a_lead_question_that_names_it_holds_it_and_status_says_why(self):
+        for kind in ("gate", "stop", "lead"):
+            for named in ("DE-1", URL, "#9"):
+                with self.subTest(kind=kind, named=named), mock.patch("workshop.features.asks.listing", return_value=[asks.Found("x", kind, f"Is {named}\nsafe to merge?")]):
+                    self.assertEqual(self.tick(), [])
+                    self.assertEqual(self.status(), [f"unlanded repo/DE-1 an open decision names it: Is {named} safe to merge?"])
         with mock.patch("workshop.features.asks.listing", return_value=[asks.Found("x", "lead", "Is DE-12 or #90 safe?")]):
+            self.assertEqual((self.tick(), self.status()), ([(URL, "a1")], []))
+
+    def test_a_drafted_follow_up_that_names_it_holds_nothing(self):
+        draft = asks.Found("follow|1", "draft", "File a follow-up ticket: DE-1 leaves a gap?", ref="repo/DE-1")
+        with mock.patch("workshop.features.asks.listing", return_value=[draft]):
             self.assertEqual(self.tick(), [(URL, "a1")])
+
+    def test_status_names_an_order_that_holds_it_and_forgets_it_once_merged(self):
+        self.change(merge_after="DE-0 ships")
+        self.tick()
+        self.assertEqual(self.status(), ["unlanded repo/DE-1 it merges only after: DE-0 ships"])
+        self.change(merge_after="")
+        self.tick()
+        self.assertEqual(self.status(), [])
 
     def test_each_condition_is_checked_again_after_leaving_draft_and_before_the_merge(self):
         def thread():

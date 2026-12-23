@@ -16,7 +16,7 @@ from . import basewatch, tools, updates
 from .backlog import github_repo
 from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, INSTALL_DUE, LANDED, LANDING, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
+from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, INSTALL_DUE, LANDED, LANDING, LANDING_HELD, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError
 from .store import Run, read_state
@@ -195,14 +195,15 @@ def offers(engine: Engine, run: Run, url: str, reviewed: str) -> bool:
 
 
 def open_decision(engine: Engine, cfg: dict[str, Any], run: Run, url: str, reviewed: str) -> str:
-    """An open decision that names the ticket or the PR. The merge itself, the run's self-review and a clean review's offer don't count."""
+    """A gate, a stop or a question from the Lead that names the ticket or the PR. A clean review's offer doesn't count."""
     from .features import asks  # here, as features load this module
 
     number = url.rsplit("/", 1)[-1]
     named = re.compile(rf"(?<![\w-])(?:{re.escape(run.key)}|{re.escape(url)}|#{number})(?![\w-])")
     for one in asks.listing(engine, cfg):
-        own = one.run and (one.kind == "draft" and one.run.key == run.key and engine.reviewable(one.run) or offers(engine, one.run, url, reviewed))
-        if one.kind != "merge" and not own and named.search(" ".join([one.ref, one.url, one.ask, *one.why_now, one.holds_up, *(text for _, text, _, _ in one.options)])):
+        if one.kind not in ("gate", "stop", "lead") or one.run and offers(engine, one.run, url, reviewed):
+            continue
+        if named.search(" ".join([one.ref, one.url, one.ask, *one.why_now, one.holds_up, *(text for _, text, _, _ in one.options)])):
             return f"an open decision names it: {one.ask}"
     return ""
 
@@ -262,6 +263,14 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
     return ("refuse", str(why)) if why else ("", "")  # last, as a wait is told to nobody
 
 
+def note_hold(engine: Engine, url: str, why: str) -> None:
+    """Why the tick holds a PR, for `workshop status`. An empty why forgets it."""
+    found = engine.store.read(LANDING_HELD)
+    if found.get(url, "") != why:
+        rest = {other: said for other, said in found.items() if other != url}
+        engine.store.write(LANDING_HELD, rest | ({url: why} if why else {}))
+
+
 def note_landing(engine: Engine, url: str, head: str | None) -> None:
     """Records the head the tick tried, or with None forgets the PR."""
     found = {other: entry for other, entry in engine.store.read(LANDING).items() if other != url}
@@ -283,6 +292,7 @@ def landed_by_tick(engine: Engine, repo: str, url: str, target: str) -> None:
     key = next((r.key for r in engine.store.all() if r.repo == repo and r.pr == url and not (r.on_a_pr or r.independent)), key_of(engine, url))
     engine.store.note(repo, key, "landed_by_tick", pr=url)
     note_landing(engine, url, None)
+    note_hold(engine, url, "")
     if target == "main" and owner_repo(url) == github_repo(updates.CHECKOUT):
         engine.store.write(INSTALL_DUE, engine.store.read(INSTALL_DUE) | {"due": True})
 
@@ -729,6 +739,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
     elif tick:
         reviewed = pending.get("fixed") or pending["approved"]
         if kind:
+            note_hold(engine, url, why)
             return  # before merge() updates the branch or gives up on a red base
         try:
             tick_merge(engine, cfg, url, head, reviewed)

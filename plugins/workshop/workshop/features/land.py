@@ -8,7 +8,7 @@ from ..engine import STOPS, Engine
 from ..engine_base import INSTALL_DUE, LANDING, MERGING, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
-from ..merging import delivered, give_up, hold, landing_on, merge_stack, note_landing, tick_merge
+from ..merging import delivered, give_up, hold, landing_on, merge_stack, note_hold, note_landing, tick_merge
 from ..shell import Offline, ToolError
 from ..tools import HeadMoved
 from ..without_me import allowed
@@ -21,6 +21,7 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
     entry, pr = engine.store.read(LANDING).get(url), engine.tools.pr_state(url)
     if pr["state"] != "OPEN":
         note_landing(engine, url, None)
+        note_hold(engine, url, "")
         return False
     if not (pr["isDraft"] or entry):  # a person marked it ready
         return False
@@ -40,6 +41,8 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
     if entry and entry["head"] == heads:
         return False
     found = [hold(engine, cfg, layer, seen[layer][0], stacked=bool(number)) for layer in urls]
+    green = all(ci_state(found_checks) == "passed" for _, found_checks in seen.values())
+    note_hold(engine, url, next((why for kind, why in found if kind), "") if green else "")
     if entry and not (entry["head"] or pr["isDraft"]) and (left := next((why for kind, why in found if kind == "leave"), "")):
         give_up(engine, cfg, url, {"run": ""}, f"The tick marked it ready and now leaves it: {left}.")
         note_landing(engine, url, heads)
@@ -80,7 +83,10 @@ def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
     for name in cfg["repos"]:
         if not allowed(cfg, name, "merge") or any(repo_of(cfg, url)[0] == name for url in engine.store.read(MERGING)):
             continue
-        runs = [r for r in engine.store.all() if r.repo == name and r.pr and delivered(engine, name, r.pr) == r and not (r.below or r.merge_after)]
+        runs = [r for r in engine.store.all() if r.repo == name and r.pr and delivered(engine, name, r.pr) == r]
+        for run in [r for r in runs if r.below or r.merge_after]:  # said from the run alone, so it costs no call
+            note_hold(engine, run.pr, f"it sits on {run.below}" if run.below else f"it merges only after: {run.merge_after}")
+            runs.remove(run)
         for run in sorted(runs, key=lambda r: r.pr not in tried):  # one already set out on goes first
             try:
                 if land(engine, cfg, name, run.pr):

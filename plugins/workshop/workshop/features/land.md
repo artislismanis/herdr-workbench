@@ -11,7 +11,7 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 - Any independent review the run asks for has ended.
 - No PR it lands has an open thread.
 - Every other run on the PR has finished, with nothing unsent or unpushed.
-- No [open decision](asks.md) names the ticket or the PR.
+- No open gate, stop or question from the Lead names the ticket or the PR. These are in the [list of decisions](asks.md). A drafted follow-up ticket holds nothing.
 
 The tick checks all of this before the PR leaves draft. It checks all of it again right before the merge. An open offer to merge after a clean independent review holds nothing. Nor does the offer to review the draft yourself.
 
@@ -26,8 +26,10 @@ The tick waits, tells nobody and tries again while:
 - A check on the PR or the base has not passed.
 - The PR sits on a lower layer or has a `merge-after` order.
 - Another run on the PR has not finished.
-- An open decision names the ticket or the PR.
+- A gate, a stop or a question from the Lead names the ticket or the PR.
 - GitHub is offline.
+
+`workshop status` gives the reason for a held PR in one `unlanded` line.
 
 These are left to the Lead, also without a notice:
 
