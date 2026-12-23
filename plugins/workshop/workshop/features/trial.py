@@ -37,7 +37,7 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
         label, model = named(step, model)
         return found.setdefault((label, arm, model), {"runs": 0, "verdicts": 0, "passed": 0, "stops": 0, "failed_starts": 0, **dict.fromkeys(LATER, 0), "spent": []})
 
-    built: dict[tuple[str, str], list[tuple[str, str, str]]] = {}  # by PR, the rows of the run that last built it
+    builds: dict[int, tuple[tuple[str, str, str], ...]] = {}  # by the event that opened or rebuilt a PR, its run's rows
     for attempts in claims(events).values():
         for attempt in attempts:
             arms: dict[str, tuple[str, str]] = {}  # the arm in force for each step, from its first one on
@@ -65,8 +65,8 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                     skipped.discard(step)
                 elif e["type"] in ("step", "spent", "parked", "waiting") and e["at"][:10] >= since:
                     mine.setdefault((step, *arms[step]), []).append(e)
-            drawn = [(step, *arm) for step, arm in arms.items()]
-            built.update({(e["repo"], e["pr"]): drawn for e in attempt if e["type"] == "step" and e.get("pr")})
+            drawn = tuple((step, *arm) for step, arm in arms.items())
+            builds.update({id(e): drawn for e in attempt if e["type"] == "step" and e.get("pr")})
             if failed := sum(e["type"] == "step" and e["step"] == "ci" and e.get("verdict") == "FAILED" and e["at"][:10] >= since for e in attempt):
                 for key in drawn:
                     row(*key)["ci_failures"] += failed
@@ -78,22 +78,26 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                 sums["passed"] += sum(verdict in PASSED for verdict in ended)
                 sums["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and not NOT_ASKING.match(e["reason"]) for e in some)
                 sums["spent"] += [e for e in some if e["type"] == "spent"]
-    numbered = {(repo, "rev-" + pr.rsplit("/", 1)[-1]): (repo, pr) for repo, pr in built}
-    checked: defaultdict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)  # by PR, the second check's blocking findings
-    fixes: set[tuple[str, str, str]] = set()
+    built: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {}  # by PR, the rows of the run that had last built it by now
+    numbered: dict[tuple[str, str], tuple[str, str]] = {}
+    checked: defaultdict[tuple[tuple[str, str], tuple[tuple[str, str, str], ...]], set[tuple[str, str]]] = defaultdict(set)  # the second check's blocking findings
+    fixes: set[tuple[tuple[str, str], tuple[tuple[str, str, str], ...], str]] = set()
     for e in events:
-        if e["at"][:10] < since:
+        if id(e) in builds:
+            pr = (e["repo"], e["pr"])
+            built[pr], numbered[e["repo"], "rev-" + e["pr"].rsplit("/", 1)[-1]] = builds[id(e)], pr
+        elif e["at"][:10] < since:
             continue
-        if e["type"] == "independent_verdict" and (pr := numbered.get((e["repo"], e["key"]))):
-            checked[pr].update((e["head"], id) for id in e["blocking"])  # each head has a fresh reviewer, who starts again at F1
-        elif e["type"] == "followed_up" and (e["repo"], e["pr"]) in built:
-            fixes.add((e["repo"], e["pr"], e["fix"]))
-    for pr, bugs in checked.items():
-        for key in built[pr]:
+        elif e["type"] == "independent_verdict" and (pr := numbered.get((e["repo"], e["key"]))):
+            checked[pr, built[pr]].update((e["head"], id_) for id_ in e["blocking"])  # each head has a fresh reviewer, who starts again at F1
+        elif e["type"] == "followed_up" and (pr := (e["repo"], e["pr"])) in built:
+            fixes.add((pr, built[pr], e["fix"]))
+    for (_, drawn), bugs in checked.items():
+        for key in drawn:
             row(*key)["second_checks"] += 1
             row(*key)["second_check_bugs"] += len(bugs)
-    for repo, pr, _ in fixes:
-        for key in built[repo, pr]:
+    for _, drawn, _ in fixes:
+        for key in drawn:
             row(*key)["follow_up_fixes"] += 1
     return [_row(*key, sums) for key, sums in sorted(found.items())]
 

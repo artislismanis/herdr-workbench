@@ -48,6 +48,16 @@ class LaterBugs(unittest.TestCase):
     def test_a_bug_found_in_the_period_counts_for_a_run_from_before_it(self):
         self.assertEqual(self.counts("2026-12-11"), {"trial": (1, 3, 0, 1), "main": (1, 0, 0, 0)})
 
+    def test_a_check_made_before_a_rebuild_stays_with_the_run_that_had_built_the_pr(self):
+        log = [
+            *built("trial", "1", PR),
+            ev("independent_verdict", "rev-7", 11, blocking=["F1"], head="a"),
+            ev("claimed", day=12), step("open-pr", pr=PR),
+            ev("independent_verdict", "rev-7", 13, blocking=["F1"], head="b"),
+        ]
+        row = trial.rows(log)[0]
+        self.assertEqual((row["second_checks"], row["second_check_bugs"]), (1, 1))
+
     def test_they_print_beside_the_rounds(self):
         self.assertIn("later bugs: 3 from the second check of 1 PRs, 2 CI failures, 1 follow-up fixes", trial.render(trial.rows(LOG)))
 
