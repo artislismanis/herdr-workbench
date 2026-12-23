@@ -4,6 +4,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from . import engine_base
 from .engine_base import GIVE_UP, PENDING, RETRY_MOST, STOPS
 from .sources import Source
 from .store import Run, Store
@@ -24,6 +25,7 @@ class Writes:
         entry: dict[str, Any] = {"id": ident, "repo": run.repo, "key": run.key, "kind": kind, "first_at": self.clock(), "tries": 0, "next_at": 0, "reason": "", "gave_up": False, "told": False}
         if kind == "comment":
             entry["text"] = f"{payload}\n\n<!-- workshop:{ident} -->"
+            entry["said"] = engine_base.SAID
         else:
             entry["move"] = payload
         # A newer move replaces a pending one, which would otherwise take the ticket backwards.
@@ -62,7 +64,10 @@ class Writes:
             # Only a new write can't have landed already: one that timed out may have.
             if fresh or not self._landed_already(source, entry):
                 if entry["kind"] == "comment":
-                    source.report(run.key, entry["text"])
+                    text = entry["text"]
+                    for old, new in zip(entry.get("said", ()), engine_base.SAID):  # a retry can run in a later process, with other marks
+                        text = text.replace(old, new)
+                    source.report(run.key, text)
                 else:
                     source.move(run.key, entry["move"])
         except STOPS as failed:

@@ -31,7 +31,7 @@ def asked(run: Run) -> str:
         return f"Your turn on {run.current['id']}: g on the board goes there."
     if run.status == "done":
         return f"{run.pr} g on the board goes there, and prefix+shift+u there {'posts' if run.on_a_pr else 'finishes'} it."
-    return " ".join(one["Ask"] for one in decisions(run.reason)[1] if "Ask" in one) or run.reason
+    return run.said_outside or " ".join(one["Ask"] for one in decisions(run.reason)[1] if "Ask" in one) or run.reason
 
 
 def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, str], None], work: Work = WORK) -> dict[str, str]:

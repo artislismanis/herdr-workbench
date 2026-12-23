@@ -124,7 +124,7 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
         fields[name] = lines.pop(0).partition(":")[2].strip()
     if "labels" in fields:
         fields["labels"] = [label.strip() for label in fields["labels"].split(",") if label.strip()]
-    source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
+    source = engine.outlet(run, PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {})))
     rating = source.rating(size_named(fields.get("size", "")), fields.pop("risk", "").lower())
     fields["labels"] = list(dict.fromkeys([*fields.get("labels", []), *rating]))
     if needs_labels(cfg["repos"][run.repo], run.key) and (why := source.unrated(fields["labels"])):

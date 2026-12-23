@@ -186,7 +186,7 @@ class FakeTools:
         self.snapshots, self.tree = 0, None  # a tree set here is every snapshot's, as with no change
         self.removed, self.closed_workspaces, self.remove_fails = [], [], False
         self.lost, self.boards, self.rerequested = set(), [], []
-        self.denied, self.denials = [], []
+        self.denials, self.denied_text = [], {}
         self.hidden_calls, self.hidden_refused = [], []
         self.heads, self.ancestor = ["one", "two"], True
         self.behind_pr = False
@@ -241,8 +241,8 @@ class FakeTools:
     def same_work(self, work, was, now, base, sat=()):
         return self.own_changes.get(was, was) == self.own_changes.get(now, now)
 
-    def refused(self, work, since):
-        return list(self.denied)
+    def denied_commands(self, work):
+        return dict(self.denied_text)
 
     def denied_calls(self, work, since, until):
         return list(self.denials)

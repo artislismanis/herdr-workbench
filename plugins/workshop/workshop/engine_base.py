@@ -3,6 +3,7 @@
 import json
 import math
 import re
+import secrets
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -493,6 +494,12 @@ class Park(Exception):
 
 
 REFUSED = "The settings refused the agent"
+ON_BOARD = "The run needs you. Read the rest on the board."  # all a stop sends once a call is denied, with the labels
+DENIED_TEXT = "<denied command>"
+NONCE = secrets.token_hex(16)  # new in each process, so no agent can type the marks
+SAID = f"\ue000{NONCE}", f"{NONCE}\ue001"  # round the words of a person or a label of workshop, which lose tokens alone. Every outlet takes the marks off
+MARKS = re.compile("[\ue000\ue001]")
+HEREDOC = re.compile(r"""((?<!<)<<-?[ \t]*(["']?)(\w+)\2[^\n]*)\n.*?^\t*\3$""", re.DOTALL | re.MULTILINE)  # its body is often a whole document, which text may rightly repeat
 
 
 def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
@@ -506,10 +513,61 @@ def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
     return [f"{step} reached the hidden acceptance tests in {reached[step]} {'call' if reached[step] == 1 else 'calls'}." for step in reached if reached[step]] + [f"{step} tried to reach the hidden acceptance tests, and the settings refused {refused[step]} {'call' if refused[step] == 1 else 'calls'}." for step in refused if refused[step]]
 
 
+def spoken(text: str) -> str:
+    """The words of a person, or a label workshop built, marked so `scrubbed` cuts no denied command from them."""
+    return f"{SAID[0]}{MARKS.sub('', text)}{SAID[1]}" if text else ""
+
+
+def scrubbed(text: str, commands: dict[str, str]) -> str:
+    """Text on its way out, less each denied command, its lines and parts, and each value the token scanner flags in it. What `spoken` marked loses tokens alone, as all text does with no denied call."""
+    from .features.hide_tokens import HIDDEN, hide  # here, as `workshop update` loads no feature file
+    from .tools import _parts
+
+    spans: set[str] = set()
+    for command in (MARKS.sub("", one) for one in commands.values()):  # stripped as the text is, so the two still match
+        spans.add(command)
+        for line in re.sub(HEREDOC, r"\1", command).split("\n"):
+            spans.update(span for span in [line, *_parts(line)] if len(span.split()) > 1)  # a lone word, such as `implement` in a quoted pattern, would cut it from every event
+        kept = hide(command).split(HIDDEN)  # what lies between these in the command is what the scanner took out
+        at = len(kept[0])
+        for piece in [*filter(None, kept[1:-1]), *kept[1:][-1:]]:  # an empty piece stands for the end only when it is last
+            end = command.index(piece, at) if piece else len(command)
+            spans.add(command[at:end])
+            at = end + len(piece)
+    pieces = re.split(rf"({SAID[0]}.*?{SAID[1]})", text, flags=re.DOTALL)
+    pieces[::2] = [MARKS.sub("", piece) for piece in pieces[::2]]  # before the cut, as a typed mark inside a command would hide it
+    for span in sorted({span.strip() for span in spans}, key=len, reverse=True):
+        if len(span) >= 8:  # shorter, such as `fi` or `EOF`, would cut up ordinary words
+            pieces[::2] = [piece.replace(span, DENIED_TEXT) for piece in pieces[::2]]
+    pieces[1::2] = [piece[len(SAID[0]) : -len(SAID[1])] for piece in pieces[1::2]]
+    return hide("".join(pieces))
+
+
+# The methods of a ticket source that send text out.
+TEXT_WRITES = {"add_part", "attach", "close", "close_ticket", "comment", "create", "hand_on", "hand_on_new", "note", "publish", "reply", "report", "retitle", "rewrite", "signed"}
+
+
+class Outlet:
+    """A ticket source whose writes are cleaned on the way out."""
+
+    def __init__(self, source: Any, clean: Callable[[dict[Any, Any]], dict[Any, Any]]) -> None:
+        self.source, self.clean = source, clean
+
+    @property
+    def __class__(self) -> type:
+        return type(self.source)  # `sources.owner` tells a MultiSource by `isinstance`
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self.source, name)
+        if name not in TEXT_WRITES:
+            return found
+        return lambda *args, **kwargs: found(*self.clean(dict(enumerate(args))).values(), **self.clean(kwargs))
+
+
 def refused_note(denied: list[str], worktree: str) -> str:
     """A yes can't lift a deny rule, so the person runs it or names another way."""
-    shown = "\n".join(f"- `{command}`" for command in denied[:3])
-    return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nRun what you agree to yourself in `{worktree}`, then answer that it's done. Or answer with another way."
+    shown = "\n".join(f"- {label}" for label in list(dict.fromkeys(denied))[:3])
+    return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nThe full command is in the agent's pane, which stays open. Run what you agree to yourself in `{worktree}`, then answer that it's done. Or answer that it goes on without it."
 
 
 PLACES = "places.md"  # where you confirmed an analysis report goes, one place a line

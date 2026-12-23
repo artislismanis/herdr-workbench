@@ -185,7 +185,7 @@ EVENTS = {
     ),
     "move_failed": Event("2026-10-31", "The ticket couldn't be moved to match its run.", {"move": Field("where it was to go", mark=NAME), "reason": REASON}, retired={"stage": Field("where it was to go, before `move`", mark=NAME)}),
     "not_asked": Event("2026-12-01", "A learn sweep's proposal wasn't backed by the rounds it gathered, so it was dropped without asking you. One you had approved that your guidance had the agent change stops the run instead, and one it added is skipped and listed as left alone.", {"what": Field("what it would have done"), "why": Field("its reason")}, {"decided": Field("your answer, `do` or `guide`, where you had given one", "2026-12-13", mark=NAME)}),
-    "hidden_touched": Event("2026-12-17", "An agent's round reached the hidden acceptance tests, by a call naming their folder or an output holding one of their lines. Nothing is held back. The lines of a test are never recorded.", {"step": Field("the step whose agent did", mark=ID), "reached": Field("the first line of each call that got through, with its tool"), "refused": Field("the same for each call the settings refused")}),
+    "hidden_touched": Event("2026-12-17", "An agent's round reached the hidden acceptance tests, by a call naming their folder or an output holding one of their lines. Nothing is held back. The lines of a test are never recorded.", {"step": Field("the step whose agent did", mark=ID), "reached": Field("the first line of each call that got through, with its tool, or the tool alone for a denied Bash call"), "refused": Field("the same for each call the settings refused")}),
     "noticed": Event("2026-11-01", "Someone else acted on a PR you're reviewing.", {"what": Field("a list of what they did")}),
     "offline": Event("2026-12-01", "gh couldn't reach GitHub after a few tries, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "stalled": Event("2026-12-21", "A working agent made no commit for `stall_minutes`, so the board marks the run. It logs once for each stall and never stops the run.", {"step": STEP, "minutes": Field("the `stall_minutes` setting", mark=NUMBER)}),
@@ -259,7 +259,7 @@ EVENTS = {
     "review": Event("2026-10-31", "A run's review was loaded into hunk.", {"notes": Field("notes placed on the diff", mark=NUMBER), "outside": Field("notes that fit no line of it", mark=NUMBER)}),
     "review_failed": Event("2026-10-31", "hunk couldn't be opened or loaded.", {"reason": REASON}),
     "reverted": Event("2026-12-01", "A merged PR was reverted on its base within 14 days.", {"pr": Field("the reverted PR's URL", mark=ID), "commit": Field("the first commit that reverts it", mark=ID)}),
-    "refused": Event("2026-12-03", "An agent asked a question after the settings refused it a command.", {"step": Field("the step that asked", mark=ID), "commands": Field("the first line of each refused command")}),
+    "refused": Event("2026-12-03", "An agent asked a question after it was denied a call.", {"step": Field("the step that asked", mark=ID), "commands": Field("the program and rule of each denied call, and nothing else of its command")}),
     "rework": Event("2026-11-22", "Your self-review sent the run back: changes you agreed there to build, or `reject --to` to a step you chose."),
     "review_skipped": Event(
         "2026-12-06",
