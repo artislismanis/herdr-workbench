@@ -776,10 +776,14 @@ class Board:
         self.say(" ".join(filter(None, (f"{key} has moved on, so that answer wasn't sent.", you_typed(words)))))
         self.failed = True
 
+    def drop_refused(self, key: str) -> None:
+        with self.sending:  # both threads remove
+            while key in self.refused:  # in place, as a command's thread appends
+                self.refused.remove(key)
+
     def begin_series(self, run: Run) -> None:
         """Answers are collected, and sent as one, so several decisions are one go. Esc leaves your place."""
-        while named(run) in self.refused:  # in place, as a command's thread appends
-            self.refused.remove(named(run))
+        self.drop_refused(named(run))
         if (kept := self.paused.pop(named(run), None)) and kept[3] == self.stop_of(run):
             first, self.queue, self.given = kept[:3]
             self.series = True
@@ -1136,6 +1140,7 @@ class Board:
                     key, offer = then
                     if stop:  # the keep offer has none. Set before `follow`, which the screen's thread reads
                         self.answered_at[key] = stop
+                        self.drop_refused(key)
                     self.follow[key] = offer or self.follow.get(key)
                 if args[0] == "update" and str(said).startswith(INSTALLED):
                     self.reopen = True  # the open board still runs the old code
