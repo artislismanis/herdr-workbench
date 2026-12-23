@@ -642,9 +642,14 @@ def _flagged(drives: Iterable[str]) -> list[str]:
     return ["".join(gap + word for gap, word in zip(gaps, words)).lstrip() + "*" for words in map(str.split, drives) for gaps in product((" ", " -* "), repeat=len(words)) if " -* " in gaps]
 
 
+def _spacings(command: str) -> tuple[str, ...]:
+    """The command as typed, then with single spaces, then with its joined lines as one too. The second keeps the line breaks, as a comment that ends in a backslash joins nothing."""
+    return command, re.sub(r"[ \t]+", " ", command), spacing.fold(command)
+
+
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
-    forms = (command, spacing.fold(command))
+    forms = [*_spacings(command), *(map(spacing.fold, spacing.commands(command)) if "\\\n" in command else ())]
     split = (part.strip() for form in forms for part in [*_parts(form), *re.split(r"[&|;()\n]", form)])  # docs/reference/safety.md: both splits, as the finer one cuts through quotes
     parts = {part for part in split if "workshop" in part or "herdr" in part}  # every acting rule names one
     patterns = [rule[len("Bash("):-1] for rule in behind_suite(rule for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW))]
@@ -674,7 +679,8 @@ def denied_label(tool: str, kind: str, command: str, rules: list[str]) -> str:
     """A denied call as its program and rule. Nothing else of the command goes in: the program is named only where the rule that matched names it too. Claude Code doesn't write which rule it was, so it is matched here."""
     if tool != "Bash":
         return f"`{tool}`, denied by {DENIED_BY[kind]}"
-    for part in _parts(spacing.fold(command)) if kind == "bash_rule" else ():
+    parts = (part for form in reversed(_spacings(command)) for part in _parts(form))
+    for part in parts if kind in ("bash_rule", "guard") else ():
         bare = re.sub(r"""^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+)+""", "", part)
         for rule in rules:
             pattern = re.sub(r":\*$", "*", rule[len("Bash("):-1])

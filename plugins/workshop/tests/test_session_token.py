@@ -73,6 +73,13 @@ class Resume(unittest.TestCase):
             self.assertTrue(self.guard("builder-1", command), command)
         self.assertEqual(self.guard("builder-1", "workshop \\\nstatus --json"), "")
 
+    def test_a_comment_that_ends_in_a_backslash_hides_no_command_after_it(self):
+        self.start(BUILD, READ, "builder-1", "build")
+        for command in ("herdr  pane run 1-2 x", "herdr\tpane run 1-2 x", "herdr pane \\\nrun 1-2 x", "workshop  approve r/5"):
+            for comment in ("# note \\\n", "true # note \\\n"):
+                self.assertTrue(self.guard("builder-1", comment + command), comment + command)
+        self.assertEqual(self.guard("builder-1", "# note \\\nworkshop  status --json"), "")
+
     def test_a_resumed_run_agent_with_no_read_only_key_is_refused_too(self):
         self.start(BUILD, READ, "builder-1", "")
         self.assertTrue(self.guard("builder-1", "workshop approve r/5"))
