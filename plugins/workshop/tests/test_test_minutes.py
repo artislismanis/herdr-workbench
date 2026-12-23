@@ -11,7 +11,8 @@ from pathlib import Path
 from fakes import FakeThrottle, FakeTools, FakeSource
 from workshop import profiles, transcripts
 from workshop.engine import Engine
-from workshop.engine_base import OWN_TESTS
+from workshop import engine_base
+from workshop.engine_base import FULL_SUITE, OWN_TESTS
 from workshop.features import test_minutes
 from workshop.pipeline import load
 from workshop.stats import stats, stats_data
@@ -81,6 +82,21 @@ class Prompts(Case):
         self.assertNotIn("{files}", text)
         self.assertNotIn("{own-tests}", text)
 
+    def test_each_prompt_that_builds_and_tests_holds_the_limit(self):
+        texts = {path.name: path.read_text(encoding="utf-8") for path in (Path(engine_base.__file__).parent / "prompts").glob("*.md")}
+        others = {"ai-review.md", "ai-review-light.md", "ai-re-review.md", "ai-re-review-light.md", "independent-review.md"}  # they review
+        replies = {"reply-pr.md", "reply-replan.md"}  # they make small fixes, and say nothing of a full suite
+        self.assertEqual({name for name, text in texts.items() if "{own-tests}" in text}, {name for name, text in texts.items() if FULL_SUITE in text} - others | replies)
+
+    def test_the_diagnostic_in_place_of_a_fix_has_the_limit(self):
+        run = self.at("implement")
+        run.diagnosis, run.premises = {"implement": "asked"}, {"implement": [{"premise": "a"}, {"premise": "b"}]}
+        run.premise_round = ["fix-qa.md", "qa"]
+        text = self.sent(self.engine.advance(run), "implement")
+        self.assertIn("Two fixes have failed", text)
+        self.assertIn(OWN_TESTS, text)
+        self.assertNotIn("{own-tests}", text)
+
     def test_reviewers_are_not_told(self):
         for step in ("ai-review", "security"):
             with self.subTest(step=step):
@@ -114,7 +130,7 @@ class Timing(unittest.TestCase):
     def test_what_runs_tests(self):
         runs = test_minutes.picker({"touched": {"*": "cd x && npx vitest run {files}"}, "test": 'cd y && ./check.sh "$TEST"', "qa": ["./lint.sh", "cargo test"]})
         for command in ("pytest -q", "cd a && PYTHONPATH=.:t python3 -m unittest t.x > out 2>&1; tail out", "bats tests/", "npm run test", "uvx --with pytest-xdist==3.9.0 pytest@9.2.0 -n auto t",
-                        "workshop suite -- timeout 60 bats t", "for f in a b; do python3 -m unittest $f; done", "python3 tests/test_a.py", "npx vitest run a", "./check.sh a", "cargo test", "echo \\\n  && pytest"):
+                        "workshop suite -- timeout 60 bats t", "for f in a b; do python3 -m unittest $f; done", "python3 tests/test_a.py", "npx vitest run a", "./check.sh a", "cargo test", "echo \\\n  && pytest", "echo \\# ; pytest", "echo '# x' && pytest", "pytest -q  # the repo's tests"):
             self.assertTrue(runs(command), command)
         for command in ("grep -rn pytest .", "echo '; pytest'", "cat <<'EOF' > n\npytest\nEOF", "# pytest\nls", "pip install pytest", "uv run --with pytest ruff check", "cd x", "./lint.sh", "python3 -c 'import unittest'", "echo 'open"):
             self.assertFalse(runs(command), command)

@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .engine_base import CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, Park, STOPS
+from .engine_base import CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, Park, STOPS, own_tests
 from .pipeline import contract_text
 from .store import Run
 
@@ -67,7 +67,7 @@ class Premise:
         text = contract_text("premise-reset.md")
         for mark, value in {"{first}": failed[-2]["premise"], "{second}": failed[-1]["premise"]}.items():
             text = text.replace(mark, value or "(none given)")
-        return text.replace("{where}", where).replace("{run}", str(self.store.files(run)))
+        return text.replace("{where}", where).replace("{run}", str(self.store.files(run))).replace("{own-tests}", own_tests(run.commands))
 
     def _same_premise(self, run: Run, step: dict[str, Any], first: str, second: str) -> bool:
         """Anything but a clear DIFFERENT is a match, as a wrong match costs one diagnostic and a wrong difference a blind try."""

@@ -10,6 +10,8 @@ Run one diagnostic: the failing check again with more output, a minimal repro or
 - A line `PREMISE: <what you now believe is wrong>`, different from both above.
 - A `## Diagnostic` section after it, holding the command you ran and its output, as it was.
 
+{own-tests}
+
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result. Copy the lines that show the cause from that file into `## Diagnostic`, as they were, not only the summary.
 
 Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper.

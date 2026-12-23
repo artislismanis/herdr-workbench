@@ -50,7 +50,7 @@ With `touched` set or not, the builder runs less than `qa` does. It leaves the r
 - the tests named after the files it changed
 - any test that a report says failed
 
-This holds for the build and for each fix sent back to it. `workshop stats` lists [test minutes](../../plugins/workshop/workshop/features/test_minutes.md) by step.
+This holds wherever the builder changes code or looks into a failed fix. `workshop stats` lists [test minutes](../../plugins/workshop/workshop/features/test_minutes.md) by step.
 
 With `touched` set, `qa` runs outside the line for full suites. Several can run at once, so cap the workers of each, such as `-n 4`. Keep any command that takes the line itself out of it: here, `LINT_IN_LINE=1 ./lint.sh`.
 

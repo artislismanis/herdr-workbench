@@ -17,6 +17,8 @@ TAKES_VALUE = {"--with", "--from", "--project", "--directory", "--extra", "--gro
 SUBCOMMANDS = {"bun", "cargo", "dotnet", "go", "gradle", "gradlew", "make", "mvn", "npm", "pnpm", "yarn"}
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"}
 SEPARATORS = ";&|()\n"
+# An escape or a quoted string, kept as written, or else a comment: a `#` that starts a word.
+COMMENT = re.compile(r""" \\. | '[^']*' | "(?:\\.|[^"\\])*" | (?<![^\s;&|()])\#[^\n]* """, re.DOTALL | re.VERBOSE)
 
 
 def picker(commands: dict[str, Any]) -> Callable[[str], bool]:
@@ -26,7 +28,7 @@ def picker(commands: dict[str, Any]) -> Callable[[str], bool]:
         runners |= _named(command, lambda words, program: "{files}" in " ".join(words))
     runners |= _named(commands.get("test"), lambda words, program: "$TEST" in " ".join(words))
     runners |= _named(commands.get("qa"), lambda words, program: "test" in program)  # qa runs lint too
-    runners -= {"", "bash", "sh", "zsh", "test", "["}  # a shell would make each script a test, and its `test` checks files
+    runners -= {"", "bash", "sh", "zsh"}  # a shell would make each script a test
     return lambda command: any((program := _program(words)) in runners or TEST_FILE.fullmatch(program) for words in _calls(command))
 
 
@@ -40,9 +42,9 @@ def _calls(command: str) -> Iterator[list[str]]:
     from ..engine_base import HEREDOC  # here, as `workshop update` loads no feature file
 
     text = HEREDOC.sub(r"\1", command.replace("\\\n", " "))
-    # A comment takes its newline with it, so each line gets a spare.
-    lexer = shlex.shlex(text.replace("\n", "\n\n"), posix=True, punctuation_chars=SEPARATORS)
-    lexer.whitespace, lexer.whitespace_split = " \t\r", True
+    text = COMMENT.sub(lambda found: "" if found[0].startswith("#") else found[0], text)
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=SEPARATORS)
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
     try:
         tokens = list(lexer)
     except ValueError:  # an unclosed quote: the shell wouldn't run it either
@@ -75,7 +77,7 @@ def _program(words: list[str]) -> str:
         elif name in SUBCOMMANDS:
             return f"{name} {next((arg for arg in words[at + 1 :] if not arg.startswith('-') and arg != 'run'), '')}"
         else:
-            return name
+            return "" if word in ("test", "[") else name  # the shell's own, not a script at a path
     return ""
 
 
