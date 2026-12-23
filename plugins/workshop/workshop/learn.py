@@ -58,6 +58,7 @@ STOPPED = (
     ("tool error", r"\S+( \S+){0,2} +failed: |GitHub didn't merge |Attaching \S+ to \S+ failed|Publishing to .* failed|The failed checks couldn't be rerun"),
     ("blocked", r"No tests could be written|The app couldn't be run"),
     ("rejected", r"Rejected at "),
+    ("your note", r"You stopped it at \S+ with a note|Done line \d+ is saved, but"),
     ("nothing to do", r"The agents changed nothing|\S+ has no new commits|This run works on a PR that exists|\S+ hasn't stopped"),
 )
 

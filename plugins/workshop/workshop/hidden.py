@@ -22,6 +22,8 @@ STOP_REASON = "stop-reason.md"  # each stop or question that was kept off the ti
 BEFORE = f"{FOLDER}/before-build"  # the repo before the branch's work, for a writer after a build. It may try tests there, so the deny rules must cover it
 # A file tool's rules don't bind the shell, and each part of a compound command is matched alone, so a full path would miss a relative one after `cd`.
 BASH_RULE = f"Bash(*{FOLDER}*)"
+BULLET = re.compile(r"(?:[-*+]|\d+[.)])\s+")
+CELLS = r"(?<!\\)\|"
 CODE_LINE = 20  # characters. A shorter line, such as an import, can be in a report by chance
 
 
@@ -43,8 +45,8 @@ def _rule(line: str) -> bool:
     return "-" in line and re.fullmatch(r"\|[|:\- \t]*", line) is not None
 
 
-def done_lines(tasks: str) -> list[str]:
-    """The top-level bullets under the task list's first `## Done…` or `## What done…` heading, each with the lines that carry it on. In a table, the first cell of each row under its header."""
+def _done(tasks: str) -> list[tuple[str, int, int]]:
+    """Each done line, with its first line in the file and the one after its last. They are the top-level bullets under the task list's first `## Done…` or `## What done…` heading, each with the lines that carry it on. In a table, the first cell of each row under its header."""
     lines = tasks.splitlines()
     code = fenced(lines)  # a block left open runs to the end, so what's above it still counts
     marks = [(number, len(mark[1]), mark[2] or "") for number, line in enumerate(lines) if number not in code and (mark := HEADING.match(line))]
@@ -53,7 +55,7 @@ def done_lines(tasks: str) -> list[str]:
         return []
     end = next((number for number, level, _ in marks if number > start and level <= 2), len(lines))
     body = ["" if number in code else lines[number] for number in range(start + 1, end)]
-    found: list[str] = []
+    found: list[tuple[str, int, int]] = []
     table = False  # past a table's `|---|` row. Blank lines are passed over, so only other text ends it
     for at, line in enumerate(body):
         if not line.strip():
@@ -63,14 +65,30 @@ def done_lines(tasks: str) -> list[str]:
             if _rule(line):
                 table = True
             elif table and not header and not re.fullmatch(r"[| \t]+", line):
-                found.append(re.split(r"(?<!\\)\|", line)[1].replace("\\|", "|").strip())
+                found.append((re.split(CELLS, line)[1].replace("\\|", "|").strip(), start + 1 + at, start + 2 + at))
             continue
         table = False
-        if bullet := re.match(r"(?:[-*+]|\d+[.)])\s+(.*)", line):
-            found.append(bullet[1].strip())
+        if bullet := BULLET.match(line):
+            found.append((line[bullet.end():].strip(), start + 1 + at, start + 2 + at))
         elif found and line[0].isspace():
-            found[-1] += f" {line.strip()}"
+            found[-1] = (f"{found[-1][0]} {line.strip()}", found[-1][1], start + 2 + at)
     return found
+
+
+def done_lines(tasks: str) -> list[str]:
+    return [text for text, _, _ in _done(tasks)]
+
+
+def reworded(tasks: str, number: int, text: str) -> str:
+    """The task list with one done line changed. A table's row keeps its other cells."""
+    lines = tasks.splitlines(keepends=True)
+    _, first, end = _done(tasks)[number - 1]
+    if bullet := BULLET.match(lines[first]):
+        lines[first:end] = [f"{bullet[0]}{text}\n"]
+    else:
+        cells = re.split(CELLS, lines[first])
+        lines[first] = "|".join([cells[0], f" {text.replace('|', chr(92) + '|')} ", *cells[2:]])
+    return "".join(lines)
 
 
 def file_in(tree: Path, name: Any) -> bool:
@@ -220,9 +238,13 @@ def _names(folder: Path, entries: list[dict[str, Any]]) -> set[str]:
     return {name for name in found if name.strip()}
 
 
+def names_one(folder: Path, text: str, entries: list[dict[str, Any]]) -> bool:
+    return any(name in text for name in _names(folder, entries))
+
+
 def withhold(folder: Path, reason: str, entries: list[dict[str, Any]]) -> str:
     """A stop or question as the ticket may have it, as the builder reads that. One that names a hidden test is added to a file the builder is refused."""
-    if not any(name in reason for name in _names(folder, entries)):
+    if not names_one(folder, reason, entries):
         return reason
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / STOP_REASON).open("a", encoding="utf-8") as kept:

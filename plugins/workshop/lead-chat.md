@@ -69,7 +69,9 @@ To steer runs:
 - As a PR opens, check for a clash with `main`. On a clash, run `workshop fix-conflict <url>` once that run has finished.
 - Send a stopped review back with `workshop retry <repo>/<key> "<note>" --to implement`. A plain `retry` reruns the review. Ask the person first where the run is high-risk and at the cap of `ai-review`.
 - An agent can end its turn and leave a shell running. After 10 minutes, that build is stuck. Read its pane and act.
-- Ask before you drop a run, in one line. A pause goes to the person, as no command pauses a run at work. `workshop hold` puts a stopped run aside.
+- Give a run at work your guidance with `workshop note <repo>/<key> "<text>"`. Use it plain where the agent can take the note and carry on. Add `--stop` where the work in hand is wrong or wasted. That ends the step and stops the run.
+- Where a note changes a done line, pass `--done-line <n> "<new line>"`. Any hidden tests are then written again before the build. Where it changes none, pass `--no-done-line`.
+- Ask before you drop a run, in one line. Where the work is wrong, use `workshop note --stop`. A pause goes to the person in any other case. `workshop hold` puts a stopped run aside.
 - The person reorders the queue with `p` on the Backlog tab. `workshop merge-after` changes the order of merges, not of the queue.
 - Ask before any start that takes a repo past `max_open_prs`. That covers `start --override` too.
 - Where you can't clear a block, give the person the one line that unblocks it.

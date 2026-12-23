@@ -19,6 +19,7 @@ DYNAMIC = {
     "why": ["build left hidden tests that can't be used: x", "build left a report that can't be used: x See r."],
     "spent": ["watch: three pushes haven't settled CI. See r."],
     "self._three_pushes": ["watch: three pushes haven't settled CI, so workshop won't push a fourth. See r."],
+    'f"{before}{why} `{way}': ["You stopped it at implement with a note. `x` sets it going again.", "Done line 1 is saved, but the run couldn't go back to acceptance-tests: y. `x` sets it going again."],
     '" ".join(said)': ["build changed lockfiles: x.", "build is read-only but changed files. Look in w.", "build left processes running. Stop them, then retry: x"],
     'f"{named} Drop': ["You approved proposal 1, x, but its rework isn't backed: y. Drop the sweep, or put it back."],
     'f"{stop}\\n\\n': ["The proof's base run can't be trusted.\n\nThe worktree still holds the base's files."],
