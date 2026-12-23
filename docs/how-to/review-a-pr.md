@@ -62,7 +62,7 @@ A watch starts nothing while:
 - a reply's drafts are waiting for your go, which holds only another reply;
 - the checkout has uncommitted changes or unpushed commits, or isn't at the PR's head, such as after someone else's push, until you pull there;
 - that kind of fix was already tried on the PR's current head, or three pushes have gone on that issue;
-- the run finished on that commit with red checks the base doesn't require, which holds only a CI fix and a reply;
+- the run finished on that commit with red checks the base doesn't require. That holds a reply. It holds a CI fix until a required check fails or is skipped;
 - checks are pending, or GitHub hasn't yet said whether the PR conflicts;
 - `max_active` runs are going, or the usage limits or `max_load` hold new work. `max_waiting` doesn't hold it, as a fix shrinks your pile.
 

@@ -1918,6 +1918,18 @@ class AutoApprove(unittest.TestCase):
             self.deliver()
         self.assert_stops_for_you()
 
+    def test_a_red_check_left_at_ci_stops_for_you(self):
+        start = self.engine.start
+
+        def left_red(*args, **kwargs):
+            run = start(*args, **kwargs)
+            run.left_red = {"a" * 40: ["Failed, though main doesn't require it: CodeQL"]}
+            return run
+
+        with mock.patch.object(self.engine, "start", left_red):
+            self.deliver()
+        self.assert_stops_for_you()
+
     def test_a_secret_in_the_branch_stops_for_you(self):
         self.tools.in_branch = ["app/config.py:3"]
         self.deliver()

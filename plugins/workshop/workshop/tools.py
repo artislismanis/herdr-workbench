@@ -1482,6 +1482,13 @@ class Tools:
         for org, project, build in dict.fromkeys(match.groups() for match in azure if match):
             run("az", "devops", "invoke", "--org", f"https://dev.azure.com/{org}", "--area", "build", "--resource", "builds", "--route-parameters", f"project={project}", f"buildId={build}", "--http-method", "PATCH", "--query-parameters", "retry=true", "--api-version", "7.1", "-o", "none", cwd=work)
 
+    def run_head(self, pr: str, link: str) -> str:
+        """The commit of the Actions run behind this link, or none where it isn't a run in the PR's repo."""
+        repo = pr.rsplit("/pull/", 1)[0]
+        if not (found := re.match(rf"{re.escape(repo)}/actions/runs/(\d+)(?:/|$)", link)):
+            return ""
+        return run_json("gh", "run", "view", found[1], "--repo", repo.split("://")[-1], "--json", "headSha")["headSha"]
+
     def reached(self, repo: Path, pr: str, commit: str, branches: list[str]) -> bool:
         """Whether a merged PR is on any of these branches. Promotions can squash, so if its commit isn't there, its changes can be."""
         if (hit := self._warmed("reached", repo, pr, commit, branches)) is not None:

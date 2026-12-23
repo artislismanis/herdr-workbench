@@ -95,6 +95,7 @@ Each of these stops at self-review:
 
 - any other cell, or a size or risk you didn't choose at prepare, such as one from a label or a default
 - a verdict that asks, or a failed check
+- a check left red or rerunning when [`ci` passed](pipelines.md#a-red-check-the-base-doesnt-require), though the base doesn't require it
 - a handover after rework, even before a restart
 - a run with a [clash fixed at `ci`](pipelines.md#a-clash-at-ci), as no review saw the fix
 - a commit with a line or a file that looks like a secret

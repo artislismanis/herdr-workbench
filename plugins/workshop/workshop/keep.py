@@ -23,7 +23,7 @@ class Facts:
     unfinished: bool = False  # tracked changes or unpushed commits in the checkout, such as your self-review's
     full: bool = False  # max_active is reached, or the throttle holds
     replying: bool = False  # a reply on the PR has drafts you haven't sent, or is still making them
-    red_passed: bool = False  # the delivery's `ci` step passed this head with red checks the base doesn't require
+    red_passed: bool = False  # the delivery's `ci` step passed this head with red checks, and no required one is red
 
 
 def fresh(repo: str, key: str, now: float) -> dict[str, Any]:

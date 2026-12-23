@@ -128,9 +128,9 @@ The base requires the checks that its rulesets or branch protection list. Where 
 It waits for the required ones to pass and the rest to end. Then it reruns the failed ones, once for each pushed commit.
 
 - Where one fails again, the run still finishes. The report of `ci` and the handover name it, with its link.
-- Only GitHub Actions and Azure Pipelines checks can be rerun. Any other is named as not rerun.
-- At the time limit, the run finishes if each required check has passed.
-- Each red check goes back where the base requires none. The same holds where workshop can't read them.
+- Only GitHub Actions and Azure Pipelines checks can be rerun. An Actions run is rerun only if it is in the repo of the PR and on its commit. A check that can't be rerun is named as not rerun.
+- At the time limit, the run finishes if each required check has passed. A rerun that has not ended doesn't stop this, and the report names that check.
+- Each red check goes back where the base requires none, or workshop can't read them. So does one beside a skipped required check, as a failed job can skip one.
 - A `fix-ci` or `fix-conflict` run counts every red check, and so does [`workshop merge`](../how-to/deploy.md).
 
 #### A clash at ci

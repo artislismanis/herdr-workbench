@@ -15,7 +15,7 @@ from .review import section
 from .rules import FLAKY, OPTIONAL
 from .shell import Limited, Offline, ToolError
 from .store import Run
-from .tools import Conflict, Shadowed, tracking_ref, tracking_refspec
+from .tools import RUN_ID, Conflict, Shadowed, tracking_ref, tracking_refspec
 
 RERUNNABLE = re.compile(r"/actions/runs/\d+|//dev\.azure\.com/.*buildId=\d+")  # a link workshop can rerun, up to the run or build it names
 
@@ -300,8 +300,9 @@ class Keeping:
             state = "pending"
         if run.rerun_red and self._rerun_red(run, head, checks, deadline):
             return
-        needed = set(self._required(run)) if state == "failed" and not run.on_a_pr else set()
-        if needed and not needed & {c["name"] for c in checks if c["state"] in FAILED_CHECKS}:  # GitHub merges past each red one
+        late = state == "pending" and self.clock() > deadline and any(c["name"] in run.reran.get(head, []) and unfinished([c]) for c in checks)  # a rerun of an optional check isn't waited for past the limit
+        needed = set(self._required(run)) if (state == "failed" or late) and not run.on_a_pr else set()
+        if needed and not needed & {c["name"] for c in checks if c["state"] in (*FAILED_CHECKS, "SKIPPED")}:  # GitHub merges past a red one, but it can also skip a required one
             unlisted = sorted(needed - {c["name"] for c in checks})
             if unlisted or unfinished([c for c in checks if c["name"] in needed]):
                 state = "pending"
@@ -331,7 +332,7 @@ class Keeping:
         if verdict == "PASS":
             self._fixed(run, head)
             reran = run.reran.get(head, [])
-            left = [f"Failed, though {run.base} doesn't require it{'' if c['name'] in reran else ' (not rerun)'}: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS]
+            left = [f"{'Failed' if c['state'] in FAILED_CHECKS else 'Still rerunning after a failure'}, though {run.base} doesn't require it{'' if c['name'] in reran else ' (not rerun)'}: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS or c["name"] in reran and unfinished([c])]
         run.left_red = {head: left} if left else {}
         report = self._report(run, step)
         self._keep_earlier(report)
@@ -456,7 +457,7 @@ class Keeping:
             return self.clock() <= deadline
         builds: dict[str, list[dict[str, str]]] = {}  # apart, so one that GitHub refuses to rerun holds back no other
         for c in checks:
-            if c["state"] in FAILED_CHECKS and c["name"] not in run.reran.get(head, []) and (found := RERUNNABLE.search(c["link"])):
+            if c["state"] in FAILED_CHECKS and c["name"] not in run.reran.get(head, []) and (found := RERUNNABLE.search(c["link"])) and self._own_run(run, head, c["link"]):
                 builds.setdefault(found[0], []).append(c)
         waiting = False
         for red in builds.values():
@@ -470,6 +471,18 @@ class Keeping:
             self._note_rerun(run, step, head, OPTIONAL, red)
             waiting = True
         return waiting
+
+    def _own_run(self, run: Run, head: str, link: str) -> bool:
+        """A commit status takes any link, so an Actions run is rerun only where it's in the PR's repo and on this commit."""
+        if not RUN_ID.search(link):
+            return True
+        try:
+            return self.tools.run_head(run.pr, link) == head
+        except Offline:
+            raise
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"{OPTIONAL} rule: {failed}")
+            return False
 
     def _note_rerun(self, run: Run, step: dict[str, Any], head: str, rule: str, red: list[dict[str, str]]) -> None:
         names = [c["name"] for c in red]

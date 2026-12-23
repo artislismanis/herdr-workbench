@@ -86,6 +86,22 @@ class OptionalChecks(Case):
     def test_a_required_one_goes_back_at_once_with_an_optional_one_beside_it(self):
         self.assert_sent_back(self.seen(check("test", "FAILURE"), RED))
 
+    def test_a_skipped_required_one_beside_a_red_one_goes_back(self):
+        self.assert_sent_back(self.seen(check("test", "SKIPPED"), RED))
+
+    def test_a_skipped_required_one_with_nothing_red_passes(self):
+        run = self.seen(check("test", "SKIPPED"), check("evals"))
+        self.assert_done(run)
+
+    def test_the_watch_starts_a_fix_where_a_required_one_is_skipped_later(self):
+        run = self.seen(NEEDED, RED, run=self.seen(NEEDED, RED))
+        self.tools.ci = [check("test", "SKIPPED"), RED]
+        self.tools.statuses[run.agent] = "idle"
+        cfg = {"repos": {"repo": {"watch": True, "path": str(self.root)}}}
+        with cli_patch("begin_fix_ci") as fix, contextlib.redirect_stdout(io.StringIO()):
+            watch_prs(self.engine, cfg)
+        self.assertEqual(fix.call_count, 1)
+
     def test_it_waits_while_a_required_check_runs_or_isnt_listed(self):
         for needed in ([check("test", "IN_PROGRESS")], []):
             with self.subTest(needed=needed):
@@ -142,6 +158,25 @@ class OptionalChecks(Case):
         run = self.seen(NEEDED, RED, check("slow", "IN_PROGRESS"), seconds=61 * 60)
         self.assert_done(run, ("evals", OTHER_RUN, " (not rerun)"))
 
+    def test_at_the_time_limit_it_finishes_while_the_rerun_is_still_going(self):
+        going = check("evals", "IN_PROGRESS", OTHER_RUN)
+        run = self.seen(NEEDED, going, run=self.seen(NEEDED, RED))
+        self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
+        run = self.seen(NEEDED, going, run=run, seconds=61 * 60)
+        said = f"- Still rerunning after a failure, though main doesn't require it: evals {OTHER_RUN}"
+        self.assertEqual((run.status, self.report(run).strip().splitlines()[-1]), ("done", "VERDICT: PASS"))
+        self.assertIn(said, self.report(run))
+        self.assertIn(said, self.engine.handover(run))
+
+    def test_a_run_that_isnt_on_this_commit_is_not_rerun(self):
+        for found in (mock.Mock(return_value="c" * 40), mock.Mock(return_value=""), mock.Mock(side_effect=ToolError("404"))):
+            with self.subTest(found=found):
+                self.setUp()
+                self.tools.run_head = found
+                run = self.seen(NEEDED, RED)
+                self.assertEqual(self.tools.reruns, [])
+                self.assert_done(run, ("evals", OTHER_RUN, " (not rerun)"))
+
     def test_a_check_the_flaky_rule_reran_gets_no_second_one(self):
         self.engine.flaky_for = lambda run: ["test", "evals"]
         run = self.seen(check("test", "FAILURE"), RED)
@@ -169,6 +204,19 @@ class OptionalChecks(Case):
         self.assertEqual(len(self.tools.reruns), 2)
         run = self.seen(NEEDED, check("evals"), run=run)
         self.assertEqual((run.status, self.engine.handover(run).count("evals")), ("done", 0))
+
+    def test_the_watch_holds_the_fix_while_the_required_checks_cant_be_read(self):
+        run = self.seen(NEEDED, RED, run=self.seen(NEEDED, RED))
+        self.tools.ci = [check("test", "FAILURE"), RED]
+        self.tools.statuses[run.agent] = "idle"
+        cfg = {"repos": {"repo": {"watch": True, "path": str(self.root)}}}
+        read, self.tools.required_checks = self.tools.required_checks, mock.Mock(side_effect=ToolError("502"))
+        with cli_patch("begin_fix_ci") as fix, contextlib.redirect_stdout(io.StringIO()):
+            watch_prs(self.engine, cfg)
+            self.assertEqual(fix.call_count, 0)
+            self.tools.required_checks = read
+            watch_prs(self.engine, cfg)
+            self.assertEqual(fix.call_count, 1)
 
     def test_the_watch_starts_no_fix_on_that_commit(self):
         run = self.seen(NEEDED, RED, run=self.seen(NEEDED, RED))
