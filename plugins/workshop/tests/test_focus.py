@@ -459,6 +459,16 @@ class Unread(World):
         self.store.write("snoozed.json", {PR: {"until": 0, "change": "open|old"}})
         self.assertIn("fix-conflict", self.said("clash"))
 
+    def test_a_run_testing_its_own_clash_fix_is_clearing_it_until_it_ends(self):
+        self.health["mergeable"] = "CONFLICTING"
+        run = self.pr_run(status="running")
+        run.pipeline = {"name": "ticket", "steps": [{"id": "qa", "kind": "agent", "clash": True}, {"id": "security", "kind": "agent"}]}
+        for step, status, printed in ((0, "running", False), (1, "running", False), (1, "done", True)):
+            run.step, run.status = step, status
+            self.store.save(run)
+            with self.subTest(step=step, status=status):
+                self.assertEqual("fix-conflict" in self.said("clash"), printed)
+
 
 class Who(unittest.TestCase):
     def test_a_workstream_lead_may_read_and_not_set_the_top_item(self):

@@ -268,7 +268,7 @@ def clash(look: Look) -> Iterator[str | ToolError]:
     aside = yield from put_aside(look, SNOOZED)
     for url, _, health in look.open_prs():
         runs = look.on(url)
-        clearing = any(run.status in BUSY and (run.fixing or run.resolving or delivers(run) and (step_of(run)["kind"] == "ci" or step_of(run)["id"] in ("restack", "fix-conflict"))) for run in runs)
+        clearing = any(run.status in BUSY and (run.fixing or run.resolving or any(step.get("clash") for step in run.pipeline["steps"]) or delivers(run) and (step_of(run)["kind"] == "ci" or step_of(run)["id"] in ("restack", "fix-conflict"))) for run in runs)
         if health["mergeable"] != "CONFLICTING" or clearing or any(run.status == "parked" for run in runs):
             continue
         if not any(snoozed(look, run, url, aside) for run in [*runs, None]):
