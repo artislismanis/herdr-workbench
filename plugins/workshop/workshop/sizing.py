@@ -7,7 +7,7 @@ from .sources import Ticket
 MODEL = "claude-haiku-5-5"
 REASON_ROOM = 200  # characters of its reason, which is shown above the question
 ANSWER = re.compile(r"([SML]) \| (\S[^\n]*)")
-CLOSER = re.compile(r"-+\s*END\s+OF\s+TICKET\b[ \t-]*", re.IGNORECASE)
+CLOSER = re.compile(r"(?<!-)-+\s*END\s+OF\s+TICKET\b[ \t-]*", re.IGNORECASE)
 PROMPT = """Suggest how much preparing this ticket needs before an agent builds it.
 
 - S: the plan is obvious from the ticket and the code, so nothing needs talking through. A vague ticket is never S.
