@@ -23,7 +23,9 @@ ours=${0%/*}
 if [ "$name" = pre-push ]; then
     pushed=$(cat; echo .)
     pushed=${pushed%.}
-    printf %s "$pushed" | while read -r _ _ target _; do
+    printf %s "$pushed" | while read -r line; do
+        target=${line% *}  # from the right, as a source can hold spaces and the last three fields can't
+        target=${target##* }
         case $target in
             REFUSED)
                 echo "workshop: refused a push to ${target#refs/heads/}, a base branch, from the worktree of a run." >&2
