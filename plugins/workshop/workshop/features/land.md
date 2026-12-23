@@ -23,6 +23,20 @@ A review stays good where the tick's waiting merge brings in the base cleanly. A
 
 One PR merges at a time in each repo. The next waits until the checks on the base have passed. While a merge waits, the tick looks at no other PR in that repo. `workshop status` then says `another merge in this repo goes first`, unless a PR has a reason of its own. The event log records each merge as `landed_by_tick`.
 
+### A stack on GitHub
+
+The tick merges a whole stack at once, or none of it. That is each open PR from the lowest to the top one. The tick holds each layer to the rules on this page. It checks each layer before the first one leaves draft. It checks them again right before the merge.
+
+A later tick makes the merge, once the checks of each layer have passed. `workshop status` names the layer that holds the stack. You are told of a failed merge once for the whole stack. A new head on a layer that is a draft gives a new try.
+
+The tick leaves the whole stack to the Lead where a layer is on [the list for the Lead](#what-waits-and-what-is-left-to-the-lead). One such layer is one you marked ready, or one with no finished run. The tick does the same where:
+
+- Someone pushed to a layer after the tick marked it ready.
+- A layer is behind its base. The tick updates no branch in a stack.
+- Someone closed a layer without a merge, below one that is open.
+
+The tick reads the head of each layer right before the merge. It gives GitHub the head of the top PR alone. GitHub doesn't document what a push to a lower layer does in the last second. Such a push can land unread.
+
 ### What waits and what is left to the Lead
 
 The tick waits and tries again while the items below hold. It tells nobody, unless a merge under way fails as said further down.
@@ -40,7 +54,7 @@ Where the checks on a held PR have passed, `workshop status` says why in one `un
 
 These are left to the Lead, also without a notice:
 
-- A PR in a stack on GitHub.
+- A [stack on GitHub](#a-stack-on-github) with a layer on this list.
 - A Dependabot PR.
 - A PR that changes CI, or anything under `.github/`.
 - A PR with release steps.

@@ -454,10 +454,12 @@ class Lands(Case):
         self.assertEqual(self.tick(), [])
         self.assertEqual(self.tools.notes, [])
 
-    def test_a_pr_in_a_stack_is_left_to_the_lead(self):
-        self.tools.stacked = True
+    def test_a_stack_whose_top_has_no_finished_run_is_left_to_the_lead(self):
+        self.tools.open_stack = lambda url: [URL, TOP]
+        self.tools.checks = mock.Mock(side_effect=AssertionError)  # local state says enough
         self.assertEqual((self.tick(), self.tools.pr["isDraft"], self.tools.notes), ([], True, []))
-        self.assertEqual(self.status(), ["unlanded repo/DE-1 it is in a stack"])
+        self.assertEqual(self.status(), [f"unlanded repo/DE-1 {TOP} holds its stack: no finished run delivered it"])
+        self.assertEqual(self.held(), ("leave", "it is in a stack"))  # no caller vouches for the rest of it
 
     def test_status_says_why_after_a_tick_is_killed_in_its_wait(self):
         self.engine.wait = mock.Mock(side_effect=KeyboardInterrupt)

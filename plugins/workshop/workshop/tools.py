@@ -1465,6 +1465,19 @@ class Tools:
         layers = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]
         return [layer for layer in takewhile(lambda one: one["number"] != int(number), layers) if layer["state"] == "open"]
 
+    def open_stack(self, url: str) -> list[str]:
+        """The layers of the PR's GitHub stack from the lowest that hasn't merged to the top open one, or none where this PR is in no stack or isn't open.
+
+        A layer closed unmerged stays in between, as its commits would still land with those above it.
+        """
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        if not (stack := self._stack(url)):
+            return []
+        layers = [one for one in run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"] if not one.get("merged_at")]
+        while layers and layers[-1]["state"] != "open":
+            layers.pop()
+        return found if url in (found := [one["html_url"] for one in layers]) else []
+
     def stale_below(self, url: str) -> dict[str, Any] | None:
         """The lowest of those that's behind its own base."""
         for layer in self.open_below(url):
