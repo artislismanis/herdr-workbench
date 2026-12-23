@@ -25,7 +25,7 @@ A file in `features/` can hold any of these names:
 - `settle(engine, found)`: gets what `consult` returned, inside the lock. An empty return skips it.
 - `tick_ended(engine, cfg)`: work at the end of each tick, inside the lock, once it has started what it can.
 - `pr_opened(engine, run, work)`: work as a run opens its PR. Workshop calls it again for a new PR.
-- `sent_back(engine, run, step, target)`: a step's verdict has sent the work from `step` back to `target`.
+- `sent_back(engine, run, step, target, verdict)`: a verdict has sent the work from `step` back to `target`. It is `REJECTED` for your no.
 - `prompt_added(engine, run, step)`: text to add to the end of the prompt of `step`, or an empty string.
 - `turn_ended(engine, run, step)`: what to tell the agent before its step ends, or an empty string.
 - `step_finished(engine, run, step)`: work once a step's agent has finished.

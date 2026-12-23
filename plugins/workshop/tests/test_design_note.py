@@ -101,12 +101,13 @@ class Rounds(Case):
         self.assertEqual((run.send_backs, run.note), ({}, {}))
 
     def test_your_no_and_a_step_that_writes_nothing_are_not_counted(self):
-        run = self.start()
-        for sender, target in (("approve", "implement"), ("open-pr", "pr-text")):
-            with self.subTest(sender):
-                step = {"id": sender, "kind": "gate" if sender == "approve" else "draft_pr"}
-                design_note.sent_back(self.engine, run, step, {"id": target, "kind": "agent", "read_only": target == "pr-text"})
-                self.assertEqual((run.send_backs, run.note), ({}, {}))
+        run = self.start("ci")
+        ci = next(s for s in run.pipeline["steps"] if s["id"] == "ci")
+        run.step, run.status, run.phase = run.index_of("ci"), "waiting", ""
+        run = self.engine.reject(run, "not yet")
+        self.assertEqual((run.current["id"], run.send_backs), ("implement", {}))
+        design_note.sent_back(self.engine, run, ci, {"id": "pr-text", "kind": "agent", "read_only": True}, "FAILED")
+        self.assertEqual((run.send_backs, run.note), ({}, {}))
 
     def test_a_rule_retry_asks_again(self):
         run = self.review(self.build(self.review(self.start())))
@@ -126,6 +127,7 @@ class Rounds(Case):
                 run = self.review(self.build(self.review(self.start())))
                 run = self.build(run, note)
                 self.assertIn("is missing, or lacks", self.tools.prompts[-1][1])
+                self.assertIn(f"then write `{self.kept() / 'implement.md'}` again", self.tools.prompts[-1][1])
                 self.assertEqual(run.current["id"], "implement")
                 run = self.build(run)
                 self.assertEqual((run.current["id"], self.logged(run), run.note), ("qa", [], {}))

@@ -97,6 +97,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
                 self._cut_off_attempt(old, run)
             run.brief_changed = old.brief_changed  # work sent back reads the brief again
+            run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
             run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
@@ -344,7 +345,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if back:
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
             for module in features.having("sent_back").values():
-                module.sent_back(self, run, step, run.pipeline["steps"][target])
+                module.sent_back(self, run, step, run.pipeline["steps"][target], verdict)
             self.store.event(run, "sent_back", step=rule["goto"], by=step["id"], verdict=verdict)
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])

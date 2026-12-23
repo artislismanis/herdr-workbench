@@ -23,9 +23,9 @@ def check_settings(table: Any) -> str:
     return "" if type(rounds) is int and rounds >= 1 else "[design_note] rounds must be a whole number, 1 or more"
 
 
-def sent_back(engine: Any, run: Run, step: dict[str, Any], target: dict[str, Any]) -> None:
+def sent_back(engine: Any, run: Run, step: dict[str, Any], target: dict[str, Any], verdict: str) -> None:
     run.note = {}
-    if step["kind"] == "gate" or target["kind"] != "agent" or target.get("read_only"):
+    if verdict == "REJECTED" or target["kind"] != "agent" or target.get("read_only"):
         return
     by = step["id"]
     run.send_backs[by] = count = run.send_backs.get(by, 0) + 1
@@ -75,7 +75,7 @@ def turn_ended(engine: Any, run: Run, step: dict[str, Any]) -> str:
     if not _owed(run, step) or run.note.get("told") or _written(engine, run):
         return ""
     run.note["told"] = True
-    return f"`{engine.store.files(run) / NOTE}` is missing, or lacks a `KIND:` or `RULE:` line. Write it now, with {SHAPE}. Check your change follows that rule."
+    return f"`{engine.store.files(run) / NOTE}` is missing, or lacks a `KIND:` or `RULE:` line. Write it now, with {SHAPE}. Check your change follows that rule, then write `{engine._report(run, step)}` again."
 
 
 def step_finished(engine: Any, run: Run, step: dict[str, Any]) -> None:

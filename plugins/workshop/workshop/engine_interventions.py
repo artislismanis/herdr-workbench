@@ -141,7 +141,6 @@ class Interventions:
             for suffix in (".exit", ".preflight"):
                 report.with_suffix(suffix).unlink(missing_ok=True)
         self._keep_earlier(files / hidden.FOLDER)
-        run.old_reports = [path.stat().st_mtime_ns for path in files.glob("*") if path.is_file()]
 
     def _let_go_of_step(self, run: Run, keep: bool = True) -> None:
         if run.step_pane:
