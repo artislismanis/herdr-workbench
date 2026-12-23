@@ -2,6 +2,7 @@ import isolation  # noqa: F401
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -10,6 +11,7 @@ from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, Ticket  # noqa: E402
 from workshop.store import Run  # noqa: E402
+from workshop.tick import check_tickets  # noqa: E402
 from fakes import Case, acted, to_draft  # noqa: E402
 
 
@@ -351,6 +353,66 @@ class Interventions(Case):
 
 PANE_OFFER = "Auto mode works better when it knows your environment. Takes about a minute.\n\n❯ 1. Yes\n  2. Not now\n  3. Don't show again\n\nEnter to select · Esc to cancel\n\n❯\n  auto mode on"
 FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "step", "files", "why", "next", "report", "choices", "left_alone", "passed_lines", "design_note", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
+
+
+class FinishedRuns(Case):
+    """Each run is saved straight to the store, as the real ones were, so `blocked_at` stays set."""
+
+    def stale(self, **fields):
+        run = self.start()
+        for name, value in ({"status": "done", "blocked_at": 1.0, "pr": "https://example.test/pr/9"} | fields).items():
+            setattr(run, name, value)
+        self.engine.store.save(run)
+        self.source.is_closed, self.source.closed_asked = True, 0
+        return run
+
+    def two_ticks(self, run):
+        with mock.patch.object(self.source, "comments", wraps=self.source.comments) as comments:
+            check_tickets(self.engine)
+            check_tickets(self.engine)
+        failed = [e["reason"] for e in self.engine.store.events(run) if e["type"] == "check_failed"]
+        return failed, self.source.closed_asked, comments.call_count
+
+    def test_a_merged_run_is_asked_for_nothing(self):
+        self.assertEqual(self.two_ticks(self.stale(landed="merged")), ([], 0, 0))
+
+    def test_an_ended_reply_run_whose_pr_closed_is_asked_for_nothing(self):
+        self.tools.pr = {"state": "CLOSED", "headRefOid": "one"}
+        run = self.stale(replying=True, replied=True)
+        self.assertEqual(self.two_ticks(run), ([], 0, 0))
+        self.assertEqual(self.engine.store.load(run.repo, run.key).landed, "closed")
+
+    def test_a_done_run_not_yet_landed_is_followed_to_its_merge(self):
+        self.tools.pr = {"state": "MERGED", "headRefOid": "one", "mergeCommit": {"oid": "abc"}}
+        run = self.stale()
+        self.assertEqual(self.two_ticks(run), ([], 0, 0))
+        self.assertEqual(self.engine.store.load(run.repo, run.key).landed, "merged")
+
+    def test_a_running_run_with_a_stale_mark_reads_no_ticket(self):
+        self.assertEqual(self.two_ticks(self.stale(status="running")), ([], 0, 0))
+
+    def test_a_closed_ticket_still_drops_a_timed_wait_and_a_queued_answer(self):
+        for waiting in ({"wake_at": 1e12}, {"queued_at": 1.0}):
+            with self.subTest(**waiting):
+                run = self.stale(status="running", **waiting)
+                check_tickets(self.engine)
+                self.assertEqual(self.engine.store.load(run.repo, run.key).landed, "dropped")
+                self.engine.store.path(run.repo, run.key).unlink()
+
+    def stopped(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        run.blocked_at = 1.0  # as one carried from an earlier stop
+        self.engine.store.save(run)
+        return run
+
+    def test_approve_leaves_no_blocked_mark(self):
+        run = self.engine.approve(self.stopped())
+        self.assertEqual((run.status == "parked", self.engine.store.load(run.repo, run.key).blocked_at), (False, 0.0))
+
+    def test_a_send_back_leaves_no_blocked_mark(self):
+        run = self.engine.reject(self.stopped(), "Again", to="tasks")
+        self.assertEqual((run.status, self.engine.store.load(run.repo, run.key).blocked_at), ("running", 0.0))
 
 
 class PlanningAgain(Case):
