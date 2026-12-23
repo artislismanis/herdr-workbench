@@ -6,6 +6,8 @@ root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 [ "${1-}" != suite ] || [[ "${2-}" == @(-h|--help) ]] || exec /usr/bin/python3 -B -P -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import cli; sys.exit(cli(sys.argv[1:]))' "$root" "${@:2}"
 # Ahead of the full import too, as it runs after each tool call of each agent.
 [ "${1-}" != hide-tokens ] || [[ "${2-}" == @(-h|--help) ]] || exec /usr/bin/python3 -B -P -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.features.hide_tokens import main; sys.exit(main())' "$root"
+# And the guard on spacing, which runs before each Bash call. It has the path of its settings.
+[[ "${1-}" != acting-guard || "${2-}" != /* ]] || exec /usr/bin/python3 -B -P -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.spacing import main; sys.exit(main(sys.argv[1]))' "$root" "$2"
 # Cron and herdr events start with a bare PATH, and our tools live in these two.
 export PYTHONDONTWRITEBYTECODE=1
 export PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"

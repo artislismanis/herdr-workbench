@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import acting, answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
+from . import acting, answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
@@ -340,6 +340,8 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             refusal = f"Refused: the guard can't read this call or the config ({failed})."
         print(refusal, end="\n" if refusal else "", file=sys.stderr)
         return 2 if refusal else 0
+    if command == "acting-guard" and argv[1:]:
+        return spacing.main(argv[1])
     if command == "acting-guard":
         try:
             allow = config().get("agents", {}).get("allow", [])

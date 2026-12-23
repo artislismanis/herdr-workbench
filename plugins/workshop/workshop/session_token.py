@@ -8,8 +8,9 @@ import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
+from . import spacing
 from .livecheck import OUTER_STATE
-from .tools import TOKEN_KEYS, refuses_acting
+from .tools import LOCAL_SETTINGS, TOKEN_KEYS, refuses_acting
 
 ID = r"[\w-]+"
 
@@ -69,14 +70,14 @@ def held(session: str, states: list[Path], cwds: list[str], refuses: Callable[[I
 
 
 def guard_main(root: Path) -> int:
-    try:
-        refusal = acting_guard(root, sys.stdin.read(), dict(os.environ))
-    except (OSError, ValueError, AttributeError, TypeError, RuntimeError) as failed:
-        refusal = f"Refused: the guard can't read this call ({failed})."  # only exit 2 stops a command
-    if refusal:
-        print(refusal, file=sys.stderr)
-        return 2
-    return 0
+    """The hook in the local settings. It judges spacing by the deny rules there, which are all that a resume has."""
+    def judge(stdin: str) -> str:
+        if refused := acting_guard(root, stdin, dict(os.environ)):
+            return refused
+        local = Path(os.environ.get("CLAUDE_PROJECT_DIR") or json.loads(stdin or "{}").get("cwd") or "/") / LOCAL_SETTINGS
+        return spacing.refusal(stdin, local) if local.exists() else ""
+
+    return spacing.answer(judge)
 
 
 def main(root: Path, build: str, read: str) -> int:
