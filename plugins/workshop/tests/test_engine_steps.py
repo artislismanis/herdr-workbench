@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import contextlib
+import io
 import json
 import os
 import subprocess
@@ -14,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import lead, rules, tick, transcripts, workstreams  # noqa: E402
+from workshop.__main__ import show_status  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.engine_base import waits_for  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402
@@ -69,6 +71,34 @@ class Commands(unittest.TestCase):
         self.now += 2
         self.engine.advance(run)
         self.assertEqual(self.tools.stopped, [4242])
+
+    def status(self):
+        line = {"command": "bats", "since": self.now, "folder": "/elsewhere"}
+        out = io.StringIO()
+        with mock.patch("workshop.suite.holding", side_effect=lambda: dict(line)), contextlib.redirect_stdout(out):
+            show_status(self.engine, {})
+            text = out.getvalue()
+            show_status(self.engine, {}, as_json=True)
+        return [one for one in text.splitlines() if one.startswith("waits ")], json.loads(out.getvalue()[len(text):])["suite_waits"]
+
+    def test_status_says_which_qa_waits_for_what_and_for_how_long(self):
+        run = self.at_qa({"qa": "x"})
+        files, since = self.engine.store.files(run), self.now
+        self.assertEqual(self.status(), ([], []))  # it has the line
+        (files / "qa.line").write_text("", encoding="utf-8")
+        self.now += 7200
+        self.assertEqual(self.status(), (["waits    r/1 qa has waited 2h in the line for full test suites, behind /elsewhere with bats"], [{"run": "r/1", "since": since, "behind": "/elsewhere", "command": "bats"}]))
+        self.tools.dead = {4242}
+        self.assertEqual(self.status(), ([], []))
+        self.tools.dead = set()
+        (files / "qa.exit").write_text("0\n", encoding="utf-8")
+        self.assertEqual(self.status(), ([], []))
+
+    def test_a_preflight_beside_an_old_line_file_is_not_a_wait(self):
+        run = self.at_qa({"qa": "x", "preflight": "login"})
+        (self.engine.store.files(run) / "qa.line").write_text("", encoding="utf-8")
+        self.assertTrue(run.preflighting)
+        self.assertEqual(self.status(), ([], []))
 
     def test_a_pass_moves_on(self):
         self.assertEqual(self.end(self.at_qa({"qa": "x"}), 0).current["id"], "after")
@@ -698,6 +728,74 @@ class Throttled(Case):
         self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
         tasks = [e for e in self.engine.store.events(run) if e["type"] == "step" and e["step"] == "tasks"]
         self.assertEqual([(e["state"], e["usage"]) for e in tasks], [("running", {"5h": 10, "7d": 20}), ("done", {"5h": 10, "7d": 20})])
+
+class InLine(Case):
+    """The time an agent's commands wait in line for a full test suite is no time of its step."""
+
+    def begin(self, **settings):
+        self.engine.stall_minutes = self.engine.quiet_minutes = 999
+        run = self.start()
+        run.pipeline["steps"][0].update({"minutes": 45} | settings)
+        return self.engine.advance(run)
+
+    def after(self, run, minutes):
+        self.now += minutes * 60
+        return self.engine.advance(run)
+
+    def wait(self, begins, ends):
+        """In minutes from now."""
+        self.tools.lined.append((self.now + begins * 60, self.now + ends * 60))
+
+    def test_the_time_limit_counts_only_time_out_of_line(self):
+        run = self.begin()
+        self.wait(0, 46)
+        run = self.after(run, 46)
+        self.assertEqual(run.status, "running", run.reason)
+        run = self.after(run, 44)
+        self.assertEqual(run.status, "running", run.reason)
+        self.assertIn("ran past its time limit", self.after(run, 2).reason)
+
+    def test_waits_count_once_where_they_overlap_and_not_from_before_the_step(self):
+        self.wait(-60, -1)
+        run = self.begin()
+        self.wait(5, 25)
+        self.wait(10, 30)
+        self.wait(12, 14)
+        run = self.after(run, 70)  # 45 out of line
+        self.assertEqual(run.status, "running", run.reason)
+        self.assertIn("ran past its time limit", self.after(run, 1).reason)
+
+    def test_the_deadline_counts_only_time_out_of_line(self):
+        run = self.begin()
+        self.tools.statuses["ws-fd420d-de-1"] = "unknown"  # which its time limit never stops
+        self.wait(10, 70)
+        for minutes in (30, 30, 90):  # looks in the middle of the wait and after it
+            run = self.after(run, minutes)
+            self.assertEqual(run.status, "running", run.reason)
+        self.assertIn("passed its deadline of 90 minutes", self.after(run, 1).reason)
+
+    def test_the_deadline_counts_a_wait_during_a_usage_limit_once(self):
+        run = self.begin()
+        self.wait(10, 40)
+        self.tools.resets, self.tools.statuses["ws-fd420d-de-1"] = self.now + 100 * 60, "idle"
+        run = self.after(run, 50)  # 20 out of line, then cut off
+        self.wait(0, 30)
+        run = self.after(run, 10)
+        self.now = run.resumes_at
+        run = self.engine.advance(run)
+        self.tools.resets, self.tools.statuses["ws-fd420d-de-1"] = 0, "unknown"
+        run = self.after(run, 70)
+        self.assertEqual(run.status, "running", run.reason)
+        self.assertIn("passed its deadline", self.after(run, 1).reason)
+
+    def test_the_soft_limit_counts_only_time_out_of_line(self):
+        run = self.begin()
+        self.wait(5, 45)
+        run = self.after(self.after(run, 20), 49)  # 29 out of line
+        self.assertEqual(self.tools.told, [])
+        self.after(run, 1)
+        self.assertEqual(len(self.tools.told), 1)
+
 
 class CutOff(Case):
     """A step a usage limit cut off waits for the reset, then its agent carries on, once."""

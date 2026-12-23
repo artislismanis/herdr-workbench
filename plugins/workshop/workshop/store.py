@@ -170,7 +170,8 @@ class Run:
     moved_at: float = 0.0  # when that fingerprint last changed, or the agent was last told to carry on
     agent_seen: str = ""  # the status herdr last gave the step's agent
     seen_since: float = 0.0  # when it first gave it, or a blocked pane last moved
-    deadline_from: float = 0.0  # when the step was first prompted, less any usage limit's wait. Twice its time limit after, it stops
+    deadline_from: float = 0.0  # when the step was first prompted, less any usage limit's wait and any wait in line. Twice its time limit after, it stops
+    line_seen: float = 0.0  # the time up to which its waits in line for a full suite are taken off that deadline
     soft_spent: float = 0.0  # seconds its agent has worked on the step, which the soft limit counts
     soft_seen: float = 0.0  # when the last look found its agent working on the step, or 0
     soft_told: bool = False  # its agent has been told it passed the soft limit

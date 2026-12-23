@@ -186,8 +186,9 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     if line := suite.holding():
         owner = suite.run_in(runs, line["folder"])
         line["run"] = f"{owner.repo}/{owner.key}" if owner else ""
+    waits = [{"run": f"{run.repo}/{run.key}", "since": run.started_at, "behind": line.get("run") or line.get("folder", ""), "command": line.get("command", "")} for run in runs if engine.qa_waits(run)]
     if as_json:
-        print(json.dumps({"runs": [run_fields(run) for run in runs], "held": held, "skipped": skipped, "kept": kept, "unpushed": unpushed, "suite": line, "copies": copies}, indent=2))
+        print(json.dumps({"runs": [run_fields(run) for run in runs], "held": held, "skipped": skipped, "kept": kept, "unpushed": unpushed, "suite": line, "suite_waits": waits, "copies": copies}, indent=2))
         return
     for run in runs:
         step = run.current["id"] if run.current else "-"
@@ -211,6 +212,9 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         print(f"held     new tickets: {held}")
     if line:
         print(f"suite    {line['run'] or line['folder']} has run {line['command']} in the line for full test suites for {ago(time.time() - line['since'])}")
+    for one in waits:
+        behind = f", behind {one['behind']} with {one['command']}" if one["behind"] else ""
+        print(f"waits    {one['run']} qa has waited {ago(engine.clock() - one['since'])} in the line for full test suites{behind}")
     if proposed := lead.pending(engine):
         print(f"proposed standing decisions: {len(proposed)}, see workshop decisions")
     if proposed := reconcile.pending(engine):

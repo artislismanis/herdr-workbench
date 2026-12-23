@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_suite_hung  # noqa: E402
 
 # A waiting command that leaks on a second line, written in one go with the first.
-LEAK = "import os, sys; os.write(2, f'Waiting in line. It has been held for {os.path.basename(sys.executable)} for 0s.\\nbehind s3cret\\n'.encode())"
+LEAK = "import os; os.write(2, 'Waiting in line. It has been held for bash for 0s.\\nbehind s3cret\\n'.encode())"
 
 
 class WholeOutput(unittest.TestCase):
