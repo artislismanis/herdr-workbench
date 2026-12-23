@@ -30,7 +30,7 @@ from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
-from .store import stamp
+from .store import run_from, stamp
 
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
@@ -492,19 +492,44 @@ class RunFolder(NamedTuple):
     check: str = ""  # the folder name of this run's own second check
 
 
+def _checks_over(state: Path) -> set[str]:
+    """The run folders, by name, of the checks and reviews that have ended and whose PR has merged or closed. Read from the run records alone, and one that can't be read frees no folder."""
+    runs = {}
+    for path in state.glob("runs/*.json"):
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
+            runs[path.stem] = run_from(path.read_text(encoding="utf-8"))
+    over = {name: run for name, run in runs.items() if run.merged_by or run.landed in ("merged", "closed")}
+    prs_over = {run.pr for run in over.values() if run.pr}
+    # `landed` is `reviewed` as a check ends, with its PR still open, so the run it read says what became of that.
+    return {name for name, run in runs.items() if run.landed and (f"{run.repo}--{run.check_of}" in over if run.check_of else run.pr in prs_over)}
+
+
+def _folder_rules(folder: Path, own: Path) -> list[str]:
+    """One run folder, by name, for an agent whose own is `own`. Where that name ends the agent's own or is the same in another state folder, the rules say where it starts."""
+    under, starts = f"/{folder.name}/", [" *"]
+    if folder.name == own.name:
+        under, starts = f"{folder}/", [f" *{folder.parent}/"]
+    elif own.name.endswith(folder.name):
+        starts = ["*/", "* ", '*"', "*'"]
+    return [
+        f"Edit(/{folder}/**)",
+        *_check_bash(under),
+        *(f"Bash({verb}{start}{folder.name}{end})" for verb in ("rm", "mv") for start in starts for end in ("", '"', "'", " *")),
+    ]
+
+
 def _check_rules(states: list[Path], mine: RunFolder | None) -> list[str]:
-    """Keeps all but the checker out of the folder of a check. A deny beats every allow, so an agent whose own folder the glob takes in gets each other folder by name instead."""
+    """Keeps all but the checker out of the folder of a check. A deny beats every allow, so an agent whose own folder the glob takes in gets each folder still in use by name instead: features/second_check.md."""
     if mine is None or not any(mark in mine.path.name for mark in CHECK_MARKS):
         return [*(f"Edit(/{state}/runs/*{mark}*/**)" for state in states for mark in CHECK_MARKS), *(rule for mark in CHECK_MARKS for rule in _check_bash(mark))]
-    own = os.path.abspath(mine.path)
-    others = [folder for state in states for mark in CHECK_MARKS for folder in state.glob(f"runs/*{mark}*") if folder.is_dir() and str(folder) != own]
+    own = Path(os.path.abspath(mine.path))
+    others = []
+    for state in states:
+        over = _checks_over(state)
+        others += [folder for mark in CHECK_MARKS for folder in state.glob(f"runs/*{mark}*") if folder.is_dir() and folder != own and folder.name not in over]
     if not mine.checker and mine.check:  # its own check, which starts later
         others += [state / "runs" / mine.check for state in states]
-    return [
-        *(f"Edit(/{folder}/**)" for folder in others),
-        *(rule for folder in others for rule in _check_bash(f"/{folder.name}/")),
-        *(f"Bash({verb} *{folder.name}{end})" for folder in others for verb in ("rm", "mv") for end in ("", '"', "'", " *")),
-    ]
+    return [rule for folder in others for rule in _folder_rules(folder, own)]
 
 
 def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_folder: RunFolder | None = None) -> list[str]:
@@ -685,13 +710,6 @@ def _gh_writes() -> list[str]:
     return [*(f"{noun} {verb}" for noun, verbs in GH_READ_ONLY.items() for verb in verbs), *denied]
 
 
-def _wrapped_gh_rules() -> list[str]:
-    """`gh` writes behind a shell or env. One loose rule each, as GIT_WRAPPED has for git, so a command that only mentions one is refused too."""
-    pairs = [write.rsplit(" ", 1) for write in _gh_writes()]
-    writes = [*(f"*{noun}{between} {verb}" for noun, verb in pairs for between in ("", " -*")), "api ", "-* api ", *(f"{noun} " for noun in GH_NOUNS)]
-    return [f"Bash({wrap} *gh {write}*)" for wrap in ("env", *SHELLS) for write in writes]
-
-
 def _gh_rules() -> list[str]:
     """The `gh` nouns refused whole, and these and every refused write with a repo flag, which `gh` takes before the noun or the verb."""
     writes = [*_gh_writes(), *GH_NOUNS]
@@ -699,13 +717,17 @@ def _gh_rules() -> list[str]:
     return [f"Bash(gh {command}{end})" for command in (*GH_NOUNS, *(p.removesuffix("*") for p in _flagged(writes))) for end in ("", " *")]
 
 
+SUITE_GH = "*workshop suite *gh *"
+
+
 def no_write_rules() -> list[str]:
-    """Every push and every `gh` write, on top of what each agent is refused: what a second check and a workstream lead get."""
+    """Every push, every `gh` write and all of `gh` behind a shell, env or `workshop suite`, on top of what each agent is refused: what a second check and a workstream lead get."""
     return [
         *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
         *_gh_rules(),
         "Bash(gh -* api *)",  # the `gh api` rules in DENY need `api` straight after `gh`
-        *_wrapped_gh_rules(),
+        *(f"Bash({wrap} *gh *)" for wrap in ("env", *SHELLS)),  # whole, as auto mode refuses a long list: features/second_check.md
+        f"Bash({SUITE_GH})",
         *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS, "env *git *")),
     ]
 
@@ -801,7 +823,8 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
     deny += step.get("deny", [])  # a connector's write tools, which a read-only step gets with the rest of the connector
     # A rule matches the command's text, so each Bash one needs a second form for the command behind `workshop suite`.
-    deny += [f"Bash(*workshop suite *{rule[5:-1].removesuffix(':*').removesuffix('*')}*)" for rule in step.get("deny", []) if rule.startswith("Bash(")]
+    suites = [f"*workshop suite *{rule[5:-1].removesuffix(':*').removesuffix('*')}*" for rule in step.get("deny", []) if rule.startswith("Bash(")]
+    deny += [f"Bash({form})" for form in suites if not (step.get("no_writes") and _glob(SUITE_GH, form))]
     if deny:
         settings["permissions"] = {"deny": deny}
     if mark:
@@ -893,7 +916,8 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     # The acting rules ride in the launch flags alone: deny rules from the flags and this file add up, so a talk session in the worktree would be refused them.
     acting = set(behind_suite(acting_rules()))
     # And what an earlier agent in this checkout was refused of a check that this one, as its checker, is not.
-    spared = set(own_folder_rules(work)) - set(own_folder_rules(work, run_folder=run_folder))
+    named = _folder_rules(run_folder.path, Path()) if run_folder else []  # as an agent with a mark in its own folder name was refused it
+    spared = {*own_folder_rules(work), *named} - set(own_folder_rules(work, run_folder=run_folder))
     kept = [rule for rule in kept if rule not in acting | spared]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, acting=False, run_folder=run_folder)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
