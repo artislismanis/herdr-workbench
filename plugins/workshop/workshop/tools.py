@@ -28,7 +28,7 @@ from urllib.parse import quote
 
 from . import cost, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
-from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 from .store import stamp
 
@@ -2377,9 +2377,14 @@ class Tools:
         return reviewed, threads
 
     def answer_thread(self, work: Path, pr: str, comment: int, thread: str, body: str) -> None:
-        """Replies on the thread, then resolves it. Only ever used on a bot's thread."""
-        run("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr.rstrip('/').rsplit('/', 1)[-1]}/comments/{comment}/replies", "-f", f"body={self._clean(work, body)}", cwd=work)
-        run("gh", "api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }", "-F", f"id={thread}", cwd=work)
+        """Replies on the thread, then resolves it. Only ever used on a bot's thread. No body means its reply is out already."""
+        if body:
+            run("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr.rstrip('/').rsplit('/', 1)[-1]}/comments/{comment}/replies", "-f", f"body={self._clean(work, body)}", cwd=work)
+        try:
+            run("gh", "api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }", "-F", f"id={thread}", cwd=work)
+        except Limited as held:
+            held.posted = True
+            raise
 
     def pr_context(self, url: str, work: Path) -> dict[str, Any]:
         """The PR, its checks and every review thread, resolved or not."""

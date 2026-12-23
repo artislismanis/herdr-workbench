@@ -6,6 +6,7 @@ from typing import Any
 
 from . import engine_base
 from .engine_base import GIVE_UP, PENDING, RETRY_MOST, STOPS
+from .shell import Limited
 from .sources import Source
 from .store import Run, Store
 
@@ -70,6 +71,8 @@ class Writes:
                     source.report(run.key, text)
                 else:
                     source.move(run.key, entry["move"])
+        except Limited:  # no try is counted, or a long wait would give the write up
+            return False
         except STOPS as failed:
             self._missed(run, entry, str(failed))
             return False

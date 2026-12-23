@@ -21,7 +21,7 @@ from .pipeline import PipelineError
 from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
-from .shell import ToolError, dns_failure, hosts
+from .shell import ToolError, dns_failure, hosts, limited_by
 from .sources import ReplySource, failures, for_key, make_source, needs_labels
 from .store import HERDR, SNAPSHOT, Run, read_state
 from .tools import owner_repo
@@ -635,7 +635,7 @@ def in_turn(engine: Engine, cfg: dict[str, Any], skipped: dict[str, str]) -> tup
         try:
             keys = engine.in_order(name, source.ready())
         except STOPS as failed:
-            broken, skipped[f"{name}/queue"] = broken or failed, str(failed)
+            broken, skipped[f"{name}/queue"] = broken or (None if limited_by(failed) else failed), str(failed)  # a used-up limit fails no tick
             continue
         # A repo with several sources notes each that failed, and starts from the rest.
         skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}

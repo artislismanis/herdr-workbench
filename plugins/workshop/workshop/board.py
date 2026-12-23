@@ -1217,7 +1217,10 @@ class Board:
         age = f"updated {ago(self.clock() - min(times))} ago" if times else "not updated yet"
         failed = [name for name, found in sources.items() if found.get("error")]
         held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or (full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), limit, set(self.standing().settled)) if (limit := self.cfg.get("max_waiting", 0)) else "") or load_held(self.cfg)
-        return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow"), Span("   herdr isn't answering, so runs wait as they are" if self.engine.store.read(HERDR).get("reason") else "", "yellow"), Span(f"   workshop is {behind} behind: workshop update, or u" if (behind := len(self.engine.store.read(UPDATE).get("missing", []))) else "", "yellow"), Span("   workshop updated: quit and reopen the board to run it" if self.reopen else "", "yellow")])
+        from .features.github_limit import FILE, clock_time  # here, as `workshop update` loads no feature file
+
+        limited = self.engine.store.read(FILE).get("hold", {}).get("latest", 0)
+        return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   GitHub's hourly limit holds the runs, until {clock_time(limited)} at the latest" if limited else "", "yellow"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow"), Span("   herdr isn't answering, so runs wait as they are" if self.engine.store.read(HERDR).get("reason") else "", "yellow"), Span(f"   workshop is {behind} behind: workshop update, or u" if (behind := len(self.engine.store.read(UPDATE).get("missing", []))) else "", "yellow"), Span("   workshop updated: quit and reopen the board to run it" if self.reopen else "", "yellow")])
 
     def repo_chips(self) -> list[Line]:
         """Where your pile is, once it spans repos. A click narrows the list to one, and again to undo."""

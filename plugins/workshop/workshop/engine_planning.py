@@ -113,7 +113,10 @@ class Planning:
         if len(parts) > 1 and 1 in owned:
             text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this ticket's own PR, not a limit: {_listed(owned[1])}.\n"
         source.publish(run.key, step["section"], text, step["label"])
-        source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
+        said = hashlib.sha256(f"{step['id']}{report.read_text(encoding='utf-8')}".encode()).hexdigest()
+        if run.signed != said:  # a wait part way through this signs off again
+            source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
+            run.signed = said
         self.store.event(run, "signed_off", step=step["id"], section=step["section"])
         if records:
             self._keep_agreed(run, record)

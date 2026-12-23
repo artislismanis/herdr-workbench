@@ -1,0 +1,29 @@
+# GitHub's hourly limit
+
+GitHub charges points for each call, and gives so many an hour. Once they run out, workshop waits. It goes on by itself.
+
+## Runs wait until GitHub answers
+
+A refused call gets one more try after a few seconds. A second refusal starts the wait. Each tick then makes one small call, and an answer ends the wait.
+
+The wait also ends when GitHub resets the limit. It lasts an hour where that time is unknown or further off. `gh api rate_limit` can show points left while GitHub still refuses, so it can't end the wait.
+
+- Workshop and your `workshop` commands send GitHub nothing else, apart from the free `gh api rate_limit`. Your own `gh` runs as usual.
+- A run with a step that needs GitHub stays `running`. `workshop status` gives the latest end of the wait.
+- A saved merge is kept, and merges after the wait.
+- Comments and moves on GitHub tickets go later. The wait uses up none of their tries.
+- The board says on its bottom line that the limit holds the runs.
+
+## The log gets the points each hour
+
+Once an hour, a tick logs a `github_points` event. GitHub limits REST and GraphQL calls apart, so the event splits them too. A call that moves a run on counts as `step`, whoever started it.
+
+| Caller | What it counts |
+| --- | --- |
+| `board` | Other calls of the board and the commands it sends |
+| `tick` | Other calls of a tick |
+| `step` | Calls that move a run on |
+| `command` | Other calls of your commands |
+| `unplaced` | Points GitHub counted beyond those of the callers above |
+
+A caller can have used more points than it shows. Only the queries for the lists of PRs ask GitHub what they cost, and any other call counts 1. `unplaced` holds calls of your agents, your own `gh` and other machines, but misses points used between a tick and a reset.

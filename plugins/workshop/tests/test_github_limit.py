@@ -1,0 +1,277 @@
+"""GitHub's hourly limit is a wait, and the log says who used the points. Only `gh` is faked, as a script on PATH."""
+
+import isolation  # noqa: F401
+import contextlib
+import io
+import json
+import os
+import unittest
+from unittest import mock
+
+import test_engine_planning
+import test_land
+from fakes import Case
+from test_github_limit_parks import GH
+from workshop import __main__ as cli
+from workshop import shell
+from workshop.board import Board
+from workshop.features.github_limit import Meter
+from workshop.merging import finish_merges
+from workshop.pipeline import load
+from workshop.tick import timed_tick
+
+RESET = 4000
+
+
+class FakeGitHub:
+    """Mixed into a test case that has `root` and `now`."""
+
+    def github(self):
+        self.gh = self.root / "gh-bin"
+        self.gh.mkdir()
+        (self.gh / "gh").write_text(GH)
+        (self.gh / "gh").chmod(0o755)
+        self.counted(0, 0)
+        state = self.root / "state"
+        state.mkdir(exist_ok=True)
+        for patch in (mock.patch.dict(os.environ, {"PATH": f"{self.gh}:{os.environ['PATH']}", "GH_DIR": str(self.gh)}), mock.patch.object(shell, "METER", Meter(state, lambda: self.now)), mock.patch.object(shell, "REFUSED_PAUSE", 0)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def counted(self, graphql, core, reset=RESET):
+        """What `gh api rate_limit` says."""
+        pool = lambda used: {"used": used, "remaining": 0 if (self.gh / "limited").exists() else 100, "reset": reset}
+        (self.gh / "limits").write_text(json.dumps({"resources": {"graphql": pool(graphql), "core": pool(core)}}))
+
+    def limit(self):
+        (self.gh / "limited").touch()
+        self.counted(5000, 0)
+
+    def next_tick(self):
+        """A tick is a process of its own, so it has a meter of its own."""
+        shell.METER = Meter(self.root / "state", lambda: self.now, probes=True)
+
+    def answers_again(self):
+        (self.gh / "limited").unlink()
+        self.next_tick()
+
+    def calls(self):
+        """Each `gh` call that costs points."""
+        path = self.gh / "calls"
+        return [line for line in path.read_text().splitlines() if line != "api rate_limit"] if path.exists() else []
+
+
+class Waits(FakeGitHub, Case):
+    def setUp(self):
+        super().setUp()
+        self.github()
+        ticket = self.source.get
+        self.source.get = lambda key: (shell.run("gh", "issue", "view", key), ticket(key))[1]
+
+    def parked(self):
+        return [e for e in self.engine.store.history() if e["type"] == "parked"]
+
+    def waits_then_goes_on(self, run):
+        self.assertEqual((run.status, run.github_until, self.parked()), ("running", RESET, []))
+        self.assertEqual(len(self.calls()), 2)  # the call, and once more
+        run = self.engine.advance(run)
+        self.assertEqual(len(self.calls()), 2)
+        self.next_tick()
+        for _ in range(3):
+            run = self.engine.advance(run)
+        self.assertEqual((run.status, self.calls()[2:]), ("running", ["api graphql -f query=query { viewer { login } }"]))
+        self.answers_again()
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.github_until, run.held), ("running", 0.0, ""))
+        return run
+
+    def test_an_agent_step_that_cant_read_its_ticket_waits_for_the_reset(self):
+        self.limit()
+        run = self.start()
+        self.assertEqual(run.phase, "")
+        self.assertEqual(self.waits_then_goes_on(run).phase, "prompted")
+
+    def test_a_draft_pr_step_waits_too(self):
+        self.limit()
+        steps = [{"id": "draft-pr", "stage": "Deliver", "kind": "draft_pr"}, {"id": "after", "stage": "Deliver", "kind": "agent", "prompt": "implement.md"}]
+        run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
+        self.assertTrue(self.waits_then_goes_on(run).pr)
+
+    def test_a_single_refusal_starts_no_wait(self):
+        (self.gh / "once").touch()
+        run = self.start()
+        self.assertEqual((run.phase, run.github_until), ("prompted", 0.0))
+
+    def test_the_wait_ends_at_the_reset_where_no_tick_asks(self):
+        self.limit()
+        run = self.start()
+        (self.gh / "limited").unlink()
+        self.now = RESET + 1
+        self.assertEqual(self.engine.advance(run).phase, "prompted")
+
+    def test_status_and_the_board_say_until_when_and_the_board_drops_it_once_github_answers(self):
+        self.limit()
+        run = self.start()
+        said, listed = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(said):
+            cli.show_status(self.engine, {"repos": {}})
+        with contextlib.redirect_stdout(listed):
+            cli.show_status(self.engine, {"repos": {}}, True)
+        self.assertIn(run.held, said.getvalue())
+        self.assertIn("GitHub's hourly limit holds it, until ", run.held)
+        self.assertEqual(json.loads(listed.getvalue())["runs"][0]["held"], run.held)
+        board = Board(self.engine, {"repos": {}}, lambda: self.now)
+        with mock.patch("workshop.board.usage_line", return_value=[]):
+            bottom = lambda: "".join(span.text for span in board.status().spans)
+            self.assertIn("GitHub's hourly limit holds the runs, until ", bottom())
+            self.answers_again()
+            shell.run("gh", "issue", "view", "1")
+            self.assertNotIn("hourly limit", bottom())
+
+    def test_a_comment_held_by_the_limit_counts_no_try(self):
+        run = self.start()
+        report = self.source.report
+        self.source.report = lambda key, text: (shell.run("gh", "issue", "comment", key), report(key, text))
+        self.limit()
+        self.engine._post(run, "Hello")
+        for _ in range(12):
+            self.engine.retry_writes()
+        self.answers_again()
+        self.engine.retry_writes()
+        self.assertEqual([text.splitlines()[0] for text in self.source.reports][-1], "[ai] Hello")
+        self.assertEqual([e for e in self.engine.store.history() if e["type"] == "report_failed"], [])
+
+    def test_a_tick_that_meets_the_limit_ends_and_still_does_the_rest(self):
+        self.limit()
+        run = self.start()
+        ready = mock.Mock(side_effect=lambda: shell.run("gh", "issue", "list"))
+        cfg = {"repos": {"repo": {"path": str(self.root), "source": "github", "label": "go"}}}
+        with mock.patch("workshop.tick.make_source", return_value=mock.Mock(ready=ready)), mock.patch("workshop.tick.name_check", return_value=False), mock.patch("workshop.tick.read_limits"), mock.patch("workshop.launch.state_root", return_value=self.root / "state"), mock.patch("workshop.tick.sync_checkouts") as checkouts, mock.patch("workshop.tick.score") as score, contextlib.redirect_stdout(io.StringIO()):
+            timed_tick(self.engine, cfg, self.root / "state")
+            self.assertEqual((checkouts.call_count, score.call_count, self.engine.store.load(run.repo, run.key).status), (1, 1, "running"))
+            self.answers_again()
+            ready.side_effect = lambda: []
+            timed_tick(self.engine, cfg, self.root / "state")
+        self.assertEqual(self.engine.store.load(run.repo, run.key).phase, "prompted")
+
+
+class Replies(FakeGitHub, Case):
+    def test_a_limit_part_way_through_copilot_replies_posts_each_once(self):
+        self.github()
+        run = self.start()
+        run.worktree = str(self.root)
+        replies = self.engine.store.files(run) / "copilot-replies.json"
+        replies.write_text(json.dumps([{"thread": "a", "reply": "Fixed a."}, {"thread": "b", "reply": "Fixed b."}]))
+        threads = [{"id": name, "comment": 1, "path": "f", "line": 1} for name in "ab"]
+        self.tools.copilot = lambda work, pr, since: (True, list(threads))
+        posted = []
+
+        def answer(work, pr, comment, thread, body):
+            posted.append((thread, body))
+            if len(posted) == 1:
+                held = shell.Limited("gh api failed: API rate limit exceeded")
+                held.posted = True
+                raise held
+            threads[:] = [one for one in threads if one["id"] != thread]
+
+        self.tools.answer_thread = answer
+        with self.assertRaises(shell.Limited):
+            self.engine._answer_copilot(run, {"id": "copilot"}, replies)
+        self.engine._answer_copilot(run, {"id": "copilot"}, replies)
+        self.assertEqual(posted, [("a", "[ai] Fixed a."), ("a", ""), ("b", "[ai] Fixed b.")])
+
+
+class SavedMerge(FakeGitHub, test_land.Lands):
+    def test_it_is_kept_over_the_limit_and_merges_after_the_reset(self):
+        self.github()
+        self.waits_on_checks()
+        checks = self.tools.checks
+        self.tools.checks = lambda url: (shell.run("gh", "pr", "view", url), checks(url))[1]
+        self.limit()
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual((list(self.engine.store.read(test_land.MERGING)), self.merged), ([test_land.URL], []))
+        self.answers_again()
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual(self.merged, [(test_land.URL, "a1")])
+
+
+for name in [name for name in dir(test_land.Lands) if name.startswith("test_")]:
+    setattr(SavedMerge, name, None)  # its tests run in test_land.py
+
+
+class SignOff(test_engine_planning.Prepare):
+    def signs_off_over(self, target, name, at):
+        """The limit is met once, at the first `target.name(...)` that holds `at`, after your yes."""
+        real, met = getattr(target, name), []
+
+        def limited(*args, **kwargs):
+            if at in (None, *args) and not met:
+                met.append(at)
+                raise shell.Limited("used up")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(target, name, limited):
+            run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=1), text="### What\n\nA.\n\nVERDICT: READY\n")
+            self.assertEqual((run.status, met), ("running", [at]), run.reason)
+            waited_in, prompts = run.phase, len(self.tools.prompts)
+            run = self.engine.advance(run)
+        self.assertEqual((run.status, len(self.tools.prompts)), ("done", prompts), run.reason)
+        self.assertEqual(len([text for text in self.ticket.reports if "Signed off" in text]), 1)
+        return waited_in
+
+    def test_a_wait_part_way_through_it_comments_once(self):
+        self.assertEqual(self.signs_off_over(self.engine.store, "event", "signed_off"), "finished")
+
+    def test_a_wait_after_it_signs_nothing_off_again(self):
+        self.assertEqual(self.signs_off_over(self.engine, "_step_done", None), "signed")
+
+
+for name in [name for name in dir(test_engine_planning.Prepare) if name.startswith("test_")]:
+    setattr(SignOff, name, None)  # its tests run in test_engine_planning.py
+
+
+class Points(FakeGitHub, Case):
+    def test_the_hourly_entry_splits_them_by_caller_and_keeps_the_rest_apart(self):
+        self.github()
+        meter = shell.METER
+        self.assertEqual(meter.entry(), {})
+        with shell.calling("tick"):
+            (self.gh / "reply").write_text(json.dumps({"data": {"rateLimit": {"cost": 7}}}))
+            shell.run("gh", "api", "graphql", "-f", "query=q")
+        (self.gh / "reply").unlink()
+        with shell.calling("step"):
+            shell.run("gh", "issue", "view", "1")
+            shell.run("gh", "api", "user")
+        self.counted(50, 3)
+        self.now += 1800
+        self.assertEqual(meter.entry(), {})
+        self.counted(60, 3)
+        self.now += 1800
+        self.assertEqual(meter.entry(), {"graphql": {"tick": 7, "step": 1, "unplaced": 52}, "rest": {"step": 1, "unplaced": 2}})
+
+    def test_the_tick_logs_the_entry(self):
+        from workshop.features import github_limit
+
+        self.github()
+        for _ in range(2):
+            github_limit.tick_ended(self.engine, {})
+            self.now += 3600
+        self.assertEqual([(e["repo"], e["key"]) for e in self.engine.store.history() if e["type"] == "github_points"], [("workshop", "github")])
+
+    def test_the_command_line_says_who_calls(self):
+        from workshop.features import github_limit
+
+        self.github()
+        with mock.patch.object(shell, "CALLER", "command"):
+            for via, command, caller in (("board", "refresh", "board"), ("", "board", "board"), ("", "tick", "tick"), ("", "retry", "command")):
+                github_limit.start(self.root / "state", via, command)
+                self.assertEqual(shell.CALLER, caller)
+
+    def test_a_count_that_cant_be_kept_never_fails_the_call(self):
+        self.github()
+        with mock.patch.object(shell, "METER", Meter(self.root / "gone")), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(shell.run("gh", "issue", "view", "1"), "{}\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

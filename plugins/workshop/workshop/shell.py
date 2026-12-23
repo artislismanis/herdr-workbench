@@ -17,6 +17,10 @@ from urllib.parse import urlparse
 
 
 OFFLINE = re.compile(r"error connecting to|no such host|connection refused|TLS handshake timeout|dial tcp.*(i/o timeout|connection timed out)")  # before the request leaves, so a retry can't post twice
+RATE_LIMIT = re.compile(r"API rate limit (already )?exceeded")  # the hourly limit, not the secondary one
+METER: Any = None  # holds calls and counts their points, set by features/github_limit.py
+CALLER = "command"  # who the points of the next call go to
+REFUSED_PAUSE = 5  # seconds. A refusal for the limit can be a one-off, so it gets one more try before any wait
 GH_TRIES = 3  # a few seconds in all, as a tick holds the lock while it waits
 GITHUB_HOST = "api.github.com"
 RESOLV = Path("/etc/resolv.conf")
@@ -51,6 +55,34 @@ class Unanswered(ToolError):
 
 class Offline(ToolError):
     """gh couldn't reach GitHub, which passes. An answer from GitHub, such as a 4xx, is a plain ToolError."""
+
+
+class Limited(Offline):
+    """GitHub's hourly limit is used up, which passes. `until` is the latest it can last, or 0 where that isn't known."""
+
+    until = 0.0
+    posted = False  # a thread's reply went out before its resolve met the limit
+
+
+def limited_by(failed: BaseException | None) -> Limited | None:
+    """The used-up limit behind a failure, however it was wrapped on its way up."""
+    while failed and not isinstance(failed, Limited):
+        failed = failed.__cause__ or failed.__context__
+    return failed
+
+
+def github_held() -> bool:
+    return bool(METER and METER.held())
+
+
+@contextlib.contextmanager
+def calling(caller: str) -> Iterator[None]:
+    global CALLER
+    before, CALLER = CALLER, caller
+    try:
+        yield
+    finally:
+        CALLER = before
 
 
 def jira_host(jira: dict[str, Any]) -> str:
@@ -162,6 +194,9 @@ def herdr_run(argv: Sequence[str], **kwargs: Any) -> subprocess.CompletedProcess
 def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env: dict[str, str] | None = None, timeout: float | None = None) -> str:
     if argv[0] == "herdr":
         env = {**(os.environ if env is None else env), "HERDR_SOCKET_PATH": herdr_socket()}
+    meter = METER if argv[0] == "gh" else None
+    if meter:
+        meter.hold(argv)
     for tried in range(1, GH_TRIES + 1):
         try:
             if timeout is None:
@@ -171,11 +206,19 @@ def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env
         except subprocess.TimeoutExpired:
             raise ToolError(f"{argv[0]} {argv[1] if len(argv) > 1 else ''} ran past {timeout:g} seconds") from None
         offline = done.returncode != 0 and argv[0] == "gh" and bool(OFFLINE.search(done.stderr))
-        if not offline or tried == GH_TRIES:
+        refused = done.returncode != 0 and argv[0] == "gh" and bool(RATE_LIMIT.search(done.stderr))
+        if not (offline or refused) or tried == (2 if refused else GH_TRIES):
             break
-        time.sleep(tried)
+        time.sleep(REFUSED_PAUSE if refused else tried)
     if done.returncode != 0:
-        raise (Offline if offline else ToolError)(f"{argv[0]} {argv[1] if len(argv) > 1 else ''} failed: {done.stderr.strip()}")
+        said = f"{argv[0]} {argv[1] if len(argv) > 1 else ''} failed: {done.stderr.strip()}"
+        if refused:
+            limited = Limited(said)
+            limited.until = meter.used_up(argv) if meter else 0.0
+            raise limited
+        raise (Offline if offline else ToolError)(said)
+    if meter:
+        meter.answered(argv, done.stdout)
     return done.stdout
 
 

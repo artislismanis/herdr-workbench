@@ -425,6 +425,10 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
+    if scans:
+        from .features import github_limit  # here, as `workshop update` loads no feature file
+
+        github_limit.start(root, via, command)
     what = f"{command} {argv[1]}" if command in NAMES_A_RUN else command
 
     def waited(root: Path, work: Callable[[], None]) -> None:

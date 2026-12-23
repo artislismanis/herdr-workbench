@@ -1,11 +1,13 @@
 """Stops a rule can clear: the run tries again and nobody hears of it."""
 
+import sys
 from pathlib import Path
 from typing import Any
 
 from .engine_base import STOPS
 from .engine_base import NUDGE
 from .rules import CI, GITHUB, GONE, QUIET, TIME, WATCH_MORE, Rule, match
+from .shell import limited_by
 from .store import Run
 from .tools import KILL_GRACE
 
@@ -14,7 +16,10 @@ class Rules:
     """The part of the engine that applies rule retries to a stop."""
 
     def _stopped(self, run: Run, step: dict[str, Any], reason: str) -> None:
-        """A stop a rule can clear is tried again, and nobody hears of it. Any other parks the run."""
+        """A stop a rule can clear is tried again, and nobody hears of it. Any other parks the run, unless GitHub's limit caused it."""
+        if limit := limited_by(sys.exception()):
+            self._wait_for_github(run, limit)
+            return
         if rule := self._rule_for(run, step, reason):
             try:
                 self._apply_rule(run, step, rule, reason)

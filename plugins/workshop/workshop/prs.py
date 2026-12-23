@@ -9,6 +9,7 @@ from .shell import run_json
 from .store import stamp
 
 RECENT_DAYS = 7
+BY_ID = 100  # the most GitHub takes in one `nodes`
 COMMENTS = 10  # GitHub prices a query by what it could return, so these sizes are what one poll costs from the hourly limit
 FAILING = ("FAILURE", "ERROR")
 FIELDS = """
@@ -20,7 +21,7 @@ fragment pr on PullRequest {
   # bodyText is the comment as GitHub shows it, without the markdown and HTML that bots write.
   reviews(last: 20) { nodes { state body: bodyText createdAt author { login __typename } commit { oid } } }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } ... on Team { name } } } }
-  reviewThreads(first: 30) { nodes { isResolved path line comments(first: 3) { nodes { body: bodyText author { login } } } } }
+  reviewThreads(first: 30) { nodes { id isResolved path line } }  # what was said comes after, by id: with_said
   comments(last: 10) { nodes { body: bodyText createdAt author { login } } }
 }
 """
@@ -154,6 +155,26 @@ def ask_stands(pr: dict[str, Any], me: str, asked_at: float) -> bool:
     return me not in since and not any(r["state"] == "APPROVED" for r in since.values())
 
 
+def ask(body: str, fragment: str = "") -> Any:
+    return run_json("gh", "api", "graphql", "-f", f"query=query {{ rateLimit {{ cost }} {body}}}\n{fragment}")["data"]
+
+
+def with_said(prs: list[dict[str, Any]]) -> None:
+    """Puts its first comments on each thread. Asked inside the lists, GitHub prices 30 threads on every PR, whether or not they're there."""
+    threads: dict[str, list[dict[str, Any]]] = {}
+    for pr in prs:
+        for thread in pr["reviewThreads"]["nodes"]:
+            if "comments" not in thread:
+                thread["comments"] = {"nodes": []}
+                threads.setdefault(thread["id"], []).append(thread)
+    ids = list(threads)
+    for at in range(0, len(ids), BY_ID):
+        said = ask(f"nodes(ids: {json.dumps(ids[at:at + BY_ID])}) {{ ... on PullRequestReviewThread {{ id comments(first: 3) {{ nodes {{ body: bodyText author {{ login }} }} }} }} }}\n")
+        for node in filter(None, said["nodes"]):
+            for thread in threads[node["id"]]:
+                thread["comments"] = node["comments"]
+
+
 def fetch(scope: str, now: float, asked: dict[str, float] | None = None, chat_only: bool = False) -> list[dict[str, Any]]:
     """Asked is PRs someone asked you about elsewhere, which GitHub can't search for, and when. Chat_only is for teams where a GitHub request says nothing, as CODEOWNERS adds everyone."""
     asked = asked or {}
@@ -162,8 +183,9 @@ def fetch(scope: str, now: float, asked: dict[str, float] | None = None, chat_on
     bodies += ["".join(f"asked{n}: resource(url: {json.dumps(url)}) {{ ...pr }}\n" for n, url in enumerate(asked))] if asked else []
     # GitHub gives up on a query after 10 seconds with a 502, and all the lists in one query take about that long.
     with ThreadPoolExecutor(len(bodies)) as pool:
-        replies = pool.map(lambda body: run_json("gh", "api", "graphql", "-f", f"query=query {{ viewer {{ login }}\n{body}}}\n{FIELDS}")["data"], bodies)
+        replies = pool.map(lambda body: ask(f"viewer {{ login }}\n{body}", FIELDS), bodies)
     data = {key: value for reply in replies for key, value in reply.items()}
+    with_said([pr for alias in parts for pr in data[alias]["nodes"]] + [pr for n in range(len(asked)) if (pr := data[f"asked{n}"])])
     me = data["viewer"]["login"]
     requested = set() if chat_only else {pr["url"] for pr in data["requested"]["nodes"]}
     found: dict[str, dict[str, Any]] = {}
