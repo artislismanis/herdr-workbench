@@ -612,6 +612,9 @@ class FakeTools:
     def open_below(self, url):
         return [{"html_url": layer} for layer in self.below]
 
+    def open_stack(self, url):
+        return [*(layer["html_url"] for layer in self.open_below(url)), url] if self.in_stack(url) else []
+
     def stack_base(self, url):
         return "main"
 

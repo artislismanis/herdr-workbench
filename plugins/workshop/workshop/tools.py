@@ -1595,6 +1595,25 @@ class Tools:
         layers = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]
         return [layer for layer in takewhile(lambda one: one["number"] != int(number), layers) if layer["state"] == "open"]
 
+    def open_stack(self, url: str) -> list[str]:
+        """The layers of the PR's GitHub stack from the lowest that hasn't merged to the top open one, or none where this PR is in no stack or has merged.
+
+        A layer closed unmerged stays in between, as its commits would still land with those above it.
+        Each link is built from this PR's own, as GitHub's differ once the repo is renamed. Raises where the stack lacks this PR, so that never reads as no stack.
+        """
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        if not (stack := self._stack(url)):
+            return []
+        every = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]
+        layers = [one for one in every if not one.get("merged_at")]
+        while layers and layers[-1]["state"] != "open":
+            layers.pop()
+        if int(number) in (found := [one["number"] for one in layers]):
+            return [f"{url.rstrip('/').rsplit('/', 1)[0]}/{one}" for one in found]
+        if any(one["number"] == int(number) and one.get("merged_at") for one in every):
+            return []
+        raise ToolError(f"GitHub lists {url} in stack {stack['number']}, but not among its open layers.")
+
     def stale_below(self, url: str) -> dict[str, Any] | None:
         """The lowest of those that's behind its own base."""
         for layer in self.open_below(url):
