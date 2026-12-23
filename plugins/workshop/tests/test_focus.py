@@ -69,6 +69,15 @@ class World(unittest.TestCase):
         ):
             patch.start()
             self.addCleanup(patch.stop)
+        # Every source readable and nothing due, so a test breaks only what it names.
+        self.poll()
+        self.event("tick", 600, key="0")
+        for name in (focus.TOP, "snoozed.json", "settled.json"):
+            self.store.write(name, {})
+        home = self.root / "claude" / "plugins"
+        home.mkdir(parents=True)
+        (home / "installed_plugins.json").write_text('{"plugins": {}}', encoding="utf-8")
+        (home / "known_marketplaces.json").write_text("{}", encoding="utf-8")
 
     def run_(self, key="1", step=IMPLEMENT, **fields):
         fields = {"phase": "prompted", "started_at": ago(1), "begun": ago(600)} | fields
@@ -109,21 +118,6 @@ class World(unittest.TestCase):
     def said(self, check):
         return " ".join(line["text"] for line in self.lines() if line["check"] == check)
 
-    def diff(self, lines, commit=True):
-        """A run held for `a.py`, which the other run has changed by this many lines."""
-        work = self.root / "other"
-        git = lambda *argv: subprocess.run(["git", "-C", str(work), "-c", "user.name=a", "-c", "user.email=a@b", *argv], check=True, capture_output=True)
-        subprocess.run(["git", "init", "-q", str(work)], check=True)
-        (work / "a.py").write_text("", encoding="utf-8")
-        git("add", "a.py")
-        git("commit", "-qm", "base")
-        git("update-ref", "refs/remotes/origin/main", "HEAD")
-        if commit:
-            (work / "a.py").write_text("x\n" * lines, encoding="utf-8")
-            git("commit", "-qam", "change", "--allow-empty")
-        self.held(files_planned=["a.py"])
-        self.run_("2", worktree=str(work), files_planned=["a.py"])
-
     def top(self, **fields):
         self.store.write(focus.TOP, {"item": "r/1"})
         return self.run_(**fields)
@@ -154,7 +148,6 @@ def quiet(w, minutes, helper=None):
 def plugin(w, latest):
     w.cfg["repos"]["r"]["path"] = str(w.root / "repo")
     home = w.root / "claude" / "plugins"
-    home.mkdir(parents=True)
     (home / "installed_plugins.json").write_text(json.dumps({"plugins": {"p@m": [{"version": "1.0.0"}]}}), encoding="utf-8")
     (home / "known_marketplaces.json").write_text(json.dumps({"m": {"source": {"repo": "o/r"}}}), encoding="utf-8")
     listed = {".claude-plugin/marketplace.json": {"plugins": [{"name": "p", "source": "./plugins/p"}]}, "plugins/p/.claude-plugin/plugin.json": {"version": latest}}
@@ -217,7 +210,6 @@ CASES = {
     ),
     "held": ([lambda w: w.held()], [lambda w: w.held(minutes=9)]),
     "not_asked": ([lambda w: w.held(step=GATE)], [lambda w: w.held(), lambda w: w.run_(step=GATE, status="waiting")]),
-    "small_diff": ([lambda w: w.diff(3), lambda w: w.diff(0)], [lambda w: w.diff(21), lambda w: w.diff(0, commit=False)]),
     "send_backs": ([lambda w: (w.run_(), w.sent_back(2))], [lambda w: (w.run_(), w.sent_back(1)), lambda w: (w.run_(begun=ago(2)), w.sent_back(2, minutes=5))]),
     "growing": (
         [lambda w: reviewed(w, report(6)), lambda w: reviewed(w, report(6), "half written", step=5)],
@@ -346,7 +338,6 @@ class Command(World):
             "old_plugins": plugins,
             "unlabelled": lambda w: (labels(w, ""), mock.patch.object(focus, "prepare_source", fail))[1],
             "quiet": lambda w: (quiet(w, 20), mock.patch.object(focus.transcripts, "entries", fail))[1],
-            "small_diff": lambda w: (w.diff(1), mock.patch.object(focus, "sh", fail))[1],
             "queue": lambda w: w.store.write(SNAPSHOT, {"repos": {"r": {"error": "no answer", "items": []}}}),
         }
         for check, broken in cases.items():
@@ -360,9 +351,62 @@ class Command(World):
                 lines = self.lines()
                 if patch:
                     patch.stop()
-                unread = [line for line in lines if line["unread"] and line["check"] == check]
+                cannot = dict((found.__name__, what) for found, what in focus.CHECKS)[check]
+                unread = [line for line in lines if line["unread"] and cannot in line["text"]]
                 self.assertTrue(unread and unread[0]["text"].startswith("Can't tell"), lines)
                 self.assertTrue(check == "not_installed" or any(line["check"] == "not_installed" for line in lines))
+
+
+class Unread(World):
+    def unread(self):
+        return [line["text"] for line in self.lines() if line["unread"]]
+
+    def test_the_baseline_has_nothing_unread(self):
+        self.assertEqual(self.unread(), [])
+
+    def test_a_missing_or_wrongly_shaped_source_is_named(self):
+        home = self.root / "claude" / "plugins"
+        cases = [(home / name, text) for name in ("installed_plugins.json", "known_marketplaces.json") for text in (None, "[]")]
+        cases += [(self.store.root / SNAPSHOT, '{"repos": {"r": []}, "prs": {}}'), (self.store.root / SNAPSHOT, '{"repos": {}, "prs": {}}')]
+        for name, text in [(path.relative_to(self.root), text) for path, text in cases]:
+            with self.subTest(name=name, text=text):
+                self.doCleanups()
+                self.setUp()
+                path = self.root / name
+                path.unlink() if text is None else path.write_text(text, encoding="utf-8")
+                self.assertIn(path.name, " ".join(self.unread()))
+
+    def test_a_run_with_no_readable_transcript_is_not_called_quiet(self):
+        for text in (None, "", "not json\n"):
+            with self.subTest(text=text):
+                self.doCleanups()
+                self.setUp()
+                run = self.run_(worktree=str(self.root / "work"), started_at=ago(60))
+                if text is not None:
+                    path = focus.transcripts.transcripts(Path(run.worktree)) / "session.jsonl"
+                    path.parent.mkdir(parents=True)
+                    path.write_text(text, encoding="utf-8")
+                    os.utime(path, (ago(20), ago(20)))
+                self.assertIn("which runs are quiet", " ".join(self.unread()))
+                self.assertNotIn("has been quiet", self.said("quiet"))
+
+    def test_a_stopped_run_and_a_clash_still_print_with_nothing_ever_put_aside(self):
+        for name in ("snoozed.json", "settled.json"):
+            (self.store.root / name).unlink()
+        self.health["mergeable"] = "CONFLICTING"
+        self.pr_run()
+        self.run_("3", status="parked")
+        self.event("parked", 11, key="3")
+        self.assertIn("r/3 has been stopped", self.said("stopped"))
+        self.assertIn("fix-conflict", self.said("clash"))
+
+    def test_a_pr_with_no_run_stays_snoozed_until_it_changes(self):
+        self.health["mergeable"] = "CONFLICTING"
+        self.poll(prs=[{"url": PR, "mine": True, "move": "you", "state": "open", "head": "abc"}])
+        self.store.write("snoozed.json", {PR: {"until": 0, "change": "open|abc"}})
+        self.assertEqual(self.said("clash"), "")
+        self.store.write("snoozed.json", {PR: {"until": 0, "change": "open|old"}})
+        self.assertIn("fix-conflict", self.said("clash"))
 
 
 class Who(unittest.TestCase):

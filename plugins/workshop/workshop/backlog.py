@@ -39,9 +39,13 @@ def waiting_since(items: list[dict[str, Any]], before: list[dict[str, Any]], now
 def github_repo(path: Path) -> str:
     """owner/name from the checkout's origin, or nothing without one."""
     try:
-        return "/".join(re.split("[:/]", run("git", "remote", "get-url", "origin", cwd=path).strip().removesuffix(".git"))[-2:]) if path.is_dir() else ""
+        return slug_of(run("git", "remote", "get-url", "origin", cwd=path)) if path.is_dir() else ""
     except ToolError:
         return ""
+
+
+def slug_of(url: str) -> str:
+    return "/".join(re.split("[:/]", url.strip().removesuffix(".git"))[-2:])
 
 
 def pr_scope(cfg: dict[str, Any]) -> str:

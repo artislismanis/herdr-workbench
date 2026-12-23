@@ -10,27 +10,28 @@ from pathlib import Path
 from typing import Any
 
 from .. import transcripts, updates
-from ..backlog import github_repo
+from ..backlog import github_repo, slug_of
 from ..basewatch import BASE_RED
 from ..boardview import change_of
 from ..engine import Engine
-from ..engine_base import STOPS, _sorts_findings, bare, ci_state, delivers, files_of, shared
+from ..engine_base import STOPS, _sorts_findings, ci_state, delivers
 from ..launch import being_prepared, prepare_source, running
 from ..pipeline import whole
 from ..review import findings
-from ..settle import asleep, load
+from ..settle import SETTLED, SNOOZED, asleep
 from ..shell import ToolError, run as sh
 from ..sources import needs_labels
-from ..store import SNAPSHOT, Run, stamp
+from ..store import SNAPSHOT, Run, run_from, stamp
 from ..tools import owner_repo
 from . import Command
 
 TOP = "top.json"  # {"item": "repo/key"}. focus.json is the board's
-# Minutes, but for the counts `send_backs`, `rework` and `growing`, and `small_diff` in changed lines
-DEFAULTS = {"send_backs": 2, "quiet": 15, "held": 10, "stopped": 10, "top_item": 10, "slow_step": 30, "ready": 5, "rework": 6, "growing": 6, "small_diff": 20}
+# Minutes, but for the counts `send_backs`, `rework` and `growing`
+DEFAULTS = {"send_backs": 2, "quiet": 15, "held": 10, "stopped": 10, "top_item": 10, "slow_step": 30, "ready": 5, "rework": 6, "growing": 6}
 MOVES = ("claimed", "step", "sent_back", "passed", "answered", "approved", "finished", "intervened")
 STEERS = ("answer", "retry", "pass", "reject", "override", "talk")
 BUSY = ("running", "waiting")
+BROKEN = (*STOPS, TypeError, AttributeError)  # the last two are a file of the wrong shape
 
 
 def check_settings(table: Any) -> str:
@@ -44,12 +45,33 @@ def ref(run: Run) -> str:
     return f"{run.repo}/{run.key}"
 
 
+def sound(source: object, build: Callable[[], Any]) -> Any:
+    """What `build` makes of a source, or a failure that names it."""
+    try:
+        return build()
+    except BROKEN as failed:
+        raise ToolError(f"{source} can't be read: {failed}") from failed
+
+
+def loaded(path: Path) -> dict[str, Any]:
+    return sound(path, lambda: dict(json.loads(path.read_text(encoding="utf-8")).items()))
+
+
+def or_nothing(path: Path, broken: list[ToolError]) -> dict[str, Any]:
+    """For a file of what was put aside: a check still prints what it finds, then says it can't tell."""
+    try:
+        return loaded(path)
+    except ToolError as failed:
+        broken.append(failed)
+        return {}
+
+
 def step_of(run: Run) -> dict[str, Any]:
     return run.current or {"id": "", "kind": ""}
 
 
 class Look:
-    """What the checks share, each read once. A read that fails raises again in every check that asks for it."""
+    """What the checks share. A read that fails raises again in every check that asks for it."""
 
     def __init__(self, engine: Engine, cfg: dict[str, Any], pool: ThreadPoolExecutor) -> None:
         self.engine, self.cfg, self.pool, self.now = engine, cfg, pool, engine.clock()
@@ -64,44 +86,64 @@ class Look:
 
     @cached_property
     def runs(self) -> list[Run]:
-        return self.engine.store.all()
+        return [sound(path, lambda: run_from(path.read_text(encoding="utf-8"))) for path in sorted((self.engine.store.root / "runs").glob("*.json"))]
 
     @cached_property
     def going(self) -> list[Run]:
+        self.runs  # names a damaged run file, which `running` would not
         return running(self.engine)
 
     @cached_property
     def events(self) -> list[dict[str, Any]]:
-        return self.engine.store.history()
+        path = self.engine.store.root / "events.jsonl"
+
+        def build() -> list[dict[str, Any]]:
+            *ended, _ = path.read_text(encoding="utf-8").split("\n")  # the last may be half written
+            found = [json.loads(line) for line in ended if line.strip()]
+            if not found or not all(isinstance(e, dict) and "type" in e and "at" in e for e in found):
+                raise ValueError("it holds no events, or a line that isn't one")
+            return found
+
+        return sound(path, build)
 
     def of(self, run: Run, kind: str) -> list[dict[str, Any]]:
         return [e for e in self.events if e["type"] == kind and (e["repo"], e["key"]) == (run.repo, run.key) and stamp(e["at"]) >= int(run.begun)]
 
     @cached_property
     def snapshot(self) -> dict[str, Any]:
-        return self.engine.store.read(SNAPSHOT)
+        path = self.engine.store.root / SNAPSHOT
+        found = loaded(path)
+        return sound(path, lambda: {"repos": {name: dict(found["repos"][name].items()) for name in self.cfg["repos"]}, "prs": dict(found["prs"].items())})
 
     def items(self) -> Iterator[tuple[str, dict[str, Any]]]:
         """Each open ticket of a repo in the config, from the last poll."""
-        for name in self.cfg["repos"]:
-            polled = self.snapshot.get("repos", {}).get(name, {})
+        for name, polled in self.snapshot["repos"].items():
             if polled.get("error"):
                 raise ToolError(f"the last poll of {name} failed: {polled['error']}")
             yield from ((name, item) for item in polled.get("items", []))
 
     def queued(self) -> list[tuple[str, str]]:
+        self.runs
         return [(name, item["key"]) for name, item in self.items() if item["column"] == "queued" and not self.engine.store.exists(name, item["key"]) and not being_prepared(self.engine, name, item["key"])]
 
     @cached_property
     def slugs(self) -> dict[str, str]:
         """owner/name of each repo in the config that has a GitHub checkout, by its name."""
-        found = {name: github_repo(Path(repo["path"]).expanduser()) for name, repo in self.cfg["repos"].items() if repo.get("path")}
-        return {name: slug for name, slug in found.items() if slug}
+        found = {}
+        for name, repo in self.cfg["repos"].items():
+            if not repo.get("path"):
+                continue
+            path = Path(repo["path"]).expanduser()
+            if slug := github_repo(path):
+                found[name] = slug
+            elif "origin" in sound(path, lambda: sh("git", "remote", cwd=path)).split():  # a checkout with no origin is not on GitHub
+                raise ToolError(f"{path} can't be read: its origin")
+        return found
 
     @cached_property
     def prs(self) -> dict[str, str]:
         """Your open PRs and those of unlanded runs, by URL, each with its repo's name in the config."""
-        polled = self.snapshot.get("prs", {})
+        polled = self.snapshot["prs"]
         if polled.get("error"):
             raise ToolError(f"the last poll of pull requests failed: {polled['error']}")
         found = {run.pr: run.repo for run in self.runs if run.pr and delivers(run) and not (run.landed or run.merged_by)}
@@ -136,7 +178,10 @@ class Look:
 
 def top_of(look: Look) -> tuple[str, Run | None, int | None]:
     """The top item, its run and the minutes since it last moved."""
-    item = look.engine.store.read(TOP).get("item", "")
+    path = look.engine.store.root / TOP
+    if not path.exists():
+        raise ToolError(f"{path} isn't there: `workshop focus --top <repo>/<key>` writes it")
+    item = loaded(path).get("item", "")
     name, _, key = item.partition("/")
     found = next((run for k in (key, f"prep-{key}") for run in look.runs if (run.repo, run.key) == (name, k)), None)
     moved = max((stamp(e["at"]) for e in look.events if found and e["type"] in MOVES and (e["repo"], e["key"]) == (found.repo, found.key)), default=0.0)
@@ -151,7 +196,7 @@ def top(look: Look) -> Iterator[str]:
     elif run and (run.landed == "merged" or run.merged_by):
         yield f"Top item {item} has landed. Set the next: `workshop focus --top <repo>/<key>`"
     elif not run or run.status not in BUSY or run.landed:
-        yield f"Top item {item} has no live run: {f'{run.label} at {step_of(run)['id']}' if run else 'none started'}"
+        yield f"Top item {item} has no live run: {' at '.join(filter(None, (run.label, step_of(run)['id']))) if run else 'none started'}"
     elif minutes is not None and minutes > look.limits["top_item"]:
         yield f"Top item {item} is at {step_of(run)['id'] or run.label} and last moved {minutes} minutes ago"
 
@@ -164,38 +209,47 @@ def red_base(look: Look) -> Iterator[str]:
             yield f"{name}: `{base}` is red: {', '.join(red)}"
 
 
-def snoozed(look: Look, run: Run, held: dict[str, dict[str, Any]]) -> bool:
-    """The board snoozes a run with a PR under the PR's URL, and any other under its own name."""
-    if (key := ref(run)) in held and asleep(held[key], change_of(run), look.now):
+def snoozed(look: Look, run: Run | None, url: str, held: dict[str, dict[str, Any]]) -> bool:
+    """The board snoozes a PR, with its run or without, under its URL, and any other run under its own name."""
+    if run and (key := ref(run)) in held and asleep(held[key], change_of(run), look.now):
         return True
-    if run.pr not in held:
+    if url not in held:
         return False
-    pr = next((item for item in look.snapshot.get("prs", {}).get("items", []) if item["url"] == run.pr), {})
-    return asleep(held[run.pr], f"{pr.get('state')}|{pr.get('head')}|{change_of(run)}", look.now)
+    pr = next((item for item in look.snapshot["prs"].get("items", []) if item["url"] == url), {})
+    change = f"{pr.get('state')}|{pr.get('head')}" + (f"|{change_of(run)}" if run else "")
+    return asleep(held[url], change, look.now)
 
 
 def stopped(look: Look) -> Iterator[str]:
-    hold = load(look.engine.store)
+    broken: list[ToolError] = []
+    aside, settled = (or_nothing(look.engine.store.root / name, broken) for name in (SNOOZED, SETTLED))
     for run in look.runs:
         key = ref(run)
-        if run.status != "parked" or run.landed or run.on_data or key in hold.settled or snoozed(look, run, hold.snoozed):
+        if run.status != "parked" or run.landed or run.on_data or key in settled or snoozed(look, run, run.pr, aside):
             continue
         since = max((stamp(e["at"]) for e in look.of(run, "parked")), default=run.begun)
         if minutes := look.past(since, "stopped"):
             yield f'{key} has been stopped for {minutes} minutes: `workshop explain {key}`, then `workshop retry {key} "<note>"`'
+    if broken:
+        raise broken[0]
 
 
 def quiet(look: Look) -> Iterator[str]:
+    broken: list[str] = []
     for run in look.going:
         step = step_of(run)
-        if step["kind"] != "agent" or step.get("interactive") or run.your_turn or not (run.phase and run.worktree):
+        if step["kind"] != "agent" or step.get("interactive") or run.your_turn or not (run.phase and run.worktree and look.past(run.started_at, "quiet")):
             continue
-        newest = run.started_at
-        for log in transcripts.transcripts(Path(run.worktree)).rglob("*.jsonl"):  # rglob: helpers write under subagents/
-            if log.stat().st_mtime > newest:
-                newest = max([newest, *(at for entry in transcripts.entries(log) if (at := transcripts.when(entry)))])
-        if minutes := look.past(newest, "quiet"):
+        folder = transcripts.transcripts(Path(run.worktree))
+        logs = list(folder.rglob("*.jsonl"))  # rglob: helpers write under subagents/
+        newer = [log for log in logs if log.stat().st_mtime > run.started_at]
+        times = sound(folder, lambda: [at for log in newer for entry in transcripts.entries(log) if (at := transcripts.when(entry))])
+        if not logs or newer and not times:
+            broken.append(f"{folder} can't be read: no transcript with a time in it")
+        elif minutes := look.past(max([run.started_at, *times]), "quiet"):
             yield f"{ref(run)} has been quiet for {minutes} minutes at {step['id']}: read pane {run.step_pane or run.pane}"
+    if broken:
+        raise ToolError("; ".join(broken))
 
 
 def double(look: Look) -> Iterator[str]:
@@ -209,10 +263,17 @@ def double(look: Look) -> Iterator[str]:
 
 
 def clash(look: Look) -> Iterator[str]:
+    broken: list[ToolError] = []
     for url, _, health in look.open_prs():
-        clearing = any(run.status in BUSY and (run.fixing or run.resolving or delivers(run) and (step_of(run)["kind"] == "ci" or step_of(run)["id"] in ("restack", "fix-conflict"))) for run in look.on(url))
-        if health["mergeable"] == "CONFLICTING" and not clearing:
+        runs = look.on(url)
+        clearing = any(run.status in BUSY and (run.fixing or run.resolving or delivers(run) and (step_of(run)["kind"] == "ci" or step_of(run)["id"] in ("restack", "fix-conflict"))) for run in runs)
+        if health["mergeable"] != "CONFLICTING" or clearing or any(run.status == "parked" for run in runs):
+            continue
+        aside = or_nothing(look.engine.store.root / SNOOZED, broken)
+        if not any(snoozed(look, run, url, aside) for run in runs or [None]):
             yield f"{url} clashes with its base: `workshop fix-conflict {url}`"
+    if broken:
+        raise broken[0]
 
 
 def held(look: Look) -> Iterator[str]:
@@ -225,24 +286,6 @@ def not_asked(look: Look) -> Iterator[str]:
     for run in look.runs:
         if run.on_hold and step_of(run)["kind"] == "gate":
             yield f"{ref(run)} has a plan for you that is held for {run.waits_on}, so it isn't on your list"
-
-
-def small_diff(look: Look) -> Iterator[str]:
-    for run in look.runs:
-        if not (run.on_hold and look.engine.store.exists(run.repo, run.waits_on)):
-            continue
-        other = look.engine.store.load(run.repo, run.waits_on)
-        since = f"origin/{other.base}"
-        if not other.worktree or not int(sh("git", "-C", other.worktree, "rev-list", "--count", f"{since}..HEAD")):
-            continue
-        changed = sh("git", "-C", other.worktree, "diff", "--name-only", f"{since}...HEAD").splitlines()
-        # Not `sharing`, which saves what it reads, and only the tick holds the lock for that.
-        if not (path := shared(files_of(look.engine.store, run), files_of(look.engine.store, other) + changed)):
-            continue
-        stats = sh("git", "-C", other.worktree, "diff", "--numstat", f"{since}...HEAD", "--", bare(path).split("#")[0]).splitlines()
-        lines = sum(int(n) if n.isdigit() else look.limits["small_diff"] + 1 for row in stats for n in row.split("\t")[:2])
-        if lines <= look.limits["small_diff"]:
-            yield f"{ref(run)} is held for {path}, where {run.waits_on} has changed {lines} lines"
 
 
 def send_backs(look: Look) -> Iterator[str]:
@@ -305,7 +348,7 @@ def early(look: Look) -> Iterator[str]:
 def ready(look: Look) -> Iterator[str]:
     for url, name, health in look.open_prs():
         at = look.passed(url, name, health["head"])
-        if at and not look.checking(url) and ci_state(health["checks"]) == "passed" and look.past(max(at, look.engine.tools.checks_done(url)), "ready"):
+        if at and health["mergeable"] != "CONFLICTING" and not look.checking(url) and ci_state(health["checks"]) == "passed" and look.past(max(at, look.engine.tools.checks_done(url)), "ready"):
             yield f"{url} is checked and green but not merged: `workshop merge {url}`"
 
 
@@ -322,14 +365,14 @@ def version(text: Any) -> tuple[int, ...]:
 
 def old_plugins(look: Look) -> Iterator[str]:
     home = transcripts.claude_config() / "plugins"
-    if not (home / "installed_plugins.json").exists():
-        return
-    installed = json.loads((home / "installed_plugins.json").read_text(encoding="utf-8"))["plugins"]
-    markets = json.loads((home / "known_marketplaces.json").read_text(encoding="utf-8"))
+    installed_at, markets_at = home / "installed_plugins.json", home / "known_marketplaces.json"
+    installed = sound(installed_at, lambda: dict(loaded(installed_at)["plugins"].items()))
+    markets = sound(markets_at, lambda: {market: dict(found["source"].items()) for market, found in loaded(markets_at).items()})
     for name, slug in look.slugs.items():
         repo = look.cfg["repos"][name]
         path = Path(repo["path"]).expanduser()
-        if not (ours := [market for market, found in markets.items() if found["source"].get("repo") == slug or found["source"].get("path") == str(path)]):
+        ours = [market for market, source in markets.items() if source.get("repo") == slug or source.get("path") == str(path) or "github.com" in (url := source.get("url", "")) and slug_of(url) == slug]
+        if not ours:
             continue
         base = repo.get("base", "main")
         sh("git", "fetch", "--quiet", "origin", base, cwd=path, timeout=60)
@@ -338,7 +381,9 @@ def old_plugins(look: Look) -> Iterator[str]:
             there = sh("git", "ls-tree", "--name-only", f"origin/{base}", file, cwd=path).strip()
             return json.loads(sh("git", "show", f"origin/{base}:{file}", cwd=path)) if there else {}
 
-        for plugin in read(".claude-plugin/marketplace.json").get("plugins", []):
+        if "plugins" not in (listed := read(".claude-plugin/marketplace.json")):
+            raise ToolError(f"{path} can't be read: origin/{base} has no list of plugins")
+        for plugin in listed["plugins"]:
             source = plugin.get("source")
             manifest = read(f"{source.removeprefix('./').rstrip('/')}/.claude-plugin/plugin.json".lstrip("/")) if isinstance(source, str) else {}
             latest = manifest.get("version") or plugin.get("version")
@@ -370,7 +415,7 @@ def free_slot(look: Look) -> Iterator[str]:
 CHECKS: tuple[tuple[Callable[[Look], Iterator[str]], str], ...] = (
     (top, "where the top item is"), (red_base, "whether a base branch is red"), (stopped, "which runs are stopped"),
     (quiet, "which runs are quiet"), (double, "whether two runs share a PR"), (clash, "which PRs clash"),
-    (held, "which runs are held"), (not_asked, "which plans are off your list"), (small_diff, "how much a held run really shares"),
+    (held, "which runs are held"), (not_asked, "which plans are off your list"),
     (send_backs, "which runs were sent back"), (growing, "whether a review's faults grow"), (rework, "how much rework there is"),
     (slow_step, "which steps are slow"), (cap, "how many runs are going"), (load_high, "how high the load is"),
     (early, "which passes came early"), (ready, "which PRs are ready to land"), (not_installed, "whether workshop is installed"),
@@ -379,14 +424,14 @@ CHECKS: tuple[tuple[Callable[[Look], Iterator[str]], str], ...] = (
 )
 
 
-def one(look: Look, check: Callable[[Look], Iterator[str]], cannot: str) -> list[dict[str, Any]]:
-    found: list[dict[str, Any]] = []
+def one(look: Look, check: Callable[[Look], Iterator[str]]) -> tuple[list[str], str]:
+    """What the check found, and why it couldn't tell the rest."""
+    found: list[str] = []
     try:
-        for text in check(look):
-            found.append({"check": check.__name__, "text": text, "unread": False})
-    except STOPS as failed:
-        found.append({"check": check.__name__, "text": f"Can't tell {cannot}: {failed}", "unread": True})
-    return found
+        found.extend(check(look))
+    except BROKEN as failed:
+        return found, str(failed)
+    return found, ""
 
 
 def report(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -394,12 +439,21 @@ def report(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
     with ThreadPoolExecutor(8) as reads, ThreadPoolExecutor(len(CHECKS)) as checks:
         look = Look(engine, cfg, reads)
         for shared in ("runs", "going", "events", "snapshot", "slugs"):  # once, not once in each thread that asks first
-            with suppress(*STOPS):  # each check that asks for it reads again, and says it can't tell
+            with suppress(*BROKEN):  # each check that asks for it reads again, and says it can't tell
                 getattr(look, shared)
-        lines = [line for found in checks.map(lambda pair: one(look, *pair), CHECKS) for line in found]
+        lines: list[dict[str, Any]] = []
+        unread: dict[str, dict[str, Any]] = {}  # one line for each failure, however many checks it cost
+        for (check, cannot), (found, why) in zip(CHECKS, checks.map(lambda pair: one(look, pair[0]), CHECKS)):
+            lines += [{"check": check.__name__, "text": text, "unread": False} for text in found]
+            if why:
+                if why not in unread:
+                    lines.append(unread.setdefault(why, {"check": check.__name__, "text": [], "unread": True}))
+                unread[why]["text"].append(cannot)
+        for why, line in unread.items():
+            line["text"] = f"Can't tell {', '.join(line['text'])}: {why}"
         try:
             item, run, minutes = top_of(look)
-        except STOPS:  # the `top` check has said so
+        except BROKEN:  # the `top` check has said so
             item, run, minutes = "", None, None
     return {"top": {"item": item, "step": step_of(run)["id"] if run else "", "minutes": minutes} if item else None, "lines": lines}
 

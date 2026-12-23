@@ -6,6 +6,8 @@
 
 A line that starts `Can't tell` means a read failed. Treat it as unchecked, never as a pass.
 
+A missing, empty or wrongly shaped source counts as failed. So a new install prints it until the files `focus` reads exist.
+
 ### The lines, worst first
 
 | Check | It prints when | What to do |
@@ -15,10 +17,9 @@ A line that starts `Can't tell` means a read failed. Treat it as unchecked, neve
 | `stopped` | A run has been stopped for longer than `stopped`, and isn't snoozed, settled or waiting on data | `workshop retry` with a note |
 | `quiet` | An agent and its helpers have logged nothing for longer than `quiet` | Read its pane |
 | `double` | Two running runs are on one pull request | Stop one |
-| `clash` | A pull request clashes with its base, and nothing is clearing it | `workshop fix-conflict` |
+| `clash` | A pull request clashes with its base. Nothing is clearing it, no run on it is stopped and it isn't snoozed | `workshop fix-conflict` |
 | `held` | A run has been held for a file for longer than `held` | `workshop pass`, if they share little |
 | `not_asked` | A plan waits on the files of another run, so `workshop needs-you` leaves it out | Lift the hold or tell the person |
-| `small_diff` | A run is held for a file, and the run it waits on changed `small_diff` lines of it or fewer | `workshop pass` |
 | `send_backs` | A running run was sent back `send_backs` times or more | Ship it, change the design or drop it |
 | `growing` | A review sent a run back with `growing` blocking faults or more. You have not answered or retried it since | Change the design |
 | `rework` | More than `rework` send-backs in the last hour | Find what they share |
@@ -26,7 +27,7 @@ A line that starts `Can't tell` means a read failed. Treat it as unchecked, neve
 | `cap` | More runs are going than `max_active` | Start nothing |
 | `load_high` | Load is over the number of cores | Start nothing |
 | `early` | A pull request has a pass while another review or fix of it runs | Wait |
-| `ready` | An independent review passed the commit at its head, and checks have been green for longer than `ready` | `workshop merge` |
+| `ready` | The pull request has no clash, and an independent review passed its head commit. Checks have been green for longer than `ready` | `workshop merge` |
 | `not_installed` | Merged commits of workshop aren't installed | `workshop update` |
 | `old_plugins` | A plugin from a repo in your config has a newer version | `claude plugin update` |
 | `unlabelled` | A queued ticket lacks a size or risk label | Add them |
@@ -37,7 +38,7 @@ A line that starts `Can't tell` means a read failed. Treat it as unchecked, neve
 
 ### Limits
 
-Set any of them in a `[focus]` table. Most limits are in minutes. `send_backs`, `rework` and `growing` are counts. `small_diff` is in changed lines.
+Set any of them in a `[focus]` table. Most limits are in minutes. `send_backs`, `rework` and `growing` are counts.
 
 | Setting | Default |
 | --- | --- |
@@ -50,4 +51,3 @@ Set any of them in a `[focus]` table. Most limits are in minutes. `send_backs`, 
 | `ready` | 5 |
 | `rework` | 6 |
 | `growing` | 6 |
-| `small_diff` | 20 |

@@ -44,7 +44,7 @@ Act on each line `workshop focus` prints in the same look. Set the top item, the
 
 At each look, work in this order.
 
-1. Check the top run is building. A hold, a cap or a stop can block it. Act on a block you see at two looks in a row. That is within 10 minutes. Drop, pause or reorder the blocker.
+1. Check the top run is building. A hold, a cap or a stop can block it. Act on a block in the same look. Drop, pause or reorder the blocker.
 2. Clear stops and holds. A gate, or a conflict fix waiting to push, still waits for the person's go.
 3. Act on a run with no progress for 15 minutes. Read its pane and unblock it. A report alone does not count.
 4. Fill each spare slot with `workshop start <repo> <key>`, under the cap and load rules below.
