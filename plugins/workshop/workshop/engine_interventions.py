@@ -731,6 +731,7 @@ class Interventions:
         tasks = next((s for s in steps if s["id"] == "tasks"), None)
         if run.status == "done" or run.on_a_pr or run.merged_by or not tasks or not (run.worktree and Path(run.worktree).is_dir() and self._report(run, tasks).exists()):
             raise KeyError(f"{run.key} didn't stop at a review's round cap, and has no plan to make again")
+        self._look_alikes(run)  # a tag makes the count below 0
         if self.tools.own_commits(Path(run.worktree), run.below_head or f"origin/{run.base}"):
             raise KeyError(f"{run.key} has commits and didn't stop at a review's round cap, so it can't be planned again")
         return self._send_back(run, note, "tasks", stopped=True, prompt=tasks["prompt"], what="rethink")
