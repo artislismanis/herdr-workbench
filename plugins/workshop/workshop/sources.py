@@ -617,7 +617,8 @@ class JiraSource:
         bug = (f.get("issuetype") or {}).get("name", "").lower() == "bug"
         return Ticket(key, f["summary"], body, f"{self.base}/browse/{key}", bug=bug, design_file=attached.get("design.md", ""), requirements_file=attached.get("requirements.md", ""), description=f.get("description") or "")
 
-    def _sections(self, attached: dict[str, str]) -> list[str]:
+    @staticmethod
+    def _sections(attached: dict[str, str]) -> list[str]:
         """A section too long for the description is attached in full, and the agent needs all of it. The newest copy of each wins."""
         names = {f"{name.lower()}.md": name for name in SECTIONS}
         return [f"## {names[name]} in full, from {name}\n\n{text}" for name, text in attached.items()]

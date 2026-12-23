@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -26,10 +27,10 @@ from workshop import ticket_copy  # noqa: E402
 from workshop.engine_base import STOPS  # noqa: E402
 from workshop.launch import config  # noqa: E402
 from workshop.outcomes import merged_prs  # noqa: E402
-from workshop.pipeline import state_root  # noqa: E402
+from workshop.pipeline import SECTIONS, state_root  # noqa: E402
 from workshop.shadow import claims  # noqa: E402
 from workshop.shell import run_json  # noqa: E402
-from workshop.sources import Comment, make_source  # noqa: E402
+from workshop.sources import Comment, JiraSource, make_source  # noqa: E402
 from workshop.store import read_jsonl  # noqa: E402
 from workshop.transcripts import claude_config  # noqa: E402
 
@@ -94,20 +95,36 @@ def reviewed(events: list[dict[str, Any]], escape: dict[str, Any], checkout: Pat
     return fork, head
 
 
-def ticket(folder: Path, comments: list[Comment]) -> str:
+def described(read: dict[str, Any]) -> str:
+    """The body of a run's copy up to its comments: the description, then the files attached to a Jira ticket. The copy
+    doesn't say which file comes first, so both orders are tried."""
+    files = {f"{name.lower()}.md": text for name in SECTIONS if (text := read.get(f"{name.lower()}_file"))}
+    parts = JiraSource._sections(files)
+    for order in (parts, parts[::-1]):
+        if read["body"].startswith(whole := "\n\n".join([read["description"], *order])):
+            return whole
+    raise ValueError("the body of the copy doesn't start with its description and attached files")
+
+
+def ticket(folder: Path, comments: Callable[[], list[Comment]]) -> str:
     """The ticket of a run without its comments, which a source joins on as `<author>: <text>`. The parts workshop added
-    after them stay. Only the run's copy says where the ticket ends, so without one that fits, LEFT_OUT stands in."""
+    after them stay. Only the run's copy says where the ticket ends, so without one that fits, LEFT_OUT stands in. A copy
+    with no `description` field is cut at the first comment the source still has."""
     text = (folder / "brief.md").read_text(encoding="utf-8")
     try:
         read = json.loads((folder / ticket_copy.FILE).read_text(encoding="utf-8"))["ticket"]
-        written = f"# {read['key']}: {read['title']}\n\n{read['body']}\n".replace("\r\n", "\n")
+        title = f"# {read['key']}: {read['title']}\n\n"
+        written = f"{title}{read['body']}\n".replace("\r\n", "\n")
+        alone = f"{title}{described(read)}".replace("\r\n", "\n") if read.get("description") is not None else None
     except (OSError, ValueError, KeyError, TypeError):  # none, or a damaged one, as in ticket_copy.kept
         return LEFT_OUT
     added = text.removeprefix(written)
     if not text.startswith(written) or added and not ADDED.match(added, 1):
         return LEFT_OUT
-    starts = [at for c in comments if c.who and (at := written.find(f"\n\n{c.who}: ")) >= 0]
-    return written[: min(starts)].rstrip() + "\n" + added if starts else text
+    if alone is None:
+        starts = [at for c in comments() if c.who and (at := written.find(f"\n\n{c.who}: ")) >= 0]
+        alone = written[: min(starts, default=None)]
+    return alone.rstrip() + "\n" + added
 
 
 def told(escape: dict[str, Any], checkout: Path) -> str:
@@ -178,7 +195,7 @@ def make(events: list[dict[str, Any]], pr: str, by: str, fault: str) -> Path:
     checkout = Path(cfg["repos"][repo]["path"]).expanduser().resolve()
     fork, head = reviewed(events, escape, checkout)
     folder = state_root() / "runs" / f"{repo}--{key}"
-    brief = ticket(folder, make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).comments(key, 0))
+    brief = ticket(folder, lambda: make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).comments(key, 0))
     fault = fault or told(escape, checkout)
 
     name = f"{repo}-{Path(pr).name}-" + ("reverted" if escape["type"] == "reverted" else f"fixed-by-{Path(escape['by']).name}")
