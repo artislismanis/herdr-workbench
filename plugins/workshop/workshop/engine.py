@@ -357,7 +357,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         ticket = self.source_for(run).get(run.key)
         title, body = f"{ticket.key}: {ticket.title}", ""
         if "pr-text" in [s["id"] for s in run.pipeline["steps"]]:
-            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run))
+            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run), self._gaps(run))
             if problem:
                 step = run.current
                 report = self._fail_step(run, step, problem)

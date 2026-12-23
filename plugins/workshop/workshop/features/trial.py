@@ -1,7 +1,7 @@
-"""A step's trial of a second model: the draw, the figures by arm and when a result is overdue a read. See trial.md."""
+"""A step's trial of a second model or prompt: the draw, the figures by arm and when a result is overdue a read. See trial.md."""
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -17,6 +17,7 @@ EVENTS = {"trial_read": Event("2026-12-22", "`workshop stats --by-arm` printed t
 PASSED = ("PASS", "READY", "DONE", "FIXED", "REPLIED", "REWORK", "TALK", "TALK_LARGE", "RERUN")  # the round did its job
 UNGRADED = ("APPROVE", "COMMENT", "REQUEST_CHANGES", "SKIPPED", "", None)  # no pass or fail of the round, as a review verdict judges the PR
 STOPPING = ("BLOCKED", "CHANGES_NEEDED", "FAILED", "NOT_SHOWN", "COULD_NOT_RUN", "NEEDS_YOU", "RERUN", "REJECTED")  # a `done` the run can stop after
+LATER = ("second_checks", "second_check_bugs", "ci_failures", "follow_up_fixes")  # the bugs found after the review, and the PRs checked
 NOT_ASKING = re.compile(BUDGET + r"|\S+ needs your approval\.\Z|The report needs your go: ")  # a wait for the budget or at a gate
 NO_ARM = "No run has an arm yet. Set `trial` on a step: see docs/reference/pipelines.md."
 
@@ -25,7 +26,7 @@ def draw(step: dict[str, Any]) -> dict[str, Any]:
     """The arm a step of a run keeps, as its step events carry it."""
     trial = step["trial"]
     arm = "trial" if scoring.RNG.random() * 100 < trial["share"] else "main"
-    return {"arm": arm, "model": trial["model"] if arm == "trial" else step.get("model", ""), "share": trial["share"]}
+    return {"arm": arm, "model": (arm == "trial" and trial.get("model")) or step.get("model", ""), "share": trial["share"]}
 
 
 def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, str], tuple[str, str]] = lambda step, model: (step, model)) -> list[dict[str, Any]]:
@@ -34,8 +35,9 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
 
     def row(step: str, arm: str, model: str) -> dict[str, Any]:
         label, model = named(step, model)
-        return found.setdefault((label, arm, model), {"runs": 0, "verdicts": 0, "passed": 0, "stops": 0, "failed_starts": 0, "spent": []})
+        return found.setdefault((label, arm, model), {"runs": 0, "verdicts": 0, "passed": 0, "stops": 0, "failed_starts": 0, **dict.fromkeys(LATER, 0), "spent": []})
 
+    built: dict[tuple[str, str], list[tuple[str, str, str]]] = {}  # by PR, the rows of the run that opened it
     for attempts in claims(events).values():
         for attempt in attempts:
             arms: dict[str, tuple[str, str]] = {}  # the arm in force for each step, from its first one on
@@ -63,6 +65,11 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                     skipped.discard(step)
                 elif e["type"] in ("step", "spent", "parked", "waiting") and e["at"][:10] >= since:
                     mine.setdefault((step, *arms[step]), []).append(e)
+            drawn = [(step, *arm) for step, arm in arms.items()]
+            built.update({(e["repo"], e["pr"]): drawn for e in attempt if drawn and e["type"] == "step" and e.get("pr")})
+            if failed := sum(e["type"] == "step" and e["step"] == "ci" and e.get("verdict") == "FAILED" and e["at"][:10] >= since for e in attempt):
+                for key in drawn:
+                    row(*key)["ci_failures"] += failed
             for key, some in mine.items():
                 sums = row(*key)
                 ended = [e["verdict"] for e in some if e["type"] == "step" and e.get("verdict") not in UNGRADED]
@@ -71,6 +78,23 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                 sums["passed"] += sum(verdict in PASSED for verdict in ended)
                 sums["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and not NOT_ASKING.match(e["reason"]) for e in some)
                 sums["spent"] += [e for e in some if e["type"] == "spent"]
+    numbered = {(repo, "rev-" + pr.rsplit("/", 1)[-1]): (repo, pr) for repo, pr in built}
+    checked: defaultdict[tuple[str, str], set[str]] = defaultdict(set)  # by PR, the second check's blocking findings
+    fixes: set[tuple[str, str, str]] = set()
+    for e in events:
+        if e["at"][:10] < since:
+            continue
+        if e["type"] == "independent_verdict" and (pr := numbered.get((e["repo"], e["key"]))):
+            checked[pr].update(e["blocking"])
+        elif e["type"] == "followed_up" and (e["repo"], e["pr"]) in built:
+            fixes.add((e["repo"], e["pr"], e["fix"]))
+    for pr, bugs in checked.items():
+        for key in built[pr]:
+            row(*key)["second_checks"] += 1
+            row(*key)["second_check_bugs"] += len(bugs)
+    for repo, pr, _ in fixes:
+        for key in built[repo, pr]:
+            row(*key)["follow_up_fixes"] += 1
     return [_row(*key, sums) for key, sums in sorted(found.items())]
 
 
@@ -95,6 +119,8 @@ def render(found: Iterable[dict[str, Any]]) -> str:
             said += [f"pass rate {rate}", f"{row['stops']} stops for you", f"{row['rounds']} rounds", f"${row['usd'] / runs:.2f}{unpriced} and {row['minutes'] / runs:.1f} min a run"]
         if row["failed_starts"]:
             said.append(f"{row['failed_starts']} failed starts")
+        if runs or any(row[name] for name in LATER):
+            said.append(f"later bugs: {row['second_check_bugs']} from the second check of {row['second_checks']} PRs, {row['ci_failures']} CI failures, {row['follow_up_fixes']} follow-up fixes")
         lines.append(f"  {row['arm']} {row['model'] or 'default'}: {', '.join(said)}")
     return "\n".join(lines) or NO_ARM
 

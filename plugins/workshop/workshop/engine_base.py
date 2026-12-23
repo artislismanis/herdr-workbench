@@ -269,7 +269,7 @@ def _agreed_as(found: dict[str, Any]) -> str:
     return f"{'remove' if found.get('remove') else 'add'}: {learn.bare(found['line'])}"
 
 
-def pr_text(path: Path, key: str, headings: list[str], built: str = "") -> tuple[str, str, str]:
+def pr_text(path: Path, key: str, headings: list[str], built: str = "", gaps: list[str] | None = None) -> tuple[str, str, str]:
     """The title and description pr-text wrote, and what's wrong with them, if anything."""
     lines = path.read_text(encoding="utf-8").strip().splitlines() if path.exists() else []
     if not lines:
@@ -281,6 +281,8 @@ def pr_text(path: Path, key: str, headings: list[str], built: str = "") -> tuple
     problems += [f"The description is missing this row of the acceptance criteria table: {row['line']}" for row in criteria(built) or [] if row["line"] not in written]
     carried = {line.strip() for line in section(body, "departures")}
     problems += [f"The description is missing this line of `## Departures`: {line}" for found in section(built, "departures") if (line := found.strip()) not in carried]
+    listed = {line.strip() for line in section(body, "known gaps")}
+    problems += [f"The description is missing this line of `## Known gaps`: {line}" for line in gaps or [] if line.strip() not in listed]
     if not re.search(r"^##\s+How to revert\s*$", body, re.MULTILINE | re.IGNORECASE):
         problems.append("The description has no `## How to revert` section.")
     return title, body, "\n".join(problems)

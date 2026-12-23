@@ -1,6 +1,6 @@
-## Trial a second model
+## Trial a second model or prompt
 
-A trial sends some runs of a step to a second model. The `trial` arm gets those and the `main` arm gets the rest. Both run in the same weeks, so they differ by model and little else.
+A trial sends some runs of a step to a second model or prompt. The `trial` arm gets those and the `main` arm gets the rest. Both run in the same weeks, so they differ by the trial and little else.
 
 Set it on an agent step with `fresh = true`. In a pipeline file:
 
@@ -17,17 +17,56 @@ In a [profile cell](../../../../docs/reference/pipelines.md):
 step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 ```
 
+- A trial names a `model`, a `prompt` or both.
+- `prompt` is the prompt file of the `trial` arm. `again` is its file for later rounds. A step with its own `again` needs both.
 - `share` is a percentage above 0 and below 100.
 - `runs` is how many runs can pass unread before a warning. It defaults to 50.
+- A run in a high-risk cell, such as `M-high`, never draws an arm. It takes no part in the figures. A repo with its own `pipeline` has no cell, so its runs all draw.
 - Each run draws an arm as the step first starts, and keeps it. `start --restart` is a new run, so it draws again.
-- A failed trial start gets one more try in a new agent. Any error earns that second try, save a silent herdr. If that fails too, the run takes the `main` arm for that step.
+- A trial with no `model` can't fail a start, so the run never moves to `main`.
+- A failed start of a trial model gets one more try in a new agent. Any error earns that second try, save a silent herdr. If that fails too, the run takes the `main` arm for that step.
 - A herdr that gives no answer is no error of the model, and no failed start. The run keeps its arm and the next tick tries again.
 - Claude Code can start and then refuse the model. Where that leaves no report, the run parks. The next retry takes the `main` arm.
 - You replace a profile cell whole, so copy the cell to set a trial there. A trial in your own `ticket` pipeline reaches every cell that starts from it.
 
+### Send back only the faults that matter
+
+`ai-review-light.md` and `ai-re-review-light.md` send work back for three kinds of fault:
+
+- A done line of the ticket that isn't met.
+- Something that works at the base and breaks with the change.
+- A security problem, lost or corrupt data, or a test that tests nothing.
+
+Every other fault is a `note`. The PR text lists the open notes of `ai-review` under `## Known gaps`. A pipeline with no `pr-text` step lists none.
+
+To turn it on for half the runs, save this as `~/.config/workshop/pipelines/ticket.toml`:
+
+```toml
+ticket_stage = "Plan and Design"
+steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
+
+[step.ai-review]
+trial = { prompt = "ai-review-light.md", again = "ai-re-review-light.md", share = 50 }
+```
+
+If you have that file already, add the last two lines to it. A cell you replaced needs the `trial` line too. To end the trial, take the `trial` line out.
+
+The `trial` arm reads the light files. An `ai-review.md` of your own reaches only the `main` arm.
+
+Read the result a week on. Keep the lighter rule if it saves rounds and the second check finds no more serious faults than on `main`. The second check still calls every reproduced fault `blocking`, and it never reads the PR text. Expect its count to run high on the `trial` arm. Read its `independent-review.md` reports to judge how serious each fault is.
+
 ### Read the result
 
 `workshop stats --by-arm` prints a row for each step, arm and model. It gives runs, pass rate, rounds and stops for you. Cost and time are averages for each run. Add `--json` for their totals.
+
+Each row counts the bugs found after the review, for the run that opened the PR:
+
+- `second_checks`: PRs that the independent review read.
+- `second_check_bugs`: its `blocking` and `needs you` findings.
+- `ci_failures`: times the `ci` step of the run ended `FAILED`. Flaky checks count too.
+- `follow_up_fixes`: later fixes merged for the PR. Workshop looks for 14 days.
+
+`S-low` has no second check, so read the bugs against `second_checks`.
 
 - A round passes on a verdict such as `PASS`, `READY` or `DONE`. `CHANGES_NEEDED` and `NEEDS_YOU` count against the rate. The pass rate leaves out `APPROVE`, `COMMENT` and `REQUEST_CHANGES`. Those judge the PR.
 - A trial row counts a failed start each time a run moves to `main`.

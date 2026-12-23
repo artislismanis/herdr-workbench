@@ -1,0 +1,184 @@
+import isolation  # noqa: F401
+import difflib
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workshop import profiles, scoring  # noqa: E402
+from workshop.doctor import models  # noqa: E402
+from workshop.engine_base import pr_text  # noqa: E402
+from workshop.pipeline import PipelineError, contract_text, expand, prompt_text, prompts_of, validate  # noqa: E402
+from workshop.tools import ToolError  # noqa: E402
+from fakes import Case  # noqa: E402
+
+PAIR = {"prompt": "ai-review-light.md", "again": "ai-re-review-light.md"}
+TRIAL = {**PAIR, "share": 50}
+# A line only one of the two methods holds, to tell which text an agent was sent.
+LIGHT, STRICT = "nothing else", "however rare its input"
+
+
+def reviewed(trial=TRIAL, steps=("implement", "ai-review"), **settings):
+    step = {"ai-review": {"model": "opus", "trial": trial, **settings}}
+    return validate(expand({"steps": list(steps), "step": step}, "mine"))
+
+
+def drawing(arm):
+    return mock.patch.object(scoring.RNG, "random", return_value={"trial": 0.1, "main": 0.9}[arm])
+
+
+class Loading(unittest.TestCase):
+    def test_a_trial_takes_a_prompt_a_model_or_both(self):
+        for trial in (TRIAL, {"model": "sonnet", "share": 50}, {**TRIAL, "model": "sonnet"}):
+            with self.subTest(trial=trial):
+                reviewed(trial)
+
+    def test_a_bad_trial_is_refused_with_its_step_named(self):
+        for bad in ({"share": 50}, {"prompt": PAIR["prompt"], "share": 50}, {"again": PAIR["again"], "model": "sonnet", "share": 50}, {**TRIAL, "prompt": "../x.md"}, {**TRIAL, "again": 1}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(PipelineError, r"mine\.ai-review: trial"):
+                reviewed(bad)
+
+    def test_its_prompts_are_among_those_a_start_looks_for(self):
+        self.assertLessEqual(set(PAIR.values()), set(prompts_of(reviewed())))
+
+    def test_doctor_doesnt_say_two_prompts_on_one_model_measure_nothing(self):
+        found = list(models([reviewed({**TRIAL, "model": "opus"})], False))
+        self.assertNotIn("trial mine.ai-review", [r.name for r in found])
+
+
+class LightPrompts(unittest.TestCase):
+    def test_each_differs_from_its_strict_twin_only_in_the_lines_on_what_blocks(self):
+        changed = {
+            "ai-review": ("Be sceptical.", "The standards are in", "  - `blocking`:", "  - `note`:", "- Probe a suspected fault"),
+            "ai-re-review": ("Send it back only", "The standards are in", "  - `blocking`:", "  - Raise no new `note`", "- Probe a suspected fault", "- An `## Addressed` section", "Also write `{run}/notes.json`"),
+        }
+        for name, starts in changed.items():
+            with self.subTest(name=name):
+                strict, light = (contract_text(f"{name}{end}.md").splitlines() for end in ("", "-light"))
+                self.assertEqual(len(strict), len(light))
+                differ = [old for old, new in zip(strict, light) if old != new]
+                self.assertEqual(len(differ), len(starts), list(difflib.unified_diff(strict, light, lineterm="")))
+                for line, start in zip(differ, starts):
+                    self.assertTrue(line.startswith(start), line)
+
+    def test_each_names_what_blocks_and_calls_the_rest_a_note(self):
+        for name in PAIR.values():
+            with self.subTest(name=name):
+                text = contract_text(name)
+                for words in ("done line of the ticket that isn't met", "works at the base and breaks with the change", "lost or corrupt data", "a test that tests nothing", "Every other fault is a `note`"):
+                    self.assertIn(words, text)
+                self.assertNotIn("however rare", text)
+
+
+class Running(Case):
+    def setUp(self):
+        super().setUp()
+        none = str(self.root / "none")
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": none, "WORKSHOP_REPOS": none, "WORKSHOP_PROMPTS": none})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def to_review(self, arm, pipeline=None, cell=""):
+        run = self.engine.start("repo", "DE-1", self.root, "main", pipeline or reviewed(), self.source, cell=cell)
+        with drawing(arm):
+            return self.finish_agent(run, run.step_agent, "implement")
+
+    def sent(self, run, round_):
+        return (self.engine.store.files(run) / f"prompt-ai-review-{round_}.md").read_text(encoding="utf-8")
+
+    def review(self, run, *findings):
+        blocks = "".join(f"### {id} {kind}: {summary}\n\nfile.py:1\n\n" for id, kind, summary in findings)
+        verdict = "CHANGES_NEEDED" if any(kind == "blocking" for _, kind, _ in findings) else "PASS"
+        return self.finish_agent(run, run.step_agent, "ai-review", f"## Findings\n\n{blocks}VERDICT: {verdict}\n")
+
+    def test_each_round_gets_the_prompt_of_its_arm(self):
+        for arm, has, lacks in (("trial", LIGHT, STRICT), ("main", STRICT, LIGHT)):
+            with self.subTest(arm=arm):
+                self.setUp()
+                run = self.to_review(arm)
+                run = self.review(run, ("F1", "blocking", "it breaks"))
+                run = self.finish_agent(run, run.step_agent, "implement")
+                self.assertEqual(run.current["id"], "ai-review")
+                for round_ in (1, 2):
+                    text = self.sent(run, round_)
+                    self.assertIn(has, text)
+                    self.assertNotIn(lacks, text)
+                    self.assertIn("The review pack for this diff", text)
+                self.assertIn("Another reviewer sent it back", self.sent(run, 2))
+
+    def test_a_prompt_alone_keeps_the_model_and_a_failed_start_keeps_the_arm(self):
+        real = self.tools.start_agent
+
+        def start(name, pane, files, model="", *args, **kwargs):
+            if "ai-review" in name:
+                raise ToolError("herdr agent failed: agent_not_ready")
+            real(name, pane, files, model, *args, **kwargs)
+
+        self.tools.start_agent = start
+        run = self.to_review("trial")
+        self.assertEqual((run.status, run.arms["ai-review"]["arm"], run.arms["ai-review"]["model"]), ("parked", "trial", "opus"))
+        self.assertNotIn("trial_start_failed", [e["type"] for e in self.engine.store.history()])
+
+    def test_a_high_risk_run_never_draws(self):
+        for cell in ("S-high", "M-high", "L-high"):
+            with self.subTest(cell=cell):
+                self.setUp()
+                run = self.to_review("trial", cell=cell)
+                self.assertEqual(run.arms, {})
+                self.assertIn(STRICT, self.sent(run, 1))
+
+    def test_open_notes_reach_the_text_pr_text_is_told_to_carry(self):
+        pipeline = reviewed(steps=("implement", "ai-review", "pr-text"))
+        for arm, gaps in (("trial", ["- a slow loop"]), ("main", [])):
+            with self.subTest(arm=arm):
+                self.setUp()
+                run = self.to_review(arm, pipeline)
+                run = self.review(run, ("F1", "blocking", "it breaks"), ("F2", "note", "a slow loop"), ("F3", "note", "a vague name"))
+                run = self.finish_agent(run, run.step_agent, "implement")
+                run = self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n## Addressed\n\n- F1 fixed: a\n- F3 fixed: b\n\nVERDICT: PASS\n")
+                self.assertEqual(run.current["id"], "pr-text")
+                self.assertEqual(self.engine._gaps(run), gaps)
+                text = (self.engine.store.files(run) / "prompt-pr-text-1.md").read_text(encoding="utf-8")
+                if gaps:
+                    self.assertIn("## Known gaps", text)
+                    self.assertIn("\n- a slow loop", text)
+                    self.assertNotIn("a vague name", text)
+                else:
+                    self.assertNotIn("Known gaps", text)
+
+
+class PrText(unittest.TestCase):
+    def test_a_gap_left_out_is_named(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "pr.md")
+            path.write_text("DE-1 x\n\n## Known gaps\n\n- one\n\n## How to revert\n\nRevert.\n", encoding="utf-8")
+            self.assertEqual(pr_text(path, "DE-1", [], gaps=["- one"])[2], "")
+            self.assertIn("- two", pr_text(path, "DE-1", [], gaps=["- one", "- two"])[2])
+
+
+class Docs(unittest.TestCase):
+    def test_the_lines_in_the_page_give_every_low_and_medium_cell_the_trial(self):
+        import tempfile
+        import tomllib
+
+        from workshop.pipeline import shipped_steps
+
+        page = Path(__file__).resolve().parents[1] / "workshop" / "features" / "trial.md"
+        blocks = (b.split("```")[0] for b in page.read_text(encoding="utf-8").split("```toml\n")[1:])
+        block = next(b for b in blocks if "ai-review-light.md" in b)
+        self.assertEqual(tomllib.loads(block)["steps"], shipped_steps("ticket"))
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": tmp, "WORKSHOP_REPOS": f"{tmp}/none"}):
+            Path(tmp, "ticket.toml").write_text(block, encoding="utf-8")
+            for name, (_, pipeline, _) in profiles.table({}).items():
+                with self.subTest(cell=name):
+                    self.assertEqual(next(s for s in pipeline["steps"] if s["id"] == "ai-review")["trial"], TRIAL)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -83,14 +83,14 @@ class Steps:
 
     def _fresh_agent(self, run: Run, step: dict[str, Any]) -> None:
         """A new agent for a fresh step. A trial start gets two tries, then the run takes the main arm for this step. See features/trial.md."""
-        if "trial" in step and step["id"] not in run.arms:
+        if "trial" in step and step["id"] not in run.arms and not run.cell.endswith("-high"):
             from .features import trial  # here, as `workshop update` loads no feature file
 
             run.arms[step["id"]] = trial.draw(step)
             self.save(run)
         if said := run.model_refused.pop(step["id"], ""):
             self._leave_trial(run, step, said)
-        if run.arms.get(step["id"], {}).get("arm") == "trial":
+        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step["trial"]:  # a prompt can't stop a start
             for _ in range(2):
                 try:
                     return self._new_agent(run, step)
@@ -200,6 +200,7 @@ class Steps:
         ids = {s["id"] for s in ours}
         # What can come to the agent: its steps' prompts, and the prompts of rules that send work back to them.
         names = [s[k] for s in ours for k in ("prompt", "again") if k in s] + [r["prompt"] for s in steps for r in s.get("then", {}).values() if "prompt" in r and r.get("goto") in ids]
+        names += [s["trial"][k] for s in ours if run.arms.get(s["id"], {}).get("arm") == "trial" for k in ("prompt", "again") if k in s["trial"]]
         names += ["sweep-revise.md"] * any(s.get("proposes") for s in ours) + ["self-review.md"] * (not step.get("fresh"))
         repo = Path(run.repo_path) if run.repo_path else None
         work = Path(run.worktree)
@@ -735,17 +736,18 @@ class Steps:
         self._held_back(run, step)
         revising = step.get("proposes") and run.revised
         prompt = "sweep-revise.md" if revising else run.next_prompt or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
+        asks = self._trial_prompt(run, step, prompt)  # the text alone: `prompt` still says which review this is
         if prompt == RED_CI:
             self._list_red(run)
         if step["id"] == "after-merge":
             self._keep_earlier(self.store.files(run) / FIX_PR)  # an earlier round's would open its PR again
         try:
-            method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
+            method = prompt_text(asks, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
         except PipelineError as missing:
             raise Park(str(missing)) from missing
         if prompt == RETHINK:  # on top of the step's own method, which still says what to build and report
-            method = f"{prompt_text(step['prompt'], Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
-        if not shipped(prompt) or step.get("own"):  # a step of your own: its rules come from its settings
+            method = f"{prompt_text(self._trial_prompt(run, step, step['prompt']), Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
+        if not shipped(asks) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
         notes = self._estimating(run) if step.get("queues") and "section" in step else ""  # only a sign-off splits
@@ -791,6 +793,8 @@ class Steps:
         records = adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
         if prompt in PACKED:
             records += self._pack(run, step, prompt, lambda: since or start())
+        if step["id"] == "pr-text" and (gaps := self._gaps(run)):
+            records += "\n\nAdd a `## Known gaps` section to the description, with each line below word for word:\n\n" + "\n".join(gaps)
         text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
@@ -807,6 +811,23 @@ class Steps:
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running", usage=self.throttle.snapshot())
+
+    def _trial_prompt(self, run: Run, step: dict[str, Any], prompt: str) -> str:
+        """The prompt whose text the agent gets: the trial's in place of the step's own, on the trial arm."""
+        trial = step.get("trial", {})
+        if run.arms.get(step["id"], {}).get("arm") != "trial" or "prompt" not in trial or prompt not in (step["prompt"], step.get("again")):
+            return prompt
+        later = self._last_seen(run, step) and self._round(run, step)
+        return trial.get("again", trial["prompt"]) if later else trial["prompt"]
+
+    def _gaps(self, run: Run) -> list[str]:
+        """The notes a review on a trial prompt left open, a line each, for the PR text to list."""
+        review = next((s for s in run.pipeline["steps"] if s["id"] == "ai-review"), {})
+        if run.arms.get("ai-review", {}).get("arm") != "trial" or "prompt" not in review.get("trial", {}):
+            return []
+        found = ledger.load(self.store.files(run) / ledger.FILE).values()
+        # `accepted` stays in: a pass accepts every open note.
+        return [f"- {e['summary']}" for e in found if e["step"] == "ai-review" and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed")]
 
     def _agent_finished(self, run: Run, step: dict[str, Any]) -> None:
         if run.phase != "finished":
@@ -897,7 +918,7 @@ class Steps:
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
         self._log_spent(run, step)
         run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
-        if run.arms.get(step["id"], {}).get("arm") == "trial" and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
+        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step["trial"] and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
             run.model_refused[step["id"]] = said  # read when the step next starts
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)
