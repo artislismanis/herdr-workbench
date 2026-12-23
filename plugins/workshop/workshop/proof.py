@@ -12,6 +12,7 @@ from .shadow import is_test
 STATUSES = ("pass", "fail", "unverified")
 NOTHING = {"", "-", "–", "—", "n/a", "none"}  # evidence that is none
 HEADER = {"criterion", "status"}  # the columns that make a line a header, not a row
+NOT_PASSED = re.compile(r"[\W_]*(fail|failed|unverified)[\W_]*", re.IGNORECASE)  # a whole cell, with any marks round the word
 CELL = re.compile(r"(?<!\\)\|")  # an escaped pipe belongs to its cell
 BUG = re.compile(r"^[-*\s]*\**Bug\**\s*:\**\s*yes\b", re.IGNORECASE | re.MULTILINE)
 # Ways to get a test past without fixing anything. Calls, decorators and raises only, as tests often say "skip" or "retry".
@@ -34,7 +35,7 @@ DOC_LINE = re.compile(r"\*(\s|/|$)")  # not `*p = 1`, which is code
 def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[str]]] | None:
     """The rows under this heading: each line as written, and its cells by `columns`, then any past its header. None where no header is `columns` exactly.
 
-    Only a table with a `Finding` column is left out. The header of any other table counts as a row, unless it has both `HEADER` columns, so no failed row is lost.
+    A row is left out only where its table has a `Finding` column and none of its cells is `NOT_PASSED`. A header counts as a row too, unless it has both `HEADER` columns and no such cell.
     """
     lines = [line.strip() for line in section(text, heading, blanks=True)]
     cells = [[cell.strip() for cell in CELL.split(line.removeprefix("|").removesuffix("|"))] if line.startswith("|") else [] for line in lines]
@@ -45,13 +46,12 @@ def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[s
         known = HEADER <= set(names)
         if not row or known or _rule(below):
             left_out = "finding" in names and _rule(below)
-        if left_out or not row or _rule(row):
-            continue
         if known:
             header, found = names, found or names == columns
-        else:
-            named = dict(zip(reversed(header), reversed([*row, *[""] * len(header)][: len(header)])))
-            rows.append((line, [*(named.get(name, "") for name in columns), *row[len(header):]]))
+        if not row or _rule(row) or ((known or left_out) and not any(map(NOT_PASSED.fullmatch, row))):
+            continue
+        named = dict(zip(reversed(header), reversed([*row, *[""] * len(header)][: len(header)])))
+        rows.append((line, [*(named.get(name, "") for name in columns), *row[len(header):]]))
     return rows if found else None
 
 

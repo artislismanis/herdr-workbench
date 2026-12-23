@@ -86,7 +86,7 @@ class Table(Case):
                 run = self.to_proof(report)
                 builder, started, sent = run.step_agent, len(self.tools.started), self.tools.prompts[-1]
                 self.assertEqual((run.current["id"], run.status, sent[0]), ("implement", "running", builder))
-                for said in (fault, str(self.kept() / "implement.md"), "`unverified`", "change no code", "unless that header has a `Finding` column"):
+                for said in (fault, str(self.kept() / "implement.md"), "`unverified`", "change no code", "has a `Finding` column", "says `fail`, `failed` or `unverified`"):
                     self.assertIn(said, sent[1])
                 run = self.finish_agent(run, builder, "implement", built())
                 self.assertEqual(run.current["id"], "ai-review")
@@ -115,6 +115,16 @@ class Table(Case):
         described = self.kept() / "pr.md"
         described.write_text(f"DE-1 Keep the lines\n\n{built()}", encoding="utf-8")
         self.assertEqual(pr_text(described, "DE-1", [], text)[2], "")
+
+    def test_a_failed_row_near_a_finding_column_is_sent_back(self):
+        for name, table, said in (
+            ("a criteria table with a finding column", "| Criterion | Status | Evidence | Finding |\n|---|---|---|---|\n| Says so | fail | `test_says` | F1 |", "Says so: the row says fail."),
+            ("straight after the findings", "| Finding | Tests |\n|---|---|\n| F1 | `test_one` |\n| Says so | fail | `test_says` |", "Says so: the row says fail."),
+            ("a row named finding over dashes", "| finding | fail | `test_says` |\n|---|---|---|", "finding: the row says fail."),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.assertIn(said, self.sent_back(f"{PASSING}\n\n{table}", form=False))
 
     def test_a_good_table_moves_on_with_evidence_and_no_verdicts(self):
         run = self.to_proof()
