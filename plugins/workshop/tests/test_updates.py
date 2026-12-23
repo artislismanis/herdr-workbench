@@ -5,10 +5,10 @@ import fnmatch
 import inspect
 import io
 import os
+import select
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -454,20 +454,14 @@ class Update(Clone):
             self.assertEqual(source.count('having("tick_last")'), 1)  # timed_tick alone, so sample and advance never install
 
     def test_a_command_past_its_limit_ends_with_all_it_started(self):
-        said = updates.attempt(["sh", "-c", "sleep 30 & echo $! > child; wait"], self.root, 1)
+        os.mkfifo(self.root / "held")
+        held = os.open(self.root / "held", os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, held)
+        said = updates.attempt(["sh", "-c", "exec 3>held; echo started >&3; sleep 30 & wait"], self.root, 1)
         self.assertIn("timed out", said)
-        stat = Path("/proc", (self.root / "child").read_text().strip(), "stat")
-
-        def running():
-            try:
-                return stat.read_text().rpartition(") ")[2][0] != "Z"
-            except (FileNotFoundError, ProcessLookupError):
-                return False
-
-        deadline = time.monotonic() + 5
-        while running() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        self.assertFalse(running(), "the child is still running")
+        self.assertEqual(os.read(held, 100), b"started\n")
+        # The pipe reads as ended only once every process that holds it is gone.
+        self.assertTrue(select.select([held], [], [], 5)[0], "the child is still running")
 
 
 class CodeMoved(unittest.TestCase):
