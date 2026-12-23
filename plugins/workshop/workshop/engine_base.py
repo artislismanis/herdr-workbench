@@ -97,6 +97,9 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
     return entry
 
 
+CANCELLED = "cancelled.json"  # by PR URL: why the tick holds a PR whose merge you cancelled, until a new go. features/land.md
+LANDING = "landing.json"  # by PR URL, each the tick set out to merge: the head it tried, empty to try again, and its marks. features/land.md
+LANDING_HELD = "landing-held.json"  # by PR URL: why the last tick held it, which `workshop status` says
 LANDED = "landed.json"  # by PR URL: the head workshop merged it at, as the PR snapshot lags behind
 
 

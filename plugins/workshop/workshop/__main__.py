@@ -22,14 +22,14 @@ from .board import show
 from .boardview import DONE_HOURS, Standing, Work, ago, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor, Result
-from .engine_base import BASES, DATA_WAIT, DROPPED
+from .engine_base import BASES, DATA_WAIT, DROPPED, LANDING_HELD
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STALL_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
 from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, auto_approve_for, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, load_held, flaky_for, follow_up, overlap_waits_for, lead_token, locked, never_holds, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile, bad_prose_skill, prose_skills, set_room, risk_for, needs_labels_for
 from .launch import waited as take_turn
-from .merging import cancel, merge, merge_listed
+from .merging import cancel, merge, merge_listed, landing_on
 from .pipeline import PROSE_SKILLS, RISKS, PipelineError, load
 from .publishers import publishers
 from .remind import remind
@@ -164,6 +164,7 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     skipped = {ticket: reason for ticket, reason in found.items() if not engine.store.exists(*ticket.split("/", 1))}
     kept = {f"{run.repo}/{run.key}": f"{run.worktree or run.branch}: {why}" for run in runs if (why := engine.kept_why(run))}
     unpushed = {f"{run.repo}/{run.key}": left for run in runs if run.status == "done" and (left := engine.unpushed_left(run))}
+    holds = engine.store.read(LANDING_HELD) if landing_on(cfg) else {}
     if line := suite.holding():
         owner = suite.run_in(runs, line["folder"])
         line["run"] = f"{owner.repo}/{owner.key}" if owner else ""
@@ -177,6 +178,9 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
             continue
         queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
         print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
+    for run in runs:
+        if run.status == "done" and not (run.landed or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
+            print(f"unlanded {run.repo}/{run.key} {' '.join(why.split())}")
     for ref, why in kept.items():
         print(f"kept     {ref} {why}")
     for ref, left in unpushed.items():

@@ -43,7 +43,7 @@ It reads the text alone, so it can refuse a harmless command too. An example is 
 - Someone approved the PR, if the branch rules need a review. `admin` skips this for what it lists. Where workshop can't read the branch rules, the merge waits for you.
 - Each check the base needs has passed. Where workshop can't read which ones those are, the merge waits for you too.
 
-A failed check stops every merge, needed by the base or not. A merge that waited for checks goes through these rules again at the end. A run on a pipeline of the repo keeps no rating from its start. The labels and `prepare` alone count there.
+The tick holds its own merges to [a few rules more](land.md). A failed check stops every merge, needed by the base or not. A merge that waited for checks goes through these rules again at the end. A run on a pipeline of the repo keeps no rating from its start. The labels and `prepare` alone count there.
 
 ### A PR with no run
 
@@ -58,7 +58,7 @@ Some PRs come from no run of a ticket. Workshop rates such a PR by the tickets G
 
 A merge in a stack on GitHub also merges each open PR below it. Each of those has to pass the rules above. None can be a draft or have an open thread. The branch under the whole stack sets which checks and reviews the merge needs. `admin` skips a missing review only where it lists the size and risk of each of those PRs.
 
-Workshop merges a stack it built itself from the bottom, one PR at a time.
+Workshop merges a stack it built itself from the bottom, one PR at a time. The tick leaves a stack on GitHub [to the Lead](land.md#what-waits-and-what-is-left-to-the-lead).
 
 ### How workshop knows a command is yours
 

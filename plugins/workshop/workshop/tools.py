@@ -1161,6 +1161,10 @@ class Tools:
             if "own pull request" not in str(refused):  # GitHub never lets you approve your own, and nothing needs it to
                 raise
 
+    def author(self, url: str) -> str:
+        """Who opened the PR. Read apart from pr_state, so only a tick merge asks for it."""
+        return (run_json("gh", "pr", "view", url, "--json", "author").get("author") or {}).get("login", "")
+
     def merge(self, url: str, admin: bool, sha: str) -> None:
         """By the first method the repo allows, squash before a merge commit before a rebase. GitHub refuses it if the PR's head isn't sha."""
         allowed = run_json("gh", "repo", "view", url.split("/pull/")[0], "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
