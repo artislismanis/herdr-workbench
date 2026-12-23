@@ -56,7 +56,7 @@ class World(unittest.TestCase):
         self.store = Store(self.root / "state")
         self.health = {"state": "OPEN", "mergeable": "MERGEABLE", "head": "abc", "checks": [{"name": "test", "state": "SUCCESS"}]}
         self.base, self.done_at, self.missing, self.load = [], ago(30), [], 0.0
-        fake = SimpleNamespace(health=lambda url: dict(self.health), commit_checks=lambda slug, ref: self.base, checks_done=lambda url: self.done_at)
+        fake = SimpleNamespace(health=lambda url: dict(self.health), commit_checks=lambda slug, ref, stored: self.base, checks_done=lambda url: self.done_at)
         self.engine = SimpleNamespace(store=self.store, tools=fake, clock=lambda: NOW, _numbered=partial(Engine._numbered, None))
         self.engine._report = partial(Engine._report, self.engine)
         self.cfg = {"max_active": 2, "repos": {"r": {"path": str(self.root / "repo"), "needs_labels": False}}}
@@ -293,6 +293,11 @@ class RedBase(World):
         self.engine.tools.commit_checks = partial(tools.Tools.commit_checks, None)
         with github({"main": list(checks)}, {1: DEPENDABOT, 2: OWN, 3: CODEQL}):
             return self.said("red_base")
+
+    def test_it_reads_against_the_last_answer(self):
+        self.engine.tools.commit_checks = mock.Mock(return_value=[])
+        self.said("red_base")
+        self.engine.tools.commit_checks.assert_called_once_with("o/r", "main", stored=True)
 
     def test_a_failed_dependabot_job_alone_gives_no_line(self):
         self.assertEqual(self.red(job(1)), "")

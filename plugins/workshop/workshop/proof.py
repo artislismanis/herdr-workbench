@@ -22,6 +22,7 @@ WEAKENINGS = {
     "retry": re.compile(r"\bmark\.flaky\b|^\s*@(flaky|retry)\b|\bretryTimes\(|\bthis\.retries\(|\bretries\s*:\s*[1-9]"),
     "sleep": re.compile(r"\b(time|asyncio|trio|Thread)\.sleep\(|(?<![.\w])sleep\(\s*[\d.]|\btime\.Sleep\(|^\s*sleep\s+\.?\d|\bwaitForTimeout\("),
 }
+WEAKENING = "{} or {} added to an existing test".format(", ".join(list(WEAKENINGS)[:-1]), list(WEAKENINGS)[-1])  # what agents are told of them
 BATS_SKIP = re.compile(r"^\s*skip(\s|$)")
 RETRY_VALUES = re.compile(r"""--reruns\b|["']retries["']\s*:\s*[1-9]""")  # config values, which live in strings
 HASH_COMMENTS = {".py", ".sh", ".bash", ".bats", ".rb", ".yml", ".yaml", ".toml", ".cfg", ".ini"}

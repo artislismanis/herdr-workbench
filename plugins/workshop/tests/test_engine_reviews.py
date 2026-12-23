@@ -20,7 +20,7 @@ from workshop.boardview import home_step  # noqa: E402
 from workshop.finishing import awaits_go  # noqa: E402
 from workshop.launch import risk_of, size_of  # noqa: E402
 from workshop.engine import PREFIX, Engine, Park, _sorts_findings  # noqa: E402
-from workshop.engine_base import MERGING, SETTINGS  # noqa: E402
+from workshop.engine_base import MERGING, SETTINGS, step_prompt  # noqa: E402
 from workshop.cost import figures  # noqa: E402
 from workshop.pipeline import blocks, load, prompt_text  # noqa: E402
 from workshop.review import findings  # noqa: E402
@@ -100,7 +100,7 @@ class Reviews(unittest.TestCase):
 
     def test_both_review_prompts_block_a_weakened_test(self):
         for name in ("review-pr.md", "re-review-pr.md"):
-            self.assertIn("added to an existing test is `blocking:`", prompt_text(name))
+            self.assertIn("added to an existing test is `blocking:`", step_prompt(Run("r", "pr-7", "", "main", load("review")), {"id": "ai-review"}, prompt_text(name), {}))
 
     def test_a_finished_review_opens_against_where_the_pr_branched(self):
         run = self.to_review(self.start())

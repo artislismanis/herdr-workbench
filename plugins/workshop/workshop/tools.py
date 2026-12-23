@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
+from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -49,6 +49,7 @@ USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
 COMPARE_TIMEOUT = 60
 # 100 reviews, as each reply you make to a thread is a review too.
+WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")  # the author_association of someone with a part in the repo
 APPROVAL_REVIEWS = "reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } }"
 APPROVALS_QUERY = f"query($url: URI!) {{ resource(url: $url) {{ ... on PullRequest {{ author {{ login }} {APPROVAL_REVIEWS} }} }} }}"
 COPILOT ="""query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
@@ -182,16 +183,19 @@ BASE_RED = tuple(s for s in FAILED_CHECKS if s != "CANCELLED")  # a newer push c
 CODEQL_RUN = "dynamic/github-code-scanning/codeql"  # GitHub's own setup, which tests the head alone
 DEPENDABOT_RUN = "dynamic/dependabot/dependabot-updates"  # its update jobs: docs/how-to/deploy.md, "Checks against the base"
 RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
+CHECK_RUNS = {"check_runs": [{"name": str, "status": str, "conclusion": str | None, "details_url": str | None | etags.ABSENT, "head_sha": str | etags.ABSENT}]}  # what `etags.read` keeps of each answer
+STATUSES = {"statuses": [{"context": str, "state": str, "target_url": str | None | etags.ABSENT}]}
+WORKFLOW_RUNS = {"workflow_runs": [{"id": int, "path": str | etags.ABSENT}]}
 
 
-def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]:
+def _commit_checks(repo: str, sha: str, stored: bool = False) -> tuple[list[dict[str, str]], set[str]]:
     """A commit's checks, and the names that only Dependabot update jobs left out of them go by.
 
     GitHub's combined status reads pending for a commit with only check runs, so check runs and statuses are both read.
     """
-    runs = run_json("gh", "api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
-    statuses = run_json("gh", "api", f"repos/{repo}/commits/{sha}/status?per_page=100")["statuses"]
-    updates = _dependabot_checks(repo, runs)
+    runs = etags.read(f"repos/{repo}/commits/{sha}/check-runs?per_page=100", CHECK_RUNS, stored=stored)["check_runs"]
+    statuses = etags.read(f"repos/{repo}/commits/{sha}/status?per_page=100", STATUSES, stored=stored)["statuses"]
+    updates = _dependabot_checks(repo, runs, stored)
     ignored = [c for c in updates if (c["conclusion"] or "").upper() in BASE_RED]
     kept = [{"name": c["name"], "state": (c["conclusion"] or c["status"]).upper(), "link": c.get("details_url") or ""} for c in runs if c not in ignored]
     others = [{"name": s["context"], "state": s["state"].upper(), "link": s.get("target_url") or ""} for s in statuses]
@@ -199,13 +203,13 @@ def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]
     return kept + others, {c["name"] for c in ignored} - repos_own
 
 
-def _dependabot_checks(repo: str, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _dependabot_checks(repo: str, checks: list[dict[str, Any]], stored: bool) -> list[dict[str, Any]]:
     """The check runs of Dependabot update jobs, read only where a check failed. A check whose run can't be read isn't one, so it still counts."""
     failed = [(c, match[1]) for c in checks if (c["conclusion"] or "").upper() in BASE_RED and (match := RUN_ID.search(c.get("details_url") or ""))]
     if not failed:
         return []
     try:  # by the full commit id, as the list is empty for a branch name
-        found = run_json("gh", "api", f"repos/{repo}/actions/runs?head_sha={failed[0][0].get('head_sha')}&per_page=100")["workflow_runs"]
+        found = etags.read(f"repos/{repo}/actions/runs?head_sha={failed[0][0].get('head_sha')}&per_page=100", WORKFLOW_RUNS, stored=stored)["workflow_runs"]
     except (ToolError, ValueError) as unread:
         print(f"reading the runs behind the failed checks of {repo}: {unread}", file=sys.stderr)
         return []
@@ -330,9 +334,9 @@ def script(command: str | list[str]) -> str:
     return "\n".join([*lines, '[ -z "$failed" ] || { printf \'Failed:%s\\n\' "$failed"; exit 1; }'])
 
 
-def _names(work: Path, *args: str) -> list[str]:
+def _names(work: Path, *args: str, env: dict[str, str] | None = None) -> list[str]:
     """Paths from git, each as it is, however odd its name."""
-    done = subprocess.run(["git", args[0], "-z", *args[1:]], cwd=work, capture_output=True)
+    done = subprocess.run(["git", args[0], "-z", *args[1:]], cwd=work, capture_output=True, env=env)
     if done.returncode != 0:
         raise ToolError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}")
     # git log can put a newline between one commit's names and the next.
@@ -367,6 +371,35 @@ def _strays(work: Path, tree: str, paths: list[str]) -> list[tuple[str, str]]:
         if (raw or blob) and (not now or now != blob):
             found.append((name, now))
     return found
+
+
+def _session_records() -> Path:
+    return Path(os.environ.get(livecheck.OUTER_STATE) or state_root()) / "agent-settings" / "sessions"  # a resume runs the hook on the outer state
+
+
+def marked(entries: list[str]) -> list[str]:
+    """The files in these lines of `git ls-files -v` that are marked assume-unchanged or skip-worktree."""
+    return [line[2:] for line in entries if line[0].islower() or line[0] == "S"]
+
+
+def skipped_edits(work: Path) -> list[str]:
+    """Marked files that differ on disk from the index, which `git status` leaves out. One not on disk has nothing to lose."""
+    names = [name for name in marked(_names(work, "ls-files", "-v")) if os.path.lexists(work / name)]
+    if not names:
+        return []
+    with tempfile.TemporaryDirectory() as folder:
+        shutil.copy2(work / run("git", "rev-parse", "--git-path", "index", cwd=work).strip(), f"{folder}/index")  # copy2 keeps its time, which git goes by to spot a rewrite within the same second
+        index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+        for flag in ("--no-assume-unchanged", "--no-skip-worktree"):
+            done = subprocess.run(["git", "update-index", flag, "-z", "--stdin"], cwd=work, input=b"".join(os.fsencode(name) + b"\0" for name in names), capture_output=True, env=index)
+            if done.returncode != 0:
+                raise ToolError(f"git update-index failed: {done.stderr.decode(errors='replace').strip()}")
+        return sorted(set(names) & set(_names(work, "diff", "--name-only", env=index)))
+
+
+def submodules(work: Path) -> list[str]:
+    """The folder of each submodule in the index."""
+    return [entry.split("\t", 1)[1] for entry in _names(work, "ls-files", "-s") if entry.startswith("160000 ")]
 
 
 def _numstat(work: Path, *revisions: str) -> list[tuple[str, int | None, int | None]]:
@@ -443,12 +476,43 @@ def _bash_writes(target: str, folder: bool) -> list[str]:
     ]
 
 
-def own_folder_rules(work: Path | None = None, whole_state: bool = False) -> list[str]:
+CHECK_MARKS = ("--check-", "--rev-")  # in the name of the run folder of a second check and of an independent review
+CHECK_VERBS = ("tee", "mv", "rm", "truncate", "dd", "cp", "rsync", "ln", "install")
+
+
+def _check_bash(name: str) -> list[str]:
+    """Few and loose, as a one-off call takes them on its command line: features/second_check.md."""
+    return [f"Bash(*>*{name}*)", *(f"Bash({verb} *{name}*)" for verb in CHECK_VERBS), *(f"Bash({verb}*{name}*)" for verb in ("sed -i*", "sed * -i*"))]
+
+
+class RunFolder(NamedTuple):
+    """An agent's own run folder. The Run record says who checks, as a key or a repo name can hold a mark."""
+    path: Path
+    checker: bool = False
+    check: str = ""  # the folder name of this run's own second check
+
+
+def _check_rules(states: list[Path], mine: RunFolder | None) -> list[str]:
+    """Keeps all but the checker out of the folder of a check. A deny beats every allow, so an agent whose own folder the glob takes in gets each other folder by name instead."""
+    if mine is None or not any(mark in mine.path.name for mark in CHECK_MARKS):
+        return [*(f"Edit(/{state}/runs/*{mark}*/**)" for state in states for mark in CHECK_MARKS), *(rule for mark in CHECK_MARKS for rule in _check_bash(mark))]
+    own = os.path.abspath(mine.path)
+    others = [folder for state in states for mark in CHECK_MARKS for folder in state.glob(f"runs/*{mark}*") if folder.is_dir() and str(folder) != own]
+    if not mine.checker and mine.check:  # its own check, which starts later
+        others += [state / "runs" / mine.check for state in states]
+    return [
+        *(f"Edit(/{folder}/**)" for folder in others),
+        *(rule for folder in others for rule in _check_bash(f"/{folder.name}/")),
+        *(f"Bash({verb} *{folder.name}{end})" for folder in others for verb in ("rm", "mv") for end in ("", '"', "'", " *")),
+    ]
+
+
+def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_folder: RunFolder | None = None) -> list[str]:
     """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
 
-    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it. `whole_state` denies the state folder, for a session with no run folder.
+    A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it. `whole_state` denies the state folder, for a session with no run folder. `run_folder` is the agent's own, which decides what it may write of a check.
     """
-    from . import suite  # here, as it imports this file
+    from . import suite, ticket_copy  # here, as they import this file
 
     outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
     homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
@@ -481,10 +545,13 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False) -> lis
         *(f"Edit(/{folder}/**)" for folder in folders),
         *(f"Edit(/{file})" for file in files),
         # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
-        *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
+        *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json", f"{etags.FOLDER}/**", f"runs/*/{ticket_copy.FILE}")),
+        # Any command that names a saved answer or a copy of a ticket, however the path starts. Short, as the settings of a one-off call have a size limit.
+        *(f"Bash(*workshop/{name})" for name in (f"{etags.FOLDER}/*", etags.FOLDER, f"{etags.FOLDER} *", f"runs/*/{ticket_copy.FILE}*")),
         *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
         *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
         *(f"Bash({verb} *{spelled}{end})" for state in [*states, *moves] for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
+        *_check_rules(states, run_folder),
     ]))
 
 
@@ -612,10 +679,22 @@ GH_READ_ONLY = {
 GH_NOUNS = ("agent", "agents", "agent-task", "agent-tasks", "alias", "cache", "codespace", "cs", "config", "copilot", "ext", "extension", "extensions", "gist", "gpg-key", "skill", "skills", "ssh-key")
 
 
+def _gh_writes() -> list[str]:
+    """Each refused `gh` write, as its noun and verb."""
+    denied = [rule[len("Bash(gh "):-len(" *)")] for rule in (*DENY, *ISSUE_WRITES) if rule.startswith("Bash(gh ") and not rule.startswith("Bash(gh api ")]
+    return [*(f"{noun} {verb}" for noun, verbs in GH_READ_ONLY.items() for verb in verbs), *denied]
+
+
+def _wrapped_gh_rules() -> list[str]:
+    """`gh` writes behind a shell or env. One loose rule each, as GIT_WRAPPED has for git, so a command that only mentions one is refused too."""
+    pairs = [write.rsplit(" ", 1) for write in _gh_writes()]
+    writes = [*(f"*{noun}{between} {verb}" for noun, verb in pairs for between in ("", " -*")), "api ", "-* api ", *(f"{noun} " for noun in GH_NOUNS)]
+    return [f"Bash({wrap} *gh {write}*)" for wrap in ("env", *SHELLS) for write in writes]
+
+
 def _gh_rules() -> list[str]:
     """The `gh` nouns refused whole, and these and every refused write with a repo flag, which `gh` takes before the noun or the verb."""
-    denied = [rule[len("Bash(gh "):-len(" *)")] for rule in (*DENY, *ISSUE_WRITES) if rule.startswith("Bash(gh ") and not rule.startswith("Bash(gh api ")]
-    writes = [*(f"{noun} {verb}" for noun, verbs in GH_READ_ONLY.items() for verb in verbs), *denied, *GH_NOUNS]
+    writes = [*_gh_writes(), *GH_NOUNS]
     # Bare or then a space, as a * straight after `merge` would take in `--json mergeable`.
     return [f"Bash(gh {command}{end})" for command in (*GH_NOUNS, *(p.removesuffix("*") for p in _flagged(writes))) for end in ("", " *")]
 
@@ -626,7 +705,8 @@ def no_write_rules() -> list[str]:
         *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
         *_gh_rules(),
         "Bash(gh -* api *)",  # the `gh api` rules in DENY need `api` straight after `gh`
-        *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
+        *_wrapped_gh_rules(),
+        *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS, "env *git *")),
     ]
 
 
@@ -651,7 +731,7 @@ def _base_pushes(bases: Iterable[str]) -> list[str]:
     ]
 
 
-def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False, kills: bool = True, bases: bool = True) -> dict[str, Any]:
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False, kills: bool = True, bases: bool = True, run_folder: RunFolder | None = None) -> dict[str, Any]:
     """What every agent starts with: the deny list, and no MCP server its step didn't name. A wide kill is refused unless `kills` is false. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`. `changes_nothing` adds the rules of a workstream lead. A push to `base` or to any of BASES is refused, the latter unless `bases` is false."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
@@ -661,7 +741,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     pushes = _base_pushes((base, *(BASES if bases else ())))
-    deny = behind_suite(rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)) + ([] if servers else ["mcp__*"])
+    deny = behind_suite(rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing, run_folder)] if not any(phrase in rule for phrase in AGENT_ALLOW)) + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "hooks": hide_hooks(), "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -791,7 +871,7 @@ def settings_file(path: Path, settings: dict[str, Any]) -> str:
     return shlex.quote(str(path))
 
 
-def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None, hook: bool = False) -> str:
+def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None, hook: bool = False, run_folder: RunFolder | None = None) -> str:
     """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
 
     Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
@@ -812,8 +892,10 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
     # The acting rules ride in the launch flags alone: deny rules from the flags and this file add up, so a talk session in the worktree would be refused them.
     acting = set(behind_suite(acting_rules()))
-    kept = [rule for rule in kept if rule not in acting]
-    rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, acting=False)["permissions"]["deny"]]))
+    # And what an earlier agent in this checkout was refused of a check that this one, as its checker, is not.
+    spared = set(own_folder_rules(work)) - set(own_folder_rules(work, run_folder=run_folder))
+    kept = [rule for rule in kept if rule not in acting | spared]
+    rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, acting=False, run_folder=run_folder)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
     found = with_session_hook(with_token(with_launch(found, launch), env or {}), hook)
     found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
@@ -897,7 +979,7 @@ class Tools:
         if not kind and not own and not role:
             return []
         session = str(uuid.uuid4())
-        folder = Path(os.environ.get(livecheck.OUTER_STATE) or state_root()) / "agent-settings" / "sessions"  # a resume runs the hook on the outer state
+        folder = _session_records()
         folder.mkdir(parents=True, exist_ok=True)
         if kind:
             write_private(folder / session, kind)
@@ -1430,7 +1512,7 @@ class Tools:
         """The tickets GitHub says the PR closes, by number, with the labels of each. Raises where one is in another repo, there are more than it lists, or the PR comes from someone with no part in the repo, as anyone can write "closes" on theirs."""
         query = "query($url:URI!){resource(url:$url){...on PullRequest{authorAssociation baseRepository{nameWithOwner} closingIssuesReferences(first:50){totalCount nodes{number repository{nameWithOwner} labels(first:100){nodes{name}}}}}}}"
         pr = run_json("gh", "api", "graphql", "-f", f"url={url}", "-f", f"query={query}")["data"]["resource"]
-        if pr["authorAssociation"] not in ("OWNER", "MEMBER", "COLLABORATOR"):
+        if pr["authorAssociation"] not in WRITERS:
             raise ToolError(f"{url} waits for you: its author has no part in the repo.")
         issues = pr["closingIssuesReferences"]
         if issues["totalCount"] > len(issues["nodes"]) or any(issue["repository"] != pr["baseRepository"] for issue in issues["nodes"]):
@@ -1522,9 +1604,9 @@ class Tools:
         found = run_json("gh", "pr", "view", url, "--json", "statusCheckRollup")["statusCheckRollup"] or []
         return max((stamp(at) for c in found if (at := c.get("completedAt") or c.get("startedAt"))), default=0.0)
 
-    def commit_checks(self, repo: str, sha: str) -> list[dict[str, str]]:
-        """A commit's checks, check runs and commit statuses alike, without its failed Dependabot update jobs."""
-        return _commit_checks(repo, sha)[0]
+    def commit_checks(self, repo: str, sha: str, *, stored: bool = False) -> list[dict[str, str]]:
+        """A commit's checks, check runs and commit statuses alike, without its failed Dependabot update jobs. `stored` is for a caller that only shows them, as in `etags.read`."""
+        return _commit_checks(repo, sha, stored)[0]
 
     def ignored_checks(self, repo: str, sha: str) -> set[str]:
         """The names that only the checks commit_checks leaves out go by."""
@@ -1802,27 +1884,28 @@ class Tools:
             raise Unanswered(f"Can't tell whether {what}. herdr pane get gave an answer that can't be read: {bad}") from bad
         return status in ("working", "blocked")
 
-    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path, read_only: bool = False) -> None:
+    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path, read_only: bool = False, own: RunFolder | None = None) -> None:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
         # The cache TTL goes here too, as this beats the local file a later step rewrites.
-        settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else ()) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
+        own = own or RunFolder(files)
+        settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else (), run_folder=own) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
         write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
         if work is not None:
-            written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only)
+            written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only, own)
             if wrote:
                 wrote(written)
         run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []), *self.record_session(read_only, launch, role="run"), env=clean_env())
 
-    def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False) -> str:
+    def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False, run_folder: RunFolder | None = None) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
         pushes.guard_pushes(work, (base, *BASES))  # before every start and resume, so a run already under way gets it too
         # With both keys the file holds the read-only token for every agent, and the hook gives a builder its own on a resume. A resume of a reading agent gets its token from the hook, so a builder's start no longer takes it.
         env = self.env_for(True) if self.agent_token and self.read_token else self.env_for(read_only) if self.agent_token or self.read_token else None
-        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, True)  # the hook always: it holds the acting guard
+        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, True, run_folder=run_folder)  # the hook always: it holds the acting guard
 
     def _unleashed(self, before: str | None) -> str | None:
         """What the local settings held, less any token of workshop's. One a person put there stays."""
@@ -1864,6 +1947,9 @@ class Tools:
                     content = (entry.get("message") or {}).get("content")
                     names |= {block["name"] for block in content if isinstance(block, dict) and block.get("type") == "tool_use"} if isinstance(content, list) else set()
         return sorted(names) if sessions else None
+
+    def turn_end(self, work: Path, files: Path, since: float) -> float:
+        return transcripts.turn_end(transcripts.transcripts(work), files, since, _session_records())
 
     def refused(self, work: Path, since: float) -> list[str]:
         return transcripts.refused(transcripts.transcripts(work), since)
@@ -1964,9 +2050,8 @@ class Tools:
                 continue
             if not (main / path).is_file() or not filecmp.cmp(work / path, main / path, shallow=False):
                 return f"git ignores {path}, and {main} has no equal copy of it"
-        for line in run("git", "ls-files", "-v", cwd=work).splitlines():
-            if line[0].islower() or line[0] == "S":
-                return f"git status skips edits to {line[2:]}, which is marked assume-unchanged or skip-worktree"
+        if skipped := marked(run("git", "ls-files", "-v", cwd=work).splitlines()):
+            return f"git status skips edits to {skipped[0]}, which is marked assume-unchanged or skip-worktree"
         return self.submodule_repo(work)
 
     def submodule_repo(self, work: Path) -> str:
@@ -1974,10 +2059,10 @@ class Tools:
         modules = work / run("git", "rev-parse", "--git-path", "modules", cwd=work).strip()
         if modules.is_dir() and any(modules.iterdir()):
             return f"it has a submodule repo of its own, which would go with it, in {modules}"
-        for entry in filter(None, run("git", "ls-files", "-s", "-z", cwd=work).split("\0")):
-            mode, path = entry.split(" ", 1)[0], entry.split("\t", 1)[1]
-            if mode == "160000" and (work / path / ".git").is_dir():
-                return f"it has a submodule repo of its own, which would go with it, in {work / path / '.git'}"
+        for path in submodules(work):
+            if (work / path / ".git").is_dir():
+                where = str(work / path / ".git").encode(errors="backslashreplace").decode()
+                return f"it has a submodule repo of its own, which would go with it, in {where}"
         return ""
 
     def tracked_changes(self, work: Path) -> list[str]:

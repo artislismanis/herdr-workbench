@@ -198,7 +198,7 @@ def asked(engine: Engine, run: Run, step: dict[str, Any]) -> None:
         if used > run.edit_rounds:
             run.edit_told = told
             raise Park(f"{step['id']} sent {used} bad diffs for protected files. The last one: {bad}") from bad
-        engine.tools.prompt(run.step_agent or run.agent, told)
+        engine._new_turn(run, run.step_agent or run.agent, told)
         return
     _show(engine, run, step, _record(engine, run, edit), edit.lines)
 

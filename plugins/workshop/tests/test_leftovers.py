@@ -438,6 +438,7 @@ class TestCopies(World):
         self.commit("a")
         copy = self.copy()
         git(copy, "merge", "-q", "--no-commit", "--no-ff", "workshop/7")
+        (copy / "a").write_text("tried")
         (copy / "scratch.txt").write_text("left")
         self.session(copy, running=True)
         self.assert_stays(copy, "merge checker is still at work")
@@ -465,6 +466,74 @@ class TestCopies(World):
         with mock.patch.object(self.tools, "processes_in", side_effect=lambda work: (copy / "new.txt").write_text("mine") and []):
             self.assert_stays(copy, "no test merge: new.txt")  # made during the checks
         (copy / "new.txt").unlink()
+        self.assert_goes(copy)
+
+    def marked_copy(self, mark):
+        """A copy whose file `a` git status is told to skip."""
+        copy = self.copy(self.commit("a"))
+        self.session(copy)
+        git(copy, "update-index", f"--{mark}", "a")
+        return copy
+
+    def test_an_edit_to_a_file_marked_assume_unchanged_keeps_it(self):
+        copy = self.marked_copy("assume-unchanged")
+        (copy / "a").write_text("mine")
+        self.assert_stays(copy, "an edit to a, which is marked")
+        self.assertIn("h a", git(copy, "ls-files", "-v"))  # the look clears no mark
+
+    def test_an_edit_to_a_file_marked_skip_worktree_keeps_it_beside_a_test_merge_too(self):
+        copy = self.marked_copy("skip-worktree")
+        self.commit("b")
+        git(copy, "merge", "-q", "--no-commit", "--no-ff", "workshop/7")
+        with mock.patch.object(self.tools, "processes_in", side_effect=lambda work: (copy / "a").write_text("mine") and []):
+            self.assert_stays(copy, "an edit to a, which is marked")  # made during the checks
+        self.assertIn("S a", git(copy, "ls-files", "-v"))
+
+    def test_a_marked_file_with_no_edit_or_not_on_disk_keeps_nothing(self):
+        for mark in ("assume-unchanged", "skip-worktree"):
+            for gone in (False, True):
+                with self.subTest(mark=mark, gone=gone):
+                    copy = self.copy()
+                    git(copy, "reset", "-q", "--hard", self.commit(f"{mark}-{gone}"))
+                    self.session(copy)
+                    git(copy, "update-index", f"--{mark}", f"{mark}-{gone}")
+                    if gone:
+                        (copy / f"{mark}-{gone}").unlink()
+                    else:
+                        os.utime(copy / f"{mark}-{gone}", (1, 1))
+                    self.stopped(status="done", landed="merged", merged_by="ann", worktree="")
+                    self.assert_goes(copy)
+
+    def test_edits_beside_a_merge_that_was_reset_keep_it(self):
+        self.commit("a")
+        copy = self.copy()
+        self.session(copy)
+        git(copy, "merge", "-q", "--no-commit", "--no-ff", "workshop/7")
+        git(copy, "reset", "-q", "--", ".")
+        (copy / "new.txt").write_text("mine")
+        self.assert_stays(copy, "it has work with no commit and no test merge: a")
+        self.assertTrue(Path(git(copy, "rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD")).is_file())
+
+    def with_submodule(self):
+        """A copy of a commit with a submodule that was never checked out, so its folder is empty."""
+        git(self.work, "update-index", "--add", "--cacheinfo", f"160000,{git(self.work, 'rev-parse', 'HEAD')},sub")
+        git(self.work, "commit", "-q", "-m", "sub")
+        copy = self.copy("workshop/7")
+        self.session(copy)
+        self.stopped(status="done", landed="merged", merged_by="ann", worktree="")
+        return copy
+
+    def test_a_file_in_a_submodule_folder_never_checked_out_keeps_it_beside_a_test_merge_too(self):
+        copy = self.with_submodule()
+        (copy / "sub" / "deep").mkdir(parents=True)
+        (copy / "sub" / "deep" / "notes").write_text("mine")
+        self.assert_stays(copy, f"it has {copy / 'sub' / 'deep' / 'notes'}, in a submodule folder git can't see into")
+        git(copy, "merge", "-q", "--no-commit", "--no-ff", "-s", "ours", self.commit("b"))
+        self.assert_stays(copy, "in a submodule folder")
+
+    def test_an_empty_submodule_folder_keeps_nothing(self):
+        copy = self.with_submodule()
+        (copy / "sub" / "empty").mkdir(parents=True)
         self.assert_goes(copy)
 
     def test_a_submodule_repo_with_no_folder_left_keeps_it(self):

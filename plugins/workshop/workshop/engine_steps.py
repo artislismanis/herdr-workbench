@@ -12,16 +12,15 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, pack, rules, workstreams
+from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, pack, rules, ticket_copy, workstreams
 from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag, form_problems
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
-from .sources import Source, Ticket
 from .store import Run
-from .tools import HUNG, PREFLIGHT_SECONDS, denied_label, launch_profile
+from .tools import HUNG, PREFLIGHT_SECONDS, RunFolder, denied_label, launch_profile
 
 
 
@@ -61,6 +60,9 @@ class Steps:
             self.store.event(run, "check_failed", reason=why)
             return None
 
+    def _run_folder(self, run: Run) -> RunFolder:
+        return RunFolder(self.store.files(run), run.independent, f"{run.repo}--check-{run.key}")
+
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         step = _armed(run, step)
         before, wrote = self._keeping(run)
@@ -73,7 +75,7 @@ class Steps:
         waits = iter(rules.BUSY_WAITS)
         while True:
             try:
-                self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self._flag(name), read_only=bool(step.get("read_only")))
+                self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self._flag(name), read_only=bool(step.get("read_only")), own=self._run_folder(run))
                 return
             except ToolError as refused:
                 # A pane just made may not be a free shell yet, and is a few seconds later.
@@ -314,12 +316,11 @@ class Steps:
 
         return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names))) or any(map(names_the_prose_skill, dict.fromkeys(names)))
 
-    def _read_ticket(self, source: Source, key: str) -> tuple[Ticket, list[tuple[str, str]]]:
-        """The ticket, and what the tickets before it agreed."""
-        return source.get(key), source.upstream(key) if hasattr(source.__class__, "upstream") else []  # type: ignore[attr-defined]  # only ticket sources have it
+    def _ticket(self, run: Run) -> ticket_copy.Read:
+        return ticket_copy.kept(self.store, run, lambda: self.source_for(run))
 
-    def _write_brief(self, run: Run, read: tuple[Ticket, list[tuple[str, str]]] | None = None) -> None:
-        ticket, decided = read or self._read_ticket(self.source_for(run), run.key)
+    def _write_brief(self, run: Run) -> None:
+        ticket, decided = self._ticket(run)
         run.bug = run.bug or ticket.bug
         marked = "\nThe tracker marks this ticket a bug.\n" if ticket.bug else ""
         stack = (
@@ -394,8 +395,8 @@ class Steps:
         if said in ("working", "blocked", "unknown") and run.deadline_from and not run.resumes_at and self.clock() - run.deadline_from > 2 * limit:
             raise Park(f"{step['id']} passed its deadline of {int(2 * limit // 60)} minutes, twice its time limit. It had said {said} for {int((self.clock() - run.seen_since) // 60)} minutes. Look in its pane for where it stopped.")
         # The report, or a diagnostic's premise.md, ends the round, even with a background task the transcript never closed, such as one it killed.
-        if status not in ("working", "blocked", "gone") and not self._reported(run, step) and not self._diagnosed(run, step) and self.tools.background(Path(run.worktree), run.started_at):
-            status = "working"  # it ended its turn to wait for its own background work, and wakes when that's done
+        if self._in_background(run, step, status):
+            status = "working"
         if status == "working":
             if run.resumes_at:  # you typed in its pane, and the wait doesn't count against the step's time limit
                 self._end_wait(run)
@@ -425,6 +426,10 @@ class Steps:
         if not self._waits_for_limit(run, step, agent):
             self._agent_finished(run, step)
 
+    def _in_background(self, run: Run, step: dict[str, Any], status: str) -> bool:
+        """Whether it ended its turn to wait for its own background work, and wakes when that's done."""
+        return status not in ("working", "blocked", "gone") and not self._reported(run, step) and not self._diagnosed(run, step) and bool(self.tools.background(Path(run.worktree), run.started_at))
+
     def _wrap_up(self, run: Run, step: dict[str, Any], agent: str, said: str, seen: float) -> None:
         """Tells a step's agent to finish, once, at its soft limit. It never stops the run."""
         if said not in ("working", "idle", "done") or self._reported(run, step) or self._asks(run) or run.diagnosis.get(step["id"]) == "asked":
@@ -440,7 +445,7 @@ class Steps:
         text = WRAP_UP.format(minutes=minutes, report=self._report(run, step), verdict=verdict)
         try:
             # A busy agent gets no keys first, as an esc would end its turn.
-            (self.tools.tell if said == "working" else self.tools.prompt)(agent, text)
+            self._new_turn(run, agent, text, self.tools.tell if said == "working" else None)
         except ToolError as failed:
             self.store.event(run, "check_failed", reason=f"soft limit message: {failed}")  # the next look sends it again
             return
@@ -514,7 +519,7 @@ class Steps:
                 run.held = held
                 return True
             self._end_wait(run)
-            self.tools.prompt(agent, CUT_OFF)
+            self._new_turn(run, agent, CUT_OFF)
             if run.deadline_from:
                 run.deadline_from += self.clock() - run.started_at  # set when the cut-off began
             run.started_at = self.clock()
@@ -582,6 +587,14 @@ class Steps:
         # The new round writes over it, and a failed round is worth keeping.
         earlier = len(list(report.parent.glob(f"{report.stem}-*{report.suffix}")))
         return report.rename(report.with_stem(f"{report.stem}-{earlier + 1}"))
+
+    def _new_turn(self, run: Run, agent: str, text: str, send: Callable[[str, str], None] | None = None) -> None:
+        """Sends the agent of a step under way a message. A reviewer's report is set aside first, so one planted since its last turn never counts."""
+        if run.independent:
+            report = self._report(run, run.pipeline["steps"][-1])
+            if kept := self._keep_earlier(report):
+                text = f"{text}\n\nWorkshop set your report aside as `{kept}`. Write `{report}` again in full, whatever is asked above."
+        (send or self.tools.prompt)(agent, text)
 
     def _fail_step(self, run: Run, step: dict[str, Any], text: str) -> Path:
         """Ends the step FAILED with this as its report, for the caller to route."""
@@ -851,6 +864,7 @@ class Steps:
                 shutil.rmtree(captures)  # so the handover only lists this round's
             captures.mkdir(parents=True)
         last = self._keep_earlier(self._report(run, step))
+        run.folder_ino = self.store.files(run).lstat().st_ino  # nowhere else, or a kept report could pass: features/second_check.md
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
             self._release_keys(run)  # first, so the rounds show what it freed
             learn.gather(self.store, run, self.clock(), self._cleaner)
@@ -1151,7 +1165,7 @@ class Steps:
         ask = self._ask_file(run)
         if ask.exists() and (told := self._card_back(run, step, ask)):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, told)
+            self._new_turn(run, run.step_agent or run.agent, told)
             return
         if ask.exists():
             self._record_heads(run)
@@ -1166,35 +1180,35 @@ class Steps:
             return
         if told := self._check_blocking(run, step):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, told)
+            self._new_turn(run, run.step_agent or run.agent, told)
             return
         if told := self._brief_missing(run, step):
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, f"{told}{contract_text('decision.md', run.repo).replace('{run}', str(self.store.files(run)))}")
+            self._new_turn(run, run.step_agent or run.agent, f"{told}{contract_text('decision.md', run.repo).replace('{run}', str(self.store.files(run)))}")
             return
         if wanted := self._verdict_disagrees(run, step):
             run.started_at = self.clock()
             if step["id"] == app_evidence.STEP:
-                self.tools.prompt(run.step_agent or run.agent, f"The rows in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Couldn't run beats not shown, and it's `PASS` only where every row is shown. Put right whichever is wrong, the rows or the verdict, and keep the rest as it is.")
+                self._new_turn(run, run.step_agent or run.agent, f"The rows in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Couldn't run beats not shown, and it's `PASS` only where every row is shown. Put right whichever is wrong, the rows or the verdict, and keep the rest as it is.")
                 return
-            self.tools.prompt(run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's {self._verdict_rule(step)}. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
+            self._new_turn(run, run.step_agent or run.agent, f"The findings in `{self._report(run, step)}` call for `VERDICT: {wanted}`, and its verdict says otherwise. Only a heading such as `### F1 blocking: one line`, or `### F1 (path:line) blocking: one line`, under `## Findings` counts as a finding, so if one is written any other way, fix its heading and keep your verdict. It's {self._verdict_rule(step)}. Put the report right, whether it's a finding's heading, its kind or the verdict that's wrong, with the sections that verdict needs, and keep the rest as it is.")
             return
         if self._verdict_missing(run, step) and not run.loops.get(f"{step['id']}^"):
             run.loops[f"{step['id']}^"] = 1
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, f"`{self._report(run, step)}` has no valid verdict line. Add only its last line, `VERDICT:` and one of {', '.join(f'`{v}`' for v in step['verdict'])}, and change nothing else.")
+            self._new_turn(run, run.step_agent or run.agent, f"`{self._report(run, step)}` has no valid verdict line. Add only its last line, `VERDICT:` and one of {', '.join(f'`{v}`' for v in step['verdict'])}, and change nothing else.")
             return
         for name, module in features.having("turn_ended").items():
             if told := self._feature_hook(run, name, "turn_ended", partial(module.turn_ended, self, run, step)):
                 run.started_at = self.clock()
-                self.tools.prompt(run.step_agent or run.agent, told)
+                self._new_turn(run, run.step_agent or run.agent, told)
                 guidance.got(run, step, told)
                 return
         told = self._left_problems(run, step)[1] or self._table_told(run, step)
         if told and not run.loops.get(f"{step['id']}~"):
             run.loops[f"{step['id']}~"] = 1
             run.started_at = self.clock()
-            self.tools.prompt(run.step_agent or run.agent, told)
+            self._new_turn(run, run.step_agent or run.agent, told)
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
@@ -1665,7 +1679,7 @@ class Steps:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))
-        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, read_only))
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, read_only, self._run_folder(run)))
         self._wrote_kind(run, self.tools.kind(read_only), own)
         self.save(run)
 

@@ -116,6 +116,10 @@ def back_to_draft(engine: Engine, url: str) -> str:
         engine.tools.mark_draft(None, url)
     except STOPS as failed:
         return f" It couldn't be put back to draft: {failed}"
+    for run in engine.store.all():
+        if run.pr == url and engine.delivered(run) and run.opened:  # a tick saw it out of draft, and its review starts only on a draft
+            run.opened = False
+            engine.save(run)
     return ""
 
 
@@ -136,7 +140,8 @@ def attempt(engine: Engine, cfg: dict[str, Any], url: str, sha: str, run: str, t
     admin = skips_review(engine, cfg, repo, url, pending)
     from .features import second_check
 
-    if alone(engine, pending) and (why := second_check.refusal(engine, cfg, repo, url, head)):
+    checked = (pending.get("fixed") or pending["approved"]) if pending else ""  # a clean update keeps the check of this one
+    if alone(engine, pending) and (why := second_check.refusal(engine, cfg, repo, url, head, checked)):
         raise ToolError(why)
     if engine.person and pending and pending.get("lead"):  # the go is now yours
         wait_for(engine, url, pending | {"lead": False})
@@ -647,7 +652,7 @@ def update(engine: Engine, repo: str, url: str, head: str, checks: list[dict[str
     engine.store.write(UPDATES, made | {url: [*made.get(url, []), [head, gap["base"]]]})
     approved = pending["approved"] if pending else head
     found = pending["checks"] if pending else [c["name"] for c in checks]
-    wait_for(engine, url, {"approved": approved, "from": head, "base": gap["base"], "branch": branch, "checks": found, "since": engine.clock(), "rounds": rounds + 1, "run": run} | go_of(engine, pending) | ({} if gap["behind"] else {"level": True}))
+    wait_for(engine, url, {"approved": approved, "from": head, "base": gap["base"], "branch": branch, "checks": found, "since": engine.clock(), "rounds": rounds + 1, "run": run} | go_of(engine, pending) | ({"fixed": pending["fixed"]} if pending and pending.get("fixed") else {}) | ({} if gap["behind"] else {"level": True}))
     engine.store.note(repo, key_of(engine, url), "merge_updated", pr=url, approved=approved, base=gap["base"])
     did = f"Brought #{url.rsplit('/', 1)[-1]} up to date with {branch}" if gap["behind"] else f"#{url.rsplit('/', 1)[-1]} has nothing to bring from {branch}"
     return Updating(f"{did}. It merges once its checks pass.")
@@ -789,7 +794,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
         engine.ask_again(run, brief)
         return brief
     failed += [f"{url}: {why}" for url, (_, why) in moved.items()]
-    (folder / MERGES).unlink()
+    (folder / MERGES).unlink(missing_ok=True)  # a tick that saw the merge first has closed the offer
     (folder / MERGE_HEADS).unlink(missing_ok=True)
     text = "\n".join([f"Approved and merged: {', '.join(done) or 'none'}.", *([f"Not merged: {'; '.join(failed)}"] if failed else [])])
     engine.answer(run, text, who="Workshop, on the person's go,", where="with merge-listed")

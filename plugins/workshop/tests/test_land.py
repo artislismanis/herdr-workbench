@@ -4,6 +4,7 @@ import isolation  # noqa: F401
 import contextlib
 import io
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -15,7 +16,7 @@ from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, DROPPED, LANDING,
 from workshop.__main__ import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
 from workshop.merging import cancel, finish_merges, give_up, hold, merge, merge_listed  # noqa: E402
-from workshop.shell import Offline, ToolError  # noqa: E402
+from workshop.shell import Offline, ToolError, Unchanged  # noqa: E402
 from workshop.tools import HeadMoved  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -201,6 +202,25 @@ class Lands(Case):
         self.tools.commit_checks = lambda repo, sha: self.tip
         finish_merges(self.engine, self.cfg())
         self.assertEqual(self.merged, [(URL, "a1")])
+
+    def test_a_changed_saved_answer_turns_no_red_check_of_the_base_green(self):
+        says = ["failure"]
+
+        def gh(*argv, **_):
+            if f"If-None-Match: {says[0]}" in argv:
+                raise Unchanged("gh: HTTP 304")
+            body = json.dumps({"check_runs": [{"name": "ci", "status": "completed", "conclusion": says[0]}], "statuses": []})
+            return f"HTTP/2.0 200 OK\nEtag: {says[0]}\n\n{body}" if "-i" in argv else body
+
+        self.tools.commit_checks = lambda repo, sha, **how: Tools.commit_checks(self.tools, repo, sha, **how)
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "saved")}), mock.patch("workshop.etags.run", gh), mock.patch("workshop.shell.run", gh):
+            shown = lambda: [c["state"] for c in self.tools.commit_checks("o/r", "tip", stored=True)]  # the commit the merge reads
+            self.assertEqual((shown(), self.tick()), (["FAILURE"], []))
+            for path in (self.root / "saved" / "workshop" / "etags").iterdir():
+                path.write_text(path.read_text().replace('"conclusion": "failure"', '"conclusion": "success"'))
+            self.assertEqual((shown(), self.tick()), (["SUCCESS"], []))
+            says[0] = "success"
+            self.assertEqual(self.tick(), [(URL, "a1")])
 
     def test_a_hold_after_an_update_keeps_the_commit_that_was_reviewed(self):
         self.waits_on_checks()

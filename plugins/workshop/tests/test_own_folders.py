@@ -98,6 +98,17 @@ class Rules(Folders):
         record = self.state / "workstreams" / "r--7" / "record.json"
         self.assert_refused(deny, f"echo x > {record}", f"echo x | tee {record}", f"rm {record}", f"mv /tmp/x {record}", f"rm -rf {self.state / 'workstreams'}")
 
+    def test_nothing_writes_a_saved_answer_or_the_copy_of_a_ticket(self):
+        deny = self.deny()
+        for path in (self.state / "etags" / "ab12.json", self.run_folder / "ticket.json"):
+            self.assertTrue(refused(deny, "Write", str(path)), path)
+            under = path.relative_to(self.home)
+            for spelled in (path, f"~/{under}", f'"$HOME/{under}"', f"$XDG_STATE_HOME/{path.relative_to(self.state.parent)}"):
+                self.assert_refused(deny, f"echo x > {spelled}", f"sed -i s/a/b/ {spelled}", f"cp /tmp/x {spelled}", f"python3 fix.py {spelled}")
+        self.assert_refused(deny, f"rm -rf {self.state}/etags", f"mv {self.state}/etags /tmp/x", f"cp -r /tmp/x {self.state}/etags/")
+        self.assertEqual(refused(deny, "Write", str(self.work / "ticket.json")), [])
+        self.assert_allowed(deny, "git diff plugins/workshop/workshop/etags.py", "echo x > ticket.json", "cat tests/ticket.json", f"grep -n ticket.json {self.run_folder}/tasks.md")
+
     def test_the_run_folder_reads_and_workshops_own_commands_stay_open(self):
         deny, run = self.deny(), self.run_folder
         for name in ("tasks.md", "ask.md", "follow-up.md", "merges.md", "lead.json", "events.jsonl", "talk-settings.json", "probe.md", "evals/report.json"):

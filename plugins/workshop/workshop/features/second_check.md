@@ -11,7 +11,7 @@ The list takes `medium` and `high`, and anything else is a config error. Left ou
 
 A check starts once the last review passes and git holds all the work, on a run that is working or done. The last review is `security`, or `ai-review` without it. The run goes on to its PR and CI meanwhile. The check waits for a free slot, as any run does. A run gets one verdict for each commit and PR.
 
-It works in a checkout of its own, which goes when it ends. Its deny list also covers `git push` and `gh` writes. Where `read_only_token_file` is set, it gets that token.
+It works in a checkout of its own, which goes when it ends. Its deny list also covers `git push` and `gh` writes, behind a shell or `env` too. Where `read_only_token_file` is set, it gets that token.
 
 ### What it writes
 
@@ -24,7 +24,7 @@ Commit: <full sha>
 ## Not tested
 ```
 
-The verdict is `safe` or `not safe`. The check stops and writes nothing if its report has no clear verdict. A report needs one verdict line outside code. Its `## Findings` section holds findings alone. A `safe` also needs `## Not tested`, and `## Findings` with nothing blocking.
+The verdict is `safe` or `not safe`. The check stops and writes nothing if its report has no clear verdict. A report needs one verdict line outside code. Its `## Findings` section holds findings alone. A `safe` also needs `## Not tested`, and no finding that blocks or `needs you`.
 
 Workshop also records each checked PR in `second-checks.json`, in its state folder. It writes to the record as a check starts, and keeps any old verdict. A new verdict goes in with its commit and faults. The key is the owner, repo and number of the PR. Before the PR opens, the key is the repo and ticket.
 
@@ -32,14 +32,54 @@ A restarted run has no PR link. Its next check looks one up. Workshop drops the 
 
 Workshop also keeps each `not safe` by commit. A new PR number can't get that commit past the Lead. The `not safe` stays until a later check of that commit says `safe`.
 
-A broken `second-checks.json` stops every new check. Where the check is on, no PR merges without a person. Workshop tells you once and leaves the file for you to fix.
+A broken `second-checks.json` stops every new check. One that holds `[]` or `null` is broken too. Where the check is on, no PR merges without a person. Workshop tells you once and leaves the file for you to fix.
 
 A new commit gets a new check, unless a waiting merge made it by bringing in the base cleanly. The new check reads the lines added since the last check, and says whether each old fault holds. Lines from the base don't count. Where the old commit has left the history, it reads the whole change.
+
+### Who can write the report
+
+Deny rules let only the checker write in the run folder of its check. That folder holds its checkout and report. The run folder of an [independent review](../../../../docs/reference/workflow.md) is guarded the same way. All agents can still read a report with `Read`.
+
+[What gets past](#what-gets-past) lists the gaps.
+
+### Workshop refuses a changed or swapped report
+
+Workshop takes no verdict from a report that changed after its agent ended the turn. It reads from the transcript when the agent last replied. It refuses a report whose change time is later than that.
+
+A reply in a talk or a session of yours never counts. `touch` can't set a change time back. A check also stops where workshop can't read the reply.
+
+The clock can step back between the report and the last reply. That stops a check with a good report.
+
+A link could hand workshop an older file, so it refuses a report or run folder that is one. It also refuses a folder swapped in since an agent was last given a step. A note to a live agent is not a step. A folder swapped in before that note is refused.
+
+A stopped check records no verdict. All of this goes for an independent review too. A change after its verdict was taken starts no reply run.
+
+Workshop can give a reviewer or checker a new turn in the same step. It sets the report aside first, so an older one never counts.
+
+A merge does not skip this guard for an independent review. [The path of a ticket](../../../../docs/reference/workflow.md) says when you get a card.
+
+### What gets past
+
+The rules match the text of a command. A change made during the turn passes the time check, and so does a faked transcript. A script can also swap the folder away and back while workshop reads the report. These get past the rules:
+
+- A script, `python3 -c` or a path built from a variable.
+- A relative path from inside the folder.
+- `git` run in the checkout.
+- A checker writing a check folder made after it started. So can a builder with `--check-` or `--rev-` in its folder name, bar its own check.
+- A builder that herdr resumes during an independent review. The two share one local settings file.
+
+The rules also refuse some harmless commands. One is a copy out of the folder. Another has `>` ahead of `--check-` or `--rev-`.
+
+A planted report can also pass where setting it aside does not help:
+
+- You type in the pane of the reviewer. Workshop sets nothing aside for that turn.
+- The reviewer copies the old report back.
 
 ### What it does to the merge
 
 - The tick merges the PR where the file says `safe` for the reviewed commit. Else it waits, and `workshop status` says why.
-- The record can stop the Lead. The Lead can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check runs, has stopped or did not start. The same goes for a record with no valid verdict. A PR stacked above one of these is held too. Each refusal says why.- A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. To merge it yourself, press `M` or run `workshop merge` in your own terminal. After a `not safe` or a stopped check, `workshop status` gives this advice.
+- The record can stop the Lead. The Lead can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check runs, has stopped or did not start. The same goes for a record with no valid verdict. It goes for a `safe` of an older commit too, unless a waiting merge only brought in the base. A PR stacked above one of these is held too. Each refusal says why.
+- A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. To merge it yourself, press `M` or run `workshop merge` in your own terminal. After a `not safe` or a stopped check, `workshop status` gives this advice.
 - The card of `M` says what `second-checks.json` holds against that PR alone.
 - A `safe` counts as the AI review of that commit, as an independent review does. Every other rule of [landing](land.md) holds.
 - The PR gets no independent review, and so no merge offer. `workshop focus` and the trial figures count the check as an independent review.

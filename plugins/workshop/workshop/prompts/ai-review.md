@@ -4,7 +4,7 @@ If the repo has a `REVIEW.md`, follow its guidance on what matters here.
 
 Judge the change against the standards and the ticket, not against the surrounding code. "Consistent with the file" doesn't excuse a defect, and "different from the file" isn't a finding on its own.
 
-Be sceptical. Send it back only for what's blocking: a bug, a security problem, data loss, a requirement not met, tests that test nothing, or a skip, xfail, retry or sleep added to an existing test.
+Be sceptical. Send it back only for what's blocking: a bug, a security problem, data loss, a requirement not met, tests that test nothing, or a {weakening}.
 
 <!-- workshop -->
 

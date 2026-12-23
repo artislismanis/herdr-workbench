@@ -58,7 +58,7 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
     blocked, drafted = set(), _drafted(events)
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
-        if e["type"] == "sized":
+        if e["type"] == "sized" and e["key"].startswith("prep-"):
             sizes[ticket] = e["size"]  # the last one, as you can choose again
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
             rounds[ticket].append(e)
@@ -172,7 +172,8 @@ def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]
 
 def _tickets(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
     # Neither chat checks nor the lead agent's looks for standing decisions, logged under workshop/lead, are a ticket.
-    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e["repo"] != "chat" and (e["repo"], e["key"]) != ("workshop", "lead")}
+    ran = [e for e in events if not (e.get("check") and e.get("step") in ("size", "risk"))]  # a rating alone makes no ticket
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in ran if e["repo"] != "chat" and (e["repo"], e["key"]) != ("workshop", "lead")}
 
 
 def _intervention_figures(events: list[dict[str, Any]], work: Work) -> tuple[dict[str, Any], int]:

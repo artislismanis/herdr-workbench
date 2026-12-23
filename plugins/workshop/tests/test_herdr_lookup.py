@@ -291,7 +291,7 @@ class Ticks(unittest.TestCase):
         store, tool = Store(Path(tempfile.mkdtemp())), Tools()
         runs = [mock.Mock(status="running", repo="r", key=key) for key in "abc"]
         engine = mock.Mock(store=mock.Mock(all=lambda: runs), tools=tool)
-        engine.rework.side_effect = engine.answered_in_pane.side_effect = engine.answered_prompt.side_effect = lambda run: run
+        engine.end_if_merged.side_effect = engine.rework.side_effect = engine.answered_in_pane.side_effect = engine.answered_prompt.side_effect = lambda run: run
 
         def advance(run):
             with self.assertRaises(Unanswered):

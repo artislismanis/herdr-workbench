@@ -64,6 +64,13 @@ The `kept` line comes after the next hourly look, and drops once the folder has 
 
 A commit counts even if `HEAD` has moved off it. Commits in the pull request of the ticket are safe. If a branch is rebased after you make a copy of it, the old commits count as found nowhere else. Remove such a copy yourself with `git worktree remove --force <folder>`.
 
+These two keep a copy even with a test merge:
+
+- An edit to a file marked `assume-unchanged` or `skip-worktree`. The mark alone keeps nothing.
+- A file in a submodule folder that was never checked out. Empty folders keep nothing.
+
+A test merge needs an index that differs from `HEAD`. After `git reset -- .` the two match, though `MERGE_HEAD` stays. Your edits and the files from the merge then keep the copy.
+
 Workshop looks at the files last, right before it removes the copy.
 
 ## Losses that no check stops
@@ -71,9 +78,9 @@ Workshop looks at the files last, right before it removes the copy.
 These go with a test copy:
 
 - Files that git ignores, such as an `.env` you changed.
-- Every file in a copy with a test merge, edits from before the merge too.
+- Most edits and new files in a copy with a test merge, even from before it.
+- Edits after you reset only part of a merge. Staging a file after `git reset -- .` has the same effect.
 - A bare repo, which has no `.git` folder. It goes where git ignores it, or with a test merge.
-- Edits to a file marked `assume-unchanged` or `skip-worktree`, as git skips those.
 - A file or a commit made while the last checks run.
 
 ## How workshop knows an agent has ended

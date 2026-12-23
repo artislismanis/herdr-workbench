@@ -26,6 +26,7 @@ on:
       - "plugins/workshop/pipelines/**"
       - "plugins/workshop/workshop/pipeline.py"
       - "plugins/workshop/workshop/engine_base.py"
+      - "plugins/workshop/workshop/proof.py"
       - ".github/workflows/prompt-evals.yml"
       - ".github/workflows/prompt-evals-implement.yml"
   workflow_dispatch:
