@@ -26,7 +26,7 @@ class Interventions:
     def answered_in_pane(self, run: Run) -> Run:
         """A person can answer in the agent's pane as well. The agent then clears its question, which is the only sign."""
         step = run.current
-        if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or self._ask_file(run).exists():
+        if run.status != "waiting" or run.hold_reason or run.over_budget or step is None or step["kind"] != "agent" or self._ask_file(run).exists():
             return run
         self._intervened(run, "answer")
         self._post(run, "No longer needed: answered in the agent's pane.")

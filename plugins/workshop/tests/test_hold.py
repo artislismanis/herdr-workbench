@@ -157,6 +157,17 @@ class Ticks(Case):
         self.engine.answered_prompt(self.load(run))
         self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"] == "unparked"], ["unparked"])
 
+    def test_a_held_run_is_not_carried_on_once_its_question_goes(self):
+        run = self.waiting()
+        self.held(run)
+        (self.kept() / "ask.md").unlink()
+        tick.advance_all(self.engine)
+        found = self.load(run)
+        self.assertEqual((found.status, found.hold_reason), ("waiting", "Design is open"))
+        hold.hold(self.engine, ["hold", "off", run.key])
+        tick.advance_all(self.engine)
+        self.assertEqual([e["where"] for e in self.engine.store.history() if e["type"] == "answered"], ["pane"])
+
     def test_an_act_that_sets_it_going_ends_the_hold(self):
         run = self.plain()
         self.held(run)
