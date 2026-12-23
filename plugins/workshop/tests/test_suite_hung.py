@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
@@ -19,8 +20,9 @@ from workshop.__main__ import show_status  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import HUNG, Tools  # noqa: E402
 from test_board_scale import fake_engine  # noqa: E402
-from test_suite_line import WORKSHOP, until  # noqa: E402
+from test_suite_line import PATIENCE, STAND_IN, WORKSHOP, until  # noqa: E402
 
+IDLE = 3  # seconds, as a busy machine can leave a healthy command without CPU for one
 # Hangs with a child that ignores a plain stop, and leaves the pid of both.
 HANG = """import os, pathlib, signal, subprocess, sys, time
 child = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); print('up', flush=True); time.sleep(60)"], stdout=subprocess.PIPE)
@@ -45,18 +47,35 @@ class Hung(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.work = self.home / "work"
         self.work.mkdir()
-        self.env = {k: v for k, v in os.environ.items() if k != suite.HELD} | {"HOME": str(self.home), "XDG_STATE_HOME": str(self.home / "state"), suite.IDLE: "1"}
+        self.env = {k: v for k, v in os.environ.items() if k != suite.HELD} | {"HOME": str(self.home), "XDG_STATE_HOME": str(self.home / "state"), suite.IDLE: str(IDLE)}
         self.store = Store(self.home / "state" / "workshop")
         self.addCleanup(self.stop)
 
     def stop(self):
+        self.release()
         if (pids := self.work / "pids").exists():
             for pid in map(int, pids.read_text().split()):
                 if alive(pid):
                     os.kill(pid, signal.SIGKILL)
 
-    def spawn(self, code, **env):
-        return subprocess.Popen([WORKSHOP, "suite", "--", sys.executable, "-c", code], cwd=self.work, env=self.env | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    def spawn(self, code, *args, **env):
+        return subprocess.Popen([WORKSHOP, "suite", "--", sys.executable, "-c", code, *args], cwd=self.work, env=self.env | env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def hold(self, then=""):
+        """A command that has the line until `release` and the end of `then`, with a secret in its arguments."""
+        first = self.spawn(f"# s3cret\n{STAND_IN}{then}", str(self.work / "first"), **{suite.IDLE: "0"})
+        until((self.work / "order").exists)
+        return first
+
+    def release(self):
+        (self.work / "first.go").touch()
+
+    def queued(self, process):
+        """The one line a waiting command prints, so it returns once the process is in line."""
+        self.assertTrue(select.select([process.stderr], [], [], PATIENCE)[0], "waited too long")
+        said = process.stderr.readline()
+        self.assertIn("Waiting in line", said)
+        return said
 
     def logged(self):
         until(lambda: any(e["type"] == "suite_hung" for e in self.store.history()))
@@ -66,34 +85,40 @@ class Hung(unittest.TestCase):
         self.store.save(Run("r", "1", "/r", "main", {"steps": []}, worktree=str(self.work)))
         first = self.spawn(HANG)
         until((self.work / "pids").exists)
-        second = self.spawn("print('ran')")
-        _, said = first.communicate(timeout=20)
+        second = self.spawn("print('ran')", **{suite.IDLE: "60"})
+        _, said = first.communicate(timeout=PATIENCE)
         self.assertEqual(first.returncode, 128 - HUNG)  # Popen's form of a signal, which a shell reports as HUNG
-        self.assertRegex(said, r"\nworkshop suite: stopped python\S*, as it made no progress for 1 seconds\. .*\n$")
-        self.assertEqual(second.communicate(timeout=20)[0], "ran\n")
+        self.assertRegex(said, rf"\nworkshop suite: stopped python\S*, as it made no progress for {IDLE} seconds\. .*\n$")
+        self.assertEqual(second.communicate(timeout=PATIENCE)[0], "ran\n")
         self.assertFalse([pid for pid in (self.work / "pids").read_text().split() if alive(pid)])
         event = self.logged()
         self.assertEqual((event["repo"], event["key"], event["command"]), ("r", "1", Path(sys.executable).name))
-        self.assertGreaterEqual(event["held"], 1)
+        self.assertGreaterEqual(event["held"], IDLE)
 
     def test_a_command_that_works_or_prints_or_waits_a_short_while_is_left_alone(self):
-        clock = "import time; end = time.monotonic() + 2.5\n"
+        # Each runs for longer than the idle time, with no pause near it.
+        clock = "import time; end = time.monotonic() + 8\n"
+        work = "until = time.process_time() + 0.1\n    while time.process_time() < until: pass"
+        started = {}
         for name, code in {
             "cpu": clock + "while time.monotonic() < end: pass",
             "a child's cpu": f"import subprocess, sys; subprocess.run([sys.executable, '-c', {clock + 'while time.monotonic() < end: pass'!r}])",
             "output": clock + "while time.monotonic() < end: print('.', flush=True); time.sleep(0.3)",
-            "short waits": "import time; time.sleep(0.6); sum(range(5_000_000)); time.sleep(0.6); sum(range(5_000_000)); time.sleep(0.6)",
+            "short waits": clock + f"while time.monotonic() < end:\n    time.sleep(0.6)\n    {work}",
         }.items():
+            (home := self.home / name).mkdir()
+            started[name] = self.spawn(code, HOME=str(home), **{suite.IDLE: "6"})
+        for name, process in started.items():
             with self.subTest(name):
-                process = self.spawn(code)
-                self.assertEqual((process.communicate(timeout=20)[1].count("stopped"), process.returncode), (0, 0))
+                self.assertEqual((process.communicate(timeout=PATIENCE)[1].count("stopped"), process.returncode), (0, 0))
 
     def test_the_wait_in_line_does_not_count(self):
-        first = self.spawn("import time; time.sleep(2.5)", **{suite.IDLE: "60"})
-        until(lambda: suite.holder(self.home / ".local/state/workshop-suite"))
-        second = self.spawn("print('ran')")
-        self.assertEqual(second.communicate(timeout=20)[0], "ran\n")
-        self.assertEqual((first.wait(20), second.returncode), (0, 0))
+        first = self.hold(then=f"time.sleep({IDLE + 1})")
+        second = self.spawn("import time; time.sleep(1); print('ran')")
+        self.queued(second)
+        self.release()
+        self.assertEqual(second.communicate(timeout=PATIENCE)[0], "ran\n")
+        self.assertEqual((first.wait(PATIENCE), second.returncode), (0, 0))
         first.communicate()
 
     def test_a_hung_qa_cleans_up_and_writes_the_code(self):
@@ -108,7 +133,7 @@ class Hung(unittest.TestCase):
 
     def test_a_job_the_caller_started_first_is_left_alone(self):
         # The shell becomes the suite, as this is its last command, so the job is a child of the suite.
-        said = subprocess.run(["bash", "-c", 'sleep 30 >/dev/null 2>&1 & echo $!; exec "$@"', "bash", WORKSHOP, "suite", "--", "sleep", "60"], env=self.env, cwd=self.work, capture_output=True, text=True, timeout=20)
+        said = subprocess.run(["bash", "-c", 'sleep 300 >/dev/null 2>&1 & echo $!; exec "$@"', "bash", WORKSHOP, "suite", "--", "sleep", "60"], env=self.env, cwd=self.work, capture_output=True, text=True, timeout=PATIENCE)
         job = int(said.stdout)
         self.logged()
         left = alive(job)
@@ -118,7 +143,7 @@ class Hung(unittest.TestCase):
 
     def test_a_suspended_command_gives_the_same_code(self):
         process = self.spawn("import os, signal; os.kill(os.getpid(), signal.SIGSTOP)")
-        process.communicate(timeout=20)
+        process.communicate(timeout=PATIENCE)
         self.assertEqual(process.returncode, 128 - HUNG)
 
     def test_an_idle_time_of_0_turns_the_watch_off(self):
@@ -127,10 +152,12 @@ class Hung(unittest.TestCase):
         hung.assert_not_called()
 
     def test_those_who_wait_see_the_program_and_not_its_arguments(self):
-        first = self.spawn("import time; time.sleep(1)  # s3cret", **{suite.IDLE: "60"})
-        until(lambda: suite.holder(self.home / ".local/state/workshop-suite"))
-        said = self.spawn("pass").communicate(timeout=20)[1]
-        first.communicate(timeout=20)
+        first = self.hold()
+        second = self.spawn("pass")
+        said = self.queued(second)
+        self.release()
+        said += second.communicate(timeout=PATIENCE)[1]
+        first.communicate(timeout=PATIENCE)
         self.assertIn(f"held for {Path(sys.executable).name} for", said)
         self.assertNotIn("s3cret", said)
 
