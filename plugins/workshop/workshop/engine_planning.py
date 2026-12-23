@@ -364,7 +364,9 @@ class Planning:
         key = found.get("key", "")
         if found["action"] == "decision":  # before the checks on its ticket, as it has none
             self._decide(run, found)
-        elif found["action"] == "create":
+            return
+        found = self._cleaned(run.worktree or run.tidied_from, found)  # the rest goes onto tickets
+        if found["action"] == "create":
             body, one = found["body"], learn.correction(self.store, run, found)
             if one:  # written here, as is what it was seen in, so a learn sweep's ticket can't leave them out
                 body += (
@@ -372,9 +374,8 @@ class Planning:
                     f"- The guard ({found['guard']}): {found['check']}\n\nCorrection: {one['key']}, seen on {len(one['prs'])} PRs"
                 )
             seen = learn.cited(self.store, run, found)
-            title = self._scrub(run, found["title"])
-            ticket = source.create(title, self._scrub(run, body) + (f"\n\nSeen in: {seen}" if seen else ""), found.get("size", ""), found.get("risk", ""))
-            self.store.event(run, "created", ticket=ticket, title=title)
+            ticket = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""), found.get("size", ""), found.get("risk", ""))
+            self.store.event(run, "created", ticket=ticket, title=found["title"])
             if one:
                 self.store.event(run, "correction", correction=one["key"], state="approved", ticket=ticket, guard=found["guard"])
         elif found["action"] == "skip":
@@ -383,9 +384,9 @@ class Planning:
             run.left_alone.append(f"{self._what(run, found)}: {why}.")
             self.store.event(run, "left_alone", ticket=key, why=why)
         elif found["action"] == "close":
-            source.close_ticket(key, self.mark + self._scrub(run, found["why"]))
+            source.close_ticket(key, self.mark + found["why"])
         else:
-            source.comment(key, self.mark + self._scrub(run, found["text"]))
+            source.comment(key, self.mark + found["text"])
 
     def _blocked(self, repo: str, key: str) -> str:
         """A finished run, dropped or not, is no longer working on its ticket."""

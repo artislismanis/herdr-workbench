@@ -1654,6 +1654,12 @@ class Tools:
     def denied_commands(self, work: Path) -> dict[str, str]:
         return transcripts.denied_commands(transcripts.transcripts(work))
 
+    def _clean(self, work: Path, text: str) -> str:
+        """The one way out for the words of a PR."""
+        from .engine_base import scrubbed
+
+        return scrubbed(text, self.denied_commands(work))
+
     def denied_calls(self, work: Path, since: float, until: float) -> list[tuple[str, str, str]]:
         return transcripts.denials(transcripts.transcripts(work), since, until)
 
@@ -2255,7 +2261,7 @@ class Tools:
 
     def answer_thread(self, work: Path, pr: str, comment: int, thread: str, body: str) -> None:
         """Replies on the thread, then resolves it. Only ever used on a bot's thread."""
-        run("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr.rstrip('/').rsplit('/', 1)[-1]}/comments/{comment}/replies", "-f", f"body={body}", cwd=work)
+        run("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr.rstrip('/').rsplit('/', 1)[-1]}/comments/{comment}/replies", "-f", f"body={self._clean(work, body)}", cwd=work)
         run("gh", "api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }", "-F", f"id={thread}", cwd=work)
 
     def pr_context(self, url: str, work: Path) -> dict[str, Any]:
@@ -2279,13 +2285,13 @@ class Tools:
         run("gh", "pr", "ready", pr, "--undo", cwd=work)
 
     def edit_pr(self, work: Path, pr: str, title: str, body: str) -> None:
-        run("gh", "pr", "edit", pr, "--title", title, "--body", body, cwd=work)
+        run("gh", "pr", "edit", pr, "--title", self._clean(work, title), "--body", self._clean(work, body), cwd=work)
 
     def edit_pr_body(self, work: Path, pr: str, body: str) -> None:
-        run("gh", "pr", "edit", pr, "--body", body, cwd=work)
+        run("gh", "pr", "edit", pr, "--body", self._clean(work, body), cwd=work)
 
     def create_pr(self, work: Path, branch: str, base: str, title: str, body: str) -> str:
-        made = run("gh", "pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body, cwd=work)
+        made = run("gh", "pr", "create", "--draft", "--base", base, "--head", branch, "--title", self._clean(work, title), "--body", self._clean(work, body), cwd=work)
         return made.strip().splitlines()[-1]
 
 

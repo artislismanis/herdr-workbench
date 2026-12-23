@@ -97,7 +97,7 @@ class Landing:
             self._sweep_scratchpads(run)
             delivery = self._sharing(run)
             panes = [pane for pane in (run.step_pane, "" if self._shares_pane(run) else run.pane) if pane]
-            run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
+            run.tidied_from, run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = run.worktree, "", "", "", "", ""
             self.save(run)
             for pane in panes:  # last, as one can be the pane this is running in
                 self.tools.close_pane(pane)
@@ -501,7 +501,7 @@ class Landing:
                     self._delete_branch(run, checked)
             self._forget_settings(run.worktree)
             pane = run.pane
-            run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
+            run.tidied_from, run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = run.worktree, "", "", "", "", ""
             self.store.event(run, "tidied")
             self.save(run)
             self.tools.back_to_board(pane)
@@ -537,7 +537,6 @@ class Landing:
         if not branch or not title or branch.removeprefix("refs/heads/") == run.base or branch.startswith("-") or ":" in branch:
             raise Park(f"{asked} needs a title and a branch of the fix's own, not {run.base}, so no PR was opened.")
         work = Path(run.worktree)
-        title, body = self._scrub(run, title), self._scrub(run, body)
         url = self.tools.find_pr(work, branch) or self.tools.create_pr(work, branch, run.base, title, body)
         text = report.read_text(encoding="utf-8")
         if url not in text:

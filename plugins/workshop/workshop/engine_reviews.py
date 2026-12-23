@@ -260,7 +260,7 @@ class Reviews:
             self.store.event(run, "pushed")
         run.left_unpushed = 0
         if (body := self.store.files(run) / PR_BODY).exists():
-            self.tools.edit_pr_body(work, run.pr, self._scrub(run, body.read_text(encoding="utf-8")))
+            self.tools.edit_pr_body(work, run.pr, body.read_text(encoding="utf-8"))
             self.store.event(run, "pr_body_updated")
             self._keep_earlier(body)  # sent once, so a retry or a later round doesn't send it again
         source = self.source_for(run)

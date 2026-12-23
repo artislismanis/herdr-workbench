@@ -85,7 +85,8 @@ class Filed(unittest.TestCase):
         draft = dict.fromkeys(("title", "problem", "where", "fix", "test"), "x") | {"number": 1, "repo": "r", "key": "7", "size": "M", "risk": "high"}
         with mock.patch("workshop.followups.make_source") as made:
             made.return_value.hand_on_new.return_value = "12"
-            followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {"source": "github"}}}, {}, draft)
+            followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7"), "_scrub.side_effect": lambda run, text: f"clean: {text}"}), {"repos": {"r": {"source": "github"}}}, {}, draft)
+        self.assertEqual([text[:7] for text in made.return_value.hand_on_new.call_args.args[2:4]], ["clean: ", "clean: "])
         self.assertEqual(made.return_value.hand_on_new.call_args.kwargs["labels"], ["size-m", "risk-high"])
 
     def test_a_draft_with_no_risk_files_nothing(self):

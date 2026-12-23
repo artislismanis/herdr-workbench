@@ -27,15 +27,17 @@ These aren't denials and aren't counted:
 
 ### What leaves the machine
 
-A denied command can hold a token. Workshop keeps its text off tickets, PRs, published reports, notices and the event log.
+A denied command can hold a token. Workshop keeps its text off tickets, PRs, reports and notices. It keeps it out of the event log too.
 
-- A question after a denial names the program and the rule, as in `curl`, denied by `Bash(curl *)`. The program is named only where the rule names it too. If no Bash rule matches, the line gives the kind of rule. Your home folder shows as `~`.
+- After a denial, a stop sends none of the agent's words. It sends one fixed line and up to three denied calls. The board has the rest.
+- Each call shows as a program and rule, such as `curl` under `Bash(curl *)`. Workshop names the program only where the rule does. With no Bash match, you get the type of rule. `~` stands for your home folder.
 - The `refused` event holds the same lines. The `hidden_touched` event names a denied Bash call as `Bash` alone.
-- After a denial, a question with no `Ask:` line isn't quoted. The ticket and the notice say that it's on the board.
-- After a denial, workshop cleans text an agent wrote. It cuts each denied command, each line of it and anything like a token. Only commands of eight characters or more are matched. The body of a heredoc loses only what looks like a token.
+- Workshop also cleans other text as it goes out. That covers the log, notices, comments, PRs, replies, reports and new tickets.
+- It cuts each denied command, its lines and its parts. Pieces under eight characters stay. So does the body of a heredoc.
+- It also cuts each value the token scanner flags in the command, wherever it shows.
 - A stop never quotes the pane.
 
-A short password on its own in a sentence isn't caught. Neither is a command the agent rewords. Commit messages and committed files aren't cleaned.
+The scanner can't flag a password with no known shape. If an agent copies one into its own text, it goes out. So does a command the agent rewords. Commit messages and committed files aren't cleaned.
 
 The pane of the agent has the full command, and stays open while the run waits.
 

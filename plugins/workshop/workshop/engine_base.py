@@ -480,8 +480,9 @@ class Park(Exception):
 
 
 REFUSED = "The settings refused the agent"
-ON_BOARD = "The run needs a decision, and the question is on the board."  # said outside in place of an agent's own words, after a denial
+ON_BOARD = "This run stopped after a denial. Read the rest on the board."  # all a stop sends then, with the labels
 DENIED_TEXT = "<denied command>"
+HEREDOC = re.compile(r"""((?<!<)<<-?[ \t]*(["']?)(\w+)\2[^\n]*)\n.*?^\t*\3$""", re.DOTALL | re.MULTILINE)  # its body is often a whole document, which text may rightly repeat
 
 
 def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
@@ -496,24 +497,28 @@ def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
 
 
 def scrubbed(text: str, commands: dict[str, str]) -> str:
-    """Text an agent wrote, less what of a denied command can be told: each whole command, its lines up to a heredoc, and anything that looks like a secret. With no denied call, the text as it was."""
+    """Text on its way out, less each denied command, its lines and parts, and each value the token scanner flags in it. The label of a rule stays. With no denied call, the text as it was."""
     if not commands:
         return text
-    from .features.hide_tokens import hide  # here, as `workshop update` loads no feature file
+    from .features.hide_tokens import HIDDEN, hide  # here, as `workshop update` loads no feature file
+    from .tools import _parts
 
     spans: set[str] = set()
     for command in commands.values():
         spans.add(command)
-        for line in command.split("\n"):
-            spans.add(line)
-            if "<<" in line:
-                break  # a heredoc's body is often a whole document, which the text may rightly repeat
-        masked = hide(command)
-        spans.update(word for word in re.findall(r"""[^\s"'`=:;,]{8,}""", command) if word not in masked)
+        for line in re.sub(HEREDOC, r"\1", command).split("\n"):
+            spans.update([line, *_parts(line)])
+        kept = hide(command).split(HIDDEN)  # what lies between these in the command is what the scanner took out
+        at = len(kept[0])
+        for piece in kept[1:]:
+            end = command.index(piece, at) if piece else len(command)
+            spans.add(command[at:end])
+            at = end + len(piece)
+    pieces = re.split(r"(denied by `[^`\n]*`)", text)  # a rule can hold the very words of the command it denied
     for span in sorted({span.strip() for span in spans}, key=len, reverse=True):
         if len(span) >= 8:  # shorter, such as `fi` or `EOF`, would cut up ordinary words
-            text = text.replace(span, DENIED_TEXT)
-    return hide(text)
+            pieces[::2] = [piece.replace(span, DENIED_TEXT) for piece in pieces[::2]]
+    return hide("".join(pieces))
 
 
 def refused_note(denied: list[str], worktree: str) -> str:

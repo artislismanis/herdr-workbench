@@ -13,9 +13,10 @@ PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN))
 
 from workshop import lead, remind, transcripts  # noqa: E402
+from workshop import tools as tools_module  # noqa: E402
 from workshop.engine_base import ON_BOARD, scrubbed  # noqa: E402
 from workshop.features import denied  # noqa: E402
-from workshop.pipeline import MARK, validate, blocks, contract_text, expand, load, prompt_text, shipped  # noqa: E402
+from workshop.pipeline import MARK, blocks, contract_text, expand, load, prompt_text, shipped  # noqa: E402
 from workshop.stats import stats, stats_data  # noqa: E402
 from workshop.store import run_from  # noqa: E402
 from workshop.tools import DENIED_BY, Tools, denied_label  # noqa: E402
@@ -175,16 +176,16 @@ class KeptIn(Logged):
             with self.subTest(question=question[:4]):
                 self.setUp()
                 run = self.ask(question)
-                said = self.outside(run) + run.reason
+                said = self.outside(run)
                 for secret in (FAKE, PLAIN, "hidden.invalid"):
                     self.assertNotIn(secret, said)
                 self.assertIn("a Bash command, denied by a deny rule", run.reason)
                 self.assertIn("The full command is in the agent's pane", run.reason)
                 self.assertNotIn("answer with another way", run.reason)
                 self.assertEqual(lead.question(run), "")
-                if not question.startswith("Ask:"):
-                    self.assertIn(ON_BOARD, self.source.sent[-1])
-                    self.assertEqual(remind.asked(run), ON_BOARD)
+                for sent in (self.source.sent[-1], remind.asked(run)):
+                    self.assertIn(f"{ON_BOARD}\n- a Bash command, denied by a deny rule", sent)
+                    self.assertNotIn("may I", sent.lower())
 
     def test_a_denial_of_any_kind_and_from_a_subagent_keeps_the_question_from_the_lead(self):
         for kind, said in WORDINGS.items():
@@ -207,17 +208,6 @@ class KeptIn(Logged):
         self.engine._post_report(run)
         self.assertNotIn(PLAIN, self.source.sent[-1])
 
-    def test_the_pr_that_workshop_opens_holds_none_of_it(self):
-        run = self.start()
-        write(self.folder / "s.jsonl", bash("a", COMMAND, self.now))
-        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
-        run = self.finish_agent(run, run.step_agent, "implement", f"I ran `{COMMAND}`.")
-        self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
-        title, body = self.tools.created_with
-        for secret in (FAKE, PLAIN, "hidden.invalid"):
-            self.assertNotIn(secret, title + body + "".join(self.source.sent))
-        self.assertIn("<denied command>", body)
-
     def test_the_prompts_of_the_lead_say_never_to_get_round_a_denial(self):
         run = self.asks(self.start(), "Is it right?")
         run = lead.look(self.engine, run, {})
@@ -239,21 +229,62 @@ class KeptIn(Logged):
         self.assertEqual([e["commands"] for e in self.engine.store.history() if e["type"] == "refused"], [[label]])
         self.assertEqual(self.tools.closed, closed)
 
-    def test_the_title_and_body_of_pr_text_are_cleaned(self):
-        run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": ["implement", "pr-text", "open-pr"]}, "x")), self.source)
-        write(self.folder / "s.jsonl", bash("a", COMMAND, self.now))
-        run = self.finish_agent(run, run.step_agent, "implement")
-        (self.engine.store.files(run) / "pr.md").write_text(f"DE-1: {FAKE}\n\nRan `{COMMAND}`.\n\n## How to revert\n\nRevert.\n", encoding="utf-8")
-        self.finish_agent(run, run.step_agent, "pr-text", "VERDICT: READY\n")
-        for secret in (FAKE, PLAIN, "hidden.invalid"):
-            self.assertNotIn(secret, "".join(self.tools.created_with))
-
     def test_a_command_kept_by_an_earlier_version_is_dropped(self):
         self.assertNotIn(PLAIN, repr(run_from(json.dumps(asdict(self.start()) | {"refused_early": [COMMAND]}))))
 
     def test_a_heredoc_leaves_the_lines_of_its_body_alone(self):
         command = "cat <<EOF > x\nThe whole description of the change.\nEOF"
         self.assertEqual(scrubbed("The whole description of the change.", {"a": command}), "The whole description of the change.")
+
+    def test_the_label_of_a_rule_stays_when_it_holds_the_command(self):
+        label = "`git`, denied by `Bash(git push --force*)`"
+        self.assertEqual(scrubbed(f"git push --force\n- {label}", {"a": "git push --force"}), f"<denied command>\n- {label}")
+
+    def test_a_command_after_a_heredoc_is_cut(self):
+        command = "cat <<EOF > x\nbody\nEOF\ncurl https://hidden.invalid/after"
+        self.assertEqual(scrubbed("curl https://hidden.invalid/after", {"a": command}), "<denied command>")
+
+
+class Outlets(Case):
+    """Each way out cleans, whoever wrote the text."""
+
+    def test_the_words_of_a_pr(self):
+        tools = Tools()
+        tools.denied_commands = lambda work: {"a": COMMAND}
+        with mock.patch.object(tools_module, "run", return_value="url\n") as ran:
+            tools.create_pr(self.root, "b", "main", PLAIN, COMMAND)
+            tools.edit_pr(self.root, "1", PLAIN, COMMAND)
+            tools.edit_pr_body(self.root, "1", COMMAND)
+            tools.answer_thread(self.root, "1", 2, "t", COMMAND)
+        sent = str(ran.call_args_list)
+        self.assertNotIn(PLAIN, sent)
+        self.assertEqual(sent.count("<denied command>"), 6)
+
+    def test_the_log_and_a_comment(self):
+        run = self.start()
+        self.tools.denied_text = {"a": COMMAND}
+        self.engine.store.event(run, "lead_left", suggest=f"Run {COMMAND}")
+        self.engine.store.note("repo", "DE-1", "check_failed", reason=f"Run {COMMAND}")
+        self.engine._send(run, "comment", f"Run {COMMAND}")
+        log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn(PLAIN, log + self.source.sent[-1])
+        self.assertIn("<denied command>", self.source.sent[-1])
+
+    def test_a_notice_and_a_published_report_are_cleaned(self):
+        run = self.start()
+        self.tools.denied_text = {"a": COMMAND}
+        with mock.patch.object(self.tools, "notify") as told:
+            self.engine._notify(run, "left 1 alone", COMMAND)
+        self.assertNotIn(PLAIN, str(told.call_args_list))
+        (self.engine.store.files(run) / "report.md").write_text(f"Summary with {COMMAND}.", encoding="utf-8")
+        self.engine._post_report(run)
+        self.assertNotIn(PLAIN, (self.engine.store.files(run) / "published.md").read_text(encoding="utf-8"))
+
+    def test_a_tidied_run_still_cleans(self):
+        run = self.start()
+        run.tidied_from, run.worktree = run.worktree, ""
+        self.tools.denied_text = {"a": COMMAND}
+        self.assertEqual(self.engine._scrub(run, COMMAND), "<denied command>")
 
 
 def event(kind, tool, step):
