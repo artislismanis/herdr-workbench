@@ -32,8 +32,10 @@ A denied command can hold a token. Workshop keeps its text off tickets, PRs, rep
 - After a denial, a stop sends none of the agent's words. It sends one fixed line and up to three denied calls. The board has the rest.
 - Each call shows as a program and rule, such as `curl` under `Bash(curl *)`. Workshop names the program only where the rule does. With no Bash match, you get the type of rule. `~` stands for your home folder.
 - The `refused` event holds the same lines. The `hidden_touched` event names a denied Bash call as `Bash` alone.
-- Workshop also cleans other text as it goes out. That covers the log, notices, comments, PRs, replies, reports and new tickets.
+- Workshop also cleans other text as it goes out. That covers the log, notices, comments, PRs, replies, reports and new tickets. It covers review notes in hunk too.
 - It cuts each denied command, its lines and its parts. Pieces under eight characters stay. So does the body of a heredoc.
+- A rule quoted after `denied by` stays where it holds a `*`.
+- The words you type at a stop stay. The scanner still hides any token in them.
 - It also cuts each value the token scanner flags in the command, wherever it shows.
 - A stop never quotes the pane.
 

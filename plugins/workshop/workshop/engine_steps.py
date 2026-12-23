@@ -13,7 +13,7 @@ from typing import Any
 
 from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, scrubbed, sharing, step_prompt, waits_reason
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -131,8 +131,6 @@ class Steps:
     def _cleaned(self, worktree: str, fields: dict[Any, Any]) -> dict[Any, Any]:
         """Each text in `fields`, less what a denied command in this worktree holds."""
         commands = self.tools.denied_commands(Path(worktree)) if worktree else {}
-        if not commands:
-            return fields
         return {name: scrubbed(value, commands) if isinstance(value, str) else [scrubbed(one, commands) if isinstance(one, str) else one for one in value] if isinstance(value, list) else value for name, value in fields.items()}
 
     def _outward(self, run: Run) -> str:
@@ -1304,7 +1302,7 @@ class Steps:
         """Which round of a step this is, from the prompts it was sent. A rework round carries on counting."""
         return sum(bool(re.fullmatch(rf"prompt-{re.escape(step['id'])}-\d+\.md", path.name)) for path in self.store.files(run).glob("prompt-*.md"))
 
-    def _record_findings(self, run: Run, step: dict[str, Any], how: str = "", reason: str = "") -> None:
+    def _record_findings(self, run: Run, step: dict[str, Any], how: str = "", reason: str = "", theirs: str = "") -> None:
         """Takes the review's report into the ledger, and settles what's left where `how` says the run is moving on."""
         path = self.store.files(run) / ledger.FILE
         known = ledger.load(path)
@@ -1321,22 +1319,23 @@ class Steps:
             ledger.take(known, step["id"], round_, model, tree, findings(text) or [], finding_blocks(text), addressed(text), [d for d in dropped if not d.get("repeat")])
         if how:
             ledger.finish(known, how, reason, round_, tree, step["id"])
-        self._log_findings(run, known)
+        self._log_findings(run, known, theirs)
 
-    def _close_findings(self, run: Run, reason: str) -> None:
+    def _close_findings(self, run: Run, reason: str, theirs: str = "") -> None:
         """A run that ends here leaves what's unsettled open."""
         known = ledger.load(self.store.files(run) / ledger.FILE)
         ledger.finish(known, "ended", reason)
-        self._log_findings(run, known)
+        self._log_findings(run, known, theirs)
 
-    def _log_findings(self, run: Run, known: ledger.Ledger) -> None:
+    def _log_findings(self, run: Run, known: ledger.Ledger, theirs: str = "") -> None:
+        """`theirs` is the reason a person typed, if they typed one."""
         if not known:
             return
         due = ledger.unlogged(known)
         ledger.save(self.store.files(run) / ledger.FILE, known)  # first, so a tick killed here loses an event and never logs it twice
         for entry in due:
-            said = {"reason": entry["reason"]} if entry["reason"] else {}
-            self.store.event(run, "finding", step=entry["step"], id=entry["id"], kind=entry["kind"], outcome=entry["outcome"], round=entry["round"], model=entry["model"], **said)
+            why = {"reason": spoken(theirs) if entry["reason"] == theirs else entry["reason"]} if entry["reason"] else {}
+            self.store.event(run, "finding", step=entry["step"], id=entry["id"], kind=entry["kind"], outcome=entry["outcome"], round=entry["round"], model=entry["model"], **why)
 
     def _ask_checker(self, run: Run, step: dict[str, Any], new: list[dict[str, str]], blocks_of: dict[str, str]) -> dict[str, str]:
         """Why each finding is to be dropped, by id. Anything but a clear DROP keeps it, as a wrong drop ships a bug and a wrong keep costs a round."""

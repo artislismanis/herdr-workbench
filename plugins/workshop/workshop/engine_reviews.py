@@ -67,7 +67,8 @@ class Reviews:
             if not notes.exists() and not run.on_a_pr:  # a re-review that stopped leaves only the earlier rounds'. A PR's could be posted again.
                 notes = max(self._numbered(notes).items(), default=(0, notes))[1]
             written += [n | {"note": n["note"] if str(n["note"]).startswith(mark) else f"{mark}{n['note']}"} for n in load_notes(notes)]
-        placed, outside = place(written, files)
+        cleaned = self._cleaned(run.worktree or run.tidied_from, {i: n["note"] for i, n in enumerate(written)})
+        placed, outside = place([n | {"note": cleaned[i]} for i, n in enumerate(written)], files)
         self.tools.replace_notes(work, placed)
         if run.on_a_pr:
             self.tools.load_threads(work)

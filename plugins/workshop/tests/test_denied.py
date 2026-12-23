@@ -12,7 +12,7 @@ from unittest import mock
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN))
 
-from workshop import lead, remind, sources, transcripts  # noqa: E402
+from workshop import findings, lead, remind, sources, transcripts  # noqa: E402
 from workshop import tools as tools_module  # noqa: E402
 from workshop.engine_base import ON_BOARD, scrubbed  # noqa: E402
 from workshop.features import denied  # noqa: E402
@@ -272,6 +272,72 @@ class Outlets(Case):
         (self.engine.store.files(run) / "report.md").write_text(f"Summary with {COMMAND}.", encoding="utf-8")
         self.engine._post_report(run)
         self.assertNotIn(PLAIN, (self.engine.store.files(run) / "published.md").read_text(encoding="utf-8"))
+
+    def test_a_stop_after_a_denial_sends_no_word_of_its_reason(self):
+        run = self.start()
+        self.tools.denied_text = {"a": COMMAND}
+        self.engine._park(run, "An agent's own words.")
+        log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
+        for out in ("\n".join(self.source.sent), log):
+            self.assertIn(ON_BOARD.split(".")[0], out)
+            self.assertNotIn("own words", out)
+
+    def test_a_run_that_gives_up_a_shared_checkout_is_still_cleaned(self):
+        run = self.start()
+        self.tools.denied_commands = lambda work: {"a": COMMAND} if str(work) != "." else {}
+        with mock.patch.object(self.engine, "_shares_checkout", return_value=True):
+            self.engine._release(run)
+        self.assertEqual(run.worktree, "")
+        self.engine._send(run, "comment", f"Run {COMMAND}")
+        self.assertNotIn(PLAIN, self.source.sent[-1])
+
+    def test_each_word_of_a_person_keeps_what_a_denied_command_also_says(self):
+        words = "Run git status first"
+        acts = {
+            "pass": lambda run: self.engine.accept(run, words),
+            "budget": lambda run: self.engine._carry_on(run, run.current, words),
+            "drop": lambda run: self.engine.drop(run, words),
+            "reject": lambda run: self.engine.reject(run, words),
+            "send back": lambda run: self.engine.retry(run, words, to="tasks"),
+            "send back at a gate": lambda run: self.engine.reject(run, words, to="tasks"),
+            "send back from your review": lambda run: self.engine.reject(run, words, to="tasks"),
+            "finding passed": lambda run: self.engine.accept(run, words),
+            "finding dropped": lambda run: self.engine.drop(run, words),
+        }
+        for name, act in acts.items():
+            with self.subTest(name=name):
+                self.setUp()
+                run = self.start()
+                self.tools.denied_text = {"a": "git status && git push --force"}
+                if "gate" in name or name == "reject":
+                    run.pipeline["steps"].insert(1, {"id": "plan-ok", "kind": "gate", "report": "tasks", "then": {"REJECTED": {"goto": "tasks", "max": 2}}})
+                    run.step, run.status = 1, "waiting"
+                elif "review" in name:
+                    run.status, run.pr, run.step = "done", "https://example.invalid/pull/1", len(run.pipeline["steps"])
+                else:
+                    if "finding" in name:
+                        run.pipeline["steps"].insert(1, {"id": "ai-review", "kind": "agent", "prompt": "ai-review.md", "verdict": ["PASS", "NEEDS_YOU"]})
+                        known = {}
+                        findings.take(known, "ai-review", 1, "", "tree", [{"id": "F1", "kind": "blocking", "summary": "x"}], {}, {}, [])
+                        findings.save(self.engine.store.files(run) / findings.FILE, known)
+                    run.step = 1
+                    self.engine._park(run, "stopped")
+                act(run)
+                log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
+                # a send back from your review logs no note
+                for out in ("\n".join(self.source.sent), *([] if "review" in name else [log])):
+                    self.assertIn(words, out)
+                    self.assertNotIn("\\ue00", out)
+                if "finding" in name:
+                    self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "finding"], [words])
+
+    def test_a_retry_by_the_lead_agent_is_still_cut(self):
+        run = self.start()
+        self.tools.denied_text = {"a": COMMAND}
+        self.engine._park(run, "stopped")
+        self.engine.retry(run, f"Run {COMMAND}", person=False)
+        log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn(PLAIN, "\n".join(self.source.sent) + log)
 
     def test_the_denial_of_this_step_is_never_dropped_by_the_cap(self):
         run = self.start()
