@@ -60,6 +60,6 @@ Where GitHub reads a PR as merged, the tick counts its merge as landed. That hol
 
 You give a go with `M`, `workshop merge` or `merge-listed`. The tick may have a merge of the PR waiting. Your go then reads the head from GitHub first. The saved merge of the tick ends where you named that head, or named no commit. Your go then runs like any other. The rules on this page don't hold it.
 
-A go at any other commit is refused as moved. It is refused even where the tick itself moved the head. Where GitHub can't be reached, the go isn't taken, so give it again. After either refusal, the merge of the tick waits as before. A go refused later leaves the PR to the next tick. Where the tick had updated the branch, that tick can leave it to the Lead.
+A go at any other commit is refused as moved. It is refused even where the tick itself moved the head. Where GitHub can't be reached, the go isn't taken, so give it again. After either refusal, the merge of the tick waits as before. A go refused later leaves the PR to the next tick. Where the tick had updated the branch, it leaves the PR to the Lead unless a review passed on the new head.
 
 `merge-listed` reads the head of every PR the tick waits on before it ends any of those merges. Where GitHub is offline then, it keeps the list for your next go. Once it takes your go, the run that listed the PRs gets an answer.
