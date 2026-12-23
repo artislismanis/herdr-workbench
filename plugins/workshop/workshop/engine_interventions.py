@@ -177,7 +177,7 @@ class Interventions:
         self._check(run, "retry")
         if run.check_of:
             return self._check_again(run, "retry" if person else "")
-        if run.independent:  # the review runs afresh, so it takes its folder as it stands
+        if run.independent and run.current:  # only a review that runs again takes its folder as it stands: features/second_check.md
             run.folder_ino = self.store.files(run).lstat().st_ino
         agreed = not note and not run.queued_at and run.phase == "finished" and not run.over_budget and run.current is not None and self._talk_agreed(run, run.current)  # only the write to the ticket failed
         if run.queued_at:  # the answer is in answers.md, and the step starts again below

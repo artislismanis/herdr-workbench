@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -212,6 +213,17 @@ class Review(Case):
         self.engine.retry(run)
         run = self.report(self.engine.store.load("repo", run.key), CLEAN)
         self.assertTrue(run.offered)
+
+    def test_a_retry_that_runs_no_reviewer_refuses_a_swapped_folder(self):
+        run = self.review("VERDICT: PASS\n")
+        folder = self.engine.store.files(run)
+        planted = shutil.copytree(folder, folder.with_name("planted"), symlinks=True)
+        (planted / "independent-review.md").write_text(CLEAN, encoding="utf-8")
+        folder.rename(folder.with_name("read"))
+        planted.rename(folder)
+        run = self.engine.retry(run)
+        self.assertFalse(run.offered)
+        self.assertIn("isn't the one the run started with", run.reason)
 
     def test_a_review_that_ends_writes_the_settings_of_the_delivery_again(self):
         self.draft()
