@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
+from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
@@ -54,7 +54,7 @@ class Interventions:
         try:
             source = self.source_for(run)
             if source.closed(run.key):
-                return self.drop(run, "The ticket was closed.", person=False)
+                return self.drop(run, TICKET_CLOSED, person=False)
             comments = [c for c in source.comments(run.key, run.blocked_at) if not self._split_quote(c.text)[1].startswith(self.mark)]
             guidance = [c.text for c in comments if c.mine]
             if not guidance:
@@ -92,14 +92,14 @@ class Interventions:
         timed = word != "retry" and run.status == "running" and (run.wake_at > self.clock() or _on_files(run))  # a step waiting to try again, or on shared files, which a person can call off
         queued = word != "pass" and bool(run.queued_at)  # an answer waiting for a free slot, which a person can call off
         if run.status not in ("parked", "waiting") and not timed and not queued and not (word == "drop" and run.your_turn):
+            if run.landed == "dropped" and run.reason == TICKET_CLOSED and not (run.on_a_pr or run.preparing):  # those start by other commands
+                raise KeyError(f"{run.key} ended as its ticket was closed. Open the ticket again, then run `workshop start {run.repo} {run.key} --restart`")
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
         if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and _on_files(run)) and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
-        if word != "drop":
-            self._make_again(run)
 
     def _lose_go(self, run: Run, why: str) -> None:
         """A run that goes back to work ends your go on its PR, which covered the code you saw. A review of another person's PR holds no go."""
@@ -332,9 +332,8 @@ class Interventions:
         self._check(run, "drop")
         return self._drop(run, reason, person)
 
-    def _drop(self, run: Run, reason: str, person: bool) -> Run:
-        if run.cleared:
-            self._lay_out(run)
+    def _drop(self, run: Run, reason: str, person: bool, closed: bool = False) -> Run:
+        """`closed` is the hourly look's, which has checked the worktree already and keeps the branch."""
         run.queued_at, run.queued_prompt = 0.0, ""
         self._end_github_wait(run)
         self._rearm(run)
@@ -381,7 +380,7 @@ class Interventions:
                 self.tools.notify(f"Workshop: {run.key} dropped", f"{run.pr} {left}")
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"notice: {failed}")
-        self._clear_dropped(run)
+        self._clear_dropped(run, closed)
         return run
 
     def resume(self, run: Run, person: bool = False) -> Run:
@@ -420,7 +419,6 @@ class Interventions:
         step = self._at_gate(run)
         run.on_data = False
         if step["kind"] == "ci":
-            self._make_again(run)
             try:
                 self._push_ci(run)
             except Park as stop:  # nothing around a go catches it, as advance does for a step
@@ -677,7 +675,6 @@ class Interventions:
 
     def _watch_on(self, run: Run, text: str) -> Run:
         """Your answer at a stopped ci step takes the PR's head as it is now, pushing a fix that hadn't gone yet, and watches its checks."""
-        self._make_again(run)
         self._rearm(run)
         self._intervened(run, "answer")
         self._keep_guidance(run, text)
@@ -778,7 +775,6 @@ class Interventions:
 
     def _plan_again(self, run: Run, note: str) -> Run:
         """At work or held, as a wrong plan is best stopped before it's built."""
-        self._make_again(run)
         steps = run.pipeline["steps"]
         tasks = next((s for s in steps if s["id"] == "tasks"), None)
         if run.status == "done" or run.on_a_pr or run.merged_by or not tasks or not (run.worktree and Path(run.worktree).is_dir() and self._report(run, tasks).exists()):

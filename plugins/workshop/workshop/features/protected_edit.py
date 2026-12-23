@@ -328,8 +328,6 @@ def _logged(engine: Engine, run: Run) -> bool:
 
 def _left(run: Run) -> str:
     """What a yes that was cut off may have changed, in words, or nothing where every file is as it was. Removes its spares first."""
-    if not run.worktree or run.cleared:
-        return ""
     if edit_digest(run.edit_shown) != run.edit_digest:
         return "A protected file"
     work, files = Path(run.worktree), run.edit_shown["files"]
@@ -357,7 +355,6 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
     if digest not in (run.edit_digest, RECHECK):
         raise KeyError(f"that yes was for another diff, so nothing was applied. Read the one {run.key} waits on")
     step = run.current
-    engine._make_again(run)
     if run.edit_write and digest == RECHECK:
         return STUCK.format(why="its record of that diff has changed")
     if not run.edit_write:

@@ -964,37 +964,16 @@ class Tools:
         settings = ("user.name", "user.email")
         return all(subprocess.run(["git", "config", s], cwd=repo, capture_output=True).returncode == 0 for s in settings)
 
-    def worktree(self, repo: Path, branch: str, base: str, hooks: bool = False) -> Path:
-        # wt, not herdr's own worktree command, so the setup hooks can run. They run code of the branch, so a caller asks for them: features/leftovers.md.
+    def worktree(self, repo: Path, branch: str, base: str) -> Path:
+        # wt, not herdr's own worktree command, so the setup hooks run.
         known = subprocess.run(["git", "rev-parse", "--verify", "--quiet", branch], cwd=repo, capture_output=True)
         args = [branch] if known.returncode == 0 else ["--create", branch, "--base", base]
-        return self._switched(repo, args, hooks)
+        return Path(run_json("wt", "switch", *args, "--no-cd", "--yes", "--format=json", cwd=repo)["path"])
 
-    def _switched(self, repo: Path, args: list[str], hooks: bool) -> Path:
-        """The worktree wt gives. One made without its setup hooks is marked, so they can run once work goes on in it."""
-        found = run_json("wt", "switch", *args, "--no-cd", "--yes", *([] if hooks else ["--no-hooks"]), "--format=json", cwd=repo)
-        path = Path(found["path"])
-        if not hooks and found["action"] == "created":
-            self._setup_owed(path).touch()
-        return path
-
-    def _setup_owed(self, work: Path) -> Path:
-        """In git's own folder for the worktree, so the mark goes when the worktree does, and any run that shares it sees it."""
-        return Path(run("git", "rev-parse", "--path-format=absolute", "--git-path", "workshop-setup-owed", cwd=work).strip())
-
-    def lacks_setup(self, work: Path) -> bool:
-        return self._setup_owed(work).exists()
-
-    def set_up(self, work: Path) -> None:
-        """Runs what `wt switch` runs in a new worktree. Where a hook fails, the mark stays and the next try runs them again."""
-        for hook in ("pre-start", "post-start"):
-            run("wt", "hook", hook, "--yes", cwd=work)
-        self._setup_owed(work).unlink()
-
-    def pr_worktree(self, repo: Path, number: str, base: str, hooks: bool = False) -> tuple[Path, str]:
+    def pr_worktree(self, repo: Path, number: str, base: str) -> tuple[Path, str]:
         """The PR's own branch, which is how hunk-pr-push finds the PR."""
         run("git", "fetch", "origin", base, cwd=repo)
-        path = self._switched(repo, [f"pr:{number}"], hooks)
+        path = Path(run_json("wt", "switch", f"pr:{number}", "--no-cd", "--yes", "--format=json", cwd=repo)["path"])
         return path, run("git", "branch", "--show-current", cwd=path).strip()
 
     def look_alikes(self, repo: Path, *branches: str) -> None:
@@ -1015,8 +994,8 @@ class Tools:
         run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), tracking_refspec(branch), cwd=work)
         run("git", "reset", "--keep", to or tracking_ref(branch), cwd=work)
 
-    def own_commits(self, work: Path, since: str) -> int:
-        return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
+    def own_commits(self, work: Path, since: str, tip: str = "HEAD") -> int:
+        return int(run("git", "rev-list", "--count", f"{since}..{tip}", cwd=work))
 
     def reset_onto(self, work: Path, base: str) -> None:
         run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), cwd=work)
@@ -2301,9 +2280,9 @@ class Tools:
             raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout.decode(errors="replace")
 
-    def changed_lines(self, work: Path, base: str, ref: str = "HEAD") -> list[tuple[str, int | None, int | None]]:
+    def changed_lines(self, work: Path, base: str) -> list[tuple[str, int | None, int | None]]:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
-        return _numstat(work, f"origin/{base}...{ref}")
+        return _numstat(work, f"origin/{base}...HEAD")
 
     def changed_parts(self, work: Path, base: str, ref: str = "HEAD") -> list[str]:
         """Each part of a file the branch changes, as `path#name` or a bare path."""
@@ -2349,8 +2328,8 @@ class Tools:
     def read_file(self, path: Path) -> str | None:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 
-    def ahead(self, work: Path, base: str, ref: str = "HEAD") -> int:
-        return int(run("git", "rev-list", "--count", f"origin/{base}..{ref}", cwd=work, timeout=pack.SECONDS).strip())
+    def ahead(self, work: Path, base: str) -> int:
+        return int(run("git", "rev-list", "--count", f"origin/{base}..HEAD", cwd=work, timeout=pack.SECONDS).strip())
 
     def unpushed(self, work: Path, branch: str, tip: str = "HEAD") -> int:
         return int(run("git", "rev-list", "--count", f"origin/{branch}..{tip}", cwd=work).strip())

@@ -23,7 +23,7 @@ class Keeping:
 
     def restack(self, run: Run) -> Run:
         """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent or a proof works in the checkout, or another run is live on its PR, such as a fix."""
-        if not run.below or not run.worktree or run.cleared or run.landed or run.phase == "prompted" or run.phase.startswith("proof-") or run.proof_laid or run.your_turn or run.over_budget or self.other_run(run) or not self.store.exists(run.repo, run.below):
+        if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.phase.startswith("proof-") or run.proof_laid or run.your_turn or run.over_budget or self.other_run(run) or not self.store.exists(run.repo, run.below):
             return run
         below = self.store.load(run.repo, run.below)
         if below.landed in ("closed", "dropped"):
@@ -157,12 +157,12 @@ class Keeping:
         self.store.event(run, "deployed", environment=place)
         self.tools.notify(f"Workshop: {run.key} reached {place}", run.pr)
 
-    def _pr_checkout(self, run: Run, hooks: bool) -> tuple[Path, str]:
+    def _pr_checkout(self, run: Run) -> tuple[Path, str]:
         """A PR workshop delivered keeps its checkout until it lands, so a fix works there. Your own checkout is never taken over."""
         held = next((r for r in self.store.all() if run.fixing and r.repo == run.repo and r.key != run.key and r.pr == run.pr and r.worktree and Path(r.worktree).is_dir()), None)
         if held:
             return Path(held.worktree), held.branch
-        path, branch = self.tools.pr_worktree(Path(run.repo_path), run.pr.rsplit("/", 1)[-1], run.base, hooks)
+        path, branch = self.tools.pr_worktree(Path(run.repo_path), run.pr.rsplit("/", 1)[-1], run.base)
         if path.resolve() == Path(run.repo_path).resolve():
             raise Park(f"{branch} is checked out in {run.repo_path}. Switch that checkout to another branch, then try again.")
         return path, branch

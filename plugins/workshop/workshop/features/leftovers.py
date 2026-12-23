@@ -1,4 +1,4 @@
-"""Once an hour, clears the worktree of each run whose ticket is closed. leftovers.md has the rules."""
+"""Once an hour, ends each stopped run whose ticket is closed and clears its worktree. leftovers.md has the rules."""
 
 from pathlib import Path
 from typing import Any
@@ -29,4 +29,8 @@ def consult(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
 def settle(engine: Engine, found: dict[str, Any]) -> None:
     for repo, key in found["closed"]:
         if engine.store.exists(repo, key):
-            engine.tidy_closed(engine.store.load(repo, key))
+            run = engine.store.load(repo, key)
+            try:
+                engine.tidy_closed(run)
+            except STOPS as failed:  # such as a comment the ticket refused. The next look tries again
+                engine.store.event(run, "check_failed", reason=f"leftovers: {failed}")

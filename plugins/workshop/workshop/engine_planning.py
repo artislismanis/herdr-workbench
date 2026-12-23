@@ -12,6 +12,7 @@ from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, OUTLINE, PROP
 from .outcomes import merged_prs
 from .pipeline import RISKS, SIZES, blocks, workflow_source
 from .review import decisions
+from .shell import ToolError
 from .sources import MultiSource, Source, filing
 from .store import SNAPSHOT, Run
 from .tools import slug
@@ -569,6 +570,21 @@ class Planning:
         self.store.event(run, "skipped", proposal=run.sent + 1)
         return self._decided(run, "skip")
 
+    def _clear_branch(self, old: Run, base: str, below: str) -> None:
+        """A run that ended can leave its branch with no worktree: features/leftovers.md. One with no commits of its own goes, so the start makes it afresh on the base."""
+        repo = Path(old.repo_path)
+        if old.landed != "dropped" or old.worktree or old.on_a_pr or not old.branch or not self.tools.has_branch(repo, old.branch):
+            return
+        self.tools.look_alikes(repo, old.base)  # a tag counts 0 commits here
+        at = self.tools.head(repo, f"refs/heads/{old.branch}")
+        if not self.tools.own_commits(repo, old.below_head or f"origin/{old.base}", at):
+            try:
+                self.tools.delete_branch(repo, old.branch, at)
+            except ToolError as failed:
+                raise Park(f"{old.branch} holds no work, and workshop can't make it afresh: {failed}") from failed
+        elif below and below != old.below:
+            raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {base} for {below}. Move it by hand, or delete it and start the ticket again.")
+
     def _onto_new_base(self, old: Run, base: str, below: str) -> str:
         """Where a restarted branch sits on the PR below it. A restart that brings a new PR below moves the branch onto it, but only while the branch holds no commits of its own."""
         if below == old.below or not old.worktree or not Path(old.worktree).is_dir():
@@ -590,16 +606,15 @@ class Planning:
                     run.phase = ""  # or a resume would take the report written while the name was there
                 raise
         # Each part records what it made, so a resume skips what already exists.
-        again = bool(run.worktree) and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run))
-        if again:
+        if run.worktree and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run)):
             self._regrow(run)
-        if again or not run.worktree:  # the old path stays until there's a new one, as a blank one reads as the current folder
+        if not run.worktree:
             if run.on_a_pr:
-                path, run.branch = self._pr_checkout(run, hooks=not again)
+                path, run.branch = self._pr_checkout(run)
                 run.start = ""  # a checkout made again holds whatever the PR has now
             else:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
-                path = self.tools.worktree(Path(run.repo_path), run.branch, run.base, hooks=not again)
+                path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
             self._keep_earlier(self.store.files(run) / "brief.md")
             self._park_look_alikes(run)  # the branch is known now, and ahead of the save so a retry comes back here
             run.worktree = str(path)

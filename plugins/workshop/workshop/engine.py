@@ -13,7 +13,7 @@ from typing import Any
 from . import causes, features, hidden, where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, outside_plan, pr_text, spoken, template_headings
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, TICKET_CLOSED, outside_plan, pr_text, spoken, template_headings
 from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
@@ -31,7 +31,7 @@ from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .publishers import LINKS, publish
 from .review import decisions, proposed_places
-from .shell import Limited, Offline, ToolError, Unanswered, calling, github_held, limited_by
+from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
@@ -96,6 +96,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         # Read now, as origin's base moving on while the fix is checked mustn't stop it.
         base_tip = self.tools.tip(repo_path, base) if resolving else ""
         old = self.store.load(repo, key) if restart and self.store.exists(repo, key) else None
+        if old:
+            self._clear_branch(old, base, below)
         below_head = self._onto_new_base(old, base, below) if old and below else ""
         if replying or fixing:
             self._end_review(repo, pr)
@@ -117,7 +119,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.bug = old.bug  # a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
-            run.tidied_from = old.tidied_from  # or a worktree the hourly look took would pass for one still there
             run.talk_pane, run.agent_kind = old.talk_pane, old.agent_kind  # the pane is still open, and the agent still holds its token
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
@@ -125,9 +126,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 for name in ("answers.md", "feedback.md", "qa.md", "ci.md"):
                     self._keep_earlier(self.store.files(run) / name)
             if run.reviewing:
-                if run.worktree and Path(run.worktree).is_dir():
+                if run.worktree:
                     self._catch_up(run, old.reviewed)
-                else:  # it went when the last review was posted, say, and a new one is made below
+                else:  # it went when the last review was posted, and a new one is made below
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
         self.save(run)
@@ -190,7 +191,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             step = run.current
             if step is None:
                 try:
-                    self._make_again(run)
                     if self._reviews_hold(run, step) or guidance.back_to_build(self, run, step):
                         self.save(run)
                         continue
@@ -209,7 +209,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 break
             if run.phase == "" and run.open_checked != run.step and self._ticket_closed(run):
                 try:
-                    self._drop(run, "The ticket was closed.", person=False)
+                    self._drop(run, TICKET_CLOSED, person=False)
                 except STOPS as stop:
                     self._stopped(run, step, f"{step['id']} failed: {stop}")
                     self.save(run)
@@ -231,8 +231,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
-                if run.phase == "" and step["kind"] in ("agent", "command", "proof"):
-                    self._set_up(run)
                 if run.phase == "" and (self._reviews_hold(run, step) or guidance.back_to_build(self, run, step)):
                     pass  # the run is at a review or a build again, or stopped on one
                 elif step["kind"] == "agent":
@@ -354,28 +352,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._let_go_of_step(run, keep=False)
         if run.pane and not self._shares_pane(run):
             self.tools.close_pane(run.pane)  # its agent works in a folder that's gone
-        run.pane = ""
+        run.worktree, run.pane = "", ""
         run.proof_laid = False  # the base's files went with the folder
-        self._end_phase(run)
-
-    def _make_again(self, run: Run) -> None:
-        """A command on a run whose worktree the hourly look took makes it again first, or refuses."""
-        if not run.cleared:
-            return
-        try:
-            self._prepare(run)
-        except (Park, *STOPS) as failed:
-            raise ToolError(f"{run.key} needs its worktree again, and it can't be made: {failed}") from failed
-        self.save(run)
-
-    def _set_up(self, run: Run) -> None:
-        """Work is about to go on in a worktree made again, so its setup hooks run now. They run code of the branch, so never on a closed ticket: features/leftovers.md."""
-        work = Path(run.worktree)
-        if self.tools.lacks_setup(work) and not self.source_for(run).closed(run.key):
-            self.tools.set_up(work)
-
-    def _end_phase(self, run: Run) -> None:
-        """The folder has gone, so the step under way there starts afresh, or a retry would take its old report."""
         if run.phase.startswith("proof-"):  # the test runs in a folder that's gone
             if run.command_pid:
                 self.tools.stop_command(run.command_pid)

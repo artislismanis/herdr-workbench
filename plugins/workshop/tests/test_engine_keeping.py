@@ -387,13 +387,13 @@ class FixingCi(OnAPr):
             with self.subTest(branch):
                 self.setUp()
                 self.tools.work.mkdir()
-                self.tools.pr_worktree = lambda *args, branch=branch, **how: (self.tools.work, branch)
+                self.tools.pr_worktree = lambda repo, number, base, branch=branch: (self.tools.work, branch)
                 self.tools.tips, self.tools.made, self.tools.ancestor = {branch: "old"}, ["old"], False
                 run = self.agent_says(self.start(), "FIXED")
                 self.assertEqual((getattr(self.tools, "forced", []), self.tools.pushes, run.current["id"]), (forced, pushes, "ci"))
 
     def test_your_own_checkout_is_never_taken_over(self):
-        self.tools.pr_worktree = lambda *args, **how: (self.root, "my-branch")
+        self.tools.pr_worktree = lambda repo, number, base: (self.root, "my-branch")
         run = self.start()
         self.assertEqual(run.status, "parked")
         self.assertIn(f"my-branch is checked out in {self.root}", run.reason)
@@ -872,7 +872,7 @@ class MovedBeforeThePush(OnAPr):
         self.setUp()
         self.branch = branch
         self.tools.work.mkdir()
-        self.tools.pr_worktree = lambda *args, **how: (self.tools.work, branch)
+        self.tools.pr_worktree = lambda repo, number, base: (self.tools.work, branch)
         self.tools.tips = {branch: "start"}
 
     def update(self, head="merged1", was="start", parents=()):
