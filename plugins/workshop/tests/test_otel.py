@@ -163,6 +163,8 @@ class Fields(Telemetry):
             "committed": ({"rules": ["secret"], "held": ["secret"], "secrets": ["secret"], "checks": ["secret"]}, set()),
             "worktree": ({"path": "secret"}, set()),
             "output_unhidden": ({"why": "secret"}, set()),
+            "decided": ({"decision": 1, "ask": "secret", "choice": "secret", "via": "chat"}, {"decision", "via"}),
+            "denied": ({"step": "qa", "tool": "Bash", "kind": "guard"}, {"step", "tool", "kind"}),
         }
         for kind, (fields, _) in cases.items():
             self.note(kind, **fields)
