@@ -636,7 +636,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.store.event(run, "held", reason=run.held)
 
     def _end_github_wait(self, run: Run) -> None:
-        """Ends the whole wait, as each way off a step must: features/github_limit.md."""
+        """Ends the whole wait, as each way off a step must. A stop keeps the owed ci command: features/github_limit.md."""
         if run.held or run.github_until:  # or `status` would give the wait over why it stopped
             run.held, run.github_until = "", 0.0
             self.store.event(run, "held", reason="")
@@ -645,7 +645,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
+        owed = run.ci_owed
         self._end_github_wait(run)
+        run.ci_owed = owed  # its push is out, so your answer still runs it: features/github_limit.md
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)
