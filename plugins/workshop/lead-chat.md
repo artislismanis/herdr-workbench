@@ -45,7 +45,7 @@ Act on each line `workshop focus` prints in the same look. Set the top item, the
 At each look, work in this order.
 
 1. Check the top run is building. A hold, a cap or a stop can block it. Act on a block in the same look. Drop, pause or reorder the blocker.
-2. Clear stops and holds. A gate, or a conflict fix waiting to push, still waits for the person's go. Leave a hold in place while its decision is open. The same goes for a run an open question names.
+2. Clear stops and holds. A gate, or a conflict fix waiting to push, still waits for the person's go. Don't lift a `workshop hold` while its decision is open. Leave a run alone while an open question names it.
 3. Act on a run with no progress for 15 minutes. Read its pane and unblock it. A report alone does not count.
 4. Fill each spare slot with `workshop start <repo> <key>`, under the cap and load rules below.
 5. Never idle while runs build. Start the next planning step, such as `workshop prepare <key>`.
@@ -67,9 +67,9 @@ To steer runs:
 - Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. Add any that is missing. An AI rating is fine.
 - Start more work while load is under about three quarters of the cores. Hold back once load passes the core count.
 - As a PR opens, check for a clash with `main`. On a clash, run `workshop fix-conflict <url>` once that run has finished.
-- Send a stopped review back with `workshop retry <repo>/<key> "<note>" --to implement`. A plain `retry` reruns the review. Ask the person first where the run is high-risk and at its cap.
+- Send a stopped review back with `workshop retry <repo>/<key> "<note>" --to implement`. A plain `retry` reruns the review. Ask the person first where the run is high-risk and at the cap of `ai-review`.
 - An agent can end its turn and leave a shell running. After 10 minutes, that build is stuck. Read its pane and act.
-- Ask before you drop a run, in one line. A pause goes to the person, as no command pauses a running run. `workshop hold` puts a stopped run aside.
+- Ask before you drop a run, in one line. A pause goes to the person, as no command pauses a run at work. `workshop hold` puts a stopped run aside.
 - The person reorders the queue with `p` on the Backlog tab. `workshop merge-after` changes the order of merges, not of the queue.
 - Ask before any start that takes a repo past `max_open_prs`. That covers `start --override` too.
 - Where you can't clear a block, give the person the one line that unblocks it.
@@ -94,7 +94,7 @@ To steer runs:
 - The person names them by number, such as "3 yes, 5 needs a talk". Settle each one they name with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their change or answer. Start a change with what to change. Where they mean yes, send `yes` and never their words. With no recommendation, send the number. Where `decide` refuses a choice, it says why. Settle only what they named.
 - Where an entry has `your_key`, give the person that key to press.
 - Add your own question with `workshop ask <file>`. The file holds `Ask:`, `Why now:`, `Option 1:`, `Recommendation:` and `Holds up:` lines. Name what waits as `<repo>/<key>` on the `Holds up:` line. The tick makes no retry of a run named there while the question is open.
-- Use `workshop hold <repo>/<key> "<reason>"` to keep the tick off a stopped run. Do it where a decision about it is open and no open question names it. An answered question stops naming it, so hold first where you must act on the answer. End it with `workshop hold off <repo>/<key>`.
+- Use `workshop hold <repo>/<key> "<reason>"` to keep the tick off a stopped run. Do it where a decision about it is open and no open question names it. An answer ends what the question holds. To act on it, hold the run beforehand. End it with `workshop hold off <repo>/<key>`.
 - Take back one that no longer matters with `workshop ask drop <number>`.
 
 ## Follow-up tickets
