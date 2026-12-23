@@ -131,6 +131,13 @@ def reviewed(w, *reports, **fields):
     w.sent_back(1, by="security")
 
 
+def retried_to(w):
+    """A retry to an earlier step logs the steer a second before the send-back, then renames the report."""
+    w.store.files(w.run_()).joinpath("stale-1.security.md").write_text(report(6))
+    w.event("intervened", 5 + 1 / 60, what="retry", step="security")
+    w.event("sent_back", 5, by="security", step="implement", verdict="REJECTED")
+
+
 def snoozed(w, entry):
     w.poll(prs=[{"url": PR, "state": "open", "head": "abc"}])
     w.run_(status="parked", pr=PR, reason="why")
@@ -218,6 +225,7 @@ CASES = {
             lambda w: reviewed(w, report(6), report(0)),
             lambda w: (reviewed(w, report(6)), w.event("intervened", 1, what="answer", step="implement")),
             lambda w: (w.run_(), w.sent_back(1, by="qa")),
+            retried_to,
         ],
     ),
     "rework": ([lambda w: w.sent_back(7)], [lambda w: w.sent_back(6), lambda w: w.sent_back(7, minutes=61)]),

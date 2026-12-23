@@ -27,7 +27,7 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 | `held` | A run has been held for a file for longer than `held` | `workshop pass`, if they share little |
 | `not_asked` | A plan waits on the files of another run, so `workshop needs-you` leaves it out | Lift the hold or tell the person |
 | `send_backs` | A running run was sent back `send_backs` times or more | Ship it, change the design or drop it |
-| `growing` | A review sent a run back with `growing` blocking faults or more. You have not answered or retried it since | Change the design |
+| `growing` | A review sent a run back with `growing` blocking faults or more. You have not answered, retried, passed, rejected, overridden or talked to it since. Your own `retry --to` or `reject --to` counts too | Change the design |
 | `rework` | More than `rework` send-backs in the last hour | Find what they share |
 | `slow_step` | A step that writes code has run for longer than `slow_step` | Read its pane |
 | `cap` | More runs are going than `max_active` | Start nothing |

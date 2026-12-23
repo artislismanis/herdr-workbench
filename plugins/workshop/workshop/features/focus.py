@@ -298,6 +298,8 @@ def growing(look: Look) -> Iterator[str | ToolError]:
         if run.landed or not (sent := look.of(run, "sent_back")):
             continue
         by, at = sent[-1]["by"], sent[-1]["at"]
+        if sent[-1].get("verdict") == "REJECTED":  # a steer sent it back: focus.md
+            continue
         step = next((s for s in run.pipeline["steps"] if s["id"] == by), None)
         if not (step and _sorts_findings(step)) or any(e["what"] in STEERS and e["at"] >= at for e in look.of(run, "intervened")):
             continue
