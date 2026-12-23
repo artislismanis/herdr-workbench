@@ -249,6 +249,8 @@ class Interventions:
                 return run
         if step["kind"] == "proof" or step["id"] == "qa" and (run.on_a_pr or run.base_tip) and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
+        if step["id"] == hidden.STEP:
+            self._writer_done(run, "")  # or the set `proof` runs stays unfinished, and the next rewrite deletes it
         if step["kind"] == "proof":
             run.passed_lines, run.hidden_red = run.passed_lines + [line | {"note": note} for line in run.hidden_red], []
             try:

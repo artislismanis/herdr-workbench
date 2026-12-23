@@ -179,9 +179,13 @@ def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str
     found += [f"Done line {n} has neither tests nor a reason: {text}" for n, text in enumerate(wanted, 1) if n not in seen]
     public = public_text(tasks, brief)
     old = [path for kept in earlier(folder) for path in (kept / TREE).rglob("*") if path.is_file()]
-    for path in dict.fromkeys([*files, *old]):
-        if any(code in report for code in code_lines(path, public)):
-            found.append(f"The report holds a line of `{path.relative_to(folder)}`. The builder reads it, so take all test code out of it.")
+    def quoted(path: Path) -> bool:
+        return any(code in report for code in code_lines(path, public))
+
+    ask = "The builder reads it, so take all test code out of it."
+    found += [f"The report holds a line of `{path.relative_to(folder)}`. {ask}" for path in dict.fromkeys(files) if quoted(path)]
+    if any(quoted(path) for path in old):
+        found.append(f"The report holds test code from an earlier set. {ask}")  # this reaches the ticket, so it names no path
     return found
 
 
