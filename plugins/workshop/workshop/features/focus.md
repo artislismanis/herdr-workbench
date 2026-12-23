@@ -6,7 +6,7 @@
 
 A line that starts `Can't tell` means a read failed. Treat it as unchecked, never as a pass.
 
-A missing, empty or wrongly shaped source counts as failed. So a new install prints it until the files `focus` reads exist.
+Empty or wrongly shaped sources count as failed, as do a missing `events.jsonl` or `board.json`. A missing `top.json`, `snoozed.json` or `settled.json` counts as empty. A torn line or having no Claude plugins is fine.
 
 ### The lines, worst first
 

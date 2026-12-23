@@ -21,7 +21,7 @@ from ..review import findings
 from ..settle import SETTLED, SNOOZED, asleep
 from ..shell import ToolError, run as sh
 from ..sources import needs_labels
-from ..store import SNAPSHOT, Run, run_from, stamp
+from ..store import SNAPSHOT, Run, read_jsonl, run_from, stamp
 from ..tools import owner_repo
 from . import Command
 
@@ -58,10 +58,15 @@ def loaded(path: Path, shape: Callable[[Any], Any] = lambda found: dict(found.it
     return sound(path, lambda: shape(json.loads(path.read_text(encoding="utf-8"))))
 
 
+def if_written(path: Path, shape: Callable[[Any], Any] = lambda found: dict(found.items())) -> Any:
+    """As `loaded`, for a file that is only written once needed. A missing one is empty."""
+    return loaded(path, shape) if path.exists() else {}
+
+
 def put_aside(look: "Look", name: str) -> Generator[ToolError, None, dict[str, Any]]:
     """A file of what was snoozed or settled. A check that can't read it still prints what it finds."""
     try:
-        return loaded(look.engine.store.root / name)
+        return if_written(look.engine.store.root / name)
     except ToolError as failed:
         yield failed
         return {}
@@ -99,8 +104,7 @@ class Look:
         path = self.engine.store.root / "events.jsonl"
 
         def build() -> list[dict[str, Any]]:
-            *ended, _ = path.read_text(encoding="utf-8").split("\n")  # the last may be half written
-            found = [json.loads(line) for line in ended if line.strip()]
+            found = read_jsonl(path)  # skips a torn line
             if not found or not all(isinstance(e, dict) and "type" in e and "at" in e for e in found):
                 raise ValueError("it holds no events, or a line that isn't one")
             return found
@@ -181,9 +185,7 @@ class Look:
 def top_of(look: Look) -> tuple[str, Run | None, int | None]:
     """The top item, its run and the minutes since it last moved."""
     path = look.engine.store.root / TOP
-    if not path.exists():
-        raise ToolError(f"{path} isn't there: `workshop focus --top <repo>/<key>` writes it")
-    item = loaded(path).get("item", "")
+    item = if_written(path).get("item", "")
     name, _, key = item.partition("/")
     found = next((run for k in (key, f"prep-{key}") for run in look.runs if (run.repo, run.key) == (name, k)), None)
     moved = max((stamp(e["at"]) for e in look.events if found and e["type"] in MOVES and (e["repo"], e["key"]) == (found.repo, found.key)), default=0.0)
@@ -357,8 +359,8 @@ def version(text: Any) -> tuple[int, ...]:
 def old_plugins(look: Look) -> Iterator[str]:
     home = transcripts.claude_config() / "plugins"
     installed_at, markets_at = home / "installed_plugins.json", home / "known_marketplaces.json"
-    installed = loaded(installed_at, lambda found: dict(found["plugins"].items()))
-    markets = loaded(markets_at, lambda found: {market: dict(entry["source"].items()) for market, entry in found.items()})
+    installed = if_written(installed_at, lambda found: dict(found["plugins"].items()))
+    markets = if_written(markets_at, lambda found: {market: dict(entry["source"].items()) for market, entry in found.items()})
     for name, slug in look.slugs.items():
         repo = look.cfg["repos"][name]
         path = Path(repo["path"]).expanduser()

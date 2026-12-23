@@ -3,6 +3,7 @@
 import isolation  # noqa: F401
 import json
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -365,15 +366,34 @@ class Unread(World):
 
     def test_a_missing_or_wrongly_shaped_source_is_named(self):
         home = self.root / "claude" / "plugins"
-        cases = [(home / name, text) for name in ("installed_plugins.json", "known_marketplaces.json") for text in (None, "[]")]
+        cases = [(home / name, text) for name in ("installed_plugins.json", "known_marketplaces.json") for text in ("", "[]")]
         cases += [(self.store.root / SNAPSHOT, '{"repos": {"r": []}, "prs": {}}'), (self.store.root / SNAPSHOT, '{"repos": {}, "prs": {}}')]
         for name, text in [(path.relative_to(self.root), text) for path, text in cases]:
             with self.subTest(name=name, text=text):
                 self.doCleanups()
                 self.setUp()
                 path = self.root / name
-                path.unlink() if text is None else path.write_text(text, encoding="utf-8")
+                path.write_text(text, encoding="utf-8")
                 self.assertIn(path.name, " ".join(self.unread()))
+
+    def test_a_file_not_yet_written_is_empty(self):
+        for name in (focus.TOP, "snoozed.json", "settled.json"):
+            (self.store.root / name).unlink()
+        self.run_()
+        self.assertEqual(self.unread(), [])
+        self.assertIn("No top item is set", self.said("top"))
+
+    def test_a_torn_line_in_the_log_is_skipped(self):
+        with (self.store.root / "events.jsonl").open("a", encoding="utf-8") as log:
+            log.write('{"at": "20\n')
+        self.run_()
+        self.sent_back(2)
+        self.assertEqual(self.unread(), [])
+        self.assertIn("sent back 2 times", self.said("send_backs"))
+
+    def test_no_claude_plugins_installed_is_not_unread(self):
+        shutil.rmtree(self.root / "claude" / "plugins")
+        self.assertEqual(self.unread(), [])
 
     def test_a_run_with_no_readable_transcript_is_not_called_quiet(self):
         for text in (None, "", "not json\n"):
