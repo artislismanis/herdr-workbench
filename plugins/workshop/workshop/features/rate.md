@@ -25,13 +25,13 @@ The last two commands in the table never rate a size or risk the ticket once had
 - Where that read fails, it rates nothing on that ticket. No wait starts, and the log gets the reason.
 - A `command` source keeps no history. There workshop goes by its own log. A rating, `prepare` or a run writes to it.
 
-## Who can sway a rating
+## A GitHub rating drops comments from outsiders
 
-On GitHub, a rating reads the title, the body and some comments. It keeps a comment from an `OWNER`, `MEMBER` or `COLLABORATOR`. It drops all others. GitHub gives this as the `author_association` of each one.
+A rating reads the title and body of the ticket. It takes comments from an `OWNER`, `MEMBER` or `COLLABORATOR`. It drops the rest. GitHub calls this field `author_association`.
 
-Say anyone else opened the ticket. Then the tick and `workshop rate <repo>` skip its risk. A bare `workshop rate` does too. `workshop rate <repo> <key>` rates it, and reads their title and body.
+Say a person outside those three opened the ticket. The tick, `workshop rate` and `workshop rate <repo>` then add no risk label. `workshop rate <repo> <key>` still adds one. It reads the title and body that person wrote.
 
-Jira and `command` sources send each comment to the model.
+A Jira rating reads every comment. A `command` source gives what its script prints.
 
 ## The tick rates queued tickets where `needs_labels` is on
 
