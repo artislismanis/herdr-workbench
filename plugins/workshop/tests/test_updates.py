@@ -2,11 +2,13 @@ import isolation  # noqa: F401
 import contextlib
 import fcntl
 import fnmatch
+import inspect
 import io
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -16,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from board_fakes import run as saved_run  # noqa: E402
 from github_fakes import DEPENDABOT, OWN, github, job  # noqa: E402
 from workshop import __main__ as cli  # noqa: E402
-from workshop import tools, updates  # noqa: E402
+from workshop import tick, tools, updates  # noqa: E402
 from workshop.shell import ToolError, Unanswered  # noqa: E402
 from workshop.doctor import up_to_date  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -107,8 +109,8 @@ exit 0
 GREEN = [{"name": "ci", "state": "SUCCESS", "link": ""}]
 
 
-class Update(unittest.TestCase):
-    """On a throwaway clone with a local origin and a stand-in install and doctor, never the real install."""
+class Clone(unittest.TestCase):
+    """A throwaway clone with a local origin and a stand-in install and doctor, never the real install."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -150,6 +152,9 @@ class Update(unittest.TestCase):
     def lines(self):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+
+
+class Update(Clone):
     def refused(self, pattern):
         before = (self.head(self.clone), self.git(self.clone, "branch", "--show-current"), self.git(self.clone, "status", "--porcelain"))
         with self.assertRaisesRegex(ToolError, pattern):
@@ -442,6 +447,27 @@ class Update(unittest.TestCase):
         source = Path(cli.__file__).read_text()
         self.assertEqual(source.count("updates.update("), 1)
         self.assertEqual(source.count("run_update("), 2)
+        package = Path(updates.__file__).parent
+        callers = {path.name: path.read_text().count("updates.update(") for path in package.rglob("*.py")}
+        self.assertEqual({name: count for name, count in callers.items() if count}, {"__main__.py": 1, "install.py": 1})
+        for source in (inspect.getsource(tick.timed_tick), (package / "tick.py").read_text()):
+            self.assertEqual(source.count('having("tick_last")'), 1)  # timed_tick alone, so sample and advance never install
+
+    def test_a_command_past_its_limit_ends_with_all_it_started(self):
+        said = updates.attempt(["sh", "-c", "sleep 30 & echo $! > child; wait"], self.root, 1)
+        self.assertIn("timed out", said)
+        stat = Path("/proc", (self.root / "child").read_text().strip(), "stat")
+
+        def running():
+            try:
+                return stat.read_text().rpartition(") ")[2][0] != "Z"
+            except (FileNotFoundError, ProcessLookupError):
+                return False
+
+        deadline = time.monotonic() + 5
+        while running() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(running(), "the child is still running")
 
 
 class CodeMoved(unittest.TestCase):

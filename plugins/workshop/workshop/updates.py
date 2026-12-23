@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .backlog import github_repo
 from .engine_base import FAILED_CHECKS, PASSED_CHECKS, STOPS, ci_state
-from .shell import ToolError, Unanswered, run
+from .shell import ToolError, Unanswered, _run_bounded, run
 from .store import Store
 from .tools import Tools
 
@@ -17,21 +17,39 @@ EVERY = 86400
 CHECKOUT = Path(__file__).resolve().parents[3]
 LINK = Path.home() / ".local/bin/workshop"
 INSTALLED = "Installed"
-INSTALL_SECONDS, DOCTOR_SECONDS = 900, 300
+FETCH_SECONDS, INSTALL_SECONDS, DOCTOR_SECONDS = 60, 900, 300
+
+
+class Waiting(ToolError):
+    """A refusal the tick tries again, with no notice."""
+
+
+def ancestor(checkout: Path, old: str, new: str) -> bool:
+    return not subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", old, new], capture_output=True).returncode
 
 
 def since(store: Store, checkout: Path) -> str:
     """Where the commits not installed start: the commit last installed in full where the clone is past it, else the clone's own commit. A clone updated by hand and installed then counts as behind until the next `workshop update` records it."""
     head = run("git", "-C", str(checkout), "rev-parse", "HEAD").strip()
     recorded = store.read(INSTALLED_STATE).get("commit", "")
-    if recorded and recorded != head and not subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", recorded, head], capture_output=True).returncode:
+    if recorded and recorded != head and ancestor(checkout, recorded, head):
         return recorded
     return head
 
 
+def fetch(checkout: Path) -> None:
+    run("git", "-C", str(checkout), "fetch", "--quiet", "origin", "main", timeout=FETCH_SECONDS)
+
+
+def behind(checkout: Path) -> str:
+    """The tip of `origin/main` as last fetched, where `HEAD` lacks it, else nothing."""
+    tip = git(checkout, "rev-parse", "origin/main")
+    return "" if ancestor(checkout, tip, "HEAD") else tip
+
+
 def missing(checkout: Path, base: str = "HEAD") -> list[str]:
     """The title of each commit on `main` after `base` that isn't installed, newest first."""
-    run("git", "-C", str(checkout), "fetch", "--quiet", "origin", "main", timeout=60)
+    fetch(checkout)
     return run("git", "-C", str(checkout), "log", "--format=%s", f"{base}..origin/main").splitlines()
 
 
@@ -55,7 +73,7 @@ def look(store: Store, checkout: Path = CHECKOUT, clock: Callable[[], float] = t
 def attempt(argv: list[str], cwd: Path, timeout: float) -> str | None:
     """What a command that failed said, or None where its exit code was 0. A failure that said nothing gives its exit code."""
     try:
-        done = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+        done = _run_bounded(tuple(argv), cwd, None, None, timeout)
     except (OSError, subprocess.TimeoutExpired) as failed:
         return f"{argv[0]}: {failed}"
     return None if done.returncode == 0 else (done.stdout + done.stderr).strip() or f"{Path(argv[0]).name} exited {done.returncode}"
@@ -97,13 +115,16 @@ def guard_checks(tools: Tools, checkout: Path, sha: str) -> None:
     """Refuses unless the commit's checks have run and all passed."""
     if not (repo := github_repo(checkout)):
         raise ToolError(f"Not updating: can't tell the GitHub repo of {checkout} from its origin.")
-    checks = tools.commit_checks(repo, sha)
+    try:
+        checks = tools.commit_checks(repo, sha)
+    except ToolError as unread:  # even a 502 says nothing about the commit
+        raise Waiting(str(unread)) from unread
     if (state := ci_state(checks)) == "passed":
         return
     if state == "none":
-        raise ToolError(f"Not updating: main at {sha[:7]} has no checks yet.")
+        raise Waiting(f"Not updating: main at {sha[:7]} has no checks yet.")
     named = [c["name"] for c in checks if c["state"] in FAILED_CHECKS] if state == "failed" else [c["name"] for c in checks if c["state"] not in (*FAILED_CHECKS, *PASSED_CHECKS)]
-    raise ToolError(f"Not updating: main at {sha[:7]} has {'a red' if state == 'failed' else 'a running'} check: {', '.join(named)}.")
+    raise Waiting(f"Not updating: main at {sha[:7]} has {'a red' if state == 'failed' else 'a running'} check: {', '.join(named)}.")
 
 
 def go_back(checkout: Path, old: str, new: str, why: str) -> None:
@@ -124,20 +145,27 @@ def installed_commit(store: Store, checkout: Path, head: str) -> str:
     return head if attempt([str(checkout / "install.sh"), "--check"], checkout, INSTALL_SECONDS) is None else ""
 
 
-def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = LINK, clock: Callable[[], float] = time.time) -> str:
-    """Moves the installed clone to the tip of `main`, and installs it. Needs the lock held: no tick may start an agent meanwhile. Before the merge the record keeps the commit to go back to and the one being tried, so a cut-off install leaves both."""
+def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = LINK, clock: Callable[[], float] = time.time, by_tick: Callable[[], None] | None = None) -> str:
+    """Moves the installed clone to the tip of `main`, and installs it. Needs the lock held: no tick may start an agent meanwhile. Before the merge the record keeps the commit to go back to and the one being tried, so a cut-off install leaves both.
+
+    `by_tick` is set for the tick's own install, which skips the fetch and lets agents work on. `update` calls it just before the clone moves.
+    """
     guard_clone(checkout, link)
-    run("git", "-C", str(checkout), "fetch", "--quiet", "origin", "main", timeout=60)
+    if not by_tick:
+        fetch(checkout)
     head, new = git(checkout, "rev-parse", "HEAD"), git(checkout, "rev-parse", "origin/main")
     installed = installed_commit(store, checkout, head)
     if installed == new and head == new:
         return f"Nothing to update: the installed workshop is at main, {new[:7]}."
-    if subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", head, new]).returncode:
+    if not ancestor(checkout, head, new):
         raise ToolError(f"{checkout} has commits of its own on main, so nothing was updated.")
     cut_off = head == new or head == store.read(INSTALLED_STATE).get("trying")
-    old = installed if installed and cut_off and not subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", installed, head]).returncode else head
-    guard_agents(store, tools)
+    old = installed if installed and cut_off and ancestor(checkout, installed, head) else head
+    if not by_tick:
+        guard_agents(store, tools)
     guard_checks(tools, checkout, new)
+    if by_tick:
+        by_tick()
     store.write(INSTALLED_STATE, {"commit": installed or head, "trying": new})
     git(checkout, "merge", "--ff-only", new)
 
