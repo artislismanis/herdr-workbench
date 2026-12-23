@@ -123,7 +123,7 @@ class FindingTests:
         self._next_finding_test(run, step)
 
     def _next_finding_test(self, run: Run, step: dict[str, Any]) -> None:
-        held, waived, work = self._held_tests(run), disputed(self._built(run)), Path(run.worktree)
+        held, waived, work = self._held_tests(run), disputed(self._built(run), run.pipeline["steps"]), Path(run.worktree)
         for fid, entry in held.items():
             if "problem" in entry or fid in waived:
                 continue

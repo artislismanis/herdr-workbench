@@ -4,6 +4,7 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 from .review import finding_blocks, findings, section
 from .shadow import is_test
@@ -63,9 +64,16 @@ def finding_tests(text: str) -> dict[str, tuple[str, list[str]]]:
     return {finding["id"]: found for finding in findings(text) or [] if finding["kind"] == "blocking" and (found := _named_test(blocks_of[finding["id"]].splitlines()))}
 
 
-def disputed(text: str) -> set[str]:
-    """The ids of the findings listed under `## Disputed`."""
-    return {match[1].upper() for line in section(text, "disputed") if (match := re.match(r"^[-*\s]*(F\d+)\b", line, re.IGNORECASE))}
+def from_another(steps: list[dict[str, Any]], mine: str) -> re.Pattern[str] | None:
+    """Matches a disputed bullet that names a step other than `mine`, as each reviewer numbers its own findings."""
+    others = "|".join(re.escape(s["id"]) for s in steps if s["id"] != mine)
+    return re.compile(rf"[-*\s]*F\d+ +from +`?(?:{others})(?![\w-])", re.IGNORECASE) if others else None
+
+
+def disputed(text: str, steps: list[dict[str, Any]]) -> set[str]:
+    """The ids of the findings of `ai-review`, which writes the tests, listed under `## Disputed`."""
+    theirs = from_another(steps, "ai-review")
+    return {match[1].upper() for line in section(text, "disputed") if not (theirs and theirs.match(line)) and (match := re.match(r"^[-*\s]*(F\d+)\b", line, re.IGNORECASE))}
 
 
 def _named_test(lines: list[str]) -> tuple[str, list[str]] | None:

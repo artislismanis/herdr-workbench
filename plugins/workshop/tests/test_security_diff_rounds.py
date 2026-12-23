@@ -21,10 +21,13 @@ class SecurityDiffRounds(unittest.TestCase):
         self.tools, self.source = FakeTools(self.root), FakeSource()
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         by = {s["id"]: s for s in profiles.build("S-medium", profiles.shipped()["S-medium"])["steps"]}
+        self.tools.tree, self.tools.touched_files = "tree0", ["a.py"]  # each build changes a file both reviewed
         pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"]]}
         self.run = self.engine.start("r", "1", self.root, "main", pipeline, self.source)
 
     def finish(self, step, text):
+        if step == "implement":
+            self.tools.tree = f"tree{len(self.tools.prompts)}"
         (self.engine.store.files(self.run) / f"{step}.md").write_text(text)
         self.tools.statuses[self.run.step_agent or self.run.agent] = "idle"
         self.run = self.engine.advance(self.run)
