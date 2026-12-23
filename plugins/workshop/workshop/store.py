@@ -148,6 +148,7 @@ class Run:
     independent: bool = False  # an independent review of a delivery's draft PR, which reads the ticket and the diff alone
     offered: bool = False  # its clean verdict was put to you as a merge offer
     handed: bool = False  # its blocking finding went to a reply run
+    review_findings: str = ""  # on a reply run, the whole text of each finding of the review it answers, as that review's own report is written over
     over_budget: bool = False  # stopped for what it has spent, until you answer
     budget_from: float = 0.0  # what it had spent when you last let it carry on
     budget_told: bool = False  # you've had this allowance's 80% notice
