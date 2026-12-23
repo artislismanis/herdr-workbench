@@ -359,6 +359,11 @@ class Keys(unittest.TestCase):
         self.board.seen = None
         self.board.reload()
 
+    def later(self):
+        """Past the second a card that opened by itself holds `enter`."""
+        now = self.board.clock() + 1
+        self.board.clock = lambda: now
+
     def type_in(self, text):
         for letter in text:
             self.board.press(ord(letter))
@@ -415,6 +420,7 @@ class Keys(unittest.TestCase):
         with mock.patch("workshop.board.question", return_value="Stuck"), mock.patch("workshop.board.left", return_value=left):
             sent = self.sent()
         self.board.carry_on()
+        self.later()
         return sent
 
     def test_an_answer_becomes_a_standing_decision_only_on_a_yes(self):
@@ -914,6 +920,7 @@ class Keys(unittest.TestCase):
             self.board.press(10)
             thread.call_args_list[0].kwargs["target"]()
         self.board.carry_on()
+        self.later()
 
     def test_a_refused_merge_asks_again_once_at_the_new_head(self):
         self.on_pr(mine=True, state="approved")
@@ -1085,6 +1092,7 @@ class Keys(unittest.TestCase):
     def test_the_size_is_asked_with_the_suggestion_first_and_why(self):
         self.asked_for_size(size="L", why="Several parts.")
         self.board.carry_on()
+        self.later()
         self.assertEqual(self.sizes(), ["L", "S", "M"])
         self.assertIn("Suggested L: Several parts.", joined(self.board.note(100)))
         self.assertEqual(self.answered(), ("prepare", "r/7", "--large", "--low-risk"))
@@ -1098,6 +1106,7 @@ class Keys(unittest.TestCase):
     def test_the_risk_is_asked_after_the_size_with_the_suggestion_first(self):
         self.asked_for_size(size="S", risk="high", risk_why="Changes the login.", risk_label=False)
         self.board.carry_on()
+        self.later()
         self.board.press(10)
         self.assertEqual((self.board.asking.question, self.sizes()), ("What's the risk?", ["high", "low", "medium"]))
         self.assertIn("Suggested high: Changes the login.", joined(self.board.note(100)))
@@ -1107,6 +1116,7 @@ class Keys(unittest.TestCase):
     def test_a_labelled_risk_is_first_and_says_so(self):
         self.asked_for_size(size="M", risk="medium", risk_label=True)
         self.board.carry_on()
+        self.later()
         self.board.press(10)
         self.assertIn("It's labelled medium risk.", joined(self.board.note(100)))
         self.assertEqual(self.sent(), ("prepare", "r/7", "--medium", "--medium-risk"))
@@ -1114,18 +1124,21 @@ class Keys(unittest.TestCase):
     def test_a_labelled_size_is_first_and_says_so(self):
         self.asked_for_size(size="S", label=True)
         self.board.carry_on()
+        self.later()
         self.assertIn("It's labelled S.", joined(self.board.note(100)))
         self.assertEqual(self.answered(), ("prepare", "r/7", "--small", "--low-risk"))
 
     def test_with_no_suggestion_medium_is_first(self):
         self.asked_for_size(size="")
         self.board.carry_on()
+        self.later()
         self.assertEqual(self.sizes(), ["M", "S", "L"])
         self.assertEqual(self.answered(), ("prepare", "r/7", "--medium", "--low-risk"))
 
     def test_the_size_question_takes_no_words_of_your_own(self):
         self.asked_for_size(size="")
         self.board.carry_on()
+        self.later()
         self.type_in("huge")
         self.board.press(curses.KEY_DOWN)
         self.board.press(curses.KEY_DOWN)
