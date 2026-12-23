@@ -735,7 +735,7 @@ class Interventions:
             return [], "Your answer", "retry"
         if self._watching_stopped(run) and MOVED in run.reason:  # running it again would only stop here again
             return [("Go on from the PR's head", "answer", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "answer"
-        if run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
+        if run.reason.startswith(REVIEW_CALL) and _sorts_findings(step):  # running it again as it is would only repeat the finding
             return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
         if _at_cap(run):  # the same fix again is what failed
             return [("Rethink the approach", "rethink", ""), ("Run it again", "retry", "")], "Say what to change first", "retry"

@@ -25,13 +25,17 @@ Workshop treats this as a stop you made. It starts no agent and retries nothing.
 With a plan in place, say whether the note changes one of its done lines. A call that leaves this out prints the lines and exits with an error. It changes nothing.
 
 - `--no-done-line`: the note changes none of them.
-- `--done-line <n> "<new line>"`: the note changes this one. Workshop saves the new line in `tasks.md` and leaves the others as they were.
+- `--done-line <n> "<new line>"`: the note changes this one. Workshop saves the new line in `tasks.md` and leaves the others as they were. Leave one note for each line you change.
 
 A changed line sends a run at or past `acceptance-tests` back there. Workshop first ends the agent or command at work. The build starts once that step passes. Any other run gets the line like a plain note.
 
 ## A note starts no stopped run
 
-Workshop keeps the note and doesn't set the run going. `--stop` adds nothing. A changed done line can move the run to `acceptance-tests`. It waits for you there.
+Workshop keeps the note and doesn't set the run going. `--stop` adds nothing. A changed done line can move the run to `acceptance-tests`. It waits for you there. The reason it stopped stays first on the card. That reason can warn of changed hooks or a secret.
+
+## A note cut short can leave the run stopped
+
+This is for `--stop`, and for a changed done line at or past `acceptance-tests`. Workshop first saves the run as stopped and keeps the note. After a changed done line, leave the note again before you retry. The build would otherwise use the old hidden tests.
 
 ## Refused notes
 

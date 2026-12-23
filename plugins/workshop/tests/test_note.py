@@ -5,15 +5,20 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_asks  # noqa: E402
+from fakes import HOOKS  # noqa: E402
 from test_engine_proof_hidden import STEPS, Hidden  # noqa: E402
 from workshop import hidden, lead  # noqa: E402
+from workshop.engine import Engine  # noqa: E402
+from workshop.engine_base import REVIEW_CALL  # noqa: E402
 from workshop.features import note  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.stopcards import ACCEPTS_HOOKS, KEEPS_SECRET, cards  # noqa: E402
 from workshop.store import run_from  # noqa: E402
 from workshop.tick import advance_all  # noqa: E402
 
@@ -216,6 +221,84 @@ class DoneLines(Noted):
         self.assertEqual((self.at(), self.times()), (("running", "implement"), 1))
         self.assertIn(NEW, self.file("tasks.md"))
 
+    def warned(self, warning, risk):
+        """A changed line moves the stopped run, twice over, and the warning stays first on its card."""
+        before = self.load().reason
+        self.assertIn(warning, before)
+        (self.kept() / "acceptance-tests.md").write_text("VERDICT: READY\n", encoding="utf-8")  # the fake's own holds a card, which would show instead
+        for line in ("1", "2"):
+            run = self.leave("--done-line", line, NEW)
+            self.assertEqual(self.at(), ("parked", "acceptance-tests"))
+            self.assertTrue(run.reason.startswith(f"{before}\n\nYou stopped it at "), run.reason)
+            self.assertEqual(run.reason.count("You stopped it at "), 1)
+            [card] = cards(self.engine, run)
+            self.assertIn(warning, card.question)
+            self.assertIn(risk, card.options[0][0])
+
+    def test_a_stop_for_changed_hooks_keeps_its_warning(self):
+        run = self.to_implement(["tasks", "acceptance-tests", "implement", "ai-review"])
+        self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = HOOKS
+        self.build(run)
+        self.assertEqual(self.at(), ("parked", "ai-review"))
+        self.warned("which run outside the deny list", ACCEPTS_HOOKS)
+        self.assertTrue(self.load().hooks_pending)
+
+    def test_a_stop_for_a_committed_secret_keeps_its_warning(self):
+        run = self.to_implement()
+        self.tools.secrets = ["app.py:3"]
+        self.build(run)
+        self.assertEqual(self.at(), ("parked", "implement"))
+        self.warned("committed what looks like a secret: app.py:3", KEEPS_SECRET)
+
+    def test_the_warning_stays_where_the_run_cannot_go_back(self):
+        run = self.to_implement()
+        self.tools.secrets = ["app.py:3"]
+        before = self.build(run).reason
+        with mock.patch.object(self.engine, "_send_back", side_effect=ToolError("no ticket")), self.assertRaises(ToolError):
+            self.leave("--done-line", "1", NEW)
+        self.assertTrue(self.load().reason.startswith(f"{before}\n\nDone line 1 is saved"), self.load().reason)
+
+    def test_the_review_a_run_left_offers_no_recommendation_to_go_with(self):
+        run = self.to_implement(["tasks", "acceptance-tests", "implement", "ai-review"])
+        self.build(run)
+        run = self.load()
+        self.engine._park(run, f"{REVIEW_CALL}.")
+        self.engine.save(run)
+        self.assertIn("recommendation", self.engine.choices(run)[0][0][0])
+        self.assertEqual(self.engine.choices(self.leave("--done-line", "1", NEW))[0], [("Run it again", "retry", "")])
+
+    def test_a_kill_as_the_line_is_saved_leaves_the_run_stopped_with_the_note(self):
+        write = Path.write_text
+
+        def killed(path, *args, **kwargs):
+            if path.name == "tasks.md":
+                raise KeyboardInterrupt
+            return write(path, *args, **kwargs)
+
+        for at, death in (("the write", mock.patch.object(Path, "write_text", killed)), ("just after", mock.patch.object(Engine, "_send_back", side_effect=KeyboardInterrupt))):
+            with self.subTest(at=at):
+                self.setUp()
+                self.to_implement()
+                with death, self.assertRaises(KeyboardInterrupt):
+                    self.leave("--done-line", "1", NEW)
+                started = len(self.tools.started)
+                run = self.tick(2)
+                self.assertEqual((self.at(), run.unread_note, len(self.tools.started)), (("parked", "implement"), True, started))
+                self.assertIn("Leave it again before you retry", run.reason)
+                run = self.leave("--done-line", "1", NEW)
+                self.assertEqual(self.at(), ("parked", "acceptance-tests"))
+                self.assertNotIn("cut short", run.reason)
+                self.assertIn(NEW, self.file("tasks.md"))
+
+    def test_a_kill_while_the_tests_are_written_asks_for_the_note_again_too(self):
+        self.to_implement()
+        self.leave("--done-line", "1", NEW)
+        self.assertEqual(self.at(), ("running", "acceptance-tests"))
+        with mock.patch.object(Path, "write_text", side_effect=KeyboardInterrupt), mock.patch.object(self.engine, "save", self.engine.store.save), self.assertRaises(KeyboardInterrupt):
+            self.leave("--done-line", "2", NEW)
+        self.assertEqual(self.at(), ("parked", "acceptance-tests"))
+        self.assertIn("Leave it again before you retry", self.load().reason)
+
     def test_only_that_line_changes_in_a_list_or_a_table(self):
         listed = "## Done when\n\n1. One\n   goes on\n2. Two\n\n## Limits\n\n- One\n"
         self.assertEqual(hidden.reworded(listed, 1, "New"), "## Done when\n\n1. New\n2. Two\n\n## Limits\n\n- One\n")
@@ -230,6 +313,8 @@ class DoneLines(Noted):
             ([" ", "--no-done-line"], "Say `workshop note"),
             (["x", "--stop-it"], "Say `workshop note"),
             (["x", "--done-line", "1"], "Say `workshop note"),
+            (["x", "--done-line", "1", "--stop"], "Say `workshop note"),
+            (["x", "--done-line", "1", "y", "--done-line", "2", "z"], "changes one done line"),
             (["x", "--done-line", "9", "y"], "isn't the number of a done line"),
             (["Fix tests/test_lock.py", "--no-done-line"], "names a hidden test"),
         ):
