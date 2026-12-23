@@ -19,7 +19,7 @@ class Command:
     usage: str
     needs: int
     run: Callable[..., int | None]  # (engine, cfg, argv, locked), where locked(act) takes the lock
-    reads: bool = False  # it only reads, so it needs no deny rule
+    reads: bool = False  # it acts for nobody, so it needs no deny rule
 
 
 def modules() -> list[ModuleType]:

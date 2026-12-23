@@ -357,6 +357,9 @@ class FakeTools:
     def lone_commit(self, work, url="", pr_head=""):
         return ""
 
+    def submodule_repo(self, work):
+        return ""
+
     def processes_in(self, work, panes=()):
         return []
 

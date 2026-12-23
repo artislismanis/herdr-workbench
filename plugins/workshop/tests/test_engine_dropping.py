@@ -33,7 +33,7 @@ class RealGit(FakeTools):
 
     changes, current_branch, tip, ahead, on_pr, head = Tools.changes, Tools.current_branch, Tools.tip, Tools.ahead, Tools.on_pr, Tools.head
     own_commits, has_branch, delete_branch, remove_worktree = Tools.own_commits, Tools.has_branch, Tools.delete_branch, Tools.remove_worktree
-    unseen_work, lone_commit, _been_on = Tools.unseen_work, Tools.lone_commit, Tools._been_on
+    unseen_work, submodule_repo, lone_commit, _been_on = Tools.unseen_work, Tools.submodule_repo, Tools.lone_commit, Tools._been_on
 
 
 class Case(unittest.TestCase):

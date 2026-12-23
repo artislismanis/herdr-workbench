@@ -1,10 +1,10 @@
 # Leftovers
 
-Once an hour, the tick looks for runs whose ticket is closed. Where nothing keeps the worktree, it removes the worktree and ends the run if it was stopped. The event log has a line for each worktree that goes, with its path. Where a check keeps one, `workshop status` has a `kept` line with the reason.
+Once an hour, the tick clears what agents left behind. It looks for runs whose ticket is closed. It also checks each test copy that agents made. The event log has a line for each folder that goes, with its path. Where a check keeps one, `workshop status` has a `kept` line with the reason.
 
 ## Runs with a closed ticket
 
-A run that is stopped or waits for you ends as a drop does, unless something keeps its worktree. The log gives `The ticket was closed.` as the reason. A finished run that kept its worktree can lose it too.
+Where nothing keeps the worktree, the tick removes it. A run that is stopped or waits for you also ends, as a drop does. The log gives `The ticket was closed.` as the reason. A finished run that kept its worktree can lose it too.
 
 The branch stays, and so do the scratchpads of the agents. While the branch has commits that aren't merged, `workshop status` has a line for it. The panes of the run close. The workspace stays where another pane is in it.
 
@@ -37,3 +37,51 @@ Markdown tickets and those of a `command` source always read as open. Their work
 ## Which commits are safe
 
 The worktree can go if each commit is kept somewhere else. A local branch or a branch on `origin` will do. So will the PR of the run. Git also logs each commit of the branch checked out, in its reflog. That log outlasts the worktree. A commit you amended away stays in it until git clears it out.
+
+## Test copies
+
+An agent makes a test copy to try a merge or another commit:
+
+```bash
+workshop test-copy <repo>/<key> <commit> <your name>
+```
+
+The command makes a worktree at that commit and prints the folder. The worktree is on no branch. Only a Claude session can run the command. The copy goes in `~/.herdr/worktrees/test-copies`. A JSON file beside it has the name of the agent, its session, the repo and the ticket.
+
+The tick removes the copy and its file once the agent has ended. The ticket must be closed too, or its work merged. For a run on a pull request, that means the pull request. A test merge with no commit goes with the copy. Save what you want to keep outside the copy.
+
+The tick clears no copy you add by hand, such as one in a scratchpad.
+
+## What keeps a test copy
+
+The `kept` line comes after the next hourly look, and drops once the folder has gone. Any of these keeps a folder:
+
+- The agent is at work, or workshop can't tell whether it has ended.
+- The work hasn't merged, and the ticket is open or workshop can't read it.
+- The file beside it is missing, can't be read, lacks a field or names another repo. With no file, workshop takes it that a person made the folder.
+- It has a commit found nowhere else, another repo inside, or edits or new files with no test merge.
+- A process runs in it, something is mounted there or a check fails.
+
+A commit counts even if `HEAD` has moved off it. Commits in the pull request of the ticket are safe. If a branch is rebased after you make a copy of it, the old commits count as found nowhere else. Remove such a copy yourself with `git worktree remove --force <folder>`.
+
+Workshop looks at the files last, right before it removes the copy.
+
+## Losses that no check stops
+
+These go with a test copy:
+
+- Files that git ignores, such as an `.env` you changed.
+- Every file in a copy with a test merge, edits from before the merge too.
+- A bare repo, which has no `.git` folder. It goes where git ignores it, or with a test merge.
+- Edits to a file marked `assume-unchanged` or `skip-worktree`, as git skips those.
+- A file or a commit made while the last checks run.
+
+## How workshop knows an agent has ended
+
+A session has ended once its process has gone. A helper shares the session of the agent that started it, so workshop looks for the transcript where `test-copy` said it made the folder. The helper has ended once its answer, or a notice of its end or stop, comes after the last line there.
+
+Where a script keeps both output streams of `test-copy` to itself, workshop can't find the helper. That copy stays while the session runs.
+
+With no transcript of the session at all, the copy stays. Claude Code deletes old transcripts, and the ticket can outlast them. Remove such a copy yourself.
+
+The name an agent gives goes into the `kept` line with its control characters, such as escape codes.

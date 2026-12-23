@@ -57,7 +57,7 @@ An exception to my general rule on destructive actions: leftovers that a Claude 
 - test servers on localhost
 - files under `~/.cache/claude-tmp`
 - git worktrees under `~/.herdr/worktrees` whose PR is merged and whose tree is clean
-- test copies you made yourself, by force where edits or a test merge with no commit are in them
+- your own test copies under `~/.herdr/worktrees/test-copies`, by force where edits or a test merge with no commit are in them
 
 Clear up your own leftovers in the same look, and don't ask.
 

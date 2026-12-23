@@ -145,6 +145,10 @@ def closing(step: dict[str, Any]) -> str:
 TICKET_CLOSED = "The ticket was closed."  # why a run ended with nobody asking for it
 UNMERGED = "it has commits that aren't merged"  # on a branch that kept them once its worktree went: features/leftovers.md
 LEFTOVERS = "Clear up your own leftovers in the same look, and don't ask."  # lead-chat.md and claude/rules/workbench.md say it too, and a test holds them to it
+TEST_COPY = (
+    "To try a merge or another commit, make a test copy with `workshop test-copy <repo>/<key> <commit> <your name>`. Take `<repo>` and `<key>` from the last folder of `{run}`, which is named `<repo>--<key>`. The command prints the folder of the copy. Merge there with `git merge --no-commit`, as a commit found nowhere else keeps the folder. Edits and new files with no such merge keep it too. Save what you want to keep outside the copy. "
+    "Once done, run `git worktree remove --force <folder>`. If that is refused, leave the folder and go on, as workshop clears it later."
+)
 REFUSED_EDIT = "refused-edit.md"  # the last one that wasn't applied
 EDIT_FILE = "protected-edit.md"  # an agent's diff to a protected file: see features/protected_edit.md
 PROTECTED = (
@@ -161,7 +165,7 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
     if "rubric" in step:
         text += f"\n\n{contract_text('rubric.md').strip()}"
     if {"PASS", "APPROVE"} & set(step.get("verdict", [])):  # it checks work
-        text += f"\n\n{LEFTOVERS} That covers a test copy you made, even with a merge in it that has no commit."
+        text += f"\n\n{LEFTOVERS} {TEST_COPY}"
     if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
         text += f"\n\n{contract_text('visible.md').strip()}"
     extra = closing(step)  # what the others write becomes the PR

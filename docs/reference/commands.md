@@ -17,7 +17,7 @@ Commands that act on a run take the lock in the order they asked, `workshop adva
 
 A file in `features/` can hold any of these names:
 
-- `COMMANDS` and `EVENTS`: a dict of name to `Command` or `Event`. Mark a command `reads=True` where it changes nothing. Run agents are [refused](safety.md#safety) the rest.
+- `COMMANDS` and `EVENTS`: a dict of name to `Command` or `Event`. Mark a command `reads=True` where it changes nothing, or acts for nobody but the agent that runs it. Run agents are [refused](safety.md#safety) the rest.
 - `check_settings(table)`: checks the config table with the same name as the file. It returns what is wrong, or an empty string.
 - `check_config(cfg)`: the same for the whole config, such as a setting in the table of each repo.
 - `doctor(cfg)`: a list of results, printed after those of workshop.
@@ -59,6 +59,8 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 ### Reading runs
 
 `workshop status`: Every run, plus what is skipped or held. `--json` prints it for scripts.
+
+`workshop test-copy`: Makes a worktree at a commit for an agent to [try a merge in](../../plugins/workshop/workshop/features/leftovers.md#test-copies), and prints its folder.
 
 `workshop explain`: One run in detail.
 
@@ -160,7 +162,7 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 
 | Command | Top-level keys | Each entry |
 |---|---|---|
-| `status` | `runs`, `held`, `skipped`, `kept`, `unpushed`, `suite` | `runs`: the run fields. `skipped`, `kept` and `unpushed`: ticket or run to a line of text. A `kept` line starts with the worktree path, or the branch where no worktree is left. `suite`: the `command` that has the line for full test suites, its `folder`, `run` and `since`, or empty |
+| `status` | `runs`, `held`, `skipped`, `kept`, `unpushed`, `suite`, `copies` | `runs`: the run fields. `skipped`, `kept` and `unpushed`: ticket or run to a line of text. A `kept` line starts with the worktree path, or the branch where no worktree is left. `suite`: the `command` that has the line for full test suites, its `folder`, `run` and `since`, or empty. `copies`: the folder of each [test copy](../../plugins/workshop/workshop/features/leftovers.md#test-copies) that stays, mapped to the reason |
 | `needs-you` | `decisions`, `runs`, `dropped_merges`, `red_bases` | `decisions`: `number`, `kind` (`stop`, `gate`, `talk`, `draft`, `merge` or `lead`), `ref`, `ask`, `why_now`, `options` (each a `number` and `text`), `recommendation` (`option` and `why`), `holds_up`, `since`, `choice` and `your_key`. `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why`. `red_bases`: `pr` and `why`, for the last red merge on each base |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `left_out` (each a `run`, `path` and `why`), `design_note` (`by`, `round` and `text`, or empty: see [design note](../../plugins/workshop/workshop/features/design_note.md)), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](tickets.md#several-sources), `ready` still lists what the others have |
