@@ -90,9 +90,18 @@ class BuiltParts(Case):
         self.tools.heads[0] = "moved"
         self.assertIn("b.py", built_parts(self.engine.store, self.tools, other))
 
-    def test_a_run_that_built_nothing_holds_nothing(self):
-        self.other(after=BEFORE)
-        self.assertEqual(self.tasks_ends("a.py").reason, "")
+    def test_a_branch_with_no_change_counts_by_its_plan(self):
+        other = self.other(after=BEFORE, plan=("a.py#two",), branch="de-0")
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=other.worktree, check=True, capture_output=True)
+
+        git("checkout", "-qb", "de-0")
+        (Path(other.worktree) / "a.py").write_text(AFTER["a.py"], encoding="utf-8")
+        git("stash")
+        self.real_git()
+        self.assertIsNone(built_parts(self.engine.store, self.tools, other))
+        self.assertIn("plans to change `a.py#two`", self.tasks_ends("a.py#two").reason)
 
     def test_the_last_read_counts_once_the_checkout_has_gone(self):
         other = self.other()
@@ -101,7 +110,7 @@ class BuiltParts(Case):
         self.assertEqual(built_parts(self.engine.store, self.tools, other), ["a.py#one"])
 
     def real_git(self):
-        for name in ("checked_out", "current_branch", "head", "changes", "changed_parts"):
+        for name in ("checked_out", "current_branch", "head", "changes", "changed_parts", "changed_lines"):
             fake, real = getattr(self.tools, name), getattr(Tools, name).__get__(self.tools)
             setattr(self.tools, name, lambda work, *rest, fake=fake, real=real: (real if (Path(work) / ".git").exists() else fake)(work, *rest))
 
@@ -148,6 +157,7 @@ class BuiltParts(Case):
             for _ in range(3):
                 self.assertIsNone(built_parts(self.engine.store, self.tools, other))
             self.assertEqual(len(asked), reads)
+        self.assertEqual(self.failures(), ["built parts: ToolError('no origin/main')"])
 
     def test_a_damaged_file_of_kept_parts_reads_as_empty(self):
         self.other()

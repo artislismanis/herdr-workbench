@@ -446,7 +446,7 @@ def _last_read(known: dict[str, Any], run: Run) -> list[Any]:
 
 
 def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
-    """The parts changed by the branch of a run that has left `implement`, or None where its plan counts, as with uncommitted work.
+    """The parts changed by the branch of a run that has left `implement`, or None where its plan counts, as with uncommitted work or no change.
 
     Kept by the start of the run and its head, as reading a diff is slow and a checkout can go before its run lands.
     """
@@ -464,8 +464,9 @@ def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
             if (now := f"{tools.head(work)} {run.base}") != at:
                 at, parts, said = now, None, ""
             if parts is None:
-                parts = tools.changed_parts(work, run.base, f"refs/heads/{run.branch}" if run.branch else "HEAD")
-            built = None if tools.changes(work) else parts
+                found = tools.changed_parts(work, run.base, f"refs/heads/{run.branch}" if run.branch else "HEAD")
+                parts = found if found or tools.changed_lines(work, run.base) else None
+            built = None if parts is None or tools.changes(work) else parts
         elif parts is None:
             raise FileNotFoundError("the run has no checkout")
         else:
