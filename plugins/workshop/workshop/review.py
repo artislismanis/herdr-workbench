@@ -29,8 +29,8 @@ def verdicts(text: str) -> list[str]:
     return VERDICT.findall(text)
 
 
-def section(text: str, heading: str) -> list[str]:
-    """The lines under a report's heading, subheadings included."""
+def section(text: str, heading: str, *, blanks: bool = False) -> list[str]:
+    """The lines under a report's heading, subheadings included, and with `blanks` the blank ones too."""
     lines = text.splitlines()
     code = fenced(lines)
     found: list[str] = []
@@ -42,7 +42,7 @@ def section(text: str, heading: str) -> list[str]:
             depth = level
         elif level and depth and level <= depth:
             depth = 0
-        elif depth and line.strip() and not line.startswith("VERDICT:"):
+        elif depth and (blanks or line.strip()) and not line.startswith("VERDICT:"):
             found.append(line)
     return found
 
