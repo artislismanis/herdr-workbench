@@ -34,10 +34,9 @@ PARKS = "parks the run, and a person decides"
 def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | None) -> str:
     """Where one result of a step goes, with what the other reviewer still has to do."""
     pair = run.reviewers()
-    ids = [one["id"] for one in pair or ()]
-    if not pair or step["id"] not in ids:
+    if not pair or not run.paired(step):
         return _plain(run, step, verdict, rule)
-    other = pair[1 - ids.index(step["id"])]
+    other = pair[1] if step["id"] == pair[0]["id"] else pair[0]
     mine, theirs = run.read_state(step, verdict), run.read_state(other)
     states = [(one, mine if one["id"] == step["id"] else theirs) for one in pair]
     move, who = run.after_reviews(states, (step["id"], verdict))  # files aren't looked at, hence "where it must"

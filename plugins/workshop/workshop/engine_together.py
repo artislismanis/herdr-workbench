@@ -12,9 +12,6 @@ from .store import Run
 class Together:
     """The part of the engine that decides what follows the two reviews."""
 
-    def _paired(self, run: Run, step: dict[str, Any]) -> bool:
-        return any(step["id"] == one["id"] for one in run.reviewers() or ())
-
     def _route_reviews(self, run: Run) -> None:
         """Puts the run where it goes next: a reviewer with something to read, a stop, one send-back, or the step after both."""
         pair = run.reviewers()
@@ -28,7 +25,7 @@ class Together:
         last = next((at for at, one in enumerate(steps) if is_security(one)), len(steps))
         if run.step <= last or run.operating or (step and moves_branch(step)) or not Path(run.worktree).is_dir():
             return False
-        held = [one for one in steps if one["id"] in run.reads]
+        held = [one for one in steps if one["id"] in run.reads and not moves_branch(one)]
         return bool(held) and self._act_on_reviews(run, held)
 
     def _act_on_reviews(self, run: Run, reviewers: Sequence[dict[str, Any]]) -> bool:

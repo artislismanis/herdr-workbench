@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .events import check
-from .pipeline import read_together
+from .pipeline import moves_branch, read_together
 
 ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
@@ -259,6 +259,10 @@ class Run:
     def reviewers(self) -> tuple[dict[str, Any], dict[str, Any]] | None:
         """The two reviewers this run sends back as one, where it does."""
         return read_together(self.pipeline["steps"]) if self.together and not self.on_a_pr else None
+
+    def paired(self, step: dict[str, Any]) -> bool:
+        """A step workshop adds is never one of the two, though it may share an `id`."""
+        return not moves_branch(step) and any(step["id"] == one["id"] for one in self.reviewers() or ())
 
     def read_state(self, step: dict[str, Any], said: str = "") -> str:
         """`due`, `pending` or `current`, from the record alone. `said` is a verdict `step` hasn't given yet."""

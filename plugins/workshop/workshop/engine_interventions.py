@@ -9,7 +9,7 @@ from .cost import figures, summary
 from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
-from .pipeline import blocks, is_security as _is_security
+from .pipeline import blocks, is_security as _is_security, moves_branch
 from .review import proposed_places, verdicts
 from .shell import Unanswered
 from .store import Run, run_fields
@@ -264,11 +264,12 @@ class Interventions:
         if _sorts_findings(step):
             try:
                 self._record_findings(run, step, "waved", note or "passed by hand", theirs=note)
-                if not (self._paired(run, step) and _is_security(step)):
+                if not (run.paired(step) and _is_security(step)):
                     self._forget_tests(run)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
-        run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again below
+        if not moves_branch(step):
+            run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again below
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.reason, run.blocked_at, run.next_prompt, run.cut_step, run.wake_at = "running", "", 0.0, "", "", 0.0
@@ -278,7 +279,7 @@ class Interventions:
             self._sign_off(run, step)
             run.phase = ""
             self._step_done(run, step, report, verdict)
-        elif self._paired(run, step):  # the other's findings still go back, so the next step isn't always next
+        elif run.paired(step):  # the other's findings still go back, so the next step isn't always next
             try:
                 tree = self.tools.snapshot(Path(run.worktree))
                 run.reads[step["id"]] = [tree, "PASS"]  # not `seen_by`, as a hand pass read nothing
@@ -538,7 +539,8 @@ class Interventions:
             run.reviewed = run.checking = ""
             for s in later:  # one before the target keeps what it read
                 run.seen_by.pop(s["id"], None)
-                run.reads.pop(s["id"], None)
+                if not moves_branch(s):
+                    run.reads.pop(s["id"], None)
             run.senders = []
         # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
