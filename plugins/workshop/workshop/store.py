@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
@@ -420,3 +421,15 @@ class Store:
 
     def events(self, run: Run) -> list[dict[str, Any]]:
         return [e for e in self.history() if e["repo"] == run.repo and e["key"] == run.key]
+
+
+def read_state(store: Store, file: str) -> dict[str, Any]:
+    """A state file that's broken or of the wrong shape reads as empty."""
+    try:
+        found = store.read(file)
+    except (OSError, ValueError) as failed:
+        found = failed
+    if isinstance(found, dict):
+        return found
+    print(f"workshop: {file} can't be read, so it counts as empty: {found}", file=sys.stderr)
+    return {}
