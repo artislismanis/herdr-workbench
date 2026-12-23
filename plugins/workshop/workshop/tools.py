@@ -2321,13 +2321,13 @@ class Tools:
         return _numstat(work, f"origin/{base}...HEAD")
 
     def changed_parts(self, work: Path, base: str, ref: str = "HEAD") -> list[str]:
-        """Each part of a file the branch changes, as `path#name` or a bare path."""
+        """Each part of a file the branch changes, as `path#name` or a bare path. A new class field or dict row ends in `NEW`."""
         from .features.plan_check import changed  # a feature file imports the engine, which imports this
 
         return changed(work, base, ref)
 
     def planned_parts(self, work: Path, planned: list[str]) -> list[str]:
-        """The planned list, with the bare path where a part is not in its file."""
+        """The planned list, with a new class field or dict row marked `NEW`, and the bare path for any other part not in its file."""
         from .features.plan_check import planned_parts
 
         return planned_parts(work, planned)

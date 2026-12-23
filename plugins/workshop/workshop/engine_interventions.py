@@ -859,7 +859,7 @@ class Interventions:
         elif run.phase == "prompted":
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
-        why = {"listed": "it is on `never_holds`", "stopped": "that run was stopped for you for an hour"}
+        why = {"listed": "it is on `never_holds`", "new": "that run only adds it to a class or dict", "stopped": "that run was stopped for you for an hour"}
         lines += [f"Held nothing: `{one['path']}`, shared with {one['run']}, as {why[one['why']]}." for one in facts["left_out"]]
         lines += [f"Passed by hand: {line['line']} Note: {line['note'] or 'none'}" for line in facts["passed_lines"]]
         if note := facts["design_note"]:

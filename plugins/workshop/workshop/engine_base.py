@@ -6,6 +6,7 @@ import re
 import secrets
 from bisect import bisect_right
 from collections.abc import Callable, Iterator
+from itertools import product
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -425,6 +426,7 @@ NAMED = (".py", ".md", ".mdx", *SHELL)  # the files whose parts can be told apar
 
 NAMED_PART = re.compile(rf"(.*?(?:{'|'.join(map(re.escape, NAMED))}))#(.*)", re.IGNORECASE)
 NAME = re.compile(r"[\w-]+(\.[\w-]+)*")
+NEW = "+"  # ends a part that is a class field or dict row the plan or branch adds, as in `a.py#Run.pr+`
 
 
 def bare(entry: str) -> str:
@@ -436,9 +438,14 @@ def bare(entry: str) -> str:
 
 
 def _whole(entry: str) -> str:
-    """The bare path, unless the entry is a well formed part of a `NAMED` file."""
+    """The bare path, unless the entry is a well formed part of a `NAMED` file, with or without its `NEW` mark."""
     found = NAMED_PART.fullmatch(entry)
-    return entry if found and NAME.fullmatch(found[2]) else bare(entry)
+    return entry if found and NAME.fullmatch(found[2].removesuffix(NEW)) else bare(entry)
+
+
+def unmarked(entry: str) -> str:
+    """The entry less its `NEW` mark, if it has one."""
+    return entry.removesuffix(NEW) if NAMED_PART.fullmatch(entry) else entry
 
 
 def _stands_alone(word: str) -> bool:
@@ -458,9 +465,19 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
     return sum(not any(_within(path, owner) for owner in owned) for path in set(changed))
 
 
-def all_shared(ours: list[str], theirs: list[str]) -> list[str]:
-    """What both lists hold: for each pair that meets, the narrower entry, as a part, a file or a folder."""
-    return list(dict.fromkeys(max(a, b, key=len) for a in map(_whole, ours) for b in map(_whole, theirs) if _within(a, b) or _within(b, a)))
+def all_shared(ours: list[str], theirs: list[str]) -> dict[str, bool]:
+    """What both lists hold: for each pair that meets, the narrower entry, as a part, a file or a folder. Then whether it holds nothing, as they only add it to a class or dict we name."""
+    found: dict[str, bool] = {}
+    for a, b in sorted(product(ours, theirs), key=lambda pair: pair[1] != unmarked(pair[1])):  # what they add comes last, so a reason names the rest first
+        mine, other = _whole(unmarked(a)), _whole(unmarked(b))
+        if not (_within(mine, other) or _within(other, mine)):
+            continue
+        free = b != unmarked(b) and mine != bare(mine) and not _within(mine, other)
+        if a != unmarked(a) and mine != other:
+            mine = mine.rpartition(".")[0]  # they didn't touch what only we add
+        path = max(mine, other, key=len)
+        found[path] = found.get(path, True) and free
+    return found
 
 
 def shared(ours: list[str], theirs: list[str]) -> str:
@@ -580,7 +597,7 @@ class Hit(NamedTuple):
     run: Run
     path: str
     built: bool
-    left_out: str  # "" where it holds, else `listed` or `stopped`
+    left_out: str  # "" where it holds, else `listed`, `new` or `stopped`
 
 
 def note_left_out(found: list[dict[str, str]], hits: list[Hit]) -> None:
@@ -601,8 +618,8 @@ def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: se
             continue
         theirs, built = counted(store, tools, run)
         stopped, held = long_stopped(run, now), False
-        for path in all_shared(ours, theirs):
-            why = "listed" if never_held(path, never) else "stopped" if stopped else ""
+        for path, free in all_shared(ours, theirs).items():
+            why = "listed" if never_held(path, never) else "new" if free else "stopped" if stopped else ""
             if why or not held:
                 yield Hit(run, path, built, why)
             held = held or not why
