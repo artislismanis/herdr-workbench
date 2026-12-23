@@ -48,7 +48,7 @@ Workshop takes no verdict from a report that changed after its agent ended the t
 
 The clock can step back between the report and the last reply. That stops a check with a good report.
 
-A link could hand workshop an older file, so it refuses a report or run folder that is one. It also refuses a folder swapped in since the run started. Where `workshop retry` runs an independent review again, it takes the folder as it stands.
+A link could hand workshop an older file, so it refuses a report or run folder that is one. It also refuses a folder swapped in since an agent was last given a step. A note to a live agent is not a step. A folder swapped in before that note is refused.
 
 A stopped check records no verdict. All of this goes for an independent review too. A change after its verdict was taken starts no reply run.
 

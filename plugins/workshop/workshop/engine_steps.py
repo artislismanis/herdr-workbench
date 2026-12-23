@@ -854,6 +854,7 @@ class Steps:
                 shutil.rmtree(captures)  # so the handover only lists this round's
             captures.mkdir(parents=True)
         last = self._keep_earlier(self._report(run, step))
+        run.folder_ino = self.store.files(run).lstat().st_ino  # nowhere else, or a kept report could pass: features/second_check.md
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
             self._release_keys(run)  # first, so the rounds show what it freed
             learn.gather(self.store, run, self.clock(), self._cleaner)

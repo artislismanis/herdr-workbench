@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -224,6 +225,30 @@ class Review(Case):
         run = self.engine.retry(run)
         self.assertFalse(run.offered)
         self.assertIn("isn't the one the run started with", run.reason)
+
+    def test_a_retry_with_a_note_to_a_live_reviewer_refuses_a_swapped_folder(self):
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        folder = self.engine.store.files(run)
+        (folder / "ask.md").write_text("Ask: Which total?\nWhy now: It shows.\nOption 1: The gross one. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase), ("waiting", "prompted"))
+        planted = shutil.copytree(folder, folder.with_name("planted"), symlinks=True)
+        (planted / "independent-review.md").write_text(CLEAN, encoding="utf-8")
+        folder.rename(folder.with_name("read"))
+        planted.rename(folder)
+        run = self.engine.retry(run, "the gross one")
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertFalse(run.offered)
+        self.assertIn("isn't the one the run started with", run.reason)
+
+    def test_the_folder_is_noted_only_where_an_agent_is_given_work(self):
+        package = Path(__file__).resolve().parents[1] / "workshop"
+        set_in = [path.name for path in package.rglob("*.py") for line in path.read_text(encoding="utf-8").splitlines() if re.search(r"folder_ino\s*=(?!=)", line)]
+        self.assertEqual(set_in, ["engine_steps.py"])
 
     def test_a_review_that_ends_writes_the_settings_of_the_delivery_again(self):
         self.draft()
