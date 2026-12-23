@@ -14,11 +14,12 @@ from typing import Any
 
 from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
+from .sources import Source, Ticket
 from .store import Run
 from .tools import HUNG, PREFLIGHT_SECONDS, denied_label, launch_profile
 
@@ -301,9 +302,12 @@ class Steps:
 
         return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names))) or any(map(names_the_prose_skill, dict.fromkeys(names)))
 
-    def _write_brief(self, run: Run) -> None:
-        source = self.source_for(run)
-        ticket = source.get(run.key)
+    def _read_ticket(self, source: Source, key: str) -> tuple[Ticket, list[tuple[str, str]]]:
+        """The ticket, and what the tickets before it agreed."""
+        return source.get(key), source.upstream(key) if hasattr(source.__class__, "upstream") else []  # type: ignore[attr-defined]  # only ticket sources have it
+
+    def _write_brief(self, run: Run, read: tuple[Ticket, list[tuple[str, str]]] | None = None) -> None:
+        ticket, decided = read or self._read_ticket(self.source_for(run), run.key)
         run.bug = run.bug or ticket.bug
         marked = "\nThe tracker marks this ticket a bug.\n" if ticket.bug else ""
         stack = (
@@ -313,7 +317,6 @@ class Steps:
             if run.below
             else ""
         )
-        decided = source.upstream(run.key) if hasattr(source.__class__, "upstream") else []
         workstream, decided = workstreams.for_brief(self.store, run.repo, run.key.removeprefix("prep-"), ticket.body, decided)
         before = (
             "\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n"
@@ -856,6 +859,8 @@ class Steps:
         notes = self._estimating(run) if step.get("queues") and "section" in step else ""  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             notes += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
+        if run.replan and step["id"] == "tasks":
+            notes += REPLAN
         if run.brief_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
             own = [s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")]
             notes += workstreams.BRIEF_CHANGED
@@ -1195,6 +1200,8 @@ class Steps:
     def _note_plan(self, run: Run, step: dict[str, Any]) -> None:
         """Read as the tasks step ends, as a later step could rewrite the file to skip the proof or the evidence."""
         report = self._report(run, step)
+        if step["id"] == "tasks":
+            run.replan = False
         if step["id"] == "tasks" and report.exists():
             tasks = report.read_text(encoding="utf-8", errors="replace")
             run.bug = run.bug or bug_flag(tasks)
