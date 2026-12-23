@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -17,6 +18,7 @@ TREE = "tree"  # the test files, each at the path it takes in the worktree
 EARLIER = "earlier"  # the finished sets before the newest, numbered from 1, inside `FOLDER` so its deny rules cover them
 UNFINISHED = "unfinished"  # there while a writer's set isn't done
 PLAN = "plan.md"  # the plan a finished set was written from
+STOP_REASON = "stop-reason.md"  # each stop or question that was kept off the ticket, in full
 BEFORE = f"{FOLDER}/before-build"  # the repo before the branch's work, for a writer after a build. It may try tests there, so the deny rules must cover it
 # A file tool's rules don't bind the shell, and each part of a compound command is matched alone, so a full path would miss a relative one after `cd`.
 BASH_RULE = f"Bash(*{FOLDER}*)"
@@ -194,6 +196,38 @@ def entries(folder: Path) -> list[dict[str, Any]] | None:
     if problems(folder, "", ""):
         return None
     return json.loads((folder / MANIFEST).read_text(encoding="utf-8"))["lines"]
+
+
+def _strings(value: Any) -> Iterator[str]:
+    """Every string in a manifest's entries but a reason, which is prose. A wrong key or shape still counts, as a fault prints it."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for item in (item for key, item in value.items() if key != "reason") if isinstance(value, dict) else value:
+            yield from _strings(item)
+
+
+def _names(folder: Path, entries: list[dict[str, Any]]) -> set[str]:
+    """Each path and id of a hidden test, from the newest set, the kept ones and the run's own entries."""
+    found = set(_strings(entries))
+    for kept in (folder, *earlier(folder)):
+        found.update(path.relative_to(kept / TREE).as_posix() for path in (kept / TREE).rglob("*") if path.is_file())
+        try:
+            found.update(_strings(json.loads((kept / MANIFEST).read_text(encoding="utf-8"))["lines"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # no manifest that can be read, so no names from it
+    found |= {json.dumps(name)[1:-1] for name in found}  # as a printed entry spells it
+    return {name for name in found if name.strip()}
+
+
+def withhold(folder: Path, reason: str, entries: list[dict[str, Any]]) -> str:
+    """A stop or question as the ticket may have it, as the builder reads that. One that names a hidden test is added to a file the builder is refused."""
+    if not any(name in reason for name in _names(folder, entries)):
+        return reason
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / STOP_REASON).open("a", encoding="utf-8") as kept:
+        kept.write(f"{reason}\n\n")
+    return f"Workshop needs you. What it says names a hidden test, so it isn't here. It's in `{FOLDER}/{STOP_REASON}` in the run's folder."
 
 
 def in_the_way(work: Path, paths: list[str], laid: list[str]) -> list[str]:

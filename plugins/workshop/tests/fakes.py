@@ -507,6 +507,12 @@ class FakeTools:
     def replace_notes(self, work, notes):
         self.review_notes = notes
 
+    def cool(self):
+        pass
+
+    def author(self, url):
+        return (self.pr.get("author") or {}).get("login", "") if isinstance(self.pr, dict) else ""
+
     def notify(self, title, body):
         self.notes.append(title)
         self.bodies = [*getattr(self, "bodies", []), body]

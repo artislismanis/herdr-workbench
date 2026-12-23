@@ -47,7 +47,7 @@ class Configured(Case):
         self.tools.took_base = lambda *args: False
         self.tools.approve = lambda url, body: None
         self.tools.heads, self.tools.ci, self.tools.ci_head = ["a1"], list(GREEN), "a1"
-        for name in ("workshop.merging.repo_of", "workshop.launch.repo_of", "workshop.tick.repo_of", "workshop.__main__.repo_of"):
+        for name in ("workshop.merging.repo_of", "workshop.launch.repo_of", "workshop.tick.repo_of", "workshop.features.land.repo_of", "workshop.__main__.repo_of"):
             patcher = mock.patch(name, return_value=("repo", "9"))
             patcher.start()
             self.addCleanup(patcher.stop)

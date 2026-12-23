@@ -13,12 +13,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from board_fakes import WIDE, pr  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
+from github_fakes import CODEQL, DEPENDABOT, OWN, github, job  # noqa: E402
 from test_board_regression import MERGED  # noqa: E402
 from test_board_regression import Standing as BoardCase  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.basewatch import LAG  # noqa: E402
+from workshop.basewatch import LAG, look  # noqa: E402
 from workshop.board import OPERATE  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
 from workshop.engine_base import BASES, CI_MINUTES, CI_SETTLE, MERGING  # noqa: E402
@@ -65,6 +66,7 @@ class Base(unittest.TestCase):
         tools.merge.side_effect = lambda url, admin, sha: self.merged.append(url)
         tools.commit_checks.side_effect = lambda slug, sha: self.ci.get(sha, [])
         tools.commit_sha.side_effect = lambda slug, ref: f"merge{self.merged[-1][-1]}"
+        tools.ignored_checks.return_value = set()
         tools.behind.return_value = 1
         tools.open_threads.return_value = 0
         tools.stale_below.return_value = None
@@ -584,6 +586,93 @@ class Stop(Base):
             finish_merges(self.engine, CFG)
         self.assertIn("red after", self.engine.store.read("dropped-merges.json")[TWO]["why"])
         self.assertEqual(self.merged, [ONE])
+
+
+class DependabotStop(Base):
+    """The merge check over the real read of a commit's checks."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine.tools.commit_checks.side_effect = lambda slug, sha: Tools.commit_checks(None, slug, sha)
+        self.engine.tools.ignored_checks.side_effect = lambda slug, sha: Tools.ignored_checks(None, slug, sha)
+        self.merge(ONE)
+
+    def on_the_base(self, *checks, **runs):
+        return github({"merge1": list(checks)}, {1: DEPENDABOT, 2: OWN, 3: CODEQL} | runs)
+
+    def reds(self):
+        return [e["checks"] for e in self.engine.store.history() if e["type"] == "base_red"]
+
+    def stopped_for(self, *names):
+        entries = self.engine.store.read(BASES)
+        entries[ONE] |= {"commit": "merge1", "red": list(names), "done": True}
+        self.engine.store.write(BASES, entries)
+
+    def test_a_failed_job_alone_stops_nothing_and_tells_nobody(self):
+        with self.on_the_base(job(1)):
+            self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+        self.assertEqual(self.reds(), [])
+        self.engine.tools.notify.assert_not_called()
+
+    def test_a_failed_check_of_the_repo_or_codeql_beside_it_is_named_alone(self):
+        for number, name in ((2, "test"), (3, "Analyze")):
+            with self.subTest(name), self.on_the_base(job(1), job(number, name)):
+                self.engine.store.write(BASES, {})
+                self.merged = []
+                self.merge(ONE)
+                with self.assertRaisesRegex(ToolError, f"as {name} failed"):
+                    self.merge(TWO)
+
+    def test_a_stop_recorded_for_a_job_alone_lifts_by_itself(self):
+        for name, checks in (("its only check", [job(1)]), ("beside a passed one", [job(1), job(2, "test", "success")])):
+            with self.subTest(name), self.on_the_base(*checks):
+                self.doCleanups()
+                self.setUp()
+                self.stopped_for("Dependabot")
+                self.merge(TWO)
+                self.assertEqual(self.merged, [ONE, TWO])
+                self.assertEqual(self.reds(), [])
+
+    def test_a_stop_for_a_job_and_a_repo_check_lifts_once_that_check_passes(self):
+        self.stopped_for("Dependabot", "test")
+        with self.on_the_base(job(1), job(2, "test")), self.assertRaisesRegex(ToolError, "as test failed"):
+            self.merge(TWO)
+        self.assertEqual(self.reds(), [])  # a stop that only shrinks is no new news
+        with self.on_the_base(job(1), job(2, "test", "success")):
+            self.merge(TWO)
+        self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_a_failed_tip_read_keeps_a_red_check_that_replaces_the_job(self):
+        self.stopped_for("Dependabot")
+        tip = self.engine.tools.commit_sha.side_effect
+        with self.on_the_base(job(1), job(2, "test")):
+            self.engine.tools.commit_sha.side_effect = ToolError("offline")
+            look(self.engine)
+            self.engine.tools.commit_sha.side_effect = tip
+            look(self.engine)
+        self.assertEqual(self.engine.store.read(BASES)[ONE]["red"], ["test"])
+        self.assertEqual(self.reds(), [["test"]])
+        self.engine.tools.notify.assert_called_once()
+
+    def test_a_newer_commit_lifts_it_though_a_job_failed_there(self):
+        self.stopped_for("test")
+        self.engine.tools.commit_sha.side_effect = lambda slug, ref: "tip"
+        commits = {"merge1": [job(2, "test")], "tip": [job(1), job(4, "test", "success")]}
+        with github(commits, {1: DEPENDABOT, 2: OWN, 4: OWN}):
+            look(self.engine)
+        self.assertEqual(self.engine.store.read(BASES).get(ONE, {}).get("red", []), [])
+
+    def test_a_rerun_of_the_red_check_asks_nothing_more(self):
+        self.stopped_for("test")
+        with self.on_the_base(job(2, "test", None) | {"status": "in_progress"}):
+            look(self.engine)
+        self.engine.tools.ignored_checks.assert_not_called()
+
+    def test_a_check_of_the_repo_that_is_only_absent_lifts_nothing(self):
+        self.stopped_for("test")
+        with self.on_the_base(job(1)), self.assertRaisesRegex(ToolError, "as test failed"):
+            self.merge(TWO)
 
 
 class Held(Base):

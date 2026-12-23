@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from board_fakes import run as saved_run  # noqa: E402
+from github_fakes import DEPENDABOT, OWN, github, job  # noqa: E402
 from workshop import __main__ as cli  # noqa: E402
 from workshop import tools, updates  # noqa: E402
 from workshop.shell import ToolError, Unanswered  # noqa: E402
@@ -222,6 +223,17 @@ class Update(unittest.TestCase):
         self.refused("no checks")
         self.tools.commit_checks.side_effect = ToolError("gh api failed: offline")
         self.refused("offline")
+
+    def test_a_failed_dependabot_job_is_no_check_at_all(self):
+        new = self.merge()
+        self.tools.commit_checks.side_effect = lambda repo, sha: tools.Tools.commit_checks(None, repo, sha)
+        runs = {1: DEPENDABOT, 2: OWN}
+        with mock.patch("workshop.updates.github_repo", return_value="o/r"):
+            with github({new: [job(1)]}, runs):
+                self.refused("no checks")
+            with github({new: [job(1), job(2, "test", "success")]}, runs):
+                self.update()
+        self.assertEqual(self.head(self.clone), new)
 
     def test_the_wrong_branch_a_detached_head_and_local_changes_stop_it(self):
         self.merge()
