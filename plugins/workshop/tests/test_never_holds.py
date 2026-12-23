@@ -1,16 +1,22 @@
 import isolation  # noqa: F401
+import contextlib
+import io
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fakes import Case  # noqa: E402
+from workshop import __main__ as cli  # noqa: E402
 from workshop import workstreams  # noqa: E402
 from workshop.engine_base import HELD_CHECK, STOPPED_HOLDS, never_held  # noqa: E402
 from workshop.launch import bad_queue, overlap_held  # noqa: E402
 from workshop.pipeline import expand  # noqa: E402
-from workshop.store import Run  # noqa: E402
+from workshop.store import Run, Store  # noqa: E402
 
 
 class Entries(unittest.TestCase):
@@ -132,6 +138,45 @@ class Holds(Case):
         self.now += HELD_CHECK
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
         self.assertEqual((run.status, run.stopped_at), ("waiting", self.now))
+
+    def test_a_retry_back_to_a_gate_stamps_when_it_stopped(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "approve", "implement"]}, "gated"), self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.engine._park(run, "stuck")
+        self.engine.store.save(run)
+        self.now += STOPPED_HOLDS
+        run = self.engine.retry(run)
+        self.assertEqual((run.status, run.stopped_at), ("waiting", self.now))
+
+    def test_a_pass_leaves_a_priority_run_that_holds_nothing(self):
+        self.source.labels = lambda key: ["priority"] if key == "DE-9" else []
+        self.other("src/a.py")
+        self.engine.store.save(Run("repo", "DE-9", "/x", "main", {"name": "ticket", "steps": []}, files_planned=["src/b.py"], files_at=500.0, begun=500.0))
+        self.never = ["b.py"]
+        run = self.engine.accept(self.planned("src/a.py src/b.py"))
+        self.assertEqual((run.files_passed, run.waived), (["DE-0"], []))
+
+    def test_a_run_parked_with_no_stopped_at_counts_from_blocked_at(self):
+        self.other("src/a.py", status="parked", blocked_at=self.now)
+        self.now += STOPPED_HOLDS
+        self.assertEqual(self.queued("src/a.py"), ("", [{"run": "DE-0", "path": "src/a.py", "why": "stopped"}]))
+
+
+class Wiring(unittest.TestCase):
+    def test_a_run_reads_never_holds_from_the_table_of_its_repo(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        config = Path(tmp.name) / "config.toml"
+        config.write_text("[repos.r]\npath = '/'\nnever_holds = ['docs/**']\n", encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        run = Run("r", "1", "/x", "main", {"name": "x", "steps": []})
+        Store(cli.state_root()).save(run)
+        read: list[list[str]] = []
+        with mock.patch("workshop.engine.Engine.explain", autospec=True, side_effect=lambda engine, one: read.append(engine.never_holds_for(one)) or ""), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["explain", "r/1"]), 0)
+        self.assertEqual(read, [["docs/**"]])
 
 
 if __name__ == "__main__":

@@ -1246,6 +1246,7 @@ class Steps:
         others = holding(self.store, run.repo, until, self.tools)
         stack = {run.key, *(layer.key for layer in self.store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in self.store.stacked_on(r)})}
         if all(r.key in stack for r in others):
+            run.left_out = []
             return "", ""
         try:
             ours, _ = counted(self.store, self.tools, run)
@@ -1255,12 +1256,13 @@ class Steps:
                 raise
             self.store.event(run, "check_failed", reason=f"file holds: {failed}")
             return "", ""
+        run.left_out = []
+        note_left_out(run.left_out, hits)
         if not hits or self._priority(run):
             return "", ""
         found = [hit for hit in hits if starting and hit.run.key not in run.waived and self._priority(hit.run)]
         if due:  # behind the runs that are past their own wait, or had their list first
             found += [hit for hit in hits if hit.run.key not in run.files_passed and not (hit.run.files_due and hit.run.files_at >= run.files_at)]
-        note_left_out(run.left_out, found)
         return next(((hit.run.key, waits_reason(hit.run.key, hit.path, hit.built, until)) for hit in found if not hit.left_out), ("", ""))
 
     def _priority(self, run: Run) -> bool:
