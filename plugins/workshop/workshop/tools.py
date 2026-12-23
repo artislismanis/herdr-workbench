@@ -1103,7 +1103,7 @@ class Tools:
         """`fresh` asks GitHub even where a tick has read it already."""
         if not fresh and (hit := self._warmed("pr_state", url)) is not None:
             return hit
-        pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews,author")
+        pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews")
         # GitHub leaves the decision blank on a branch whose rules ask for no review, though people approved it.
         if not pr.get("reviewDecision"):
             standing = {r["state"] for r in pr.get("latestReviews") or []}
@@ -1130,6 +1130,10 @@ class Tools:
         except ToolError as refused:
             if "own pull request" not in str(refused):  # GitHub never lets you approve your own, and nothing needs it to
                 raise
+
+    def author(self, url: str) -> str:
+        """Who opened the PR. Read apart from pr_state, so only a tick merge asks for it."""
+        return (run_json("gh", "pr", "view", url, "--json", "author").get("author") or {}).get("login", "")
 
     def merge(self, url: str, admin: bool, sha: str) -> None:
         """By the first method the repo allows, squash before a merge commit before a rebase. GitHub refuses it if the PR's head isn't sha."""

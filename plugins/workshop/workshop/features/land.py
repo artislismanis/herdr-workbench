@@ -24,6 +24,7 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
         note_hold(engine, url, "")
         return False
     if not (pr["isDraft"] or entry):  # a person marked it ready
+        note_hold(engine, url, "")
         return False
     head, checks = engine.tools.checks(url)
     number, urls = engine.tools.stack_layers(url) if engine.tools.in_stack(url) else (0, [url])

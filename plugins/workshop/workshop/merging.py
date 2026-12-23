@@ -236,7 +236,7 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
     why, cells = merge_check(engine, cfg, name, url)
     if why:
         return "leave", why
-    if "dependabot" in (pr.get("author") or {}).get("login", ""):
+    if "dependabot" in engine.tools.author(url):
         return "leave", "it is from Dependabot"
     gap = engine.tools.against_base(url, head)
     files = gap.get("files")
@@ -771,6 +771,8 @@ def went_back(engine: Engine, pr: dict[str, Any], url: str, listed: str, fixing:
 def give_up(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], why: str) -> None:
     drop(engine, url)
     mark_tried(engine, cfg, url, pending)
+    if url in engine.store.read(LANDING):  # the tick's own, which it leaves at this commit
+        note_hold(engine, url, f"its last merge failed at this commit: {why}")
     engine.store.write(DROPPED, engine.store.read(DROPPED) | {url: {"why": why, "run": pending["run"], "told": True}})
     engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "merge_held", pr=url, why=why)
     engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"{why} {url}")

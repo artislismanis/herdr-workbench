@@ -90,10 +90,9 @@
         "view",
         "https://github.com/acme/widgets/pull/1",
         "--json",
-        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews,author"
+        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews"
       ],
       "stdout": {
-        "author": { "id": "U_1", "is_bot": false, "login": "octo-dev", "name": "Octo Dev" },
         "baseRefName": "main",
         "body": "Adds the widget list.",
         "headRefOid": "1111111111111111111111111111111111111111",

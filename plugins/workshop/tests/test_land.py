@@ -215,6 +215,22 @@ class Lands(Case):
         self.tools.open_threads, self.tip = (lambda url: 0), GREEN
         self.assertEqual(self.tick(), [(URL, "a1")])
 
+    def test_a_refused_merge_shows_in_status_until_a_new_head_lands(self):
+        real = self.tools.merge
+        self.tools.merge = mock.Mock(side_effect=ToolError("GitHub said no"))
+        self.tick()
+        self.tick()
+        self.assertEqual(self.status(), ["unlanded repo/DE-1 its last merge failed at this commit: GitHub said no"])
+        self.tools.merge, self.tools.heads, self.tools.ci_head = real, ["a2"], "a2"
+        self.change(pushed="a2")
+        self.tick()
+        self.assertEqual((self.merged, self.status()), ([(URL, "a2")], []))
+
+    def test_the_shared_read_of_a_pr_asks_for_no_author(self):
+        with mock.patch("workshop.tools.run_json", return_value={"reviewDecision": "APPROVED"}) as read:
+            Tools().pr_state(URL, fresh=True)
+        self.assertNotIn("author", read.call_args.args[-1])
+
     def test_what_the_lead_is_left(self):
         for why, attr, value in (
             ("an unlisted cell", "labels", ["size-l", "risk-low"]),
