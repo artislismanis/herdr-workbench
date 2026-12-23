@@ -1,6 +1,7 @@
 """The hourly look at worktrees whose ticket is closed: features/leftovers.md. Real git, with stand-ins for herdr and tickets."""
 
 import isolation  # noqa: F401
+import functools
 import os
 import shutil
 import subprocess
@@ -349,11 +350,17 @@ class ClosedTickets(dropping.OnRealGit):
         self.assertFalse(self.work.exists())
 
     def test_only_the_shell_of_the_pane_and_its_agent_are_spared(self):
-        shell, agent, started = (self.process_in(self.work).pid for _ in range(3))
+        (shell, agent, started), proc = (41, 42, 43), self.root / "proc"
+        (proc / "self").mkdir(parents=True)
+        for pid in (shell, agent, started):
+            (proc / str(pid)).mkdir()
+            (proc / str(pid) / "cwd").symlink_to(self.work)
+            (proc / str(pid) / "comm").write_text("claude\n")
         front = [{"pid": agent, "name": "claude"}, {"pid": started, "name": "claude"}]
         said = {"result": {"process_info": {"shell_pid": shell, "foreground_process_group_id": agent, "foreground_processes": front}}}
-        with mock.patch("workshop.tools.run_json", return_value=said), mock.patch.object(Tools, "pane_exists", return_value=True):
-            self.assertEqual([line.split()[0] for line in Tools().processes_in(self.work, ["w5:1"])], [str(started)])
+        looked = functools.partial(system.working_in, proc=proc)
+        with mock.patch("workshop.tools.run_json", return_value=said), mock.patch.object(Tools, "pane_exists", return_value=True), mock.patch.object(system, "working_in", looked):
+            self.assertEqual(Tools().processes_in(self.work, ["w5:1"]), [f"{started} claude"])
 
     def test_a_process_of_yours_that_hides_its_folder_counts_and_the_manager_of_your_login_doesnt(self):
         me, proc = os.getuid(), self.root / "proc"
