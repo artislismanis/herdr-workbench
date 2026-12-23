@@ -619,8 +619,11 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _tell(self, run: Run, text: str) -> None:
         self._notify(run, "needs you", text)
-        # Only here, so no stop or question has to know about hidden tests. `run.reason` stays whole, as other code reads it.
-        self._post(run, hidden.withhold(self.store.files(run) / hidden.FOLDER, text, run.hidden_entries))
+        self._post(run, self._for_builder(run, text))
+
+    def _for_builder(self, run: Run, text: str) -> str:
+        # Here, so no stop or question has to know about hidden tests. `run.reason` stays whole, as other code reads it.
+        return hidden.withhold(self.store.files(run) / hidden.FOLDER, text, run.hidden_entries)
 
     def _post(self, run: Run, text: str) -> None:
         self._send(run, "comment", self.mark + text)

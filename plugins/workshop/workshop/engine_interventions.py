@@ -123,7 +123,7 @@ class Interventions:
     def _keep_guidance(self, run: Run, note: str) -> None:
         """No agent is waiting for it, so it goes where the next one reads."""
         if note:
-            self._note(run, "answers.md", f"Q: {run.reason}\n\nA: {note}")
+            self._note(run, "answers.md", f"Q: {self._for_builder(run, run.reason)}\n\nA: {note}")
 
     def _let_go(self, run: Run, keep: bool = True) -> None:
         self._ask_file(run).unlink(missing_ok=True)
@@ -581,7 +581,7 @@ class Interventions:
         self._rearm(run)
         if person:
             self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
-        asked = run.reason
+        asked = self._for_builder(run, run.reason)
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
         self._fresh_rounds(run)
         if guided and not who.startswith("The lead agent"):

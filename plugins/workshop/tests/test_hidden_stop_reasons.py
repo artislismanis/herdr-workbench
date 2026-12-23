@@ -67,6 +67,37 @@ class Writer(Withheld, Hidden):
         self.assertIn("Keep tests/test_lock.py::test_locks?", self.file("hidden-tests/stop-reason.md"))
 
 
+class Copied(Withheld, Hidden):
+    """A retry and an answer copy the reason to `answers.md` and on to the builder, which reads both."""
+
+    def assert_not_copied(self):
+        for read in (self.file("answers.md"), self.tools.prompts[-1][1]):
+            for secret in SECRETS:
+                self.assertNotIn(secret, read)
+        self.assertIn("`hidden-tests/stop-reason.md`", self.file("answers.md"))
+
+    def test_a_retry_copies_no_hidden_test(self):
+        run = self.to_implement()
+        self.tools.secrets = ["tests/test_lock.py:2"]
+        run = self.build(run)
+        self.assertIn("tests/test_lock.py:2", run.reason)
+        self.tools.secrets, sent = [], len(self.tools.prompts)
+        self.engine.retry(run, "Taken out.")
+        self.assertGreater(len(self.tools.prompts), sent)
+        self.assert_not_copied()
+
+    def test_an_answer_copies_no_hidden_test(self):
+        run = self.to_implement()
+        (self.engine.store.files(run) / "ask.md").write_text("Ask: Keep tests/test_lock.py::test_locks?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "waiting")
+        sent = len(self.tools.prompts)
+        self.engine.answer(run, "Yes.")
+        self.assertGreater(len(self.tools.prompts), sent)
+        self.assert_not_copied()
+
+
 class Proof(Withheld, Hidden):
     def test_committed_files_that_differ_are_not_named_on_the_ticket(self):
         run = self.to_implement()
