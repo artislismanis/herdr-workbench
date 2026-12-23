@@ -47,6 +47,7 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
         for layer, head in heads.items():
             note_landing(engine, layer, head)
 
+    ended = {"run": "", "tick": True, "from": heads[url], "stack": heads}
     now_at = " ".join(heads.values())
     if entry and not entry["head"]:  # it set out
         if unfinished(checks):
@@ -55,12 +56,12 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
                 note_landing(engine, url, "", on=now_at, since=since)
                 return True
             tried()
-            give_up(engine, cfg, url, {"run": ""}, f"Its checks hadn't finished {CI_MINUTES} minutes after the tick started to wait for them.")
+            give_up(engine, cfg, url, ended, f"Its checks hadn't finished {CI_MINUTES} minutes after the tick started to wait for them.")
             return False
         note_landing(engine, url, "")  # the next wait is timed afresh
         if marks and ci_state(checks) == "failed":  # marked ready, so nothing else tells
             tried()
-            give_up(engine, cfg, url, {"run": ""}, "Checks failed once it was marked ready.")
+            give_up(engine, cfg, url, ended, "Checks failed once it was marked ready.")
             return False
     if all(landing.get(layer, {}).get("head") == head for layer, head in heads.items()):
         notices = engine.store.read(DROPPED)  # none after such as a tick killed in its wait
@@ -72,7 +73,7 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
         hold_green(engine, {layer: at.checks for layer, at in seen.items()}, why)
     if kind == "leave" and entry and not entry["head"] and marks:
         tried()
-        give_up(engine, cfg, url, {"run": ""}, f"The tick marked it ready and now leaves it: {why}.")
+        give_up(engine, cfg, url, ended, f"The tick marked it ready and now leaves it: {why}.")
         return False
     if kind in ("wait", "held", "leave"):
         return False  # a refusal goes on, so the merge tells it
@@ -87,7 +88,7 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
             note_landing(engine, url, None if now["isDraft"] else "")
         else:
             note_landing(engine, url, engine.tools.checks(url)[0])
-            give_up(engine, cfg, url, {"run": ""}, " ".join(str(failed).split()))
+            give_up(engine, cfg, url, ended, " ".join(str(failed).split()))
     return True
 
 

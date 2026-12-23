@@ -336,12 +336,18 @@ def read_layers(engine: Engine, layers: Iterable[str]) -> dict[str, Layer]:
     return found
 
 
-def reread(engine: Engine, heads: dict[str, str]) -> dict[str, Layer]:
-    """The stack read once more. Raises StackChanged where it isn't the one at heads, or a layer left draft with no mark from the tick."""
+def layers_now(engine: Engine, known: Iterable[str]) -> list[str]:
+    """Each PR now in the stack of one of these. A PR in no stack is given alone."""
     layers: list[str] = []
-    for layer in reversed(heads):  # the top one gives them all, unless the stack was taken apart
+    for layer in reversed(list(known)):  # the top one gives them all, unless the stack was taken apart
         if layer not in layers:
             layers += engine.tools.open_stack(layer) or [layer]
+    return layers
+
+
+def reread(engine: Engine, heads: dict[str, str]) -> dict[str, Layer]:
+    """The stack read once more. Raises StackChanged where it isn't the one at heads, or a layer left draft with no mark from the tick."""
+    layers = layers_now(engine, heads)
     now, why = read_layers(engine, layers), "" if layers == list(heads) else "its stack changed"
     for layer, at in now.items():
         if not why and at.head != heads[layer]:
@@ -487,11 +493,12 @@ def settle_sent(engine: Engine, cfg: dict[str, Any]) -> None:
 
 
 def mark_tried(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any]) -> None:
-    """Keeps the tick off a go of its own that has ended. An update may have moved the head, so it's read again."""
+    """Keeps the tick off a go of its own that has ended, and off each layer now in its stack. An update may have moved the head, so it's read again."""
     if not pending.get("tick"):
         return
     try:
-        note_landing(engine, url, engine.tools.checks(url)[0])
+        for layer in layers_now(engine, pending.get("stack") or [url]):
+            note_landing(engine, layer, engine.tools.checks(layer)[0])
     except STOPS as failed:
         engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "check_failed", reason=f"reading {url} once its merge ended: {failed}")
         note_landing(engine, url, pending["from"])

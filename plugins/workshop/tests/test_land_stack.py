@@ -249,6 +249,66 @@ class Stack(test_land.Lands):
                 self.assertIn("its stack changed", self.tools.bodies[0])
                 self.assertEqual(self.readied, [URL, TOP])
 
+    def grows_in_hold(self, at=2):
+        """NEXT joins the stack inside the next read of the events of URL, which hold() makes last."""
+        self.third()
+
+        def timeline(url):
+            if url == URL and NEXT not in self.stack:
+                self.stack[at:] = [NEXT]
+            return []
+
+        self.tools.timeline = timeline
+
+    def never_lands(self, said):
+        self.assertEqual((self.later(), self.later(), self.later(), len(self.told())), ([], [], [], 1))
+        self.assertIn(said, self.tools.bodies[0])
+        self.assertNotIn(NEXT, self.readied)
+
+    def test_a_layer_added_between_two_reads_of_one_tick_never_lands_after_the_notice(self):
+        for at in (2, 1):  # on top of the stack, then in place of its top
+            with self.subTest(at=at):
+                self.setUp()
+                self.tick()
+                self.grows_in_hold(at)
+                self.never_lands("its stack changed")
+
+    def test_a_layer_added_as_a_check_fails_never_lands_once_it_passes(self):
+        self.tick()
+        self.third()
+        self.checks[URL] = RED
+        reads = []
+
+        def checks(url):
+            reads.append(url)
+            if reads.count(URL) == 2 and NEXT not in self.stack:  # the read in hold(), after that of the whole stack
+                self.stack.append(NEXT)
+            return self.heads[url], list(self.checks[url])
+
+        self.tools.checks = checks
+        self.later()
+        self.checks[URL] = GREEN
+        self.never_lands("Checks failed")
+
+    def test_a_layer_added_as_the_tick_looks_again_at_a_ready_stack_never_lands_after_the_notice(self):
+        self.tick()
+        self.asks.append(asks.Found("x", "lead", "Is DE-1 safe?"))
+        self.later()  # gives up its turn, and tells nobody
+        self.assertEqual((self.engine.store.read(MERGING), self.told()), ({}, []))
+        self.asks.clear()
+        self.grows_in_hold()
+        self.never_lands("its stack changed")
+
+    def test_a_pr_stacked_on_while_it_waits_never_lands_after_the_notice(self):
+        self.stack = []
+        self.on_ready = lambda url: self.checks.update({URL: RUNNING})
+        self.tick()
+        self.assertEqual(self.readied, [URL])
+        self.stack, self.checks[URL] = [URL, TOP], GREEN
+        self.assertEqual((self.later(), self.later(), self.later(), len(self.told())), ([], [], [], 1))
+        self.assertIn("its stack changed", self.tools.bodies[0])
+        self.assertEqual(self.readied, [URL])
+
     def test_a_layer_a_person_marks_ready_during_the_first_look_leaves_it_and_is_told(self):
         for layer in (URL, TOP):
             with self.subTest(layer):
