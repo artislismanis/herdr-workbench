@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, rules, workstreams
+from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, pack, rules, workstreams
 from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
@@ -781,12 +781,20 @@ class Steps:
             if target.is_symlink() or not target.is_file() or run.packs.get(target.name) != hashlib.sha256(target.read_bytes()).hexdigest():
                 tests = files / hidden.FOLDER / hidden.TREE
                 skip = [path.relative_to(tests).as_posix() for path in tests.rglob("*") if path.is_file()]
-                text = self.tools.pack(work, before, after, skip).encode(errors="replace")
+                try:
+                    said, short = self.tools.pack(work, before, after, skip), ""
+                except pack.Partial as partial:
+                    said, short = partial.text, str(partial)
+                text = said.encode(errors="replace")
                 made, part = tempfile.mkstemp(dir=files, suffix=".part")  # renamed over, so a planted link is never written through
                 with open(made, "wb") as file:
                     file.write(text)
                 os.replace(part, target)
-                run.packs[target.name] = hashlib.sha256(text).hexdigest()
+                if short:  # no hash, so the next review of these trees builds it again
+                    run.packs.pop(target.name, None)
+                    self.store.event(run, "check_failed", reason=f"review pack: {short}")
+                else:
+                    run.packs[target.name] = hashlib.sha256(text).hexdigest()
         except Exception as failed:  # any fault at all, as a review must go ahead without its pack
             self.store.event(run, "check_failed", reason=f"review pack: {failed}")
             return ""
