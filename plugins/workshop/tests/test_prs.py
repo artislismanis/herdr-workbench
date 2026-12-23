@@ -20,7 +20,7 @@ def price(query):
     fragment = re.sub(r"#.*", "", fragment).strip()[1:-1]
     body = body.replace("...pr", fragment)
     requests, sizes, size = 0, [1], 1
-    for args, brace in re.findall(r"\(((?:\"(?:\\.|[^\"])*\"|[^()\"])*)\)|([{}])", body):
+    for args, brace in re.findall(r"\(((?:\"(?:\\.|[^\"\\])*\"|[^()\"])*)\)|([{}])", body):
         if brace == "{":
             sizes.append(size)
         elif brace == "}":
