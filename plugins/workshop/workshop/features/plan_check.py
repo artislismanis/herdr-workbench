@@ -23,6 +23,7 @@ OPENS = re.compile(r"(\{|\(\)|[;\s]\})\s*$")
 SOURCE = re.compile(r"""\s*(source|\.)\s+("[^"]*"|'[^']*'|[^\s;&|<>"'`()]+)(\s+#.*)?\s*$""")
 
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+EMPTY = ast.Module([], [])
 
 Span = tuple[int, int, str]  # first line, last line and name
 
@@ -109,20 +110,36 @@ def is_new(name: str, before: dict[str, set[str]]) -> bool:
     return holder in before and last not in before[holder]
 
 
-def python_spans(module: ast.AST, before: dict[str, set[str]]) -> tuple[list[Span], set[int]]:
-    """The spans of a module's names, and the lines its imports take. A class field, method or dict row that `before` lacks is marked `NEW`. What is inside a new method counts as the method."""
+def only_added_to(name: str, before: ast.AST, module: ast.AST) -> bool:
+    """Whether a top-level class of `before` has the same decorators and members in `module`, in the same order, once members with new names are left out."""
+    old, new = ([one for node in tree.body if isinstance(node, ast.ClassDef) and node.name == name for one in (*node.decorator_list, *node.body)] for tree in (before, module))
+    had = {one for node in old for one in given(node)}
+    kept = [node for node in new if not given(node) or given(node) & had]
+    return bool(old) and [*map(ast.dump, old)] == [*map(ast.dump, kept)]
+
+
+def python_spans(module: ast.AST, before: ast.AST) -> tuple[list[Span], set[int]]:
+    """The spans of a module's names, and the lines its imports take. A class field, method or dict row that `before` lacks is marked `NEW`.
+
+    What is inside a new method counts as the method. The method counts as its class unless `only_added_to` holds for that class.
+    """
+    had = names_in(before)
     defined = list(pack.definitions(module))
-    methods = [name for node, name, _ in defined if isinstance(node, FUNCTIONS) and is_new(name, before)]
-    spans = [(pack.first_line(node), node.end_lineno, next((m + NEW for m in methods if f"{name}.".startswith(f"{m}.")), name)) for node, name, _ in defined]
+    methods = {}
+    for node, name, _ in defined:
+        if isinstance(node, FUNCTIONS) and is_new(name, had):
+            owner = name.rpartition(".")[0]
+            methods[name] = name + NEW if only_added_to(owner, before, module) else owner
+    spans = [(pack.first_line(node), node.end_lineno, next((called for m, called in methods.items() if f"{name}.".startswith(f"{m}.")), name)) for node, name, _ in defined]
     imports: set[int] = set()
     for owner, node in outside_functions(module):
         if not owner:
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 imports.update(range(node.lineno, node.end_lineno + 1))
-            spans += [(start, end, name + NEW * is_new(name, before)) for start, end, name in assigned(node)]
+            spans += [(start, end, name + NEW * is_new(name, had)) for start, end, name in assigned(node)]
         elif isinstance(node, ast.stmt) and not isinstance(node, (*FUNCTIONS, ast.ClassDef)):
             # each other statement counts as its class, so one that shares a line with a new field still holds
-            field = [name for *_, name in assigned(node) if len(getattr(node, "targets", [node])) == 1 and is_new(f"{owner}.{name}", before)]
+            field = [name for *_, name in assigned(node) if len(getattr(node, "targets", [node])) == 1 and is_new(f"{owner}.{name}", had)]
             spans.append((node.lineno, node.end_lineno, f"{owner}.{field[0]}{NEW}" if field else owner))
     return spans, imports
 
@@ -159,16 +176,16 @@ def plain_shell(tree: pack.Tree, path: str) -> bool:
     return True
 
 
-def python_names(tree: pack.Tree, path: str) -> dict[str, set[str]]:
-    """What `names_in` finds in a file, or nothing where it is no Python that can be read."""
+def python_module(tree: pack.Tree, path: str) -> ast.AST:
+    """A file as Python, or an empty module where it is no Python that can be read."""
     parsed = tree.python([path]).get(path) if path.lower().endswith(".py") else None
-    return names_in(parsed[2]) if parsed else {}
+    return parsed[2] if parsed else EMPTY
 
 
-def spans_of(tree: pack.Tree, path: str, before: dict[str, set[str]]) -> tuple[list[str], list[Span], set[int]] | None:
+def spans_of(tree: pack.Tree, path: str, before: ast.AST) -> tuple[list[str], list[Span], set[int]] | None:
     """The lines of a `NAMED` file, the spans of its names and the lines that are in no name's way. None where it can't be read.
 
-    `before` is what its classes and dicts had in them, to tell a new field, method or row by.
+    `before` is the old module, to tell a new field, method or row by.
     """
     text = tree.read([path]).get(path)
     # git ends no line at a lone `\r`, so line numbers would drift
@@ -204,9 +221,9 @@ def planned_parts(work: Path, planned: list[str]) -> list[str]:
             return entry
         path, name = found[1], found[2].removesuffix(NEW)
         if path not in names:
-            read = None if path.lower().endswith(SHELL) and not plain_shell(tree, path) else spans_of(tree, path, {})
+            read = None if path.lower().endswith(SHELL) and not plain_shell(tree, path) else spans_of(tree, path, EMPTY)
             names[path] = {span[2] for span in read[1]} if read else set()
-            inside[path] = python_names(tree, path) if read else {}
+            inside[path] = names_in(python_module(tree, path)) if read else {}
         if name != found[2] and is_new(name, inside[path]):
             return entry
         return unmarked(entry) if name in names[path] else path
@@ -214,7 +231,7 @@ def planned_parts(work: Path, planned: list[str]) -> list[str]:
     return [held(entry) for entry in planned]
 
 
-def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]], before: dict[str, set[str]]) -> set[str]:
+def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]], before: ast.AST) -> set[str]:
     """The parts of a `NAMED` file the changed lines of one side fall in: `path#name`, or the bare path for a line in no name.
 
     A blank line is left out, and so is an import or a comment in no name. A `#!` first line is no comment. `before` is for `spans_of`.
@@ -233,23 +250,6 @@ def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]], before: dic
             elif number not in skipped:
                 found.add(path)
     return found
-
-
-def in_classes(tree: pack.Tree, path: str) -> dict[str, list[str]]:
-    """The code of each method and class that sits straight in a class, by dotted name. A property and its setter share one."""
-    found: dict[str, list[str]] = {}
-    if parsed := tree.python([path]).get(path):
-        for node, name, owner in pack.definitions(parsed[2]):
-            if owner:
-                found.setdefault(name, []).append(ast.dump(node))
-    return found
-
-
-def taken_from(old: pack.Tree, tip: pack.Tree, path: str, found: set[str]) -> set[str]:
-    """The old methods and nested classes that differ though no part in `found` is in them, as where a new method takes the decorator of one."""
-    after = in_classes(tip, path)
-    differ = {f"{path}#{name}" for name, code in in_classes(old, path).items() if after.get(name) != code}
-    return {part for part in differ if not any(_within(unmarked(one), part) for one in found)}
 
 
 def changed(work: Path, base: str, ref: str = "HEAD") -> list[str]:
@@ -278,12 +278,8 @@ def changed(work: Path, base: str, ref: str = "HEAD") -> list[str]:
             diff = tip.git("diff", "-U0", "--no-ext-diff", "--no-textconv", f"{old.tree}:{path}", f"{tip.tree}:{path}")
             if not pack.HUNK.search(diff):
                 found.add(path)
-            here: set[str] = set()
-            for tree, ranges, before in zip((old, tip), pack.changed_lines(diff), ({}, python_names(old, path))):
-                here |= parts(tree, path, ranges, before)
-            if any(part != unmarked(part) for part in here):
-                here |= taken_from(old, tip, path, here)
-            found |= here
+            for tree, ranges, before in zip((old, tip), pack.changed_lines(diff), (EMPTY, python_module(old, path))):
+                found |= parts(tree, path, ranges, before)
     return sorted(found)
 
 

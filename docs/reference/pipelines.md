@@ -166,6 +166,7 @@ A run that names the class or dict doesn't wait for a run that only adds to it. 
 
 - Changes or removes a field of that class.
 - Changes or removes a method the class had before.
+- Has built a new method that [counts as its class](../../plugins/workshop/workshop/features/plan_check.md). One case is where it changed an old member too.
 - Changes or removes a row that the plan names, alone or through its dict.
 - Adds a field, method or row of the same name.
 

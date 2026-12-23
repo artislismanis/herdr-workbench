@@ -105,7 +105,8 @@ class BuiltParts(Case):
             ([added], "s.py", "s.py#Run.new"),
             ([changed], "s.py#Run", "s.py#Run.old"),
             ([changed], "s.py#Run.old()+", "s.py#Run.old"),
-            ([added, changed], "s.py#Run", "s.py#Run.old"),
+            ([added, changed], "s.py#Run", "s.py#Run"),
+            ([added, changed], "s.py#Run.mine()+", "s.py#Run"),
             ([(old, "")], "s.py#Run", "s.py#Run.old"),
         ):
             after = code
