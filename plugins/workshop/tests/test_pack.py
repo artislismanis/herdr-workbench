@@ -207,6 +207,20 @@ class Limits(Repo):
             pack.build(self.work, self.base, after)
         self.assertIn("### app/bill.py:4 bill", section(raised.exception.text, "Callers"))
 
+    def test_callees_found_before_time_ran_out_are_kept_and_the_collector_is_on_again(self):
+        self.write(CHANGE)
+        after, clock, real = Tools().snapshot(self.work), [0.0], pack.Tree.grep
+
+        def run_out(tree, *args, **options):
+            found = real(tree, *args, **options)
+            clock[0] = pack.SECONDS + 1 if pack.GREP_DEF in args else clock[0]
+            return found
+
+        with mock.patch.object(pack.time, "monotonic", lambda: clock[0]), mock.patch.object(pack.Tree, "grep", run_out), self.assertRaises(pack.Partial) as raised:
+            pack.build(self.work, self.base, after)
+        self.assertIn("### app/money.py:1 round_up", section(raised.exception.text, "Callees"))
+        self.assertTrue(gc.isenabled())
+
     def test_the_collector_is_off_while_the_parts_are_gathered_and_on_again_after(self):
         seen, real = [], pack.gather
 
@@ -256,6 +270,17 @@ class Search(Repo):
             return subprocess.CompletedProcess(args, 128, b"", b"cannot use Perl-compatible regexes") if "-P" in args else real(args, **options)
 
         with mock.patch.object(pack.subprocess, "run", no_pcre):
+            self.assertEqual(first, self.built(CHANGE))
+
+    def test_a_pattern_too_long_to_run_builds_the_same_pack(self):
+        first, real = self.built(CHANGE), subprocess.run
+
+        def too_long(args, **options):
+            if "-P" in args:
+                raise OSError(7, "Argument list too long")
+            return real(args, **options)
+
+        with mock.patch.object(pack.subprocess, "run", too_long):
             self.assertEqual(first, self.built(CHANGE))
 
 
