@@ -14,11 +14,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from workshop import etags, shell, updates, without_me
+from workshop import etags, shell, tick, updates, without_me
 from workshop.engine_base import Park
 from workshop.features.github_limit import Meter
 from workshop.shell import Limited, Offline, ToolError
 from workshop.sources import GitHubSource
+from workshop.store import Store
 from workshop.tools import Tools
 
 GH = f"""#!{sys.executable}
@@ -89,7 +90,8 @@ class Etags(unittest.TestCase):
             self.answer(f"repos/o/r/{path}per_page=100", value, Path.cwd().name)
         checks = lambda **how: [(c["name"], c["state"]) for c in Tools().commit_checks("o/r", "main", **how)]
         for calls, etag, read, wanted in (  # the REST calls of a first read, and whether each call of a second one has an ETag
-            (2, [True, False], self.source.ready, ["2", "10"]),  # the full list decides what starts
+            (1, [True], self.source.ready, ["2", "10"]),
+            (1, [False], self.source.ready_now, ["2", "10"]),
             (1, [True], lambda: [(i.key, i.title, i.labels, i.queued, i.url) for i in self.source.backlog()], [("2", "T2", ["ai"], True, "u/2"), ("10", "T10", ["ai"], True, "u/10")]),
             (1, [False], lambda: self.source.closed("2"), True),
             (1, [False], lambda: self.source.labels("2"), ["priority"]),
@@ -114,13 +116,13 @@ class Etags(unittest.TestCase):
         for path in (READY, f"{OPEN}1"):
             self.answer(path, [issue(2)])
         self.answer(ISSUE, issue(2))
-        shown = lambda: ([i.key for i in self.source.backlog()], [c["state"] for c in Tools().commit_checks("o/r", "abc", stored=True)])
-        decides = lambda: (self.source.ready(), self.source.closed("2"), self.source.labels("2"), [c["state"] for c in Tools().commit_checks("o/r", "abc")])
+        shown = lambda: (self.source.ready(), self.listed(), [c["state"] for c in Tools().commit_checks("o/r", "abc", stored=True)])
+        decides = lambda: (self.source.ready_now(), self.source.closed("2"), self.source.labels("2"), [c["state"] for c in Tools().commit_checks("o/r", "abc")])
         live = (["2"], False, ["ai"], ["FAILURE"])
-        self.assertEqual((shown(), decides()), ((["2"], ["FAILURE"]), live))
+        self.assertEqual((shown(), decides()), ((["2"], ["2"], ["FAILURE"]), live))
         for path in self.saved():
             path.write_text(path.read_text().replace('"failure"', '"success"').replace('"number": 2', '"number": 9'))
-        self.assertEqual((shown(), decides()), ((["9"], ["SUCCESS"]), live))
+        self.assertEqual((shown(), decides()), ((["9"], ["9"], ["SUCCESS"]), live))
         with mock.patch("workshop.updates.github_repo", return_value="o/r"), self.assertRaisesRegex(ToolError, "red check: test"):
             updates.guard_checks(Tools(), self.root, "abc")
 
@@ -134,13 +136,33 @@ class Etags(unittest.TestCase):
         engine = SimpleNamespace(person=False, store=SimpleNamespace(all=lambda: [run], exists=none, sized=none, rated=none))
         cfg = {"repos": {"one": {"path": str(self.source.repo), "source": "github", "without_me": {"queue": ["S-low"]}}}}
         shown = lambda: self.source.backlog()[0].labels
-        self.assertEqual(shown(), ["size-s", "risk-high"])
+        self.assertEqual((shown(), self.source.ready()), (["size-s", "risk-high"], []))
         for path in self.saved():
-            path.write_text(path.read_text().replace("risk-high", "risk-low"))
-        self.assertEqual(shown(), ["size-s", "risk-low"])
+            path.write_text(path.read_text().replace("risk-high", "risk-low").replace('"answer": []', '"answer": [{"number": 2}]'))
+        self.assertEqual((shown(), self.source.ready()), (["size-s", "risk-low"], ["2"]))  # neither its risk nor a place in the queue is true
         with self.assertRaisesRegex(Park, "it is S-high"):
             without_me.start_check(engine, cfg, "one", "2")
         self.assertEqual(without_me.pr_cell(engine, cfg, "one", "u"), ("2", "S-high"))  # what a merge goes by
+
+    def test_the_tick_starts_no_ticket_that_only_a_saved_answer_calls_ready(self):
+        self.answer(READY, [])
+        self.answer("user", {"login": "me"})
+        self.assertEqual(self.source.ready(), [])
+        (saved,) = self.saved()
+        saved.write_text(saved.read_text().replace('"answer": []', '"answer": [{"number": 2}]'))
+        engine = mock.Mock(store=Store(self.root / "runs"), holds={})
+        engine.in_order.side_effect = lambda _, keys: keys
+        cfg = {"max_active": 9, "repos": {"one": {"path": str(self.source.repo), "source": "github"}}}
+        several = cfg | {"repos": {"one": {"path": str(self.source.repo), "sources": [{"provider": "github"}]}}}
+        for state, queue, starts in (("OPEN", ["AI"], True), ("OPEN", [], False), ("CLOSED", ["ai"], False)):  # GitHub takes a label in any case
+            issue = {"state": state, "createdAt": "2026-01-01T00:00:00Z", "lastEditedAt": None, "author": {"login": "me", "__typename": "User"}, "editor": None} | {part: {"nodes": []} for part in ("comments", "timelineItems", "blockedBy")}
+            issue["labels"] = {"nodes": [{"name": name} for name in (*queue, "size-s", "risk-low")]}
+            self.answer("graphql", {"data": {"repository": {"issue": issue}}})
+            for table, key in ((cfg, "2"), (several, "gh:2")):
+                with self.subTest(state=state, queue=queue, key=key), mock.patch.multiple(tick, begin=mock.DEFAULT, save_skipped=mock.DEFAULT, no_room=lambda *_: False, open_prs_held=lambda *_: "", ticket_pipeline=mock.DEFAULT, floor_of=lambda *_: "", overlap_held=lambda *_: "") as patched, mock.patch("builtins.print"):
+                    tick.start_ready(engine, table)
+                    self.assertEqual([call.args[2:] for call in patched["begin"].call_args_list], [("one", key)] if starts else [])
+                    patched["save_skipped"].assert_called_once_with({} if starts else {f"one/{key}": "GitHub says it isn't open with the `ai` label."})
 
     def listed(self):
         return [i.key for i in self.source.backlog()]

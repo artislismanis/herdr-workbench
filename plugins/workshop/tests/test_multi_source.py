@@ -36,7 +36,7 @@ class Several(unittest.TestCase):
         (self.intents / "dark-mode.md").write_text("# Dark mode\n\nAdd it.\n")
         self.repo = {"path": str(self.root), "sources": [{"provider": "github"}, {"provider": "markdown", "intents": str(self.intents)}]}
         self.cfg = {"repos": {"r": self.repo}, "max_active": 9}
-        returns = {"ready": ["7"], "held": [], "guard": "", "labels": ["size-m", "risk-low"], "body": "Fine.", "claim": None, "report": None, "move": None, "queued_at": None, "backlog": [Item("7", "Seven", ["ai"], True)]}
+        returns = {"ready": ["7"], "ready_now": ["7"], "held": [], "guard": "", "labels": ["size-m", "risk-low"], "body": "Fine.", "claim": None, "report": None, "move": None, "queued_at": None, "backlog": [Item("7", "Seven", ["ai"], True)]}
         self.github = {name: mock.patch.object(GitHubSource, name, return_value=value, create=True).start() for name, value in returns.items()}
         self.github["get"] = mock.patch.object(GitHubSource, "get", side_effect=lambda key: Ticket(key, "Seven", "Body")).start()
         self.addCleanup(mock.patch.stopall)
@@ -172,7 +172,7 @@ class Several(unittest.TestCase):
         self.assertEqual(sorted(e["key"] for e in self.engine.store.history() if e["type"] == "quarantined"), ["gh:7", "md:dark-mode"])
 
     def test_the_queue_isnt_read_while_a_source_cant_be(self):
-        self.github["ready"].side_effect = ToolError("no network")
+        self.github["ready_now"].side_effect = ToolError("no network")
         with self.assertRaisesRegex(ToolError, "gh: no network"):
             PrepareSource(make_source("r", self.repo, {}), {}).queued()
 

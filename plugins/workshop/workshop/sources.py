@@ -223,7 +223,7 @@ GITHUB_HISTORY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
-      createdAt lastEditedAt
+      state createdAt lastEditedAt
       author { login __typename }
       editor { login __typename }
       labels(first: 100) { nodes { name } }
@@ -259,12 +259,18 @@ class GitHubSource:
 
     def __init__(self, repo: Path, label: str) -> None:
         self.repo, self.label = repo, label
-        self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as guard read them
+        self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as guard read them. A closed one is out of the queue, so its delivery label is left out
 
     def ready(self) -> list[str]:
-        """A saved answer only says whether to look. What starts comes from a full read."""
+        """What to look at next. It can come from a saved answer, so `left_queue` or `ready_now` decides."""
+        return self._labelled(stored=True)
+
+    def ready_now(self) -> list[str]:
+        return self._labelled(stored=False)
+
+    def _labelled(self, *, stored: bool) -> list[str]:
         only = f"&labels={urllib.parse.quote(self.label, safe='')}"
-        return sorted((str(i["number"]) for i in self._open(only)), key=int) if self._open(only, stored=True) else []
+        return sorted((str(i["number"]) for i in self._open(only, stored=stored)), key=int)
 
     def _open(self, only: str = "", *, stored: bool = False) -> list[dict[str, Any]]:
         """The open issues, the newest 200 at most. GitHub lists PRs among them, so a page of 100 can hold fewer."""
@@ -410,7 +416,7 @@ class GitHubSource:
         issue, me = self._history(key)
         labels = [n["name"] for n in issue.get("labels", {}).get("nodes", [])]
         if "labels" in issue:
-            self.guarded[key] = labels
+            self.guarded[key] = [name for name in labels if issue.get("state") != "CLOSED" or name.lower() != self.label.lower()]
         if label_for(self.label) in labels:
             return refusal(self.label)
         open_blockers = [str(b["number"]) for b in issue["blockedBy"]["nodes"] if b["state"] == "OPEN" and str(b["number"]) != below]
@@ -1392,7 +1398,7 @@ class PrepareSource:
         return getattr(self.ticket, "upstream", lambda key: [])(self._key(key))
 
     def queued(self) -> list[str]:
-        found = self.ticket.ready()
+        found = _ready_now(self.ticket)
         # The queue's order is saved from this, so a list with a source missing would lose those tickets their places.
         if failed := failures(self.ticket):
             raise ToolError(together(failed))
@@ -1634,6 +1640,9 @@ class MultiSource:
     def ready(self) -> list[str]:
         return [self.key(prefix, bare) for prefix, bare in self._each(lambda source: source.ready())]
 
+    def ready_now(self) -> list[str]:
+        return [self.key(prefix, bare) for prefix, bare in self._each(_ready_now)]
+
     def held(self) -> list[str]:
         return [self.key(prefix, bare) for prefix, bare in self._each(lambda source: source.held() if hasattr(source, "held") else [])]
 
@@ -1792,6 +1801,19 @@ class MultiSource:
 def owner(source: Any, key: str) -> tuple[Any, str]:
     """For code that asks what a source is, not just calls it: the one that holds the key, and the key as it knows it."""
     return source.owner(key) if isinstance(source, MultiSource) else (source, key)
+
+
+def _ready_now(source: Any) -> list[str]:
+    """The ready tickets with no saved answer. Only GitHub's list can come from one."""
+    return source.ready_now() if isinstance(source, GitHubSource | MultiSource) else source.ready()
+
+
+def left_queue(source: Any, key: str) -> str:
+    """Why a ticket the list called ready may not start, by what guard read of it, or nothing. features/github_limit.md"""
+    held, labels = owner(source, key)[0], source.guarded.get(key) if isinstance(source, GitHubSource | MultiSource) else None
+    if labels is None or not isinstance(held, GitHubSource) or held.label.lower() in (label.lower() for label in labels):
+        return ""
+    return f"GitHub says it isn't open with the `{held.label}` label."
 
 
 def failures(source: Any) -> dict[str, str]:

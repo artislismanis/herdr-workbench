@@ -22,7 +22,7 @@ from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts, limited_by
-from .sources import ReplySource, failures, for_key, make_source, needs_labels
+from .sources import ReplySource, failures, for_key, left_queue, make_source, needs_labels
 from .store import HERDR, SNAPSHOT, Run, read_state
 from .tools import FAILED_CHECKS, owner_repo
 
@@ -711,6 +711,9 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                     skipped[ticket] = failing[ticket] = f"{key} {why}"
                     if said.get(ticket) != failing[ticket]:
                         print(f"{name}: {key} didn't start, {failing[ticket]}")
+                    continue
+                if gone := left_queue(source, key):
+                    skipped[ticket] = gone
                     continue
                 try:  # here and not around begin, so one ticket's floor never stops the rest
                     floor = floor_of(engine, cfg, name, key)
