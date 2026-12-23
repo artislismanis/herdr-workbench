@@ -574,6 +574,7 @@ class Planning:
         if below == old.below or not old.worktree or not Path(old.worktree).is_dir():
             return old.below_head if below == old.below else ""
         work = Path(old.worktree)
+        self.tools.look_alikes(Path(old.repo_path), old.base, base)  # a tag counts 0 commits here, and the reset drops them
         if not self.tools.contains(work, self.tools.tip(work, base)):  # moved by hand already, or by a restart that stopped part way
             if self.tools.own_commits(work, old.below_head or f"origin/{old.base}"):
                 raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {base} for {below}. Move it by hand, or drop the run and start it again.")
@@ -581,6 +582,13 @@ class Planning:
         return self.tools.fork_point(work, base)
 
     def _prepare(self, run: Run) -> None:
+        if not run.command_pid:  # a command under way is left to end, and the next step looks
+            try:
+                self._park_look_alikes(run)
+            except Park:
+                if run.phase == "prompted":
+                    run.phase = ""  # or a resume would take the report written while the name was there
+                raise
         # Each part records what it made, so a resume skips what already exists.
         if run.worktree and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run)):
             self._regrow(run)
@@ -591,6 +599,7 @@ class Planning:
             else:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
                 path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
+            self._park_look_alikes(run)  # the branch is known now, and ahead of the save so a retry comes back here
             self._keep_earlier(self.store.files(run) / "brief.md")
             run.worktree = str(path)
             if self.tools.local_settings(path) is None:  # a new checkout, even where an earlier one had this path

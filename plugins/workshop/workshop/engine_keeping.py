@@ -2,6 +2,7 @@
 
 import json
 import re
+import shlex
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -14,7 +15,7 @@ from .review import section
 from .rules import FLAKY
 from .shell import Limited, Offline, ToolError
 from .store import Run
-from .tools import Conflict
+from .tools import Conflict, Shadowed, tracking_ref, tracking_refspec
 
 
 class Keeping:
@@ -38,6 +39,7 @@ class Keeping:
             tip = self.tools.tip(work, onto)
             if (tip == run.below_head and not merged) or self.tools.tracked_changes(work):
                 return run
+            self.tools.look_alikes(Path(run.repo_path), run.base, self._root_base(run), run.branch, onto)
             if not self.tools.contains(work, tip):  # a conflict's agent may have moved it already
                 self.tools.move_onto(work, onto, run.below_head)
             head = self.tools.head(work)
@@ -53,6 +55,17 @@ class Keeping:
             if yours(self, run):  # the branch catches up once you act
                 return run
             self._resolve(run, onto, (layer, was, tip, merged))
+            return run
+        except Shadowed as found:
+            if run.status == "done":  # parked, a retry would hand it over again, so it moves at a later tick
+                since = self.store.events(run)
+                since = since[max((n for n, e in enumerate(since) if e["type"] == "restacked"), default=0):]
+                if not any(e["type"] == "check_failed" and e["reason"] == str(found) for e in since):
+                    self.store.event(run, "check_failed", reason=str(found))
+                    self._notify(run, "needs you", str(found))
+            elif run.status != "parked":  # told once, not at each tick
+                self._park(run, str(found))
+                self.save(run)
             return run
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=str(failed))
@@ -127,10 +140,10 @@ class Keeping:
     def _resolve(self, run: Run, onto: str, moved: tuple[str, str, str, bool]) -> None:
         """A fresh agent resolves the conflict, as a step slotted in before whatever's next."""
         if sum(s["id"] == "restack" for s in run.pipeline["steps"]) >= RESTACKS:
-            self._park(run, f"Moving onto {onto} hit a conflict again. Run git rebase --onto refs/remotes/origin/{onto} {run.below_head} in {run.worktree}.")
+            self._park(run, f"Moving onto {onto} hit a conflict again. Run git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head} in {run.worktree}.")
             self.save(run)
             return
-        (self.store.files(run) / "onto.md").write_text(f"git fetch --no-tags origin +refs/heads/{onto}:refs/remotes/origin/{onto} && git rebase --onto refs/remotes/origin/{onto} {run.below_head}\n", encoding="utf-8")
+        (self.store.files(run) / "onto.md").write_text(f"git fetch --no-tags origin {shlex.quote(tracking_refspec(onto))} && git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head}\n", encoding="utf-8")
         run.pipeline["steps"].insert(run.step, dict(RESTACK_STEP))
         run.status, run.phase = "running", ""
         self.store.event(run, "conflict", onto=onto, below=moved[0], was=moved[1], now=moved[2], merged=moved[3])
@@ -236,7 +249,7 @@ class Keeping:
                 raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")
             if run.base_tip and not self.tools.contains(work, run.base_tip):  # said FIXED or passed by hand, the PR would still conflict
                 again = ", or drop this run and run workshop fix-conflict again" if run.resolving else ""
-                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge refs/remotes/origin/{run.base} in {work} and commit it, then retry{again}.")
+                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge {shlex.quote(tracking_ref(run.base))} in {work} and commit it, then retry{again}.")
             if run.clash_head and not self.tools.contains(work, run.clash_head):
                 raise Park(f"A conflict needs your call: the fix rewrote the history of {run.branch}, so nothing was pushed. Check the branch still has all its work. Then run git merge -s ours {run.clash_head} in {work} and retry.")
             what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.base_tip else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
@@ -386,7 +399,7 @@ class Keeping:
             self.tools.merge_in(work, tip)
         except Conflict as failed:
             said = " ".join(str(failed).split())[:300]
-            raise Park(f"Merging the PR's head, {tip[:7]}, {UNMERGED}, so nothing was pushed. Run git merge origin/{run.branch} in {work}, commit it, then retry. Git said: {said}") from failed
+            raise Park(f"Merging the PR's head, {tip[:7]}, {UNMERGED}, so nothing was pushed. Run git merge {shlex.quote(tracking_ref(run.branch))} in {work}, commit it, then retry. Git said: {said}") from failed
 
     def _move_to(self, run: Run, work: Path, head: str) -> None:
         """Brings the checkout to the PR's new head, so a later fix pushes on top of it, and waits for that commit's checks as after a push."""
@@ -555,6 +568,7 @@ class Keeping:
         return f"watch: three pushes haven't settled {what}{so}. See {report}."
 
     def _push_ci(self, run: Run, theirs: bool = False) -> None:
+        self._park_look_alikes(run)
         work = Path(run.worktree)
         pushed = bool(self.tools.unpushed(work, run.branch))
         if pushed:

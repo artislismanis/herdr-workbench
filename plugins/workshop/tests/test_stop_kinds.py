@@ -13,6 +13,7 @@ PLACE = {"Park": 0, "_park": 1, "_stopped": 2}  # where the reason sits among th
 PASSED_ON = {"str(stop)", "reason"}  # a reason raised elsewhere, which is checked there
 DYNAMIC = {
     "self._prompt_failed(": ["build failed: x", "build failed: x. The agent sits at the auto-mode settings dialog. Press esc in its pane, then retry.", "build failed: x. The agent sits at the offer to teach auto mode. Press esc in its pane, then retry.", "build failed: x. The pane shows: y"],
+    "str(found)": ["The clone at /c has a tag named `origin/main`, which git reads in place of the branch on origin. Workshop leaves it for you."],
     "str(missing)": ["no prompt called x: put one in y"],
     "why": ["build left hidden tests that can't be used: x", "build left a report that can't be used: x See r."],
     "spent": ["watch: three pushes haven't settled CI. See r."],

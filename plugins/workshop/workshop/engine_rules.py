@@ -63,7 +63,9 @@ class Rules:
         if step["kind"] == "agent" and run.prompted_with:
             # As it was prompted before, or a step sent back would lose the findings it was sent back with.
             # After what can fail, or a stop would leave the earlier report to pass for this go's.
-            run.next_prompt, run.sent_back, earlier = run.prompted_with
+            *saved, earlier = run.prompted_with
+            if step["id"] != "restack":  # it was prompted with neither, and both still wait for the step after it
+                run.next_prompt, run.sent_back = saved
             if earlier and not (report := self._report(run, step)).exists():
                 Path(earlier).rename(report)  # where the new prompt finds the round before, as the first one did
         if rule == CI:

@@ -88,6 +88,15 @@ class Case(unittest.TestCase):
         for text in texts:
             self.finish(text)
 
+    def stack(self):
+        below = self.engine.start("r", "0", self.root, "main", {"name": "x", "steps": []}, self.source)
+        below.branch = "workshop/0"
+        self.engine.store.save(below)
+        self.run.below, self.run.below_head = "0", "abc123"
+
+    def clash_below(self):
+        self.tools.tips, self.tools.ancestor, self.tools.conflict = {"workshop/0": "new"}, False, True
+
     def count(self, step):
         return len(list(self.files.glob(f"prompt-{step}-*.md")))
 
@@ -425,12 +434,9 @@ class SteppedBetween(Case):
 
     def held(self, text, clash=False):
         """`ai-review` reads, and the branch below clashes before `security` starts."""
-        below = self.engine.start("r", "0", self.root, "main", {"name": "x", "steps": []}, self.source)
-        below.branch = "workshop/0"
-        self.engine.store.save(below)
-        self.run.below, self.run.below_head = "0", "abc123"
+        self.stack()
         self.finish()
-        self.tools.tips, self.tools.ancestor, self.tools.conflict = {"workshop/0": "new"}, False, True
+        self.clash_below()
         if clash:  # a step of `fix-conflict`, which stands between the two the same way
             self.run.pipeline["steps"].insert(self.run.index_of("security"), {"id": "fix-conflict", "kind": "agent", "prompt": "implement.md", "clash": True})
         self.finish(text)
@@ -454,6 +460,113 @@ class SteppedBetween(Case):
         self.held(NEEDS, clash=True)
         self.joined()
         self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+
+
+class Restacked(Case):
+    """The branch below clashes after the reviewers sent work back, and before `implement` starts."""
+
+    SAVED = ("fix.md", "ai-review")
+
+    def sent_back(self, ai=BLOCKS, security=INJECTS, held=""):
+        self.stack()
+        self.through("Done\n", ai)
+        self.clash_below()
+        self.engine.throttle.held = held  # set once `security` has started, so it holds `restack`
+        self.finish(security)
+        self.assertEqual(self.at(), "restack")
+
+    def moved(self):
+        self.tools.ancestor, self.tools.conflict = True, False
+        self.finish(report("DONE"))
+
+    def saved(self):
+        return self.run.next_prompt, self.run.sent_back
+
+    def fixes(self, *reviewers):
+        self.assertEqual(self.at(), "implement")
+        for name in SAW:
+            self.assertEqual(f"{name}.md" in self.sent("implement"), name in reviewers, name)
+
+    def test_restack_gets_its_own_prompt(self):
+        self.sent_back()
+        self.assertIn(f"{self.files}/onto.md", self.sent("restack"))
+        for name in SAW:
+            self.assertNotIn(f"{name}.md", self.sent("restack"))
+
+    def test_only_the_step_after_restack_is_told_of_the_finding_tests(self):
+        told = "\n\nMake the failing tests of the reviewers pass."
+        self.engine._told_tests = lambda run: told
+        self.sent_back()
+        self.assertNotIn(told, self.sent("restack"))
+        self.moved()
+        self.assertIn(told, self.sent("implement"))
+
+    def test_the_saved_prompt_waits_until_restack_is_done(self):
+        self.sent_back(held="usage")
+        self.assertEqual((self.count("restack"), self.saved()), (0, self.SAVED))
+        self.engine.throttle.held = ""
+        self.run = self.engine.advance(self.run)
+        self.assertEqual((self.count("restack"), self.saved()), (1, self.SAVED))
+        self.engine.throttle.held = "usage"
+        self.moved()
+        self.assertEqual((self.at(), self.saved()), ("implement", self.SAVED))
+        self.assertNotIn("restack", self.run.premises)
+        self.engine.throttle.held = ""
+        self.run = self.engine.advance(self.run)
+        self.fixes("ai-review", "security")
+
+    def test_one_reviewers_findings_wait_too(self):
+        self.sent_back(PASS, INJECTS)
+        self.moved()
+        self.fixes("security")
+
+    def restarted(self):
+        self.run = self.engine.advance(self.run)
+        self.assertEqual((self.count("restack"), self.saved()), (2, self.SAVED))
+        self.assertNotIn("ai-review.md", self.sent("restack"))
+        self.moved()
+        self.fixes("ai-review", "security")
+
+    def test_a_restack_whose_agent_went_is_started_again(self):
+        self.sent_back()
+        self.tools.statuses[self.run.step_agent] = "gone"
+        self.restarted()
+
+    def test_a_restack_that_ran_out_of_time_is_started_again(self):
+        self.sent_back()
+        self.engine.clock = lambda: 4000.0  # past its 45 minutes, and short of twice that
+        self.restarted()
+
+    def failed(self):
+        self.sent_back()
+        self.finish(report("FAILED"))
+        self.assertEqual((self.run.status, self.at(), self.saved()), ("parked", "restack", self.SAVED))
+
+    def test_a_retry_of_a_parked_restack_keeps_the_findings(self):
+        self.failed()
+        self.run = self.engine.retry(self.run)
+        self.assertNotIn("ai-review.md", self.sent("restack"))
+        self.moved()
+        self.fixes("ai-review", "security")
+
+    def test_a_pass_of_a_parked_restack_keeps_the_findings(self):
+        self.failed()
+        self.tools.ancestor, self.tools.conflict = True, False  # moved by hand
+        self.run = self.engine.accept(self.run)
+        self.fixes("ai-review", "security")
+
+
+class ClashFix(Case):
+    def test_fix_conflict_uses_up_the_prompt_qa_sends_it_back_with(self):
+        first, qa = self.run.pipeline["steps"][0], self.run.pipeline["steps"][-1]
+        fix = {"id": "fix-conflict", "kind": "agent", "prompt": "implement.md", "clash": True}
+        self.run.pipeline["steps"] = [first, fix, qa | {"then": {"FAILED": {"goto": "fix-conflict", "max": 2, "prompt": "fix-conflict.md"}}}]
+        self.through("Done\n", "Done\n", report("FAILED"))
+        self.assertIn("mechanical", self.sent("fix-conflict"))
+        self.assertEqual((self.run.next_prompt, self.run.sent_back), ("", ""))
+        self.finish()
+        self.assertEqual(self.at(), "qa")
+        self.assertNotIn("mechanical", self.sent("qa"))
 
 
 class Backstop(Case):

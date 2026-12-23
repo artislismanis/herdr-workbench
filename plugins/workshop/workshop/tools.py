@@ -159,6 +159,7 @@ LEAD_MERGES = (
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state folder, the places lead-chat.md names
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
+SHADOWS = "which git reads in place of the branch on origin"  # in each such stop, so lead.py and learn.py know it
 
 
 
@@ -258,6 +259,10 @@ class Uncompared(ToolError):
 
 class MergeConflict(ToolError):
     """GitHub couldn't merge the base into the PR's branch."""
+
+
+class Shadowed(ToolError):
+    """The clone has a tag or a local branch that git reads in place of a branch on origin."""
 
 
 class UsageLimit(ToolError):
@@ -510,7 +515,9 @@ def _flagged(drives: Iterable[str]) -> list[str]:
 
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
-    parts = _parts(command)
+    forms = (command, re.sub(r"[ \t]+", " ", command))
+    split = (part.strip() for form in forms for part in [*_parts(form), *re.split(r"[&|;()\n]", form)])  # docs/reference/safety.md: both splits, as the finer one cuts through quotes
+    parts = {part for part in split if "workshop" in part or "herdr" in part}  # every acting rule names one
     patterns = [rule[len("Bash("):-1] for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW)]
     return any(_glob(pattern, part) for pattern in patterns for part in parts)
 
@@ -966,10 +973,23 @@ class Tools:
         path = Path(run_json("wt", "switch", f"pr:{number}", "--no-cd", "--yes", "--format=json", cwd=repo)["path"])
         return path, run("git", "branch", "--show-current", cwd=path).strip()
 
+    def look_alikes(self, repo: Path, *branches: str) -> None:
+        """Raises Shadowed where the clone has a tag or a local branch named `origin/<branch>`: docs/reference/safety.md."""
+        refs = [f"refs/{kind}/origin/{branch}" for branch in dict.fromkeys(branches) if branch for kind in ("tags", "heads")]
+        found = run("git", "for-each-ref", "--format=%(refname)", *refs, cwd=repo).split()
+        if not (hit := next((ref for ref in refs if ref in found), "")):  # exact, as the patterns also match what starts with them
+            return
+        name = hit.split("/", 2)[2]
+        if hit.startswith("refs/tags/"):
+            what, fix = "tag", f"Delete it on GitHub first: git push origin --delete {shlex.quote(hit)}. Then in the clone: git tag -d {shlex.quote(name)}."
+        else:
+            what, fix = "local branch", f"Delete it on GitHub first where it is there too. Then in the clone, delete or rename it: git branch -m {shlex.quote(name)} <new name>."
+        raise Shadowed(f"The clone at {repo} has a {what} named `{name}`, {SHADOWS}. Workshop leaves it for you. {fix} Then try again.")
+
     def follow_pr(self, work: Path, branch: str, base: str, to: str = "") -> None:
         """to is the commit to stop at, where the branch may have moved past the one that was looked at."""
-        run("git", "fetch", "origin", base, branch, cwd=work)
-        run("git", "reset", "--keep", to or f"origin/{branch}", cwd=work)
+        run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), tracking_refspec(branch), cwd=work)
+        run("git", "reset", "--keep", to or tracking_ref(branch), cwd=work)
 
     def own_commits(self, work: Path, since: str) -> int:
         return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))

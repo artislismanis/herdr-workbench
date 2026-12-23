@@ -272,7 +272,9 @@ class Interventions:
             run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again below
         self._keep_guidance(run, note)
         self._let_go(run)
-        run.status, run.reason, run.blocked_at, run.next_prompt, run.cut_step, run.wake_at = "running", "", 0.0, "", "", 0.0
+        run.status, run.reason, run.blocked_at, run.cut_step, run.wake_at = "running", "", 0.0, "", 0.0
+        if step["id"] != "restack":  # its saved prompt is for the step after it
+            run.next_prompt = ""
         if agreed := self._talk_agreed(run, step):  # a talk you agreed still needs its write and its route, or the ticket never hears
             report, verdict = agreed
             run.phase = "finished"
@@ -682,6 +684,7 @@ class Interventions:
         return self.advance(run)
 
     def _take_head(self, run: Run) -> None:
+        self._look_alikes(run)
         head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
         if seen := run.head_owed:  # the wait gave others time to push
             for sha in (head, self.tools.remote_tip(work, run.branch)):
@@ -762,6 +765,7 @@ class Interventions:
         tasks = next((s for s in steps if s["id"] == "tasks"), None)
         if run.status == "done" or run.on_a_pr or run.merged_by or not tasks or not (run.worktree and Path(run.worktree).is_dir() and self._report(run, tasks).exists()):
             raise KeyError(f"{run.key} didn't stop at a review's round cap, and has no plan to make again")
+        self._look_alikes(run)  # a tag makes the count below 0
         if self.tools.own_commits(Path(run.worktree), run.below_head or f"origin/{run.base}"):
             raise KeyError(f"{run.key} has commits and didn't stop at a review's round cap, so it can't be planned again")
         return self._send_back(run, note, "tasks", stopped=True, prompt=tasks["prompt"], what="rethink")

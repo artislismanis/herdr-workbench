@@ -516,6 +516,15 @@ class PlanningAgain(Case):
         self.assertFalse((self.kept() / "context.md").exists())
         self.assertEqual(acted(self.engine), [("rethink", "implement")])
 
+    def test_rethink_stops_on_a_tag_before_anything_changes(self):
+        run = self.planned()
+        self.tools.shadow = "The clone has a tag named `origin/main`"
+        with self.assertRaisesRegex(ToolError, "tag named"):
+            self.engine.rethink(run)
+        kept = self.engine.store.load(run.repo, run.key)
+        self.assertEqual((kept.status, kept.current["id"]), (run.status, "implement"))
+        self.assertTrue((self.kept() / "tasks.md").exists())
+
     def test_rethink_without_a_note_points_at_none(self):
         self.engine.rethink(self.planned())
         self.assertNotIn("feedback.md", self.tools.prompts[-1][1])

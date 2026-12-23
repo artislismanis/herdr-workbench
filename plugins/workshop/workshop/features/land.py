@@ -9,7 +9,7 @@ from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
 from ..merging import delivered, give_up, hold, landing_on, note_landing, tick_merge
 from ..shell import Offline
-from ..tools import HeadMoved
+from ..tools import HeadMoved, Shadowed
 from ..without_me import allowed
 
 EVENTS = {"landed_by_tick": Event("2026-12-23", "The tick merged the PR of a finished run.", {"pr": Field("the PR's URL", mark=ID)})}
@@ -64,7 +64,8 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
     except STOPS as failed:
         note_landing(engine, url, "")  # first, so a read that fails below leaves it to be tried again
         now = engine.tools.pr_state(url, fresh=True)
-        if isinstance(failed, (HeadMoved, Offline)) or now["state"] == "MERGED" or hold(engine, cfg, url, engine.tools.checks(url)[0])[0] in ("wait", "held"):
+        passing = isinstance(failed, (HeadMoved, Offline)) or now["state"] == "MERGED"
+        if passing or not isinstance(failed, Shadowed) and hold(engine, cfg, url, engine.tools.checks(url)[0])[0] in ("wait", "held"):
             note_landing(engine, url, None if now["isDraft"] else "")
         else:
             note_landing(engine, url, engine.tools.checks(url)[0])

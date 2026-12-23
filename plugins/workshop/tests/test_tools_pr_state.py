@@ -110,19 +110,52 @@ class Rerun(unittest.TestCase):
 
 
 class FollowPr(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.git("init", "-q", "--bare", "-b", "main", "origin", at=self.root)
+        self.git("clone", "-q", "origin", "work", at=self.root)
+        self.made = [self.commit(message) for message in ("first", "second", "third")]
+        self.git("push", "-q", "origin", "HEAD:main", "HEAD:topic")
+
+    def git(self, *args, at=None):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=at or self.root / "work", check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, message, at=None):
+        self.git("commit", "-q", "--allow-empty", "-m", message, at=at)
+        return self.git("rev-parse", "HEAD", at=at)
+
+    def pushed_from_elsewhere(self):
+        """A commit on origin's `topic` that the clone doesn't have yet."""
+        other = self.root / "other"
+        self.git("clone", "-q", "-b", "topic", "origin", "other", at=self.root)
+        new = self.commit("fourth", at=other)
+        self.git("push", "-q", "origin", "HEAD:refs/heads/topic", at=other)
+        return new
+
+    def follow(self, to=""):
+        Tools().follow_pr(self.root / "work", "topic", "main", to)
+        return self.git("rev-parse", "HEAD")
+
     def test_it_stops_at_the_commit_asked_for_though_the_branch_has_moved_past_it(self):
-        root = Path(tempfile.mkdtemp())
-        git = lambda *args, at=root / "work": subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", *args], cwd=at, check=True, capture_output=True, text=True).stdout.strip()  # noqa: E731
-        git("init", "-q", "--bare", "-b", "main", "origin", at=root)
-        git("clone", "-q", "origin", "work", at=root)
-        made = []
-        for message in ("first", "second", "third"):
-            git("commit", "-q", "--allow-empty", "-m", message)
-            made.append(git("rev-parse", "HEAD"))
-        git("push", "-q", "origin", "HEAD:main", "HEAD:topic")
-        git("reset", "-q", "--keep", made[0])
-        Tools().follow_pr(root / "work", "topic", "main", made[1])
-        self.assertEqual(git("rev-parse", "HEAD"), made[1])
+        self.git("reset", "-q", "--keep", self.made[0])
+        self.assertEqual(self.follow(self.made[1]), self.made[1])
+
+    def test_a_tag_on_origin_named_like_the_branch_doesnt_hide_the_new_commits(self):
+        for asked in (False, True):
+            with self.subTest(asked=asked):
+                self.setUp()
+                self.git("push", "-q", "origin", f"{self.made[0]}:refs/tags/topic")
+                new = self.pushed_from_elsewhere()
+                self.assertEqual(self.follow(new if asked else ""), new)
+
+    def test_a_tag_in_the_clone_named_like_the_branch_on_origin_isnt_followed(self):
+        self.git("tag", "origin/topic", self.made[0])
+        new = self.pushed_from_elsewhere()
+        self.assertEqual(self.follow(), new)
+
+    def test_a_branch_that_was_force_pushed_is_still_followed(self):
+        self.git("push", "-q", "origin", f"+{self.made[0]}:refs/heads/topic")
+        self.assertEqual(self.follow(), self.made[0])
 
 
 class MergeIn(unittest.TestCase):

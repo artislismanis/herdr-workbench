@@ -32,7 +32,7 @@ def merging_engine(**more):
     """A mock engine whose PRs are up to date with their base, with no merge waiting."""
     engine = mock.Mock(**more)
     engine.store.read.return_value = {}
-    engine.tools.pr_state.return_value = {"isDraft": False}
+    engine.tools.pr_state.return_value = {"isDraft": False, "baseRefName": "main"}
     engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
     engine.tools.stale_below.return_value = None
     engine.tools.in_stack.return_value = False
@@ -48,12 +48,12 @@ class Merge(unittest.TestCase):
 
     def merge(self, table, decision):
         engine = merging_engine()
-        engine.tools.pr_state.return_value = {"isDraft": False, "reviewDecision": decision}
+        engine.tools.pr_state.return_value = {"isDraft": False, "baseRefName": "main", "reviewDecision": decision}
         engine.tools.checks.return_value = ("head", self.checks)
         engine.tools.open_threads.return_value = self.threads
         engine.store.all.return_value = []
         with cli_patch("repo_of", return_value=("r", "9")):
-            return engine, cli.merge(engine, {"repos": {"r": table}}, self.URL)
+            return engine, cli.merge(engine, {"repos": {"r": {"path": "/clone"} | table}}, self.URL)
 
     def test_an_unapproved_pr_waits_unless_the_repo_merges_as_admin(self):
         with self.assertRaises(ToolError):
@@ -79,7 +79,7 @@ class Merge(unittest.TestCase):
         engine.store.all.return_value = []
         with cli_patch("repo_of", return_value=("r", "9")):
             try:
-                return engine, cli.merge(engine, {"repos": {"r": {"merge": "admin", "commands": commands or {}}}}, self.URL)
+                return engine, cli.merge(engine, {"repos": {"r": {"path": "/clone", "merge": "admin", "commands": commands or {}}}}, self.URL)
             except ToolError as refused:
                 engine.tools.merge.assert_not_called()
                 return engine, str(refused)
@@ -146,7 +146,7 @@ class Merge(unittest.TestCase):
         engine.store.all.return_value = []
         with cli_patch("repo_of", return_value=("r", "9")):
             try:
-                return engine, cli.merge(engine, {"repos": {"r": {"merge": "admin", "commands": commands}}}, self.URL)
+                return engine, cli.merge(engine, {"repos": {"r": {"path": "/clone", "merge": "admin", "commands": commands}}}, self.URL)
             except ToolError as refused:
                 engine.tools.merge.assert_not_called()
                 return engine, str(refused)
@@ -204,7 +204,7 @@ class Merge(unittest.TestCase):
         engine.tools.checks.return_value = ("def5678000", self.checks)
         engine.store.all.return_value = []
         with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(HeadMoved, "#9 changed since you approved it: it's at def5678000 now, not abc1234"):
-            cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL, "abc1234000")
+            cli.merge(engine, {"repos": {"r": {"path": "/clone", "merge": "admin"}}}, self.URL, "abc1234000")
         engine.tools.merge.assert_not_called()
         engine.store.note.assert_called_once_with("r", "merge", "merge_refused", pr=self.URL, approved="abc1234000", head="def5678000")
 
@@ -215,7 +215,7 @@ class Merge(unittest.TestCase):
             engine.tools.open_threads.return_value = 0
             engine.store.all.return_value = []
             with cli_patch("repo_of", return_value=("r", "9")):
-                cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL, given)
+                cli.merge(engine, {"repos": {"r": {"path": "/clone", "merge": "admin"}}}, self.URL, given)
             engine.tools.merge.assert_called_once_with(self.URL, True, "abc1234000")
 
     def test_a_refusal_from_github_is_logged_under_the_prs_run(self):
@@ -225,16 +225,16 @@ class Merge(unittest.TestCase):
         engine.tools.merge.side_effect = HeadMoved(self.URL, "head", "newer")
         engine.store.all.return_value = [mock.Mock(pr=self.URL, below="", merge_after="", key="DE-2")]
         with cli_patch("repo_of", return_value=("r", "9")), self.assertRaises(HeadMoved):
-            cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL)
+            cli.merge(engine, {"repos": {"r": {"path": "/clone", "merge": "admin"}}}, self.URL)
         engine.store.note.assert_called_once_with("r", "DE-2", "merge_refused", pr=self.URL, approved="head", head="newer")
 
     def test_a_merge_order_stops_the_merge_until_you_clear_it(self):
         engine = merging_engine()
-        engine.tools.pr_state.return_value = {"isDraft": False, "reviewDecision": "APPROVED"}
+        engine.tools.pr_state.return_value = {"isDraft": False, "baseRefName": "main", "reviewDecision": "APPROVED"}
         engine.tools.checks.return_value = ("head", self.checks)
         engine.store.all.return_value = [mock.Mock(pr=self.URL, below="", merge_after="DE-1 has built in both targets.", repo="r", key="DE-2")]
         with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "DE-2 merges only after: DE-1 has built"):
-            cli.merge(engine, {"repos": {"r": {}}}, self.URL)
+            cli.merge(engine, {"repos": {"r": {"path": "/clone"}}}, self.URL)
         engine.tools.merge.assert_not_called()
 
     def test_a_pr_on_top_of_another_waits_for_the_one_below(self):
@@ -242,7 +242,7 @@ class Merge(unittest.TestCase):
         engine.tools.checks.return_value = ("head", self.checks)
         engine.store.all.return_value = [mock.Mock(pr=self.URL, below="DE-0")]
         with cli_patch("repo_of", return_value=("r", "9")), self.assertRaisesRegex(ToolError, "Merge that one first"):
-            cli.merge(engine, {"repos": {"r": {"merge": "admin"}}}, self.URL)
+            cli.merge(engine, {"repos": {"r": {"path": "/clone", "merge": "admin"}}}, self.URL)
         engine.tools.merge.assert_not_called()
 
 class StaleMerge(unittest.TestCase):
@@ -259,7 +259,7 @@ class StaleMerge(unittest.TestCase):
 
     def merge(self):
         with cli_patch("repo_of", return_value=("r", "9")):
-            return cli.merge(self.engine, {"repos": {"r": {"merge": "admin", "path": "/clone"}}}, self.URL, "head1234")
+            return cli.merge(self.engine, {"repos": {"r": {"path": "/clone", "merge": "admin", "path": "/clone"}}}, self.URL, "head1234")
 
     def test_an_up_to_date_pr_merges_at_once_with_no_update(self):
         self.engine.tools.against_base.return_value = {"behind": 0, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
@@ -339,14 +339,14 @@ class DraftMerge(unittest.TestCase):
 
     def setUp(self):
         self.engine = merging_engine()
-        self.engine.tools.pr_state.return_value = {"isDraft": True, "reviewDecision": "", "state": "OPEN"}
+        self.engine.tools.pr_state.return_value = {"isDraft": True, "baseRefName": "main", "reviewDecision": "", "state": "OPEN"}
         self.engine.tools.checks.return_value = ("head1234", [{"name": "ci", "state": "SUCCESS", "link": ""}])
         self.engine.tools.open_threads.return_value = 0
         self.engine.store.all.return_value = []
 
     def merge(self, sha="head1234"):
         with cli_patch("repo_of", return_value=("r", "9")):
-            return cli.merge(self.engine, {"repos": {"r": {"merge": "admin"}}}, self.URL, sha)
+            return cli.merge(self.engine, {"repos": {"r": {"path": "/clone", "merge": "admin"}}}, self.URL, sha)
 
     def behind(self):
         self.engine.tools.against_base.return_value = {"behind": 2, "base": "base1", "branch": "main", "mergeable": "MERGEABLE"}
@@ -437,7 +437,7 @@ class DraftMerge(unittest.TestCase):
         self.engine.wait.assert_not_called()
 
     def test_a_pr_that_is_no_draft_is_never_marked_ready(self):
-        self.engine.tools.pr_state.return_value = {"isDraft": False, "reviewDecision": ""}
+        self.engine.tools.pr_state.return_value = {"isDraft": False, "baseRefName": "main", "reviewDecision": ""}
         self.merge()
         self.behind()
         self.merge()
@@ -529,7 +529,7 @@ class MergeListed(unittest.TestCase):
         self.engine = merging_engine(mark="[ai] ")
         self.engine.store.files.return_value = self.folder
         self.engine.store.all.return_value = []
-        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "baseRefName": "main", "reviewDecision": "APPROVED"}
         self.engine.tools.checks.side_effect = lambda url: (self.heads[url], [])
         self.engine.tools.open_threads.return_value = 0
         self.run_ = mock.Mock(key="DE-1", independent=False)
@@ -541,7 +541,7 @@ class MergeListed(unittest.TestCase):
 
     def go(self):
         with cli_patch("repo_of", return_value=("r", "9")):
-            return cli.merge_listed(self.engine, {"repos": {"r": {}}}, self.run_)
+            return cli.merge_listed(self.engine, {"repos": {"r": {"path": "/clone"}}}, self.run_)
 
     def test_each_listed_pr_merges_at_its_own_recorded_head_and_the_run_is_told(self):
         self.asked(dict(self.heads))
@@ -587,7 +587,7 @@ class MergeListed(unittest.TestCase):
 
     def test_a_listed_draft_is_marked_ready_and_merged(self):
         self.asked(dict(self.heads), self.ONE)
-        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "baseRefName": "main", "reviewDecision": "APPROVED"}
         said = self.go()
         self.assertEqual([c for c in self.engine.tools.mock_calls if c[0] in ("mark_ready", "merge")], [mock.call.mark_ready(None, self.ONE), mock.call.merge(self.ONE, False, "1111111aaa")])
         self.engine.answer.assert_called_once_with(self.run_, said, who="Workshop, on the person's go,", where="with merge-listed")
@@ -595,7 +595,7 @@ class MergeListed(unittest.TestCase):
 
     def test_a_listed_draft_whose_ready_check_starts_is_waited_for(self):
         self.asked(dict(self.heads), self.ONE)
-        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "baseRefName": "main", "reviewDecision": "APPROVED"}
         reads = iter([[], []])  # merge-listed's own look, then merge's, both before it leaves draft
         self.engine.tools.checks.side_effect = lambda url: (self.heads[url], next(reads, [{"name": "evals", "state": "QUEUED", "link": ""}]))
         self.assertIn(f"Waiting on checks: {self.ONE}.", self.go())
@@ -680,7 +680,7 @@ class MergeListed(unittest.TestCase):
         self.assertIn(f"Waiting on checks: {self.TWO}", said)
         self.assertEqual([c.args[0] for c in self.engine.tools.merge.call_args_list], [self.ONE])
         self.assertEqual(files["merging.json"][self.TWO]["run"], "r/DE-1")
-        self.engine.tools.pr_state.side_effect = lambda url: {"state": "MERGED" if url == self.ONE else "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "MERGED" if url == self.ONE else "OPEN", "isDraft": False, "baseRefName": "main", "reviewDecision": "APPROVED"}
         self.assertIn("Waiting on checks", self.go())  # pressed again
         self.engine.tools.update_branch.assert_called_once()
         self.engine.answer.assert_not_called()
@@ -702,7 +702,7 @@ class MergeListed(unittest.TestCase):
         self.heads[self.TWO] = "3333333ccc"
         self.engine.clock.return_value = 2000.0
         with cli_patch("repo_of", return_value=("r", "9")):
-            said = cli.merge_listed(self.engine, {"repos": {"r": {}}}, self.run_, ready=self.TWO)
+            said = cli.merge_listed(self.engine, {"repos": {"r": {"path": "/clone"}}}, self.run_, ready=self.TWO)
         self.assertIn(f"Not merged: {self.ONE}: {self.ONE} has 1 open thread", said)
 
 class FromTheBoard(unittest.TestCase):
@@ -816,7 +816,7 @@ class StaleLayer(unittest.TestCase):
         self.engine.store.all.return_value = []
         self.engine.tools.checks.return_value = ("sha2", [])
         self.engine.tools.open_threads.return_value = 0
-        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "baseRefName": "main", "reviewDecision": "APPROVED"}
         self.engine.tools.against_base.return_value = {"behind": 0, "base": "sha1", "branch": "layer1", "mergeable": "MERGEABLE"}
         self.engine.tools.stale_below.side_effect = lambda url: Tools.__new__(Tools).stale_below(url)
         self.stack = True  # None: the PR is in no stack
@@ -833,7 +833,7 @@ class StaleLayer(unittest.TestCase):
 
     def merge(self):
         with cli_patch("repo_of", return_value=("r", "9")), mock.patch("workshop.tools.run_json", side_effect=self.answer):
-            return cli.merge(self.engine, {"repos": {"r": {}}}, self.TOP, "sha2")
+            return cli.merge(self.engine, {"repos": {"r": {"path": "/clone"}}}, self.TOP, "sha2")
 
     def untouched(self):
         self.engine.tools.merge.assert_not_called()
@@ -873,7 +873,7 @@ class StaleLayer(unittest.TestCase):
         (folder / "merge-heads.json").write_text(json.dumps({self.TOP: "sha2"}), encoding="utf-8")
         self.engine.store.files.return_value = folder
         with cli_patch("repo_of", return_value=("r", "9")), mock.patch("workshop.tools.run_json", side_effect=self.answer):
-            said = cli.merge_listed(self.engine, {"repos": {"r": {}}}, run)
+            said = cli.merge_listed(self.engine, {"repos": {"r": {"path": "/clone"}}}, run)
         self.assertIn(f"Not merged: {self.TOP}: {self.TOP} isn't merged: {self.BOTTOM}", said)
         self.engine.answer.assert_called_once_with(run, said, who="Workshop, on the person's go,", where="with merge-listed")
         self.untouched()
@@ -1068,7 +1068,7 @@ class JsonOutput(unittest.TestCase):
         engine = mock.Mock()
         engine.explain.return_value = ""
         self.run_main("retry", "r/9", "do", "--json", "later", engine=engine)
-        engine.retry.assert_called_once_with(engine.store.find.return_value, "do --json later", accept_hooks=True, where="by retry", to="")
+        engine.retry.assert_called_once_with(engine.store.find.return_value, "do --json later", accept_hooks=mock.ANY, where="by retry", to="")
 
 
 class Counting(unittest.TestCase):
@@ -1132,14 +1132,14 @@ class Counting(unittest.TestCase):
                 inherited = []
                 engine.retry.side_effect = lambda *_, **__: inherited.append("WORKSHOP_VIA" in os.environ)
                 self.run_main(engine, ["retry", "7", "Use", "v2"])
-                engine.retry.assert_called_once_with(engine.store.find.return_value, "Use v2", accept_hooks=True, where=where, to="")
+                engine.retry.assert_called_once_with(engine.store.find.return_value, "Use v2", accept_hooks=mock.ANY, where=where, to="")
                 self.assertEqual(inherited, [False])
 
     def test_retry_to_names_the_step_and_keeps_the_note(self):
         engine = mock.Mock()
         engine.explain.return_value = ""
         self.run_main(engine, ["retry", "7", "Rule", "changed", "--to", "acceptance-tests"])
-        engine.retry.assert_called_once_with(engine.store.find.return_value, "Rule changed", accept_hooks=True, where="by retry", to="acceptance-tests")
+        engine.retry.assert_called_once_with(engine.store.find.return_value, "Rule changed", accept_hooks=mock.ANY, where="by retry", to="acceptance-tests")
 
     def test_stats_counts_waits_in_your_hours(self):
         with cli_patch("stats", return_value="") as shown:

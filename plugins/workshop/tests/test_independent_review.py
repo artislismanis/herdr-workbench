@@ -353,14 +353,14 @@ class Offer(unittest.TestCase):
         self.engine = merging_engine(mark="[ai] ")
         self.engine.store.files.return_value = self.folder
         self.engine.store.all.return_value = []
-        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED", "baseRefName": "main"}
         self.engine.tools.open_threads.return_value = 0
         self.run_ = mock.Mock(key="rev-9", independent=True)
 
     def go(self, head):
         self.engine.tools.checks.side_effect = lambda url: (head, [])
         with mock.patch("workshop.merging.repo_of", return_value=("r", "9")):
-            return merge_listed(self.engine, {"repos": {"r": {}}}, self.run_)
+            return merge_listed(self.engine, {"repos": {"r": {"path": "."}}}, self.run_)
 
     def test_the_commit_it_read_is_approved_and_merged_on_the_go(self):
         said = self.go("1111111aaa")

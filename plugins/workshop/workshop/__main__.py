@@ -570,7 +570,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 else:
                     waited(root, lambda: print(followups.decide(engine, cfg, argv[1], argv[2:])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True, where="on the board" if via == "board" else "by retry", to=to))))
+                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=engine.person, where="on the board" if via == "board" else "by retry", to=to))))
             case "rethink":
                 waited(root, lambda: print(engine.explain(engine.rethink(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "pass":
