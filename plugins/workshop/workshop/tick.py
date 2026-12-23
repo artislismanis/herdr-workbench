@@ -436,6 +436,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
         elif action == "held":
             hold_thread(engine, run, entry, why, "three tries", f"A thread has had three replies, so the watch leaves it to you: {run.pr}")
         elif action:
+            unmarked = entry
             # Recorded first, so a start that fails isn't tried again every tick, and a comment that needs no answer isn't heard twice.
             if action == "reply":
                 tries = entry.get("tries", {})
@@ -448,6 +449,10 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
             try:
                 begin_it(engine, cfg, run.pr)
             except (Park, PipelineError, *STOPS) as failed:
+                if limited_by(failed):
+                    engine.keep_watched(run.pr, unmarked)
+                    print(f"{run.repo}: the {what} on {run.pr} waits for GitHub's hourly limit")
+                    continue
                 print(f"{run.repo}: the {what} on {run.pr} didn't start: {failed}")
                 engine.store.event(run, "check_failed", reason=f"The {what} didn't start: {failed}")
                 engine.tools.notify(f"Workshop: {run.key}'s {what} didn't start", f"{failed} {run.pr}")
@@ -479,6 +484,12 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             begin_reply(engine, cfg, run.pr, engine.all_found(run))
             engine.store.event(run, "independent_reply", pr=run.pr, findings=blocking)
         except (Park, PipelineError, *STOPS) as failed:
+            if limited_by(failed):
+                run = engine.store.load(run.repo, run.key)  # the start can have saved it too
+                run.handed = False
+                engine.save(run)
+                print(f"{run.repo}: the reply on {run.pr} waits for GitHub's hourly limit")
+                continue
             engine.store.event(run, "check_failed", reason=f"The reply to the independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the reply to {run.key} didn't start", f"{failed} {run.pr}")
 
