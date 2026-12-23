@@ -172,14 +172,14 @@ def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]
     return found
 
 
-def changed(work: Path, base: str) -> list[str]:
-    """What the branch changes since it left `base`, both sides of each file.
+def changed(work: Path, base: str, ref: str = "HEAD") -> list[str]:
+    """What the branch at `ref` changes since it left `base`, both sides of each file.
 
     A new, deleted or renamed file is its bare path. So is a submodule, and any file but Python, Markdown or shell. So is a shell file where the old or new text is not plain.
     """
     deadline = time.monotonic() + pack.SECONDS
-    tip = pack.Tree(work, "HEAD", (), deadline)
-    old = pack.Tree(work, tip.git("merge-base", f"origin/{base}", "HEAD").strip(), (), deadline)
+    tip = pack.Tree(work, ref, (), deadline)
+    old = pack.Tree(work, tip.git("merge-base", f"origin/{base}", ref).strip(), (), deadline)
     said = tip.git("diff", "--raw", "-z", "-M", "--no-ext-diff", old.tree, tip.tree).split("\0")[:-1]
     found: set[str] = set()
     at = 0

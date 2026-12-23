@@ -82,6 +82,8 @@ class LightPrompts(unittest.TestCase):
 
 
 class Running(Case):
+    writes_notes = True
+
     def setUp(self):
         super().setUp()
         none = str(self.root / "none")

@@ -45,7 +45,7 @@ At each look, work in this order. A look is one check of `workshop status`.
 
 After each look, keep one `sleep 300` in the background. Do this even when nothing is building, such as while a ticket is blocked. When it ends, take your next look.
 
-- `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk wins over that line. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
+- `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk wins over that line. Where the wait says `has changed`, read the diff of that run instead. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
 - Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. Add any that is missing. An AI rating is fine.
 - Start more work while load is under about three quarters of the cores. Hold back once load passes the core count.
 - As a PR opens, check for a clash with `main`. On a clash, run `workshop fix-conflict <url>` once that run has finished.

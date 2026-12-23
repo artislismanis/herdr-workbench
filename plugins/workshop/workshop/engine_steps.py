@@ -8,12 +8,13 @@ import shutil
 import tempfile
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
+from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -48,6 +49,16 @@ def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
 
 class Steps:
     """The part of the engine that runs one step of a run."""
+
+    def _feature_hook(self, run: Run, name: str, hook: str, act: Callable[[], Any]) -> Any:
+        """Runs one feature's hook on a run, so its error costs that feature alone."""
+        try:
+            return act()
+        except Exception as failed:
+            why = features.failure(name, hook, failed)
+            print(why)
+            self.store.event(run, "check_failed", reason=why)
+            return None
 
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         step = _armed(run, step)
@@ -547,6 +558,7 @@ class Steps:
     def _fail_step(self, run: Run, step: dict[str, Any], text: str) -> Path:
         """Ends the step FAILED with this as its report, for the caller to route."""
         report = self._report(run, step)
+        self._keep_earlier(report)
         report.write_text(f"{text}\n\nVERDICT: FAILED\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
         return report
@@ -890,6 +902,9 @@ class Steps:
                 records += "\n\nNever describe the notes left out anywhere in the title or description, as the repo can be public."
         records += self._rejudge(run, step)
         text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
+        for name, module in features.having("prompt_added").items():
+            if added := self._feature_hook(run, name, "prompt_added", partial(module.prompt_added, self, run, step)):
+                text = f"{text.rstrip()}\n\n{added}"
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
         if run.commands.get("touched"):
@@ -985,6 +1000,8 @@ class Steps:
             run.rerun_red = self.tools.head(Path(run.worktree))
         if step["id"] == "after-merge":
             self._open_fix_pr(run, report)
+        for name, module in features.having("step_finished").items():
+            self._feature_hook(run, name, "step_finished", partial(module.step_finished, self, run, step))
         self._record_attempt(run, step)
         self._step_done(run, step, report, verdict)
 
@@ -1063,6 +1080,11 @@ class Steps:
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, f"`{self._report(run, step)}` has no valid verdict line. Add only its last line, `VERDICT:` and one of {', '.join(f'`{v}`' for v in step['verdict'])}, and change nothing else.")
             return
+        for name, module in features.having("turn_ended").items():
+            if told := self._feature_hook(run, name, "turn_ended", partial(module.turn_ended, self, run, step)):
+                run.started_at = self.clock()
+                self.tools.prompt(run.step_agent or run.agent, told)
+                return
         wrong, told, _ = self._left_problems(run, step)
         if wrong and not run.loops.get(f"{step['id']}~"):
             run.loops[f"{step['id']}~"] = 1
@@ -1177,7 +1199,7 @@ class Steps:
             tasks = report.read_text(encoding="utf-8", errors="replace")
             run.bug = run.bug or bug_flag(tasks)
             run.no_visible_part = app_evidence.no_visible_part(tasks)  # a revised plan can take it back
-            run.files_planned = []
+            run.files_planned, run.files_passed = [], []  # a pass was for the old plan
             if found := re.findall(r"^FILES:(.*)$", tasks, re.MULTILINE):
                 try:
                     run.files_planned = listed([found[-1]])
@@ -1218,17 +1240,16 @@ class Steps:
     def _file_hold(self, run: Run) -> tuple[str, str]:
         """The run this one waits for and why, or two blanks."""
         due, starting = awaits_files(run), run.underway != run.step
-        planned = any(s["id"] == "tasks" for s in run.pipeline["steps"]) and run.step > run.index_of("tasks")
-        if not (planned and delivers(run) and not (run.landed or run.merged_by) and (due or starting)):
+        if not (planned(run) and delivers(run) and not (run.landed or run.merged_by) and (due or starting)):
             return "", ""
         until = self.overlap_waits_for(run)
-        others = holding(self.store, run.repo, until)
+        others = holding(self.store, run.repo, until, self.tools)
         stack = {run.key, *(layer.key for layer in self.store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in self.store.stacked_on(r)})}
         if all(r.key in stack for r in others):
             return "", ""
         try:
-            ours = files_of(self.store, run)
-            found = list(sharing(self.store, others, ours, stack))
+            ours, _ = counted(self.store, self.tools, run)
+            found = list(sharing(self.store, self.tools, others, ours, stack))
         except STOPS as failed:  # a record that can't be read must not end a tick at any later step
             if due:
                 raise
@@ -1236,12 +1257,12 @@ class Steps:
             return "", ""
         if not found or self._priority(run):
             return "", ""
-        for other, path in found:
+        for other, path, built in found:
             if starting and other.key not in run.waived and self._priority(other):
-                return other.key, waits_reason(other.key, path, until)
+                return other.key, waits_reason(other.key, path, built, until)
         if due:
-            for other, path in sharing(self.store, others, ours, stack, run.files_at):
-                return other.key, waits_reason(other.key, path, until)
+            for other, path, built in sharing(self.store, self.tools, others, ours, stack | set(run.files_passed), run.files_at):
+                return other.key, waits_reason(other.key, path, built, until)
         return "", ""
 
     def _priority(self, run: Run) -> bool:

@@ -114,7 +114,7 @@ class FindingTests:
 
     def _start_finding_tests(self, run: Run, step: dict[str, Any]) -> None:
         self._restore_proof(run)  # a tick that died partway may have left other files
-        (self.store.files(run) / REPORT).unlink(missing_ok=True)
+        self._keep_earlier(self.store.files(run) / REPORT)
         held = self._held_tests(run)
         for entry in held.values():
             entry.pop("green", None)  # the change has moved since, unlike the code the review read

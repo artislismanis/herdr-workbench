@@ -5,6 +5,7 @@ import test_engine_keeping as keeping
 
 
 class ClashQaPass(keeping.Case):
+    writes_notes = True
     BATS, GREEN, RED = keeping.TicketCi.BATS, keeping.TicketCi.GREEN, keeping.TicketCi.RED
     PARTLY = keeping.TicketCi.PARTLY
     start, at_ci, at_partly, later = keeping.TicketCi.start, keeping.TicketCi.at_ci, keeping.TicketCi.at_partly, keeping.TicketCi.later

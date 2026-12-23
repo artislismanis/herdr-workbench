@@ -20,6 +20,8 @@ LEAD = "The lead agent, from the standing decisions,"
 class RedThreeTimes(OnAPr):
     """The shipped fix-ci pipeline: its first round is a fix, and a red CI sends it back."""
 
+    writes_notes = True
+
     def setUp(self):
         super().setUp()
         self.tools.ci, self.tools.tree = self.RED, "same"
@@ -220,6 +222,8 @@ class RedThreeTimes(OnAPr):
 
 class Loops(Case):
     """The ticket pipeline, where qa and the AI review both send work back to implement."""
+
+    writes_notes = True
 
     def start(self):
         self.tools.tree = None

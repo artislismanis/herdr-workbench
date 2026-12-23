@@ -12,6 +12,7 @@ class NotStarted(Case):
     def setUp(self):
         super().setUp()
         self.labelled = set()
+        self.tools.changed_parts = lambda work, base, ref="HEAD": ["src/a.py"]  # what a run past implement built
         self.source.labels = lambda key: ["priority"] if key in self.labelled else []
 
     def building(self):
