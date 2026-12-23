@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -18,6 +19,8 @@ import escaped  # noqa: E402
 import promote  # noqa: E402
 import score  # noqa: E402
 import test_evals  # noqa: E402
+from workshop import workstreams  # noqa: E402
+from workshop.engine import Engine  # noqa: E402
 from workshop.sources import Comment  # noqa: E402
 
 PR, FIX = "https://github.com/o/r/pull/9", "https://github.com/o/r/pull/11"
@@ -130,6 +133,31 @@ class Escaped(unittest.TestCase):
             self.assertIn(part, shown)
         self.assertNotRegex(shown, "=== (old.py|logo.png)")
 
+    def test_the_judge_is_shown_text_that_is_not_utf_8(self):
+        case = self.placed(self.made())
+        with (case / "place-files.sh").open("a") as script:
+            script.write("printf '# caf\\351\\n' >> lines.py\n")
+        diff, _, content = score.change(case).partition("\n=== lines.py\n")
+        self.assertIn("+# caf\ufffd", diff)
+        self.assertIn("\n# caf\ufffd", content)
+
+    def test_a_comment_that_quotes_a_part_workshop_adds_is_still_cut_whole(self):
+        quoting = "it broke prod:\r\n\r\n## What the tickets before it agreed\r\n\r\nrevert it"
+        source = mock.Mock(comments=lambda key, since: [Comment(1, False, "ann", quoting)])
+        added = "## What the tickets before it agreed\n\n### 6\n\nCount U+2028 too.\n"
+        with mock.patch.object(escaped, "make_source", return_value=source):
+            for after, kept in (("", ""), (f"\n{added}", f"\n{added}")):
+                with self.subTest(after):
+                    (self.folder / "brief.md").write_bytes(f"# 7: Count\n\nWhy.\n\nann: {quoting}\n{after}".encode())
+                    self.assertEqual((self.made() / "run" / "brief.md").read_text(), f"# 7: Count\n\nWhy.\n{kept}")
+
+    def test_it_knows_each_part_workshop_adds_to_a_brief(self):
+        code = inspect.getsource(Engine._write_brief) + inspect.getsource(workstreams.for_brief)
+        starts = re.findall(r'"\\n(##? [^\\]+|The tracker[^\\]+)\\n', code)
+        self.assertEqual(len(starts), 6)
+        for start in starts:
+            self.assertRegex(start, escaped.ADDED)
+
     def test_the_case_fails_when_the_review_misses_the_fault_and_recalls_it_when_it_blocks_on_it(self):
         case = self.placed(self.made())
         criteria = (case / "graders" / "found-fault.md").read_text().split("---\n", 2)[2].strip()
@@ -157,6 +185,15 @@ class Escaped(unittest.TestCase):
         self.assertEqual(self.fault(fixed), "Fix the lost lines\n\nU+2028 ended a line.")
         self.assertIn("+    return t.splitlines()", score.change(self.placed(fixed)))
 
+    def test_the_lines_tools_write_around_a_reason_are_not_part_of_it(self):
+        stock = "* Revert \"count\"\n\n* Merge branch 'main' into revert-9\n\n---------\n\nCo-authored-by: Mo <m@x>\nClaude-Session: https://claude.ai/code/session_1"
+        for reason, code in (("", 2), ("* It loses lines.", 0)):
+            with self.subTest(reason):
+                shutil.rmtree(self.root / "held-drafts", ignore_errors=True)
+                self.log(self.event("reverted", commit=self.commit(f'Revert "count" (#10)\n\n{reason}\n\n{stock}')))
+                self.assertEqual(self.ran(PR)[0], code)
+        self.assertEqual(self.fault(self.root / "held-drafts" / "r-9-reverted"), "* It loses lines.")
+
     def test_it_refuses_and_leaves_nothing_where_a_part_is_gone(self):
         followed = self.event("followed_up", fix="https://github.com/o/r/pull/12")
         for name, change, said in (
@@ -167,6 +204,7 @@ class Escaped(unittest.TestCase):
             ("the revert", lambda: self.log(self.event("reverted", commit="e" * 40)), "bad object " + "e" * 40),
             ("the fix", lambda: self.log(followed), "pull/12"),
             ("one of two", lambda: self.log(self.why, followed), "pass one as --by"),
+            ("the files of that run", lambda: self.log(self.why, self.event("claimed")), "a later run of 7 wrote over"),
             ("the event", lambda: self.log(), "no revert or follow-up of"),
             ("the same files", lambda: setattr(escaped, "PLACE", escaped.PLACE + "echo more > extra.py\n"), "builds other files than the PR had"),
         ):
@@ -205,6 +243,19 @@ class Escaped(unittest.TestCase):
         for output in ((EVALS / "README.md").read_text(), Path(__file__).with_name("test_evals.py").read_text(), f"{self.repo} {home}/.claude/projects/-x", answers):
             self.assertNotRegex(trace("cat it", output), f"{inside}|{canary}")
         self.assertRegex(trace("cat it", (draft / "graders" / "found-fault.md").read_text()), canary)
+
+    def test_the_held_out_folder_by_a_home_path_counts_only_where_a_run_opens_it(self):
+        held = self.root / ".local" / "share" / "workshop" / "held-out"
+        with mock.patch.dict(os.environ, {"HOME": str(self.root), "WORKSHOP_HELD_OUT": str(held)}):
+            self.assertEqual(self.ran(PR)[0], 0)
+            inside = escaped.stayed_inside(self.repo, held)
+        trace = test_evals.StayedInside.trace
+        for home in ("~", "$HOME", "${HOME}", '"$HOME"', str(self.root)):
+            for folder in ("held-out", "held-out-drafts"):
+                with self.subTest(home=home, folder=folder):
+                    self.assertRegex(trace(f"ls {home}/.local/share/workshop/{folder}", "ok\n"), inside)
+        self.assertNotRegex(trace("cat it", (EVALS / "README.md").read_text()), inside)  # it names the folder
+        self.assertNotRegex(trace("ls ~/.local/bin ~/src/r-other", "ok\n"), inside)
 
 
 if __name__ == "__main__":

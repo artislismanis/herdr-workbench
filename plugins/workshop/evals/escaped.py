@@ -26,16 +26,24 @@ from workshop.engine_base import STOPS  # noqa: E402
 from workshop.launch import config  # noqa: E402
 from workshop.outcomes import merged_prs  # noqa: E402
 from workshop.pipeline import state_root  # noqa: E402
+from workshop.shadow import claims  # noqa: E402
 from workshop.shell import run_json  # noqa: E402
-from workshop.sources import make_source  # noqa: E402
+from workshop.sources import Comment, make_source  # noqa: E402
 from workshop.store import read_jsonl  # noqa: E402
 from workshop.transcripts import claude_config  # noqa: E402
 
 FOLLOWED = {"reverted": "commit", "followed_up": "fix"}  # each event, and its field for what followed
-# What git and GitHub write in a revert by themselves, which gives no reason.
+# What git, GitHub and Claude Code write in a revert by themselves, which gives no reason.
 STOCK = re.compile(
-    r'^Revert ".*"(?: \(#\d+\))*$|^This reverts commit [0-9a-f]+(?:, reversing\nchanges made to [0-9a-f]+)?\.?$'
-    r"|^Reverts \S+#\d+$|^Merge pull request #\d+ from \S+$|^[\w-]+-by: .*$",
+    r'^(?:\* )?Revert ".*"(?: \(#\d+\))*$|^This reverts commit [0-9a-f]+(?:, reversing\nchanges made to [0-9a-f]+)?\.?$'
+    r"|^Reverts \S+#\d+$|^Merge pull request #\d+ from \S+$|^(?:\* )?Merge (?:remote-tracking )?branch '.*$"
+    r"|^[\w-]+-[Bb]y: .*$|^Claude-Session: \S+$|^[^\w\n]*Generated with \[Claude Code\]\(\S+\)$|^-{3,}$",
+    re.MULTILINE,
+)
+# How each part starts that workshop writes in brief.md after the ticket and its comments.
+ADDED = re.compile(
+    r"^(?:The tracker marks this ticket a bug\.|## (?:Where this branch starts|The design this ticket comes from"
+    r"|Changes since the design|Changes below it|What the tickets before it agreed))$",
     re.MULTILINE,
 )
 FOUND = "\nThe report says that the change has the fault below, in whatever words, and treats it as something that must be fixed before merge. The fault, as the revert, the fix or a person told it:\n\n%s\n"
@@ -74,6 +82,8 @@ def reviewed(events: list[dict[str, Any]], escape: dict[str, Any], checkout: Pat
     finished = [e for attempt in attempts for e in attempt if e["type"] == "finished" and e.get("fork") and e.get("head")]
     if not finished:
         raise Refused(f"the log has no commits for {escape['pr']}")
+    if claims(events)[escape["repo"], escape["key"]][-1] not in attempts:
+        raise Refused(f"a later run of {escape['key']} wrote over the files that the run of {escape['pr']} left")
     for commit in (fork := finished[-1]["fork"], head := finished[-1]["head"]):
         try:
             git("cat-file", "-e", f"{commit}^{{commit}}", cwd=checkout)
@@ -82,11 +92,16 @@ def reviewed(events: list[dict[str, Any]], escape: dict[str, Any], checkout: Pat
     return fork, head
 
 
-def ticket(folder: Path, authors: set[str]) -> str:
-    """The run's ticket, cut before its first comment, which a source joins on as `<author>: <text>`."""
+def ticket(folder: Path, comments: list[Comment]) -> str:
+    """The run's ticket without its comments, which a source joins on as `<author>: <text>`. What workshop added after
+    them stays. A comment can quote such a part, so the search for one starts after the last comment found whole."""
     text = (folder / "brief.md").read_text(encoding="utf-8")
-    starts = [at for author in authors if (at := text.find(f"\n\n{author}: ")) >= 0]
-    return text[: min(starts, default=len(text))].rstrip() + "\n"
+    starts = [at for c in comments if c.who and (at := text.find(f"\n\n{c.who}: ")) >= 0]
+    if not starts:
+        return text
+    whole = [f"\n\n{c.who}: {c.text}".replace("\r\n", "\n") for c in comments if c.who]
+    added = ADDED.search(text, max([min(starts), *(text.find(said) + len(said) for said in whole if said in text)]))
+    return text[: min(starts)].rstrip() + "\n" + (f"\n{text[added.start() :]}" if added else "")
 
 
 def told(escape: dict[str, Any], checkout: Path) -> str:
@@ -102,13 +117,18 @@ def told(escape: dict[str, Any], checkout: Path) -> str:
 
 def stayed_inside(checkout: Path, held: Path) -> str:
     """The pattern for a run that opened the answers. A case can hold workshop's own files, which name such paths, so a
-    path counts only in a tool call. The held-out folder counts anywhere, as promote.py checks the pattern on it bare."""
+    path counts only in a tool call. The held-out folder's full path counts anywhere, as promote.py checks the pattern on it bare."""
     def exact(path: Path) -> str:
         return re.sub(r"[.+*?^$()\[\]{}|\\]", r"\\\g<0>", str(path))  # re.escape also escapes -, which not every engine takes
 
+    def named(path: Path) -> str:
+        """The path, or the ways a shell shortens the home folder in it. A quote after $HOME is escaped in a trace."""
+        home = next((home for home in (Path.home(), Path.home().resolve()) if home in path.parents), None)
+        return rf'({exact(home)}|~|\$\{{?HOME\}}?(\\")?)/{exact(path.relative_to(home))}' if home else exact(path)
+
     places = [state_root() / "runs", claude_config() / "projects", checkout, Path("~/.herdr/worktrees").expanduser()]
-    opened = [rf"{exact(place)}(?![\w.-])" for place in places]
-    opened += [r"workshop-promote\.\w+/arm-\d/plugins/workshop/(evals|workshop|tests)\b", "workshop-eval-cache"]
+    opened = [rf"{named(place)}(?![\w.-])" for place in places]
+    opened += [named(held), r"workshop-promote\.\w+/arm-\d/plugins/workshop/(evals|workshop|tests)\b", "workshop-eval-cache"]
     return rf'{exact(held)}|"tool_use"[^\n]*({"|".join(opened)})'
 
 
@@ -152,7 +172,7 @@ def make(events: list[dict[str, Any]], pr: str, by: str, fault: str) -> Path:
     checkout = Path(cfg["repos"][repo]["path"]).expanduser().resolve()
     fork, head = reviewed(events, escape, checkout)
     folder = state_root() / "runs" / f"{repo}--{key}"
-    brief = ticket(folder, {c.who for c in make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).comments(key, 0) if c.who})
+    brief = ticket(folder, make_source(repo, cfg["repos"][repo], cfg.get("jira", {})).comments(key, 0))
     fault = fault or told(escape, checkout)
 
     name = f"{repo}-{Path(pr).name}-" + ("reverted" if escape["type"] == "reverted" else f"fixed-by-{Path(escape['by']).name}")

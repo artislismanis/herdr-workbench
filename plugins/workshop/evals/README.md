@@ -143,7 +143,7 @@ The draft holds the change the run handed over and the ticket without its commen
 
 - `--fault "<sentence>"` puts your own words in `graders/found-fault.md` instead.
 - `--by` takes the commit of the revert or the link of the follow-up. Pass it where the list has more than one for the PR.
-- The tool needs the commits of the PR and the `brief.md` of its run. Where one is gone, it says which and writes nothing.
+- The tool needs the commits of the PR and the `brief.md` of its run. Where one is gone, it says which and writes nothing. It also stops where the ticket was run again after the merge, as that run replaces `brief.md`.
 
 ### Check a draft and add it to the set
 
