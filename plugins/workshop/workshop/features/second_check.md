@@ -24,9 +24,11 @@ A checker gets [the deny list of every agent](../../../../docs/reference/safety.
 
 In auto mode, Claude Code sends the deny rules of a session to a server. Too long a list stops the checker at its first command. Claude Code does not say what the limit is.
 
-A settings file of 198,320 bytes worked, and one of 339,064 did not. A test keeps a sample checker under 200,000 bytes. Each open check adds to a real one.
+A settings file of 198,320 bytes worked, and one of 339,064 did not. Tests keep a sample checker under 200,000 bytes, inside a live check and outside. Each open check adds to a real one.
 
 To refuse more, write one broad rule and not one for each command.
+
+Inside a live check, broad rules guard the state files of all live checks.
 
 ### What it writes
 
@@ -92,6 +94,8 @@ The rules match the text of a command. A change made during the turn passes the 
 - A builder that herdr resumes during an independent review. The two share one local settings file.
 
 The rules also refuse some harmless commands. One is a copy out of the folder. Another has `>` ahead of `--check-` or `--rev-`. A checker is also refused `env A=1 pytest high x`, as `high` ends in `gh`.
+
+Inside a live check, the rules also refuse a copy of a state file. They refuse a read with `>` ahead of it too, though a plain read runs. Any `config.toml` or `check.json` under `live-checks/` counts as a state file.
 
 Inside a live check, a checker can share its folder name with a check outside. The rules then refuse that checker any command with a short path to the outside folder, even a read. A short path starts with `~` or `$HOME`, or is relative.
 

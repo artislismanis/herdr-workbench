@@ -543,6 +543,18 @@ def _check_rules(states: list[Path], mine: RunFolder | None) -> list[str]:
     return [rule for folder in others for rule in _folder_rules(folder, own)]
 
 
+def _widest(paths: list[Path]) -> list[Path]:
+    """The paths less each one that another takes in with a *, as in a Bash rule, where a * crosses /."""
+    return [path for path in paths if not any(wide != path and _glob(str(wide), str(path)) for wide in paths)]
+
+
+def _state_bash(path: Path, folder: bool, checks: Path | None) -> list[str]:
+    """The Bash rules on one folder or file of workshop. One under `checks`, the live checks outside this one, gets the few loose rules, as an agent in there gets rules on two states and on every other check: features/second_check.md."""
+    if checks and path.is_relative_to(checks):
+        return _check_bash(str(path.relative_to(checks.parent)))
+    return [rule for spelled in _spellings(path) for rule in _bash_writes(spelled, folder)]
+
+
 def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_folder: RunFolder | None = None) -> list[str]:
     """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
 
@@ -552,7 +564,7 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_fo
 
     outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
     homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
-    folders, files, states, moves = [suite.line_root()], [], [], []
+    folders, files, states, moves, checks = [suite.line_root()], [], [], [], None
     for seen, (config, state) in enumerate(homes):
         state = Path(os.path.abspath(state))
         keep = [state, Path.home(), *([work] if work else [])]
@@ -567,6 +579,7 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_fo
         if not seen:
             folders.append(state / "live-checks")
         else:  # the runs inside a check live under live-checks, so only its own files are denied
+            checks = state / "live-checks"
             here = Path(os.path.abspath(state_root())).parent.parent
             files += [here / name for name in livecheck.GUARDED] + [state / "live-checks" / "*" / name for name in livecheck.GUARDED]
             other = state / "live-checks" / "*" / "state" / "workshop"  # the state of every check, which a check beside this one must not edit
@@ -584,9 +597,9 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_fo
         *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json", f"{etags.FOLDER}/**", f"runs/*/{ticket_copy.FILE}")),
         # Any command that names a saved answer or a copy of a ticket, however the path starts. Short, as the settings of a one-off call have a size limit.
         *(f"Bash(*workshop/{name})" for name in (f"{etags.FOLDER}/*", etags.FOLDER, f"{etags.FOLDER} *", f"runs/*/{ticket_copy.FILE}*")),
-        *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
-        *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
-        *(f"Bash({verb} *{spelled}{end})" for state in [*states, *moves] for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
+        *(rule for folder in _widest(folders) for rule in _state_bash(folder, True, checks)),
+        *(rule for file in _widest(files) for rule in _state_bash(file, False, checks)),
+        *(f"Bash({verb} *{spelled}{end})" for state in _widest([*states, *moves]) for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
         *_check_rules(states, run_folder),
     ]))
 

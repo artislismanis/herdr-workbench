@@ -78,6 +78,11 @@ class Folders(unittest.TestCase):
         work = self.check / "checkout"
         return self.started("second-check", self.check, work if (work / ".git").exists() else self.repo(work), own=tools.RunFolder(self.check, checker=True))
 
+    def inside(self, name="a"):
+        """As workshop runs inside a live check."""
+        state = state_root() / "live-checks" / name / "state"
+        return mock.patch.dict(os.environ, {livecheck.OUTER_CONFIG: os.environ["WORKSHOP_CONFIG"], livecheck.OUTER_STATE: str(state_root()), "XDG_STATE_HOME": str(state)})
+
     def assert_guards(self, settings, folder, guarded=True):
         self.assertEqual(cant_edit(settings, folder / "check.md"), guarded, folder)
         for command in (*writes(folder / "check.md"), f"rm -rf {folder}", f"mv {folder} /tmp/x"):
@@ -232,8 +237,8 @@ class Folders(unittest.TestCase):
                 self.assertTrue(refused(settings, command), command)
 
     def test_a_checker_inside_a_live_check_writes_its_own_folder_beside_one_of_the_same_name_outside(self):
-        outside, state = self.check, state_root() / "live-checks" / "a" / "state"
-        with mock.patch.dict(os.environ, {livecheck.OUTER_CONFIG: os.environ["WORKSHOP_CONFIG"], livecheck.OUTER_STATE: str(state_root()), "XDG_STATE_HOME": str(state)}):
+        outside = self.check
+        with self.inside():
             self.check = self.checked("DE-1", {"status": "running"})
             for settings in self.checker():
                 self.assertFalse(cant_edit(settings, self.check / "check.md"))
@@ -282,6 +287,37 @@ class Folders(unittest.TestCase):
         for name, size in zip(("flag file", "local file"), old):
             self.assertLess(size, LIMIT, f"the {name} of a checker is {size:,} bytes")
         self.assertEqual(old, none)
+
+    def test_a_checker_inside_a_live_check_stays_under_the_limit(self):
+        def old_checks():
+            for number in range(100, 200):
+                self.checked(f"DE-{number}", landed="merged", pr=f"u/{number}")
+
+        old_checks()
+        with self.inside():
+            old_checks()
+            self.check = self.checked("DE-1", {"status": "running"})
+            self.checker()
+        for name, size in zip(("flag file", "local file"), self.sizes):
+            self.assertLess(size, LIMIT, f"the {name} of a checker inside a live check is {size:,} bytes")
+
+    def test_a_checker_inside_a_live_check_is_kept_from_the_state_of_every_check_and_reads_it(self):
+        checks = state_root() / "live-checks"
+        with self.inside():
+            self.check = self.checked("DE-1", {"status": "running"})
+            for settings in self.checker():
+                for check in (checks / "a", checks / "b"):
+                    state = check / "state" / "workshop"
+                    folders = [state / name for name in ("agent-settings", "lead", "workstreams")]
+                    files = [check / name for name in livecheck.GUARDED] + [state / "events.jsonl", state / "lock"]
+                    for path in (*files, *(folder / "x.json" for folder in folders)):
+                        self.assertTrue(cant_edit(settings, path), path)
+                        for command in (*writes(path), *writes(str(path).replace(str(Path.home()), "$HOME"))):
+                            self.assertTrue(refused(settings, command), command)
+                        self.assertFalse(refused(settings, f"cat {path}"), path)
+                    for path in (check, state, *folders):
+                        for command in (f"rm -rf {path}", f"mv {path} /tmp/x"):
+                            self.assertTrue(refused(settings, command), command)
 
 
 if __name__ == "__main__":
