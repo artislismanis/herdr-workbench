@@ -21,7 +21,7 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 - `prompt` is the prompt file of the `trial` arm. `again` is its file for later rounds. If the step has its own `again`, the trial needs `prompt` and `again`.
 - `share` is a percentage above 0 and below 100.
 - `runs` is how many runs can pass unread before a warning. It defaults to 50.
-- A run in a high-risk cell, such as `M-high`, never draws an arm. It takes no part in the figures. A repo with its own `pipeline` has no cell, so its runs all draw.
+- High-risk runs take no part. A run in a cell such as `M-high` never draws an arm. A repo with its own `pipeline` has no cell, so its runs all draw.
 - Each run draws an arm as the step first starts, and keeps it. `start --restart` is a new run, so it draws again.
 - A trial with no `model` can't fail a start, so the run never moves to `main`.
 - A failed start of a trial model gets one more try in a new agent. Any error earns that second try, save a silent herdr. If that fails too, the run takes the `main` arm for that step.
@@ -53,7 +53,7 @@ If you have that file, add the `trial` line under `[step.ai-review]`. Add that h
 
 The `trial` arm reads the light files. An `ai-review.md` of your own reaches only the `main` arm.
 
-After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The independent review must also find no more serious faults for each PR. That review still calls every reproduced fault `blocking`, and it never reads the PR text. Expect its count to run high on the `trial` arm. Read its `independent-review.md` reports to judge how serious each fault is.
+After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The second check is the independent review. It must also find no more serious faults for each PR. That check still calls every reproduced fault `blocking`, and it never reads the PR text. Expect its count to run high on the `trial` arm. Read its `independent-review.md` reports to judge how serious each fault is.
 
 ### Read the result
 
@@ -61,12 +61,12 @@ After a week, run `workshop stats --by-arm`. Keep the light files if they save r
 
 Each row also counts what went wrong after the review:
 
-- `second_checks`: PRs that the independent review read.
-- `second_check_bugs`: its `blocking` and `needs you` findings.
-- `ci_failures`: times the `ci` step of the run ended `FAILED`. Flaky checks count too.
-- `follow_up_fixes`: later fixes merged for the PR. Workshop counts fixes merged within 14 days of the PR.
+- `second_checks`: PRs that the second check read.
+- `second_check_bugs`: bugs from the second check. These are its `blocking` and `needs you` findings.
+- `ci_failures`: CI failures. Each is a time the `ci` step of the run ended `FAILED`. Flaky checks count too.
+- `follow_up_fixes`: follow-up fixes for the PR. Workshop counts those merged within 14 days of it.
 
-`S-low` PRs get no independent review. Divide `second_check_bugs` by `second_checks`, not by `runs`.
+`S-low` PRs get no second check. Divide `second_check_bugs` by `second_checks`, not by `runs`.
 
 - A round passes on a verdict such as `PASS`, `READY` or `DONE`. `CHANGES_NEEDED` and `NEEDS_YOU` count against the rate. The pass rate leaves out `APPROVE`, `COMMENT` and `REQUEST_CHANGES`. Those judge the PR.
 - A trial row counts a failed start each time a run moves to `main`.
