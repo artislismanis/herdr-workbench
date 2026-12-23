@@ -13,11 +13,11 @@ Caused by: the line of the change that causes it
 Four faults always block and need none of the three. The body then has the line `Always blocks:` with one of these values:
 
 - `done line`: a done line of the ticket isn't met.
-- `security`: a security fault. A heading that starts `Security:` counts too.
+- `security`: a security fault. A heading that starts with the word `Security` counts too.
 - `data`: lost or corrupt data.
 - `empty test`: a test that tests nothing.
 
-Any other value counts for nothing. A line can be bold or a bullet. One in a code block doesn't count.
+The prompts ask for the value alone. Workshop also takes it with other words, as in `Always blocks: security (path traversal)`. An `Always blocks:` line with none of these values counts for nothing. A line can be bold or a bullet. One in a code block doesn't count.
 
 ### A finding that shows no reason becomes a note
 

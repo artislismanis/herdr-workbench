@@ -13,7 +13,8 @@ ALWAYS = ("done line", "security", "data", "empty test")
 # The line of a prompt that says it asks for these. A prompt sent before it did must turn nothing into a note.
 ASKED = "This holds for each finding that this prompt calls `blocking`. Workshop reads these lines, and turns a finding that lacks them into a `note`."
 SAID = re.compile(rf"^[-*+\s]*[*_`]*({'|'.join(LINES)}|Always blocks)[*_`]*:[*_`]*\s*(.*[^\W_].*)$", re.IGNORECASE)
-SECURITY = re.compile(r"[\W_]*security[*_`]*:", re.IGNORECASE)
+VALUE = re.compile(rf"(?<![^\W_])({'|'.join(ALWAYS)})(?![^\W_])", re.IGNORECASE)
+SECURITY = re.compile(r"[\W_]*security(?![^\W_])", re.IGNORECASE)
 
 
 def asked(engine: Engine, run: Run, step: dict[str, Any]) -> bool:
@@ -29,7 +30,7 @@ def lacking(text: str) -> dict[str, str]:
         if finding["kind"] != "blocking" or SECURITY.match(finding["summary"]):
             continue
         said = _said(block)
-        if not any(name == "always blocks" and value.strip(" *_`.").lower() in ALWAYS for name, value in said):
+        if not any(name == "always blocks" and VALUE.search(value) for name, value in said):
             if missing := [f"`{name}:`" for name in LINES if name.lower() not in [name for name, _ in said]]:
                 found[finding["id"]] = f"Workshop turned this from `blocking` into a `note`, as it lacks {', '.join(missing)}."
     return found

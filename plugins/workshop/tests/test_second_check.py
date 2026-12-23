@@ -974,6 +974,11 @@ class TurnedIntoNotes(Checks):
         self.assertIn("- a race on the file", self.body())
         self.assertEqual(self.verdicts(), {})
 
+    def test_a_security_fault_with_words_round_its_value_is_not_safe_and_stays_out_of_the_pr_text(self):
+        self.live()
+        self.report(self.ONLY.replace("two writers meet.", "two writers meet.\n\nAlways blocks: security fault"))
+        self.assertEqual((self.verdicts()["o/r#9"]["verdict"], self.kinds("downgraded"), self.body()), ("not safe", [], self.BODY))
+
     def test_a_note_about_security_is_only_counted(self):
         self.live("Text.\n")
         hidden = self.ONLY.replace("a race on the file", "Unconfirmed: Security: a token in the log")

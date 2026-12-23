@@ -83,12 +83,18 @@ class Lines(unittest.TestCase):
         for value in ALWAYS:
             for line in (f"Always blocks: {value}", f"- **Always blocks:** `{value}`."):
                 self.assertFalse(self.lacks(line), line)
-        for value in ("", "yes", "security fault", "a race"):
+        for value in ("", "yes", "a race", "insecurity", "metadata", "done"):
             self.assertTrue(self.lacks(f"Always blocks: {value}"), value)
 
+    def test_a_value_counts_with_other_words_round_it(self):
+        for value in ("security fault", "a security fault", "Security (path traversal)", "`security`: no owner check", "security, data", "_security_", "done line (the second one)", "lost data", "an empty test"):
+            self.assertFalse(self.lacks(f"Always blocks: {value}"), value)
+
     def test_a_heading_that_starts_security_always_blocks(self):
-        self.assertFalse(self.lacks(summary="**Security:** a leak"))
-        self.assertTrue(self.lacks(summary="Securities: a leak"))
+        for summary in ("**Security:** a leak", "Security fault: a leak", "Security - a leak"):
+            self.assertFalse(self.lacks(summary=summary), summary)
+        for summary in ("Securities: a leak", "Unconfirmed: Security: a leak"):
+            self.assertTrue(self.lacks(summary=summary), summary)
 
     def test_the_other_kinds_keep_theirs(self):
         for kind in ("needs you", "pre-existing", "note"):
@@ -168,6 +174,10 @@ class Reviews(Case):
         run = self.review(self.at_review(), finding(*WHY), finding(id="F2", summary="a race"))
         self.assertEqual((run.current["id"], self.turned()), ("implement", [("ai-review", ["F2"])]))
         self.assertEqual(self.engine._gaps(run), ["- a race"])
+
+    def test_a_security_fault_with_words_round_its_value_goes_back_and_stays_out_of_the_pr_text(self):
+        run = self.review(self.at_review(), finding("Always blocks: security (path traversal)"))
+        self.assertEqual((run.current["id"], self.turned(), self.engine._gaps(run)), ("implement", [], []))
 
     def test_a_round_whose_prompt_didnt_ask_keeps_it_blocking(self):
         run = self.review(self.at_review("main"), finding())
