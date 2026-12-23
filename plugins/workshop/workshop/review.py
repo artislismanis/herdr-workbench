@@ -18,6 +18,7 @@ BULLET = re.compile(rf"^[-*] +(F\d+) +{WHERE} +(blocking|note|needs you|pre-exis
 SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*(?:\([^()]*:\d+[^()]*\)[^A-Za-z0-9]*)?(?:blocking|note|needs you|pre-existing)\b[*_` ]*(?:[:|)\]–—-]|$)", re.IGNORECASE)
 # How a re-review says what became of a finding it closed.
 ADDRESSED = re.compile(rf"^[-*] +(F\d+) +(?:{WHERE} +)?(fixed|withdrawn|disputed|accepted): *(.*)$", re.IGNORECASE)
+KIND = re.compile(rf"^(\W*F\d+ +(?:{WHERE} +)?)blocking", re.IGNORECASE)  # up to the kind, on the first line of a blocking finding
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
 SMALL_FIX = re.compile(r"^[-*\s]*[*`]*Small fix:[*`]*\s*yes[*`.\s]*$", re.IGNORECASE)
 VERDICT = re.compile(r"^VERDICT: ([A-Z_]+)\s*$", re.MULTILINE)
@@ -188,6 +189,17 @@ def drop_findings(text: str, dropped: list[dict[str, str]]) -> str:
     return result
 
 
+def as_notes(text: str, why: dict[str, str]) -> str:
+    """The report with these blocking findings a `note`, by id, each saying why below its heading. Applying it again changes nothing."""
+    lines = text.splitlines()
+    for finding, start, end in reversed(_spans(text)):
+        if finding["kind"] == "blocking" and (said := why.get(finding["id"])):
+            lines[start] = KIND.sub(lambda mark: f"{mark[1]}note", lines[start])
+            if said not in lines[start:end]:
+                lines[start + 1 : start + 1] = ["", said]
+    return "\n".join(lines) + "\n"
+
+
 def _into_section(text: str, title: str, added: list[str], before: str = "") -> str:
     """The report with these lines at the end of a section, which it gains if there's none, ahead of the `before` section or the verdict. The verdict stays the last line."""
     lines = text.rstrip().splitlines()
@@ -202,6 +214,15 @@ def _into_section(text: str, title: str, added: list[str], before: str = "") -> 
         at = min(at, verdict) if verdict > start else at
     head = "\n".join(lines[:at]).rstrip()
     return "\n".join([head, "", *added, "", *lines[at:]]).strip() + "\n"
+
+
+def with_gaps(text: str, added: list[str]) -> str:
+    """The text of a PR with these lines at the end of its `## Known gaps`, bar those it has. The rest stays as it was, line endings included."""
+    has = {line.strip() for line in section(text, "known gaps")}
+    if not (new := [line for line in dict.fromkeys(added) if line.strip() not in has]):
+        return text
+    ends = "\r\n" if "\r\n" in text else "\n"
+    return _into_section(text.replace("\r\n", "\n"), "Known gaps", new, before="how to revert").replace("\n", ends)
 
 
 def review_report(text: str) -> dict[str, Any]:

@@ -16,11 +16,13 @@ from workshop.engine_base import RETHINK, RETHINK_OPEN, Park, pr_text  # noqa: E
 from workshop.pipeline import PipelineError, contract_text, expand, load, prompt_text, prompts_of, validate  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 from fakes import Case  # noqa: E402
+from test_blocking_lines import rule  # noqa: E402
 
 PAIR = {"prompt": "ai-review-light.md", "again": "ai-re-review-light.md"}
 TRIAL = {**PAIR, "share": 50}
 # A line only one of the two methods holds, to tell which text an agent was sent.
 LIGHT, STRICT = "nothing else", "however rare its input"
+WHY = "Reached by: a run.\nCosts: its result.\nCaused by: file.py:1\n"  # without these the light prompts' finding is a note: test_blocking_lines.py
 
 
 def reviewed(trial=TRIAL, steps=("implement", "ai-review", "pr-text"), **settings):
@@ -60,12 +62,14 @@ class Loading(unittest.TestCase):
 class LightPrompts(unittest.TestCase):
     def test_each_differs_from_its_strict_twin_only_in_the_lines_on_what_blocks(self):
         changed = {
-            "ai-review": ("Be sceptical.", "The standards are in", "  - `blocking`:", "  - `note`:", "- Probe a suspected fault"),
-            "ai-re-review": ("Send it back only", "The standards are in", "  - `blocking`:", "  - Raise no new `note`", "- Probe a suspected fault", "Also write `{run}/notes.json`"),
+            "ai-review": ("Be sceptical.", "The standards are in", "  - `blocking`:", "  - `needs you`:", "  - `note`:", "- Probe a suspected fault"),
+            "ai-re-review": ("Send it back only", "The standards are in", "  - `blocking`:", "  - Raise no new `note`", "- Probe a suspected fault", "- A `blocking` finding still open", "- A `needs you` finding that", "Also write `{run}/notes.json`"),
         }
         for name, starts in changed.items():
             with self.subTest(name=name):
-                strict, light = (contract_text(f"{name}{end}.md").splitlines() for end in ("", "-light"))
+                text = contract_text(f"{name}-light.md")
+                self.assertEqual(text.count(rule(text)), 1)
+                strict, light = contract_text(f"{name}.md").splitlines(), text.replace(rule(text), "").splitlines()
                 self.assertEqual(len(strict), len(light))
                 differ = [old for old, new in zip(strict, light) if old != new]
                 self.assertEqual(len(differ), len(starts), list(difflib.unified_diff(strict, light, lineterm="")))
@@ -76,7 +80,7 @@ class LightPrompts(unittest.TestCase):
         for name in PAIR.values():
             with self.subTest(name=name):
                 text = contract_text(name)
-                for words in ("done line of the ticket that isn't met", "works at the base and breaks with the change", "lost or corrupt data", "a test that tests nothing", "Every other fault is a `note`"):
+                for words in ("a done line of the ticket isn't met", "works at the base and breaks with the change", "lost or corrupt data", "a test that tests nothing", "Every other fault is a `note`"):
                     self.assertIn(words, text)
                 self.assertNotIn("however rare", text)
 
@@ -105,7 +109,7 @@ class Running(Case):
         return (self.engine.store.files(run) / f"prompt-{step}-{round_}.md").read_text(encoding="utf-8")
 
     def review(self, run, *findings, step="ai-review"):
-        blocks = "".join(f"### {id} {kind}: {summary}\n\nfile.py:1\n\n" for id, kind, summary in findings)
+        blocks = "".join(f"### {id} {kind}: {summary}\n\nfile.py:1\n{WHY if kind == 'blocking' else ''}\n" for id, kind, summary in findings)
         verdict = "CHANGES_NEEDED" if any(kind == "blocking" for _, kind, _ in findings) else "PASS"
         return self.finish_agent(run, run.step_agent, step, f"## Findings\n\n{blocks}VERDICT: {verdict}\n")
 

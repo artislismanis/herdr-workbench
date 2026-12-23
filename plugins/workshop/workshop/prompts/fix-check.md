@@ -10,7 +10,7 @@ Send all output of a test or lint run to a file in your scratchpad, then read th
 
 Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper.
 
-The faults are in `{run}/second-check.md`. Where you think one is wrong, change no code for it, and say why in your report under `## Disputed`. {commits}
+The faults are under `## Findings` in `{run}/second-check.md`. Where you think one is wrong, change no code for it, and say why in your report under `## Disputed`. {commits}
 
 When you're done, write `{out}` again, updated for what you changed, with its `##` sections kept.
 
