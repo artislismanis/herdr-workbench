@@ -39,7 +39,7 @@ class RunsWhoseKeyIsNoTicket(Case):
         self.engine.risk_for = risk_for({"repos": {"repo": {}}})
 
     def test_each_gets_the_prompt_of_the_step(self):
-        for key, more in (("sweep-docs-20261223", {"sweeping": "docs"}), ("prep-DE-1", {})):
+        for key, more in (("sweep-docs-20261223", {"sweeping": "docs"}), ("prep-DE-1", {"preparing": True})):
             with self.subTest(key=key):
                 self.setUp()
                 pipeline = validate(expand({"steps": ["implement"], "step": {"implement": {"trial": {"prompt": "ai-review-light.md", "share": 50}}}}, "mine"))

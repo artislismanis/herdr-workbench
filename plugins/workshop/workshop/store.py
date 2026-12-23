@@ -211,6 +211,11 @@ class Run:
         return self.pipeline.get("name") == "analysis"
 
     @property
+    def ticket(self) -> str:
+        """The key of the ticket the run is about. A planning run holds it behind `prep-`, which a ticket's own key can start with too."""
+        return self.key.removeprefix("prep-") if self.preparing else self.key
+
+    @property
     def solo(self) -> bool:
         """Only its step agents do anything here, so one of them has the workspace to itself."""
         return self.reviewing or self.preparing or bool(self.sweeping)

@@ -149,7 +149,7 @@ def risk_for(cfg: dict[str, Any]) -> Callable[[Run], str]:
         if run.on_a_pr or run.sweeping or run.repo not in cfg.get("repos", {}):
             return ""
         source = prepare_source(cfg, run.repo)
-        held = {label.lower() for label in source.ticket.labels(run.key.removeprefix("prep-"))}
+        held = {label.lower() for label in source.ticket.labels(run.ticket)}
         return next((risk for risk in reversed(RISKS) if source._risk_label(risk).lower() in held), "")
 
     return find

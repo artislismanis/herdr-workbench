@@ -307,12 +307,12 @@ class Refused(Running):
             run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, at=1)
         self.assertIn(STRICT, self.sent(run, 1, "my-review"))
 
-    def implement_on_trial(self, risk, key="DE-1"):
+    def implement_on_trial(self, risk, key="DE-1", preparing=False):
         if risk:
             self.rate(risk)
         pipeline = validate(expand({"steps": ["implement", "ai-review"], "step": {"implement": {"trial": {"prompt": PAIR["prompt"], "share": 50}}}}, "mine"))
         with drawing("trial"):
-            run = self.engine.start("repo", key, self.root, "main", pipeline, self.source)
+            run = self.engine.start("repo", key, self.root, "main", pipeline, self.source, preparing=preparing)
         return run.arms.get("implement", {}).get("arm")
 
     def test_a_high_or_unrated_run_gets_no_trial_prompt_on_any_step(self):
@@ -323,7 +323,15 @@ class Refused(Running):
 
     def test_a_planning_run_reads_the_rating_logged_for_its_ticket(self):
         self.engine.risk_for = lambda run: "low"
-        self.assertIsNone(self.implement_on_trial("high", key="prep-DE-1"))
+        self.assertIsNone(self.implement_on_trial("high", key="prep-DE-1", preparing=True))
+
+    def test_a_ticket_named_prep_reads_its_own_rating(self):
+        for key, preparing, arm in (("prep-docs", False, None), ("prep-prep-docs", True, None), ("docs", False, "trial")):
+            with self.subTest(key=key, preparing=preparing):
+                self.setUp()
+                self.engine.store.note("repo", "prep-prep-docs", "rated", risk="high", by="you", suggested="")
+                self.engine.store.note("repo", "prep-docs", "rated", risk="low", by="you", suggested="")
+                self.assertEqual(self.implement_on_trial("", key=key, preparing=preparing), arm)
 
     def test_the_notes_of_a_renamed_review_reach_the_pr_text(self):
         run = self.to_review("trial", renamed())

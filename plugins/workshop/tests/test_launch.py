@@ -66,22 +66,34 @@ class StackOn(unittest.TestCase):
     def test_run_files_below_each_other_in_a_loop_end_the_walk(self):
         self.assertIsNotNone(self.stack_on([self.layer("DE-0", below="DE-1"), self.layer("DE-1", below="DE-0")]))
 
+def a_run(repo, key, **fields):
+    return Run(repo=repo, key=key, repo_path="", base="main", pipeline={}, **fields)
+
 class RiskFor(unittest.TestCase):
     def test_it_takes_the_highest_label_and_reads_none_for_a_pr(self):
         labels = mock.Mock(return_value=["Risk-Medium", "risk-high"])
         source = PrepareSource(SimpleNamespace(labels=labels), {})
         find = risk_for({"repos": {"repo": {}}})
         with mock.patch("workshop.launch.prepare_source", return_value=source):
-            self.assertEqual(find(SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False, sweeping="")), "high")
-            self.assertEqual(find(SimpleNamespace(repo="repo", key="prep-DE-1", on_a_pr=False, sweeping="")), "high")
+            self.assertEqual(find(a_run("repo", "DE-1")), "high")
+            self.assertEqual(find(a_run("repo", "prep-DE-1", preparing=True)), "high")
             labels.assert_called_with("DE-1")
             labels.return_value = ["size-s"]
-            self.assertEqual(find(SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False, sweeping="")), "")
+            self.assertEqual(find(a_run("repo", "DE-1")), "")
             labels.reset_mock()
-            self.assertEqual(find(SimpleNamespace(repo="repo", key="o/r#1", on_a_pr=True, sweeping="")), "")
-            self.assertEqual(find(SimpleNamespace(repo="gone", key="DE-1", on_a_pr=False, sweeping="")), "")
-            self.assertEqual(find(SimpleNamespace(repo="repo", key="sweep-docs-20261223", on_a_pr=False, sweeping="docs")), "")
+            self.assertEqual(find(a_run("repo", "o/r#1", reviewing=True)), "")
+            self.assertEqual(find(a_run("gone", "DE-1")), "")
+            self.assertEqual(find(a_run("repo", "sweep-docs-20261223", sweeping="docs")), "")
             labels.assert_not_called()
+
+    def test_a_ticket_named_prep_reads_its_own_label(self):
+        rated = {"prep-docs": ["risk-high"], "docs": ["risk-low"]}
+        source = PrepareSource(SimpleNamespace(labels=rated.__getitem__), {})
+        find = risk_for({"repos": {"repo": {}}})
+        with mock.patch("workshop.launch.prepare_source", return_value=source):
+            for key, preparing, risk in (("prep-docs", False, "high"), ("prep-prep-docs", True, "high"), ("docs", False, "low"), ("prep-docs", True, "low")):
+                with self.subTest(key=key, preparing=preparing):
+                    self.assertEqual(find(a_run("repo", key, preparing=preparing)), risk)
 
     def test_the_command_line_hands_it_to_the_engine(self):
         home = Path(tempfile.mkdtemp())
@@ -90,7 +102,7 @@ class RiskFor(unittest.TestCase):
             cli.main(["stats"])
         source = PrepareSource(SimpleNamespace(labels=lambda key: ["risk-high"]), {})
         with mock.patch("workshop.launch.prepare_source", return_value=source):
-            self.assertEqual(engine.call_args.kwargs["risk_for"](SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False, sweeping="")), "high")
+            self.assertEqual(engine.call_args.kwargs["risk_for"](a_run("repo", "DE-1")), "high")
 
 class StartOnAStack(unittest.TestCase):
     """A start by hand stacks a blocked ticket as the tick does."""
