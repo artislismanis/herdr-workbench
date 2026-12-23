@@ -2292,7 +2292,7 @@ class Tools:
         # Your own settings can allow more than a call asks for, so a call that reads a checkout has no other tools at all.
         only = ["--tools", ",".join(tools)] if add_dirs and tools else []
         # In a file, as Linux allows 128 KiB for one argument. A name of its own, as calls can overlap.
-        flag = state_root() / "agent-settings" / f"one-off-{uuid.uuid4().hex}.json"
+        flag = Path(os.path.abspath(state_root())) / "agent-settings" / f"one-off-{uuid.uuid4().hex}.json"
         try:
             flag.parent.mkdir(parents=True, exist_ok=True)
             try:
