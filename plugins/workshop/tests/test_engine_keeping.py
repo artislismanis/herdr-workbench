@@ -3,7 +3,10 @@ import contextlib
 import io
 import json
 import os
+import re
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from datetime import UTC, datetime
@@ -24,6 +27,20 @@ from workshop.settle import SETTLED  # noqa: E402
 from workshop.shell import Offline, ToolError, on_screen  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
+
+NASTY = "feat;touch${IFS}pwned;x"  # git allows it as a branch name
+
+
+def pasted(command):
+    """The files a command makes when pasted into bash, and the words each git in it is given."""
+    with tempfile.TemporaryDirectory() as folder:
+        subprocess.run(["bash", "-c", 'git() { printf "%s\\n" "$@" >>got; }\n' + command], cwd=folder, capture_output=True)
+        return sorted(os.listdir(folder)), Path(folder, "got").read_text(encoding="utf-8").split()
+
+
+def told(reason):
+    """The git command a stop says to run, pasted."""
+    return pasted(re.search(r"(?:Run|run) (git .+?) in ", reason)[1])
 
 
 class FixingCi(OnAPr):
@@ -733,6 +750,13 @@ class FixingConflicts(OnAPr):
         self.assertEqual(self.engine.retry(run).current["id"], "ci")
         self.assertEqual(self.tools.pushes, 1)
 
+    def test_the_command_that_merges_the_base_runs_nothing_in_its_name(self):
+        self.tools.tips, self.tools.ancestor = {"main": "base"}, False
+        run = self.start()
+        run.base = NASTY
+        run = self.agent_says(run, "FIXED")
+        self.assertEqual(told(run.reason), (["got"], ["merge", f"refs/remotes/origin/{NASTY}"]))
+
     def test_the_base_to_merge_is_the_one_there_when_the_fix_started(self):
         self.tools.tips = {"main": "then"}
         run = self.start()
@@ -926,6 +950,14 @@ class MovedBeforeThePush(OnAPr):
         self.assertEqual(lead.stopped(run), "")
         with self.assertRaises(KeyError):
             self.engine.accept(run)
+
+    def test_the_command_that_merges_the_prs_head_runs_nothing_in_the_name(self):
+        self.on(NASTY)
+        run = self.start()
+        self.update()
+        self.tools.merge_fails = True
+        run = self.agent_says(run, "FIXED")
+        self.assertEqual(told(run.reason), (["got"], ["merge", f"refs/remotes/origin/{NASTY}"]))
 
     def test_a_head_workshop_didnt_record_stops_before_anything_is_pushed(self):
         for branch in self.BRANCHES:
@@ -2548,6 +2580,23 @@ class Stacked(Case):
         run = self.engine.restack(run)
         self.assertEqual(run.status, "parked")
         self.assertIn("conflict again. Run git rebase --onto refs/remotes/origin/workshop/de-0 abc123 in ", run.reason)
+
+    def conflicted_onto(self, branch, restacks=0):
+        run = self.stacked()
+        self.below(branch=branch)
+        run.pipeline["steps"] += [dict(RESTACK_STEP)] * restacks
+        self.tools.tips = {branch: "new"}
+        self.tools.ancestor, self.tools.conflict = False, True
+        return self.engine.restack(run)
+
+    def test_the_command_to_paste_after_repeated_conflicts_runs_nothing_in_the_name(self):
+        run = self.conflicted_onto(NASTY, RESTACKS)
+        self.assertEqual(told(run.reason), (["got"], ["rebase", "--onto", f"refs/remotes/origin/{NASTY}", "abc123"]))
+
+    def test_the_command_an_agent_runs_to_move_the_branch_runs_nothing_in_the_name(self):
+        self.conflicted_onto(NASTY)
+        fetch = ["fetch", "--no-tags", "origin", f"+refs/heads/{NASTY}:refs/remotes/origin/{NASTY}"]
+        self.assertEqual(pasted((self.kept() / "onto.md").read_text(encoding="utf-8")), (["got"], fetch + ["rebase", "--onto", f"refs/remotes/origin/{NASTY}", "abc123"]))
 
     def test_a_closed_pr_below_stops_it(self):
         run = self.stacked()
