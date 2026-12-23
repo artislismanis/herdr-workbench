@@ -10,6 +10,7 @@ from .store import stamp
 
 RECENT_DAYS = 7
 BY_ID = 100  # the most GitHub takes in one `nodes`
+SAID_MOST = 1500  # threads, so a poll stays under half its old points: features/github_limit.md
 COMMENTS = 10  # GitHub prices a query by what it could return, so these sizes are what one poll costs from the hourly limit
 FAILING = ("FAILURE", "ERROR")
 FIELDS = """
@@ -167,7 +168,7 @@ def with_said(prs: list[dict[str, Any]]) -> None:
             if "comments" not in thread:
                 thread["comments"] = {"nodes": []}
                 threads.setdefault(thread["id"], []).append(thread)
-    ids = list(threads)
+    ids = list(threads)[:SAID_MOST]
     for at in range(0, len(ids), BY_ID):
         said = ask(f"nodes(ids: {json.dumps(ids[at:at + BY_ID])}) {{ ... on PullRequestReviewThread {{ id comments(first: 3) {{ nodes {{ body: bodyText author {{ login }} }} }} }} }}\n")
         for node in filter(None, said["nodes"]):
@@ -185,7 +186,8 @@ def fetch(scope: str, now: float, asked: dict[str, float] | None = None, chat_on
     with ThreadPoolExecutor(len(bodies)) as pool:
         replies = pool.map(lambda body: ask(f"viewer {{ login }}\n{body}", FIELDS), bodies)
     data = {key: value for reply in replies for key, value in reply.items()}
-    with_said([pr for alias in parts for pr in data[alias]["nodes"]] + [pr for n in range(len(asked)) if (pr := data[f"asked{n}"])])
+    shown = {alias: data[alias]["nodes"] for alias in parts} | {"asked": [pr for n in range(len(asked)) if (pr := data[f"asked{n}"])]}
+    with_said([pr for alias in sorted(shown, key=lambda alias: alias.startswith("merged")) for pr in shown[alias]])
     me = data["viewer"]["login"]
     requested = set() if chat_only else {pr["url"] for pr in data["requested"]["nodes"]}
     found: dict[str, dict[str, Any]] = {}

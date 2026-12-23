@@ -149,6 +149,7 @@ class Run:
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
     signed: str = ""  # the sign-off last commented on the ticket, so it isn't commented twice
     github_until: float = 0.0  # set while a step waits for GitHub's hourly limit: features/github_limit.md
+    ci_owed: bool = False  # a push is out and its ci command waits for that limit
     cut_step: str = ""  # the step that has had its one retry after a cut-off
     adr_note: str = ""  # what the builder is told once workshop has committed the agreed glossary and ADRs, which it does once
     pane_mark: str = ""  # a fingerprint of the agent's pane and branch head, last read while herdr said it was working

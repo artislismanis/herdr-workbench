@@ -8,7 +8,7 @@ A refused call gets one more try after a few seconds. A second refusal starts th
 
 The wait also ends when GitHub resets the limit. It lasts an hour where that time is unknown or further off. `gh api rate_limit` can show points left while GitHub still refuses, so it can't end the wait.
 
-- Workshop and your `workshop` commands send GitHub nothing else, apart from the free `gh api rate_limit`. Your own `gh` runs as usual.
+- `workshop doctor` asks GitHub for most of its checks, and your own `gh` runs as usual. Workshop and other `workshop` commands send nothing else but the free `gh api rate_limit`.
 - A run with a step that needs GitHub stays `running`. `workshop status` gives the latest end of the wait.
 - A saved merge is kept, and merges after the wait.
 - Comments and moves on GitHub tickets go later. The wait uses up none of their tries.
@@ -26,4 +26,10 @@ Once an hour, a tick logs a `github_points` event. GitHub limits REST and GraphQ
 | `command` | Other calls of your commands |
 | `unplaced` | Points GitHub counted beyond those of the callers above |
 
-A caller can have used more points than it shows. Only the queries for the lists of PRs ask GitHub what they cost, and any other call counts 1. `unplaced` holds calls of your agents, your own `gh` and other machines, but misses points used between a tick and a reset.
+A caller can have used more points than it shows. Only the queries for the lists of PRs ask GitHub what they cost, and any other call counts 1.
+
+`unplaced` holds calls of your agents, `workshop doctor`, your own `gh` and other machines. It misses points used between a tick and a reset.
+
+## A poll of the PR lists has a cap
+
+One poll reads the words of 1500 review threads at most. Past that cap, threads of merged PRs are the first with no words. You see only the file and line of those.

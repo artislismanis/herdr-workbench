@@ -167,12 +167,13 @@ class Fetch(unittest.TestCase):
                 ids = json.loads(re.search(r"nodes\(ids: (\[.*?\])\)", sent[-1])[1])
                 return {"data": {"nodes": [{"id": i, "comments": {"nodes": [{"body": i, "author": None}]}} for i in ids]}}
             name = re.search(r"(\w+): search", sent[-1])[1]
-            threads = [[{"id": f"{name}-{n}-{t}", "isResolved": False, "path": "a", "line": 1} for t in range(10)] for n in range(25)]
+            threads = [[{"id": f"{name}-{n}-{t}", "isResolved": False, "path": "a", "line": 1} for t in range(30)] for n in range(25)]  # as full as the queries allow
             return {"data": {"viewer": {"login": ME}, name: {"nodes": [pr(url=f"{name}-{n}") | {"reviewThreads": {"nodes": of}} for n, of in enumerate(threads)]}}}
 
         with mock.patch("workshop.prs.run_json", side_effect=reply):
             found = {p["url"]: p for p in fetch("", 0.0)}
         self.assertEqual(found["mine-3"]["discussion"][9]["said"], [{"who": "ghost", "text": "mine-3-9"}])
+        self.assertEqual(found["merged_mine-3"]["discussion"][9]["said"], [])  # merged PRs go without first
         self.assertLess(sum(map(price, sent)), 45 / 2)
 
     def test_a_pr_found_twice_shows_once_and_keeps_the_request(self):

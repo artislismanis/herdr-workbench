@@ -588,6 +588,8 @@ class Planning:
                 run.reviewed = run.reviewed if self.tools.contains(path, run.reviewed) else ""
             self._write_brief(run)
             self.store.event(run, "worktree", path=run.worktree)
+        if not (self.store.files(run) / "brief.md").exists():  # the ticket read above can be refused after the worktree is noted
+            self._write_brief(run)
         if run.resolving and not run.start:
             self._checked_out(run, Path(run.worktree))
         elif run.on_a_pr and not run.start:  # what a drop counts this run's commits from

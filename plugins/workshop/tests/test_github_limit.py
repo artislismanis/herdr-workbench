@@ -8,6 +8,7 @@ import os
 import unittest
 from unittest import mock
 
+import test_engine_keeping
 import test_engine_planning
 import test_land
 from fakes import Case
@@ -89,7 +90,9 @@ class Waits(FakeGitHub, Case):
         self.limit()
         run = self.start()
         self.assertEqual(run.phase, "")
-        self.assertEqual(self.waits_then_goes_on(run).phase, "prompted")
+        run = self.waits_then_goes_on(run)
+        self.assertEqual(run.phase, "prompted")
+        self.assertTrue((self.engine.store.files(run) / "brief.md").exists())  # the agent is told to read it
 
     def test_a_draft_pr_step_waits_too(self):
         self.limit()
@@ -230,7 +233,38 @@ for name in [name for name in dir(test_engine_planning.Prepare) if name.startswi
     setattr(SignOff, name, None)  # its tests run in test_engine_planning.py
 
 
+class CiCommand(FakeGitHub, test_engine_keeping.FixingCi):
+    def test_a_refusal_right_after_the_push_still_starts_it(self):
+        real, met = self.tools.pr_state, []
+
+        def refused_once(url, fresh=False):
+            if self.tools.pushes and not met:
+                met.append(url)
+                self.tools.behind = 0  # the push went out, so nothing is left to push
+                raise shell.Limited("used up")
+            return real(url, fresh)
+
+        self.tools.pr_state = refused_once
+        run = self.agent_says(self.start(commands={"ci": "make ci"}), "FIXED")
+        self.assertEqual((run.status, met, self.tools.ci_started), ("running", [self.URL], []), run.reason)
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.phase, self.tools.ci_started), ("running", "pushed", [("make ci", "their-branch")]), run.reason)
+
+
+for name in [name for name in dir(test_engine_keeping.FixingCi) if name.startswith("test_")]:
+    setattr(CiCommand, name, None)  # its tests run in test_engine_keeping.py
+
+
 class Points(FakeGitHub, Case):
+    def test_a_broken_state_file_counts_as_empty(self):
+        self.github()
+        board = Board(self.engine, {"repos": {}}, lambda: self.now)
+        for text in ("null", "[]", '{"hold": null}'):
+            with self.subTest(text=text), mock.patch("workshop.board.usage_line", return_value=[]):
+                (self.root / "state" / "github.json").write_text(text)
+                self.assertNotIn("hourly limit", "".join(span.text for span in board.status().spans))
+                self.assertEqual(shell.run("gh", "issue", "view", "1"), "{}\n")
+
     def test_the_hourly_entry_splits_them_by_caller_and_keeps_the_rest_apart(self):
         self.github()
         meter = shell.METER
@@ -248,6 +282,15 @@ class Points(FakeGitHub, Case):
         self.counted(60, 3)
         self.now += 1800
         self.assertEqual(meter.entry(), {"graphql": {"tick": 7, "step": 1, "unplaced": 52}, "rest": {"step": 1, "unplaced": 2}})
+
+    def test_calls_before_the_first_look_take_nothing_off_unplaced(self):
+        self.github()
+        shell.run("gh", "issue", "view", "1")
+        self.counted(40, 0)
+        shell.METER.entry()
+        self.counted(90, 0)
+        self.now += 3600
+        self.assertEqual(shell.METER.entry()["graphql"], {"command": 1, "unplaced": 50})
 
     def test_the_tick_logs_the_entry(self):
         from workshop.features import github_limit

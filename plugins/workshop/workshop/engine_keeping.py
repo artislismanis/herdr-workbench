@@ -254,6 +254,10 @@ class Keeping:
             if alone:
                 self.store.event(run, "lead_acted", act="fix", pr=run.pr)
             return
+        if run.ci_owed:  # GitHub's limit refused the call just ahead of the command
+            self._start_draft_ci(run, work)
+            run.started_at = self.clock()
+            return
         if self.clock() - run.started_at < CI_SETTLE:
             return
         health = self.tools.health(run.pr)
@@ -566,9 +570,15 @@ class Keeping:
 
     def _start_draft_ci(self, run: Run, work: Path) -> None:
         """Some repos' CI skips drafts. Their ci command starts it, so a draft meets the bar a ready PR does."""
-        if (start := run.commands.get("ci")) and self.tools.pr_state(run.pr)["isDraft"]:
-            self.tools.start_ci(start, work, run.branch)
-            self.store.event(run, "ci_started")
+        try:
+            if (start := run.commands.get("ci")) and self.tools.pr_state(run.pr)["isDraft"]:
+                self.tools.start_ci(start, work, run.branch)
+                self.store.event(run, "ci_started")
+        except Limited as held:  # the push is out, so the caller carries on and `_ci` comes back to the command
+            run.ci_owed = True
+            self._wait_for_github(run, held)
+            return
+        run.ci_owed = False
 
     def _push_fix(self, run: Run, work: Path, theirs: bool) -> None:
         """A fix's push counts against its issue on a watched PR, however the fix was started, and says how to undo it."""

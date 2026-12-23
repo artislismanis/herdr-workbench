@@ -43,9 +43,10 @@ class Meter:
 
     def read(self) -> dict[str, Any]:
         try:
-            return json.loads((self.root / FILE).read_text(encoding="utf-8"))
+            found = json.loads((self.root / FILE).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
+        return found if isinstance(found, dict) and isinstance(found.get("hold", {}), dict) else {}
 
     @contextlib.contextmanager
     def _changing(self) -> Iterator[dict[str, Any]]:
@@ -125,7 +126,9 @@ class Meter:
             for label, pool in limits.items():
                 if before := seen.get(label):
                     gained = pool["used"] - before["used"] if pool["reset"] == before["reset"] else pool["used"]
-                    used[label] = used.get(label, 0) + max(gained, 0)
+                else:  # or calls placed before the first look come off `unplaced`
+                    gained = sum(state.get("spent", {}).get(label, {}).values())
+                used[label] = used.get(label, 0) + max(gained, 0)
                 seen[label] = {"used": pool["used"], "reset": pool["reset"]}
             if now - since < HOUR:
                 return {}
