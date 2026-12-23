@@ -62,30 +62,32 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
     checks = engine.tools.commit_checks(slug, entry["commit"]) if entry["commit"] else []
     own = [c for c in checks if c["name"] not in entry.get("lifted", [])]
     stopped = entry["red"]
-    if gone := set(stopped) - {c["name"] for c in own if c["state"] in (*RAN, *BASE_RED)}:
+    if gone := set(stopped) - {c["name"] for c in own if c["state"] in (*RAN, *BASE_RED) or unfinished([c])}:
         # A stop can name a job that's left out of the checks. Absence alone lifts nothing, so ask which were.
         ignored = gone & engine.tools.ignored_checks(slug, entry["commit"])
         stopped = [name for name in stopped if name not in ignored]
     red = sorted({*stopped, *(c["name"] for c in own if c["state"] in BASE_RED)})
-    entry["red"] = stopped
     if red:
         if lifts(own, red):
             entry["red"], entry["done"] = [], over
             return
-        if entry["red"] and red != entry["red"]:
+        if stopped and red != stopped:
             entry["red"] = red  # before the tip read, which can fail
             note_red(engine, url, entry, red)
             engine.store.write(BASES, records)  # first, so it's noted once
+        elif stopped:
+            entry["red"] = stopped
         tip = engine.tools.commit_sha(slug, entry["branch"])
         if tip != entry["commit"] and lifts(engine.tools.commit_checks(slug, tip), red):
             lift(entry, red)
             return
-        if not entry["red"]:
+        if not stopped:
             entry["red"], entry["done"], entry["red_at"] = red, True, engine.clock()
             note_red(engine, url, entry, red)
             engine.store.write(BASES, records)  # first, so you're told once
             engine.tools.notify(f"Workshop: {entry['branch']} is red after #{url.rsplit('/', 1)[-1]}", f"{', '.join(red)} failed on the merge commit: {url}")
         return
+    entry["red"] = []
     entry["done"] = over and not unfinished(own)  # GitHub lists some checks late, so a short list is not all of them
     if age >= CI_SETTLE:
         for other in records.values():

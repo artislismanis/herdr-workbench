@@ -19,7 +19,7 @@ from test_board_regression import Standing as BoardCase  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 from workshop import __main__ as cli  # noqa: E402
-from workshop.basewatch import LAG  # noqa: E402
+from workshop.basewatch import LAG, look  # noqa: E402
 from workshop.board import OPERATE  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
 from workshop.engine_base import BASES, CI_MINUTES, CI_SETTLE, MERGING  # noqa: E402
@@ -642,6 +642,32 @@ class DependabotStop(Base):
         with self.on_the_base(job(1), job(2, "test", "success")):
             self.merge(TWO)
         self.assertEqual(self.merged, [ONE, TWO])
+
+    def test_a_failed_tip_read_keeps_a_red_check_that_replaces_the_job(self):
+        self.stopped_for("Dependabot")
+        tip = self.engine.tools.commit_sha.side_effect
+        with self.on_the_base(job(1), job(2, "test")):
+            self.engine.tools.commit_sha.side_effect = ToolError("offline")
+            look(self.engine)
+            self.engine.tools.commit_sha.side_effect = tip
+            look(self.engine)
+        self.assertEqual(self.engine.store.read(BASES)[ONE]["red"], ["test"])
+        self.assertEqual(self.reds(), [["test"]])
+        self.engine.tools.notify.assert_called_once()
+
+    def test_a_newer_commit_lifts_it_though_a_job_failed_there(self):
+        self.stopped_for("test")
+        self.engine.tools.commit_sha.side_effect = lambda slug, ref: "tip"
+        commits = {"merge1": [job(2, "test")], "tip": [job(1), job(4, "test", "success")]}
+        with github(commits, {1: DEPENDABOT, 2: OWN, 4: OWN}):
+            look(self.engine)
+        self.assertEqual(self.engine.store.read(BASES).get(ONE, {}).get("red", []), [])
+
+    def test_a_rerun_of_the_red_check_asks_nothing_more(self):
+        self.stopped_for("test")
+        with self.on_the_base(job(2, "test", None) | {"status": "in_progress"}):
+            look(self.engine)
+        self.engine.tools.ignored_checks.assert_not_called()
 
     def test_a_check_of_the_repo_that_is_only_absent_lifts_nothing(self):
         self.stopped_for("test")
