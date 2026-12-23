@@ -429,6 +429,8 @@ def begin_check(engine: Engine, cfg: dict[str, Any], delivery: Run, head: str) -
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
     key = f"check-{delivery.key}"
+    if engine.store.exists(name, key) and not engine.store.load(name, key).check_of:
+        raise Park(f"The second check of {delivery.key} needs the run name {key}, which another run has.")
     source = CheckSource(path, lambda: make_source(name, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key))
     pipeline = load("second-check", path, name)
     run = engine.start(name, key, path, delivery.base, pipeline, source, restart=engine.store.exists(name, key), commands=repo.get("commands"), independent=True, check_of=delivery.key, commit=head)
