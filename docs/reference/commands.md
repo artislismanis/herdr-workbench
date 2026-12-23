@@ -114,6 +114,8 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop hold`: Puts a stopped run [on hold](../../plugins/workshop/workshop/features/hold.md) with a reason, so the tick leaves it alone. `workshop hold off` ends it.
 
+`workshop note`: [Gives a run at work your guidance](../../plugins/workshop/workshop/features/note.md), and the run carries on. `--stop` ends its step too. Once there is a plan, `--no-done-line` or `--done-line` says whether the note changes a done line.
+
 `workshop cause`: Tags why your latest self-review send-back came back, from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, one or several. A word outside the list counts as `other`. With no cause, a cheap read of your note suggests one and prints the command that confirms it. The send-back never waits on this. `stats` counts the causes.
 
 ### Merging and PRs
@@ -154,7 +156,7 @@ A `<key>` can also be `repo/key`, as the board names runs, which you need when t
 
 `status`, `needs-you`, `explain`, `list` and `stats` take `--json`, before or after their other words, and print one JSON object. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
 
-Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on`, `held_since` and `hold_reason`.
+Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on`, `held_since`, `hold_reason` and `unread_note`.
 
 | Command | Top-level keys | Each entry |
 |---|---|---|

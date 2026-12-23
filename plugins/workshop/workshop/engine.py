@@ -158,6 +158,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def advance(self, run: Run) -> Run:
         """Move a run as far as it can go now. Parked and finished runs stay put."""
+        from .features import note as guidance  # here, as `workshop update` loads no feature file
+
         while run.status == "running":
             if run.queued_at or run.wake_at > self.clock():
                 break
@@ -173,7 +175,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             step = run.current
             if step is None:
                 try:
-                    if self._reviews_hold(run, step):
+                    if self._reviews_hold(run, step) or guidance.back_to_build(self, run, step):
                         self.save(run)
                         continue
                     self._finish(run)
@@ -210,8 +212,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
-                if run.phase == "" and self._reviews_hold(run, step):
-                    pass  # the run is at a review again, or stopped on one
+                if run.phase == "" and (self._reviews_hold(run, step) or guidance.back_to_build(self, run, step)):
+                    pass  # the run is at a review or a build again, or stopped on one
                 elif step["kind"] == "agent":
                     self._agent(run, step)
                 elif step["kind"] == "command":

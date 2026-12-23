@@ -91,6 +91,8 @@ Press `a` on anything stopped for you. A card opens at the bottom with a short b
 
 `workshop needs-you` numbers each open decision. `workshop decide <number> <choice>` answers one without the board. Name numbers in the Lead chat and the Lead does this for you. See [the list of open decisions](../../plugins/workshop/workshop/features/asks.md).
 
+You can [steer a run while it works](../../plugins/workshop/workshop/features/note.md) with `workshop note`. A builder hears the note at once. In any other step it waits for the next build. Where the reviews pass and a note is unread, the run goes back to the builder. `--stop` ends the step and stops the run for you. A note that changes a done line sends the run to `acceptance-tests` first.
+
 An answer or retry note goes to a live agent even with every slot full. More than `max_active` runs can then be going until some stop or finish.
 
 With every slot full, an answer waits if its step needs a new agent. It also waits if herdr can't say the agent is alive. Workshop keeps it in `answers.md`, and `workshop status` says `answer queued, waiting for a free slot`.

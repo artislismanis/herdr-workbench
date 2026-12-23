@@ -33,7 +33,7 @@ PRs of others that wait for the person's review are not in `needs-you`. They are
 
 Read only, free to run: `status`, `needs-you`, `explain`, `list`, `stats`.
 
-Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `decide`, `ask`, `hold`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `apply-edit`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
+Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `decide`, `ask`, `hold`, `note`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `apply-edit`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
 
 Spends tokens or changes state without speaking for anyone. Leave these to the timer and the board: `refresh`, `size`, `ci`, `pr-context`, `doctor` (without `--no-launch`), `sample`, `tick`, `advance`.
 
@@ -52,6 +52,13 @@ See `docs/reference/commands.md` in the `herdr-workshop` repo.
 - A queued ticket skipped for shared files or `max_open_prs` starts by itself once clear.
 
 `drop`, `answer` and `retry` need a stopped or held run. `answer` and `retry` refuse a run held for shared files or usage. `drop` refuses a usage hold.
+
+`note` is for a run at work:
+
+- `workshop note <repo>/<key> "<text>"` gives it guidance, and the run carries on. Use it where the agent can take the note and keep its work.
+- Add `--stop` where the work in hand is wrong or wasted. It ends the step and stops the run. End that stop with `answer` at an agent step and `retry` at any other.
+- Once the run has a plan, say whether the note changes a done line. Pass `--no-done-line`, or `--done-line <n> "<new line>"`. A changed line gets new tests before the build goes on.
+- `unread_note` in `status --json` is true until a builder has read the note.
 
 ## Reading a run's pane
 
