@@ -22,7 +22,7 @@ from .pipeline import shipped
 from .prs import FAILING
 from .review import section
 from .settle import Hold, asleep
-from .store import Run, Store, stamp
+from .store import Run, Store, read_state, stamp
 from .tools import SHARED_SETTINGS
 from .throttle import DEFAULTS, Hours, ahead, hours_of, working
 from .usage import DAY, KEEP_DAYS, by_load, outlook, top, totals, week_cost
@@ -61,7 +61,7 @@ TICKET_LINES = 8  # of the ticket under Needs you. All of it is in brief.md
 FINDINGS = 12  # lines of a stopped step's findings in the detail. The whole report is a click away
 BAD_VERDICTS = ("CHANGES_NEEDED", "BLOCKED", "FAILED")
 COMPANIONS = ("notes.json", "replies.json", "proposals.json")  # what the last agent writes beside its report, round by round
-FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "security-notes.json": "line notes", "ask.md": "the open question", EDIT_FILE: "a protected file's diff", REFUSED_EDIT: "a diff not applied", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
+FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "security-notes.json": "line notes", "design-note.md": "design note", "ask.md": "the open question", EDIT_FILE: "a protected file's diff", REFUSED_EDIT: "a diff not applied", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
 LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It clears within the hour."
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
@@ -254,7 +254,7 @@ def stage_state(run: Run, indexes: list[int]) -> tuple[str, str, str]:
 
 def moved_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], str]:
     """When each run last moved, which its age counts from. What you did is left out, as a talk leaves it stopped."""
-    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped", "board_ask") and not e.get("scorer")}  # the watch and the scorers change nothing you're waiting to do
+    return {(e["repo"], e["key"]): e["at"] for e in events if e["type"] not in ("intervened", "watching", "watch_stopped", "board_ask", "decided") and not e.get("scorer")}  # the watch and the scorers change nothing you're waiting to do
 
 
 def stopped_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], float]:
@@ -264,7 +264,7 @@ def stopped_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], float]:
 
 def recent(events: list[dict[str, Any]], count: int) -> list[Line]:
     lines = []
-    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow", "watch_read", "finding", "scored", "board_ask", "board_session")][-count:]):
+    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow", "watch_read", "finding", "scored", "board_ask", "board_session", "decided")][-count:]):
         style = "red" if e["type"] in BAD_EVENTS else "green" if e["type"] in GOOD_EVENTS or e.get("state") == "done" else "dim"
         what = " ".join(part for part in (e["type"] if e["type"] != "step" else "", e.get("step", ""), e.get("state", "")) if part)
         what += f" by {e['by']}, not approved" if e["type"] == "merged" and not e.get("approved") else ""
@@ -401,7 +401,7 @@ def lead_view(events: list[dict[str, Any]], now: float, width: int) -> list[Line
     """What the lead agent did this week: the questions it answered from your decisions, the stops it retried, and those it left you."""
     recent = lambda e, days: now - stamp(e["at"]) < days * 86400  # noqa: E731
     week = [e for e in events if e["type"] in ("lead_answered", "lead_retried", "lead_left") and recent(e, 7)]
-    today = sum(e.get("usd", 0) for e in events if e["type"] == "spent" and e.get("step") == "lead" and recent(e, 1))
+    today = sum(e.get("usd", 0) for e in events if e["type"] == "spent" and e.get("step") in ("lead", "lead-stops") and recent(e, 1))
     if not week and not today:
         return []
     answered, retried = (sum(e["type"] == kind for e in week) for kind in ("lead_answered", "lead_retried"))
@@ -521,7 +521,7 @@ def ticket_view(ticket: str, item: dict[str, Any], skipped: dict[str, str], widt
     """A card on the Backlog, opened: enough to decide whether to prepare it now."""
     lines = [*wrapped(f"{ticket}  {item['title']}", width, "bold"), *wrapped(f"Ticket: {item['url']}", width), Line([Span(f" {item['column']} ", f"on-{COLUMN_COLOURS[item['column']]}")])]
     lines += wrapped(f"Skipped: {skipped[ticket]}", width, "yellow") if ticket in skipped else []
-    steps = {"new": "p asks its size first, then starts any talk it needs, with the agent beside you.", "queued": "It's queued, so delivery picks it up in turn. p asks again if you want to change it."}
+    steps = {"new": "p asks its size first, then starts any talk it needs, with the agent beside you.", "designed": "Q queues it. p starts a talk about its place in the queue.", "queued": "It's queued, so delivery picks it up in turn. p asks again if you want to change it."}
     step = steps.get(item["column"], "p starts the next Prepare talk on it, with the agent beside you.")
     return [*lines, plain(), Line([Span("▌ Next", "yellow")]), *(plain("  " + part.text) for part in wrapped(step, width - 2))]
 
@@ -661,12 +661,12 @@ class Standing:
     @classmethod
     def of(cls, store: Store, reviewable: Callable[[Run], bool], now: float, hours: float = DONE_HOURS) -> "Standing":
         """From the files alone, as `needs-you`, the reminders and the sidebar read it."""
-        return cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=store.read(BASES))
+        return cls(store.all(), read_state(store, SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=read_state(store, BASES))
 
     @classmethod
     def settled_in(cls, store: Store, now: float, hours: float = DONE_HOURS) -> set[tuple[str, str]]:
         """Only which runs have settled, for the count of what waits on you."""
-        return set(cls(store.all(), store.read(SNAPSHOT).get("prs", {}).get("items", []), lambda run: False, store.history(), now, settle.load(store), hours, rows=False).settled)
+        return set(cls(store.all(), read_state(store, SNAPSHOT).get("prs", {}).get("items", []), lambda run: False, store.history(), now, settle.load(store), hours, rows=False).settled)
 
     def keep(self, store: Store) -> None:
         """What it found settled stays settled, and a snooze that has ended or a settle that has lapsed goes."""
@@ -1047,7 +1047,8 @@ def needs_you(run: Run, report: str, width: int, suggest: str = "") -> list[Line
     if run.edit_digest:  # all of it, as nothing a person says yes to may be left out
         items = [*run.reason.splitlines(), "", *report.splitlines()]
     lines += [plain("  " + part.text) for item in items for part in (wrapped(item, width - 2) or [plain()])]
-    return lines + ([plain(), Line([Span("▌ The lead agent suggests", "dim")]), *(plain("  " + part.text) for part in wrapped(suggest, width - 2))] if suggest else [])
+    head = [] if suggest.startswith("The lead agent ") else [Line([Span("▌ The lead agent suggests", "dim")])]  # the retry line names it, and suggests nothing
+    return lines + ([plain(), *head, *(plain("  " + part.text) for part in wrapped(suggest, width - 2))] if suggest else [])
 
 
 def ticket_context(brief: str, width: int) -> list[Line]:
@@ -1154,7 +1155,7 @@ RUN_FILES = (  # written mid-run: they sit with the step running at their last w
     "feedback.md", "ask.md", EDIT_FILE, REFUSED_EDIT, "lead.json", MERGES, MERGE_HEADS, "findings.json", "finding-tests.md", "finding-tests.json", "release.md", "sweep.md",
     "acceptance-tests.md", "fix-conflict.md", "proposals-answered.json", CHECKED, "published.md", PLACES, "links.json", "parts.json", "handoffs.json", "settings.local.changed.json",
     "copilot-replies.json", PR_BODY, "fix-pr.json", "follow-up.md",
-    "draft.md", "annotations.md", "talk-settings.json",
+    "draft.md", "annotations.md", "talk-settings.json", "design-note.md",
 )
 NEXT_FILES = ("standards.md", "rubric.md", "glossary.md", "rounds.md", "rounds-earlier.md", "rounds.json", "departures.md", "disputed.md")  # written as a prompt is built, before its step logs `running`
 EVENT_FILES = {"lead.json": ("lead_left", "lead_answered", "lead_retried"), "answers.md": ("answered",)}  # about the step running when this last happened

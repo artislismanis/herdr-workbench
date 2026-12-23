@@ -23,7 +23,7 @@ SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "operate-wor
 # Commands that read, or that workshop's timer and the board run, or that only open something. None acts for the person.
 NOT_ACTING = {"tick", "advance", "status", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "stats", "refresh", "board", "open-board", "lead", "session-token", "acting-guard", "reset-auto", "help", "events"}
 WORDINGS = (("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'), ("cd /w && ", ""))
-EXAMPLE = {"cause": "r/5 flaky", "finish": "", "schedule": "", "update": "", "decisions": "go 1", "digest": "no 2", "reconcile": "apply 3", "workstream": "on r/5", "follow-ups": "file 1"}
+EXAMPLE = {"cause": "r/5 flaky", "finish": "", "schedule": "", "update": "", "decisions": "go 1", "digest": "no 2", "reconcile": "apply 3", "workstream": "on r/5", "follow-ups": "file 1", "focus": "--top r/5"}
 
 
 def deny() -> list[str]:
@@ -38,7 +38,7 @@ class Skill(unittest.TestCase):
     def test_every_command_the_skill_says_acts_is_refused_but_follow_up(self):
         line = next(l for l in SKILL.read_text().splitlines() if l.startswith("Acts for the person"))
         named = set(re.findall(r"`([a-z-]+)`", line.split(":", 1)[1]))
-        self.assertEqual(named - {"follow-up", "reset-auto", "queue", "apply-edit"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups"})  # follow-ups is the lead's, and the skill is not changed here
+        self.assertEqual(named - {"follow-up", "reset-auto", "queue", "apply-edit", "decide", "ask"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups", "focus"})  # follow-ups and focus --top are the lead's, and the skill is not changed here
         for name in named - {"follow-up"}:
             self.assertTrue(refused(deny(), "Bash", typed(name)), name)
 
@@ -58,9 +58,15 @@ class Wordings(unittest.TestCase):
                 self.assertTrue(refused(deny(), "Bash", command), command)
 
     def test_what_reads_and_what_a_person_asked_for_still_runs(self):
-        for command in ("workshop status --json", "workshop explain --json r/5", "workshop pr-context r/5", "workshop ci r/5", "workshop answers", "workshop decisions", "workshop digest", "workshop reconcile", "workshop follow-ups --json", "workshop cause r/5", "workshop follow-up 5 /runs/r--5/follow-up.md",
+        for command in ("workshop status --json", "workshop explain --json r/5", "workshop pr-context r/5", "workshop ci r/5", "workshop answers", "workshop decisions", "workshop digest", "workshop reconcile", "workshop follow-ups --json", "workshop cause r/5", "workshop focus", "workshop focus --json", "workshop follow-up 5 /runs/r--5/follow-up.md",
                         'grep -rn "workshop approve" .', "rg 'workshop merge' docs", 'git commit -m "Deny workshop approve to run agents"'):
             self.assertEqual(refused(deny(), "Bash", command), [], command)
+
+    def test_a_run_agent_is_refused_the_commands_on_the_list_of_decisions_and_the_lead_is_not(self):
+        lead = agent_settings(prepare=False, acting=False)["permissions"]["deny"]
+        for command in ("workshop decide 3 yes", "workshop ask /w/card.md", "workshop ask drop 3", "workshop focus --top r/5", "workshop focus --json --top r/5"):
+            self.assertTrue(refused(deny(), "Bash", command), command)
+            self.assertEqual(refused(lead, "Bash", command), [], command)
 
     def test_an_assignment_anywhere_before_an_acting_command_is_refused(self):
         starts = ("true & FOO=1", "do FOO=1", "if FOO=1", "! FOO=1", ">/dev/null FOO=1", "A[0]=1", "FOO=1 sudo", "FOO=1 exec", "FOO=1 setsid")
@@ -85,6 +91,15 @@ class Wordings(unittest.TestCase):
                         self.assertEqual(bool(refused(deny(), "Bash", command)), denied, command)
                         self.assertEqual(tools.refuses_acting(command), denied, command)
             self.assertTrue(refused(tools.read_only_rules(), "Bash", "workshop sta"))
+
+    def test_an_unmarked_feature_command_is_refused_with_a_redirect_or_an_ampersand_on_it(self):
+        module = SimpleNamespace(__name__="workshop.features.odd", COMMANDS={"sta": features.Command("sta", 0, print), "status-of": features.Command("status-of", 0, print, reads=True)})
+        with mock.patch.object(features, "modules", return_value=[module]):
+            for name, denied in (("sta", True), ("status-of", False)):
+                for after in (">out", "<in", "&", "\tx"):
+                    command = f"workshop {name}{after}"
+                    self.assertEqual(bool(refused(deny(), "Bash", command)), denied, command)
+                    self.assertEqual(tools.refuses_acting(command), denied, command)
 
     def test_allow_lifts_a_rule_it_holds(self):
         with mock.patch.object(tools, "AGENT_ALLOW", ["workshop approve"]):

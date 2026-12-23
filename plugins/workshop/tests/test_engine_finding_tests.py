@@ -12,6 +12,8 @@ PATH = "tests/test_f1.py"
 
 
 class FindingTests(Case):
+    writes_notes = True
+
     def setUp(self):
         super().setUp()
         self.tools.read_file = lambda path: path.read_text() if path.is_file() else None  # the copies and the checkout are real files here
@@ -62,6 +64,14 @@ class FindingTests(Case):
         self.assertIn("Another reviewer sent it back", again)
         self.assertIn("finding-tests/<id>/<path>", again)
 
+    def test_both_review_prompts_say_to_follow_the_repos_test_rules(self):
+        run = self.ran(self.ran(self.rework_and_land(self.review()), 1), 0)
+        first = next(text for _, text in self.tools.prompts if "independent reviewer" in text)
+        for sent in (first, self.tools.prompts[-1][1]):
+            self.assertIn("Follow them all, any on the first import included", sent)
+            self.assertIn("read the rules this repo has for tests", sent)
+        self.assertEqual(run.current["id"], "ai-review")
+
     def rework_and_land(self, run):
         self.land()
         return self.rework(run)
@@ -71,6 +81,8 @@ class FindingTests(Case):
         sent = self.tools.prompts[-1][1]
         self.assertIn(f"- F1: put `{self.copy}` at `{PATH}`, and make `TEST=tests/test_f1.py::test_lines` pass.", sent)
         self.assertIn("## Disputed", sent)
+        self.assertIn("Run each one before you end your turn", sent)
+        self.assertIn("Use the `test` command, `pytest`.", sent)
 
     def test_red_at_the_reviewed_code_then_green_passes_with_no_qa_command(self):
         run = self.rework_and_land(self.review())

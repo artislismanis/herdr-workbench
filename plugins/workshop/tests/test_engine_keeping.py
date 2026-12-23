@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import answers, lead, merging, rules, tick, transcripts, workstreams  # noqa: E402
+from workshop.tools import Uncompared  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
@@ -26,6 +27,8 @@ from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
 
 
 class FixingCi(OnAPr):
+    writes_notes = True
+
     def start(self, **extra):
         return self.engine.start("r", "ci-7", self.root, "main", load("fix-ci"), self.source, pr=self.URL, fixing=True, **extra)
 
@@ -39,6 +42,18 @@ class FixingCi(OnAPr):
         (self.engine.store.files(run) / "fix-ci.md").write_text(f"test failed: a typo\n\nVERDICT: {verdict}\n")
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)
+
+    def test_a_ci_fix_that_clashes_is_merged_unless_the_pr_sits_on_another(self):
+        for below, step in (("", "fix-conflict"), ("DE-0", "ci")):
+            with self.subTest(below=below):
+                self.setUp()
+                run = self.agent_says(self.start(), "FIXED")
+                if below:
+                    delivery = Run(repo="r", key="DE-1", repo_path=str(self.root), base="main", pipeline=load("ticket"), pr=self.URL, below=below, status="done")
+                    self.engine.save(delivery)
+                self.tools.mergeable, self.tools.tips, self.tools.absent = "CONFLICTING", {"main": "newbase"}, frozenset({"newbase"})
+                run = self.later(run)
+                self.assertEqual((run.status, run.current["id"]), ("running", step))
 
     def test_a_fix_that_weakens_a_test_is_sent_back_before_qa_or_a_push(self):
         for commands in ({}, {"qa": "make test"}):
@@ -372,6 +387,8 @@ class FixingCi(OnAPr):
 class ThreePushes(OnAPr):
     """A watched PR whose CI fixes don't work."""
 
+    writes_notes = True
+
     def setUp(self):
         super().setUp()
         self.engine.keep_watched(self.URL, fresh("r", "7", self.now))
@@ -601,6 +618,8 @@ class GoneCheckout(OnAPr):
         self.assertNotIn(delivery.pane, self.tools.closed)
 
 class FixingConflicts(OnAPr):
+    writes_notes = True
+
 
     SIDES = "## Needs you\n- app.py: main has `retry(3)`, this branch `retry(5)`. Both change the same behaviour. I'd keep 5.\n"
 
@@ -614,7 +633,8 @@ class FixingConflicts(OnAPr):
 
     def test_a_conflict_resolved_is_checked_pushed_and_watched_until_it_passes(self):
         run = self.start(commands={"qa": "make test"})
-        self.assertIn("git merge origin/main", self.tools.prompts[0][1])
+        self.assertIn("git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main", self.tools.prompts[0][1])
+        self.assertIn("git merge refs/remotes/origin/main", self.tools.prompts[0][1])
         run = self.agent_says(run, "FIXED")
         self.assertEqual((run.current["id"], self.tools.commands, self.tools.pushes), ("qa", ["make test"], 0))
         (self.engine.store.files(run) / "qa.exit").write_text("0\n")
@@ -624,6 +644,13 @@ class FixingConflicts(OnAPr):
         self.assertEqual(self.later(run).label, "green")
 
     update = FixingCi.update
+
+    def test_a_base_that_moves_into_a_new_clash_goes_back_to_the_runs_own_step(self):
+        run = self.agent_says(self.start(), "FIXED")
+        steps = [s["id"] for s in run.pipeline["steps"]]
+        self.tools.mergeable, self.tools.tips, self.tools.absent = "CONFLICTING", {"main": "newbase"}, frozenset({"newbase"})
+        run = self.later(run)
+        self.assertEqual((run.current["id"], [s["id"] for s in run.pipeline["steps"]], run.base_tip), ("fix-conflict", steps, "newbase"))
 
     def test_an_update_long_after_the_push_waits_for_its_checks_before_saying_there_are_none(self):
         run = self.agent_says(self.start(), "FIXED")
@@ -700,6 +727,7 @@ class FixingConflicts(OnAPr):
                     run = self.engine.accept(run)
                 self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
                 self.assertIn("origin/main isn't merged into this branch", run.reason)
+                self.assertIn("git merge refs/remotes/origin/main ", run.reason)
                 self.assertEqual(lead.stopped(run), "")
         self.tools.ancestor = True  # merged by hand
         self.assertEqual(self.engine.retry(run).current["id"], "ci")
@@ -853,6 +881,24 @@ class MovedBeforeThePush(OnAPr):
                 self.tools.ci = self.GREEN
                 self.assertEqual(self.later(run).label, "green")
 
+    def test_a_forged_update_or_one_that_cant_be_compared_stops_with_nothing_pushed(self):
+        def uncompared(*args):
+            raise Uncompared("no clone")
+
+        for said, forged, took_base in (("which workshop didn't put there", ("merged1",), None), ("no clone", (), uncompared)):
+            with self.subTest(said):
+                self.on("their-branch")
+                run = self.start()
+                self.update()
+                self.tools.forged = forged
+                if took_base:
+                    self.tools.took_base = took_base
+                run = self.agent_says(run, "FIXED")
+                self.assertEqual((run.status, *self.sent()), ("parked", [], 0, []))
+                self.assertIn(said, run.reason)
+                if took_base:  # the go waits, as nothing says the update is forged
+                    self.assertIn(self.URL, self.engine.store.read("merging.json"))
+
     def test_an_update_while_it_waits_at_push_it_is_merged_in_by_your_go(self):
         self.on("their-branch")
         self.tools.pr = {"isDraft": False}
@@ -989,6 +1035,8 @@ class ForgettingUpdates(OnAPr):
 
 class TicketCi(Case):
     """A delivered draft waits for green CI before it reaches you."""
+
+    writes_notes = True
 
     RED = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
     GREEN = [{"name": "test", "state": "SUCCESS", "link": "https://ci.test/2"}]
@@ -1207,6 +1255,180 @@ class TicketCi(Case):
         self.assertEqual(run.status, "parked")
         self.assertIn("test, which main requires, never started", run.reason)
 
+    BATS = [{"name": "bats", "state": "SUCCESS", "link": "https://ci.test/3"}]
+
+    def clashing(self, checks=None):
+        """A run waiting at `ci` whose PR clashes with a base tip the checkout lacks."""
+        run = self.at_partly()
+        self.tools.required, self.tools.ci = ["test"], self.BATS if checks is None else checks
+        self.tools.mergeable, self.tools.tips = "CONFLICTING", {"main": "newbase"}
+        self.tools.absent = frozenset({"newbase"})
+        self.tools.listed = lambda work, pattern: []  # no changed test for `touched` to run
+        return run
+
+    def resolved(self, run, verdict="FIXED"):
+        self.tools.absent = frozenset() if verdict == "FIXED" else self.tools.absent
+        (self.kept() / "fix-conflict.md").write_text(f"Merged.\n\nVERDICT: {verdict}\n", encoding="utf-8")
+        self.tools.statuses[run.step_agent] = "idle"
+        return self.engine.advance(run)
+
+    def qa_passes(self, run):
+        (self.kept() / "qa.exit").write_text("0\n", encoding="utf-8")
+        return self.engine.advance(run)
+
+    def test_a_clashing_pr_is_fixed_at_once_whatever_its_checks_say(self):
+        for checks in (None, [], self.RED):
+            with self.subTest(checks=checks):
+                self.setUp()
+                run = self.later(self.clashing(checks))
+                self.assertEqual((run.status, run.current["id"]), ("running", "fix-conflict"))
+                self.assertIn("git merge refs/remotes/origin/main", self.tools.prompts[-1][1])
+
+    def test_a_fixed_clash_is_checked_pushed_and_waits_for_ci_afresh(self):
+        run = self.later(self.clashing())
+        run = self.resolved(run)
+        self.assertEqual(run.current["id"], "qa")
+        pushes, self.tools.behind = self.tools.pushes, 1
+        run = self.qa_passes(run)
+        self.assertEqual((run.current["id"], run.phase, run.started_at, self.tools.pushes), ("ci", "pushed", self.now, pushes + 1))
+        self.assertEqual([s["id"] for s in run.pipeline["steps"]].count("fix-conflict"), 0)
+        self.assertEqual(run.base_tip, "")
+        self.tools.mergeable, self.tools.ci = "MERGEABLE", self.GREEN
+        self.assertEqual(self.later(run).status, "done")
+
+    def test_a_ready_pr_waits_for_your_go_before_the_merge_is_pushed(self):
+        run = self.resolved(self.later(self.clashing()))
+        pushes, self.tools.behind, self.tools.pr = self.tools.pushes, 1, {"isDraft": False}
+        run = self.qa_passes(run)
+        self.assertEqual((run.status, self.tools.pushes), ("waiting", pushes))
+        self.assertIn("The conflict fix is ready", run.reason)
+        run = self.engine.approve(run)
+        self.assertEqual((run.current["id"], run.phase, self.tools.pushes, run.base_tip), ("ci", "pushed", pushes + 1, ""))
+        self.assertNotIn("fix-conflict", [s["id"] for s in run.pipeline["steps"]])
+
+    def test_a_no_to_the_waiting_merge_goes_back_to_the_clash_not_the_builder(self):
+        run = self.resolved(self.later(self.clashing()))
+        self.tools.behind, self.tools.pr = 1, {"isDraft": False}
+        run = self.engine.reject(self.qa_passes(run), "keep both lists")
+        self.assertEqual(run.current["id"], "fix-conflict")
+        self.assertIn("keep both lists", (self.kept() / "feedback.md").read_text(encoding="utf-8"))
+
+    def test_a_failed_qa_after_the_merge_goes_back_to_the_clash(self):
+        run = self.resolved(self.later(self.clashing()))
+        (self.kept() / "qa.exit").write_text("1\n", encoding="utf-8")
+        run = self.engine.advance(run)
+        self.assertEqual((run.current["id"], run.rounds), ("fix-conflict", 1))
+        sent = [e for e in self.engine.store.events(run) if e["type"] == "sent_back"]
+        self.assertEqual((sent[-1]["step"], sent[-1]["by"]), ("fix-conflict", "qa"))
+
+    def test_work_sent_to_the_builder_drops_the_clash_fix_once_it_is_pushed(self):
+        run = self.resolved(self.later(self.clashing()), "NEEDS_YOU")
+        run = self.engine.retry(run, to="implement")
+        run.step = run.index_of("open-pr")
+        run.phase, run.status, self.tools.behind = "", "running", 1
+        run = self.engine.advance(run)
+        self.assertEqual((run.base_tip, run.clash_head), ("", ""))
+        self.assertNotIn("fix-conflict", [s["id"] for s in run.pipeline["steps"]])
+
+    def test_a_fix_that_is_not_safe_to_push_is_not_pushed(self):
+        for absent, reason in ((frozenset({"newbase"}), "isn't merged into this branch"), (None, "rewrote the history")):
+            with self.subTest(reason=reason):
+                self.setUp()
+                run = self.resolved(self.later(self.clashing()))
+                pushes, self.tools.behind = self.tools.pushes, 1
+                self.tools.absent = absent or frozenset({run.clash_head})
+                run = self.qa_passes(run)
+                self.assertEqual((run.status, self.tools.pushes), ("parked", pushes))
+                self.assertIn(reason, run.reason)
+                if absent is None:  # merging the base again can't bring a rebased head back
+                    self.assertIn(f"git merge -s ours {run.clash_head} ", run.reason)
+                    self.tools.absent = frozenset()
+                    run = self.engine.retry(run)
+                    self.assertEqual((run.current["id"], run.phase, self.tools.pushes), ("ci", "pushed", pushes + 1))
+
+    def test_the_merges_qa_routes_are_its_own(self):
+        run = self.resolved(self.later(self.clashing()))
+        told = (self.kept() / "where.md").read_text(encoding="utf-8")
+        self.assertIn("- PASS: goes on to ci", told)
+        self.assertIn("- FAILED: goes back to fix-conflict (0 of 2 used)", told)
+        (self.kept() / "qa.exit").write_text("1\n", encoding="utf-8")
+        self.engine.advance(run)
+        self.assertIn("Sent back by qa, round 1 of 2.", (self.kept() / "where.md").read_text(encoding="utf-8"))
+
+    def test_the_send_back_list_offers_qa_once_at_the_waiting_merge(self):
+        run = self.resolved(self.later(self.clashing()))
+        self.tools.behind, self.tools.pr = 1, {"isDraft": False}
+        run = self.qa_passes(run)
+        self.assertEqual((run.status, self.engine.targets(run).count("qa")), ("waiting", 1))
+
+    def test_a_skip_the_merge_adds_to_a_test_is_sent_back(self):
+        run = self.later(self.clashing())
+        skip = edited("@unittest.skip('mine')")
+        self.tools.test_diffs = {run.clash_head: skip, "newbase": skip}  # `origin` shows nothing where the agent pushed
+        run = self.resolved(run)
+        self.assertEqual((run.current["id"], run.flagged_tests), ("fix-conflict", ["tests/test_a.py: @unittest.skip('mine')"]))
+
+    def test_the_agent_on_a_clash_is_told_not_to_push(self):
+        self.later(self.clashing())
+        prompt = self.tools.prompts[-1][1]
+        self.assertIn("Don't push", prompt)
+        self.assertNotIn("git push -u", prompt)
+
+    def test_a_clash_for_you_stops_at_once_and_names_the_files(self):
+        self.tools.clashes = ("app.py", "gone.py")
+        run = self.resolved(self.later(self.clashing()), "NEEDS_YOU")
+        self.assertEqual(run.status, "parked")
+        self.assertIn("A conflict needs your call: app.py, gone.py.", run.reason)
+        self.assertEqual(lead.stopped(run), "")
+
+    def test_a_clean_merge_needs_no_agent(self):
+        self.tools.clashes = ()
+        run = self.clashing()
+        prompts = len(self.tools.prompts)
+        run = self.later(run)
+        self.assertEqual((run.current["id"], self.tools.merged_in, len(self.tools.prompts)), ("qa", ["newbase"], prompts))
+
+    def test_a_run_that_keeps_clashing_stops_after_three_fixes(self):
+        run = self.clashing()
+        for tip in range(RESTACKS):
+            self.tools.tips, self.tools.absent = {"main": f"tip{tip}"}, frozenset({f"tip{tip}"})
+            run = self.resolved(self.later(run))
+            self.tools.behind = 1
+            run = self.qa_passes(run)
+        self.tools.tips, self.tools.absent = {"main": "last"}, frozenset({"last"})
+        run = self.later(run)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("in a.py, after 3 fixes", run.reason)
+
+    def test_a_pr_that_starts_to_clash_in_the_extra_time_is_still_fixed(self):
+        run = self.clashing()
+        self.tools.mergeable = "UNKNOWN"
+        run = self.later(run, 61 * 60)
+        self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
+        self.tools.mergeable = "CONFLICTING"
+        self.assertEqual(self.later(run, 60).current["id"], "fix-conflict")
+
+    def test_an_unknown_or_stale_clash_waits_as_before(self):
+        for mergeable, absent in (("UNKNOWN", {"newbase"}), ("CONFLICTING", set())):
+            with self.subTest(mergeable=mergeable):
+                self.setUp()
+                run = self.clashing()
+                self.tools.mergeable, self.tools.absent = mergeable, frozenset(absent)
+                run = self.later(self.later(run, 61 * 60), 31 * 60)
+                self.assertEqual(run.status, "parked")
+                self.assertIn("never started", run.reason)
+                self.assertNotIn("fix-conflict", [s["id"] for s in run.pipeline["steps"]])
+
+    def test_a_stacked_run_leaves_the_clash_to_restack(self):
+        run = self.clashing([])
+        run.below, run.below_head = "DE-0", "newbase"
+        self.engine.save(run)
+        run = self.later(run, CI_NONE + 1)
+        self.assertEqual((run.status, run.current["id"]), ("running", "ci"))
+        run = self.later(run, 61 * 60)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("A conflict needs your call", run.reason)
+
     def test_required_checks_that_cannot_be_read_do_not_hold_a_green_pr(self):
         run = self.at_partly()
         self.tools.required_checks = mock.Mock(side_effect=ToolError("no access"))
@@ -1261,6 +1483,12 @@ class TicketCopilot(Case):
         self.assertEqual(run.status, "done")
         self.assertEqual(self.tools.answered_threads, {"T1": (11, "[ai] Fixed: the loop keeps the last row.")})
         self.assertEqual(self.tools.copilot_asked, 1)
+
+    def test_a_second_copilot_report_keeps_the_first(self):
+        run = self.at_copilot()
+        (self.kept() / "copilot.md").write_text("an earlier review\n")
+        self.reviewed(run)
+        self.assertEqual((self.kept() / "copilot-1.md").read_text(), "an earlier review\n")
 
     def test_a_thread_left_without_a_reply_stops_the_run(self):
         run = self.reviewed(self.at_copilot(), self.THREAD)
@@ -1644,7 +1872,8 @@ class RetryRules(Case):
         self.assertEqual((run.phase, self.tools.started, [n[:2] for n in self.tools.nudges]), ("prompted", ["ws-fd420d-de-1"], [("ws-fd420d-de-1", run.pane)]))
         run = self.later(run, self.QUIET)
         self.parks(run, "Agent ws-fd420d-de-1 showed nothing new for 20 minutes")
-        self.assertIn("Its pane: ✻ Thinking… (32m 10s)", run.reason)
+        self.assertIn("Look in its pane", run.reason)
+        self.assertNotIn("Thinking", run.reason)
         self.assertEqual(len(self.tools.nudges), 1)
 
     def test_a_quiet_pane_that_still_moves_is_left_alone(self):
@@ -1689,7 +1918,7 @@ class RetryRules(Case):
         self.tools.statuses["ws-fd420d-de-1"], self.tools.screens[run.pane] = "blocked", "Allow edit? | 1. Yes 2. No"
         self.assertEqual(self.later(run, 0).status, "running")
         run = self.later(run, self.PROMPT)
-        self.assertEqual((run.status, run.reason), ("parked", "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Allow edit? | 1. Yes 2. No. It had said blocked for 10 minutes."))
+        self.assertEqual((run.status, run.reason), ("parked", "Agent ws-fd420d-de-1 is waiting for an answer in its pane. It had said blocked for 10 minutes. Look in its pane for what it asks."))
 
     def test_a_blocked_pane_that_still_moves_isnt_at_a_prompt(self):
         run = self.start()
@@ -1718,13 +1947,14 @@ class RetryRules(Case):
         (self.kept() / "ask.md").write_text("Ask: Which one?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
         self.assertEqual(self.later(run, 60).status, "waiting")
 
-    def test_a_wedged_step_stops_at_its_deadline_with_the_pane_tail(self):
+    def test_a_wedged_step_stops_at_its_deadline_and_quotes_no_pane(self):
         run = self.start()
         self.tools.statuses["ws-fd420d-de-1"], self.tools.panes[run.pane] = "unknown", "line one\n\n⎿  Running tests…"
         run = self.later(run, 60)
         run = self.later(run, 2 * STEP_TIMEOUT)
         self.parks(run, "tasks passed its deadline of 90 minutes, twice its time limit.")
-        self.assertIn("It had said unknown for 90 minutes. Its pane: line one | ⎿  Running tests…", run.reason)
+        self.assertIn("It had said unknown for 90 minutes. Look in its pane", run.reason)
+        self.assertNotIn("line one", run.reason)
         self.assertIsNone(rules.match(run.reason))
 
     def test_the_deadline_outlasts_a_rule_restart_but_not_your_retry(self):
@@ -2206,8 +2436,9 @@ class Stacked(Case):
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
         self.assertEqual((run.status, run.current["id"]), ("running", "restack"))
-        self.assertIn("git rebase --onto origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
+        self.assertIn("git fetch --no-tags origin +refs/heads/workshop/de-0:refs/remotes/origin/workshop/de-0 && git rebase --onto refs/remotes/origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
         run = self.engine.advance(run)
+        self.assertEqual((self.tools.models["ws-fd420d-de-1-restack-1"], self.tools.advisors["ws-fd420d-de-1-restack-1"]), ("sonnet", ""))
         reports, kept = len(self.source.reports), len(self.tools.kept)
         run = self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")
         self.assertEqual(run.status, "done")
@@ -2292,7 +2523,7 @@ class Stacked(Case):
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
         self.assertEqual(run.status, "parked")
-        self.assertIn("conflict again", run.reason)
+        self.assertIn("conflict again. Run git rebase --onto refs/remotes/origin/workshop/de-0 abc123 in ", run.reason)
 
     def test_a_closed_pr_below_stops_it(self):
         run = self.stacked()

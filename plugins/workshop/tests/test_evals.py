@@ -156,8 +156,9 @@ class Rendered(unittest.TestCase):
                     files = engine.store.files(run)
                     (files / RECORD).write_text(json.dumps({"F1": {"test": "test_it", "files": {"tests/test_it.py": ""}}}), encoding="utf-8")
                     run.sent_back = "ai-review"
-                    engine._prompt_agent(run, run.current)
-                    told = "\n\n" + contract_text("fix-finding-tests.md").strip().replace("{list}", f"- F1: put `/case/run/{COPIES}/F1/tests/test_it.py` at `tests/test_it.py`, and make `TEST=test_it` pass.")
+                    with mock.patch.object(engine, "_shown_test", return_value="pytest"):  # a command on the run would change more than what's told
+                        engine._prompt_agent(run, run.current)
+                    told = "\n\n" + contract_text("fix-finding-tests.md").strip().replace("{test}", "pytest").replace("{list}", f"- F1: put `/case/run/{COPIES}/F1/tests/test_it.py` at `tests/test_it.py`, and make `TEST=test_it` pass.")
                     gathered = {"told": told, "values": {"{sender}": "ai-review"}}
                 ours = render.render("implement", Path("/case/run"), "base123", run.branch, pipeline, **gathered)
                 self.same(engine, run, "implement", ours)
@@ -810,7 +811,7 @@ class Walk(unittest.TestCase):
         text = (work / "run" / "prompt-fix-ci-1.md").read_text(encoding="utf-8")
         self.assertIn(engine_base.NO_PUSH, text)
         self.assertNotIn("git push", text)
-        self.assertNotIn("ask.md", text)
+        self.assertNotIn("If you ask a person a question", text)
 
     def test_each_case_asks_its_three_questions_of_the_answer_file(self):
         for case in self.FOLDERS:
@@ -1000,13 +1001,13 @@ class Runner(unittest.TestCase):
 
     def test_a_step_that_names_no_tools_gets_them_all(self):
         self.assertNotIn("tools", next(s for s in load("ticket")["steps"] if s["id"] == "implement"))
-        self.assertEqual(self.settings("--step", "implement"), ("implement", "sonnet", "medium", ["Bash", "Write", "Edit"]))
+        self.assertEqual(self.settings("--step", "implement"), ("implement", "sonnet", "high", ["Bash", "Write", "Edit"]))
 
     def test_solo_runs_with_what_its_pipelines_agent_gets(self):
         self.assertEqual(self.settings("--step", "solo"), ("solo", "opus", "medium", ["Bash", "Write", "Edit"]))
 
     def test_walk_is_no_step_and_runs_with_implements_setting_and_only_write(self):
-        self.assertEqual(self.settings("--step", "walk"), ("walk", "sonnet", "medium", ["Write"]))
+        self.assertEqual(self.settings("--step", "walk"), ("walk", "sonnet", "high", ["Write"]))
 
     def test_implement_keeps_the_runners_files_until_they_are_scored(self):
         args, scratch, said = self.run_it("--step", "implement")

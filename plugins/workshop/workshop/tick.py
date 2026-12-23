@@ -2,7 +2,9 @@
 
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -13,15 +15,15 @@ from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
+from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
-from .sources import ReplySource, failures, for_key, make_source
-from .store import HERDR, SNAPSHOT, Run
+from .sources import ReplySource, failures, for_key, make_source, needs_labels
+from .store import HERDR, SNAPSHOT, Run, read_state
 from .tools import owner_repo
 
 
@@ -29,6 +31,7 @@ APPROVALS_AFTER = 60  # seconds after a push before comparing, as GitHub takes a
 WATCH_CALLS = "watch_calls.json"  # each repo's totals since its last watch_read
 WATCH_READ_EVERY = 3600  # one event an hour, as a line a tick would soon be most of the log
 DNS = "dns.json"  # why ticks are doing nothing, empty once names resolve
+HOOKS = "hooks.json"  # the last error of each feature hook on a tick, so each is logged once
 UNSTARTED = "unstarted.json"  # why each ticket didn't start, so it's said once and not every tick
 
 def start_sweeps(engine: Engine, cfg: dict[str, Any]) -> None:
@@ -141,7 +144,7 @@ def check_tickets(engine: Engine) -> None:
         if run.independent and not run.landed and run.status in ("parked", "waiting") and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
             engine.drop(run, "the delivery run it reviews has restarted", person=False)  # nothing is left to read its ticket from
             continue
-        if run.blocked_at:
+        if run.blocked_at and run.takes_word:  # a saved run can be done and still carry it
             engine.advance(engine.unblock(run))
         elif run.status == "done" and run.pr and not run.landed:
             engine.land(run)
@@ -489,6 +492,21 @@ def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     noticed = notice(engine.store, standing, now, engine.tools.notify, work_of(cfg))
     remind(engine.store, standing.waiting(), now, engine.tools.notify, work_of(cfg), noticed)
 
+def hooked(engine: Engine, name: str, hook: str, act: Callable[[], Any]) -> Any:
+    """Runs one feature's hook on a tick, so its error costs that feature alone. Logged when the error changes, so once while it lasts."""
+    at, why, found = f"{name} {hook}", "", None
+    try:
+        found = act()
+    except Exception as failed:
+        why = features.failure(name, hook, failed)
+        print(why)
+    seen = read_state(engine.store, HOOKS)
+    if why != seen.get(at, ""):
+        if why:
+            engine.store.note("workshop", name, "check_failed", reason=why)
+        engine.store.write(HOOKS, seen | {at: why})
+    return found
+
 def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
     """The lead agent's looks, which change no run, so they run outside the lock."""
     found: list[tuple[str, str, str, dict[str, Any]]] = []
@@ -501,7 +519,7 @@ def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, st
     if proposed := lead.consult_proposals(engine, settings):
         found.append(("", "", "decisions", proposed))
     for name, module in features.having("consult").items():
-        if seen := module.consult(engine, cfg):
+        if seen := hooked(engine, name, "consult", partial(module.consult, engine, cfg)):
             found.append(("", name, "feature", seen))
     found += [("", "", "reconcile", landing) for landing in reconcile.consult(engine, cfg)]
     found += [("", "", "follow-ups", drafted) for drafted in followups.consult(engine, cfg)]
@@ -515,7 +533,7 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
             continue
         if kind == "feature":
             if module := features.having("settle").get(key):
-                module.settle(engine, found)
+                hooked(engine, key, "settle", partial(module.settle, engine, found))
             continue
         if kind == "reconcile":
             reconcile.settle(engine, found)
@@ -595,8 +613,8 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
         start_ready(engine, cfg)
         start_sweeps(engine, cfg)
     finally:
-        for module in features.having("tick_ended").values():
-            module.tick_ended(engine, cfg)
+        for name, module in features.having("tick_ended").items():
+            hooked(engine, name, "tick_ended", partial(module.tick_ended, engine, cfg))
     note_herdr(engine, whole=True)  # last, as watch_prs and the rest ask herdr too
 
 def why_unstarted(pipeline: str, failed: Exception) -> str:
@@ -658,6 +676,12 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                 if checked[pipeline]:
                     skipped[ticket] = checked[pipeline]
                     continue
+                labels = getattr(source, "guarded", {}).get(key)  # spares a held ticket a read on every tick
+                if labels is not None and needs_labels(settings, key) and (why := prepare_source(cfg, name).unrated(labels)):
+                    skipped[ticket] = failing[ticket] = f"{key} {why}"
+                    if said.get(ticket) != failing[ticket]:
+                        print(f"{name}: {key} didn't start, {failing[ticket]}")
+                    continue
                 try:  # here and not around begin, so one ticket's floor never stops the rest
                     floor = floor_of(engine, cfg, name, key)
                 except BadFloor as bad:
@@ -666,13 +690,17 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
             except STOPS as failed:
                 skipped[ticket] = str(failed)  # its source can't be read, and the others still start
                 continue
-            if held := overlap_held(engine, cfg, name, key, below):
+            left_out: list[dict[str, str]] = []
+            if held := overlap_held(engine, cfg, name, key, below, left_out):
                 skipped[ticket] = held
                 continue
             if ticket not in said:  # one that failed last time is quiet until it starts or its reason changes
                 print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
             try:
-                begin(engine, cfg, name, key, below=below, floor=floor)
+                run = begin(engine, cfg, name, key, below=below, floor=floor)
+                if left_out:
+                    run.left_out += [one for one in left_out if one not in run.left_out]
+                    engine.save(run)
             except (Park, PipelineError, *STOPS) as failed:  # it stops no other ticket, and the next tick tries again
                 skipped[ticket] = failing[ticket] = why_unstarted(pipeline, failed)
                 if said.get(ticket) != failing[ticket]:

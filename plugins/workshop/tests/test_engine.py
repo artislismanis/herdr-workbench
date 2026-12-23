@@ -436,7 +436,8 @@ class Parking(Case):
     def test_a_blocked_agent_says_what_its_pane_is_asking(self):
         run = self.start()
         self.tools.screens[run.pane] = "Hook asks: edit an existing test? | 1. Yes 2. No"
-        self.assertEqual(self.at_a_prompt(run).reason, "Agent ws-fd420d-de-1 is waiting for an answer in its pane: Hook asks: edit an existing test? | 1. Yes 2. No. It had said blocked for 10 minutes.")
+        self.assertEqual(self.at_a_prompt(run).reason, "Agent ws-fd420d-de-1 is waiting for an answer in its pane. It had said blocked for 10 minutes. Look in its pane for what it asks.")
+        self.assertNotIn("existing test", "".join([*self.source.sent, *self.tools.bodies, (self.engine.store.root / "events.jsonl").read_text()]))
 
     def test_going_quiet_without_a_report_parks(self):
         run = self.start()
@@ -716,6 +717,12 @@ class Steps(Case):
         first, later = [e for e in self.engine.store.events(run) if e["type"] == "spent"]
         self.assertEqual(("setup_tokens" in first, "setup_tokens" in later, later["launch"]), (True, False, "trimmed"))
 
+    def test_an_agent_steps_spent_event_has_the_round_in_its_telemetry_tags(self):
+        run = self.start_with(self.pipeline())
+        run.rounds = 3
+        self.engine._log_spent(run, run.pipeline["steps"][0])
+        self.assertEqual(self.engine.store.events(run)[-1]["round"], 3)
+
     def test_a_steps_done_event_has_the_largest_peak_context_of_its_rounds(self):
         spent, peaks = self.tools.spent, iter([900, 400])
         self.tools.spent = lambda *window: {**spent(*window), "peak_context": next(peaks)}
@@ -773,7 +780,7 @@ class ModelAndEffort(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-2", "ai-review", "VERDICT: PASS\n")
         self.assertEqual(self.started("ws-fd420d-de-1"), ("opus", "high", "", "1h"))
         for round in (1, 2):
-            self.assertEqual(self.started(f"ws-fd420d-de-1-implement-{round}"), ("sonnet", "medium", "opus", "5m"))
+            self.assertEqual(self.started(f"ws-fd420d-de-1-implement-{round}"), ("sonnet", "high", "", "5m"))
             self.assertEqual(self.started(f"ws-fd420d-de-1-ai-review-{round}"), ("sonnet", "high", "", "5m"))
 
     def test_each_agent_tags_its_telemetry_with_its_own_step(self):
@@ -794,6 +801,12 @@ class ModelAndEffort(Case):
         tags = [launch.settings["env"]["OTEL_RESOURCE_ATTRIBUTES"] for launch in self.tools.launches.values()]
         self.assertEqual(tags[0], "repo=repo,ticket=DE-1,cell=S-low,round=0,role=run,step=tasks")
         self.assertEqual(tags[-1], "repo=repo,ticket=DE-1,cell=S-low,round=1,role=run,step=implement")
+
+    def test_the_fix_steps_start_on_sonnet_with_no_advisor(self):
+        for name in ("fix-ci", "fix-conflict"):
+            with self.subTest(name):
+                run = self.engine.start("repo", f"DE-{name}", self.root, "main", load(name), self.source)
+                self.assertEqual(self.started(run.step_agent or run.agent)[:3], ("sonnet", "medium", ""))
 
     def test_pr_text_is_a_fresh_sonnet(self):
         run = self.run_of("pr-text")

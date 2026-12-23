@@ -1005,6 +1005,8 @@ class PlannedFiles(Case):
     def test_the_tasks_step_keeps_its_files_line_and_a_later_round_replaces_it(self):
         run = self.start()
         self.assertIn("a line of its own that starts `FILES:`", self.tools.prompts[-1][1])
+        self.assertIn("as `path#name`", self.tools.prompts[-1][1])
+        self.assertIn("Name a folder only where the whole folder changes", self.tools.prompts[-1][1])
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py, `tests/`\nVERDICT: READY\n")
         self.assertEqual((run.status, run.files_planned), ("running", ["src/a.py", "tests/"]))
         self.assertEqual((self.tasks(run, "FILES: b.py"), run.files_planned), ([], ["b.py"]))
@@ -1101,7 +1103,7 @@ class SharedFilesAfterTasks(Case):
         run = self.engine.reject(run, "Smaller.")
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "FILES: src/a.py\nVERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
-        self.assertIn("DE-1", waits_for(self.engine.store, [run], other.files_planned, "merge", set(), other.files_at))
+        self.assertIn("DE-1", waits_for(self.engine.store, self.tools, [run], other.files_planned, "merge", set(), self.now, [], other.files_at))
 
     def test_it_never_waits_for_a_layer_stacked_on_it(self):
         self.earlier(["src/a.py"], below="DE-1")
@@ -1123,6 +1125,7 @@ class PriorityHolds(Case):
     def setUp(self):
         super().setUp()
         self.labelled, self.read = set(), []
+        self.tools.changed_parts = lambda work, base, ref="HEAD": ["src/a.py"]  # what a run past implement built
         self.source.labels = lambda key: self.read.append(key) or (["priority"] if key in self.labelled else [])
         self.engine.overlap_waits_for = lambda run: "merge"
 

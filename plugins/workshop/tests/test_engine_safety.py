@@ -489,7 +489,7 @@ class RealCommit(unittest.TestCase):
             self.git(*args, cwd=other)
         theirs = Tools().remote_tip(self.work, "work")
         self.assertFalse(Tools().made_here(self.work, theirs))
-        engine, run = Engine(Tools(), None, None, None), Run(repo="r", key="1", repo_path="", base="main", pipeline={}, branch="work")
+        engine, run = Engine(Tools(), mock.Mock(), None, None), Run(repo="r", key="1", repo_path="", base="main", pipeline={}, branch="work")
         with self.assertRaisesRegex(Park, "Someone else pushed"):
             engine._push(run, self.work)
 
@@ -507,7 +507,7 @@ class RealCommit(unittest.TestCase):
         self.git("push", "-q", "origin", "work")
         self.git("commit", "-q", "--amend", "-m", "mine, reworded")
         run = Run(repo="r", key="1", repo_path="", base="main", pipeline={}, branch="work")
-        Engine(Tools(), None, None, None)._push(run, self.work)
+        Engine(Tools(), mock.Mock(), None, None)._push(run, self.work)
         self.assertEqual((Tools().remote_tip(self.work, "work"), run.pushed), (self.head(), self.head()))
 
     def hooked(self, command):
@@ -517,7 +517,7 @@ class RealCommit(unittest.TestCase):
         repo = self.work.parent / "main-checkout"
         repo.mkdir(exist_ok=True)
         run = Run(repo="r", key="1", repo_path=str(repo), base="main", pipeline={}, worktree=str(self.work), branch="work", **fields)
-        Engine(Tools(), None, None, None)._guard_hooks(run)
+        Engine(Tools(), mock.Mock(), None, None)._guard_hooks(run)
 
     def test_hooks_in_an_ignored_settings_file_park(self):
         self.branch()

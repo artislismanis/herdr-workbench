@@ -97,7 +97,7 @@ class Landing:
             self._sweep_scratchpads(run)
             delivery = self._sharing(run)
             panes = [pane for pane in (run.step_pane, "" if self._shares_pane(run) else run.pane) if pane]
-            run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
+            run.tidied_from, run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = run.worktree, "", "", "", "", ""
             self.save(run)
             for pane in panes:  # last, as one can be the pane this is running in
                 self.tools.close_pane(pane)
@@ -501,7 +501,7 @@ class Landing:
                     self._delete_branch(run, checked)
             self._forget_settings(run.worktree)
             pane = run.pane
-            run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = "", "", "", "", ""
+            run.tidied_from, run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = run.worktree, "", "", "", "", ""
             self.store.event(run, "tidied")
             self.save(run)
             self.tools.back_to_board(pane)

@@ -1,4 +1,6 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -7,6 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from github_fakes import CODEQL, DEPENDABOT, FULL, OFFLINE, OWN, github, job  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import Conflict, Tools  # noqa: E402
 
@@ -153,12 +157,66 @@ class MergeIn(unittest.TestCase):
             Tools().merge_in(self.work, self.theirs)
         self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain"), Tools().merging(self.work)), (fix, "", False))
 
+    def test_the_files_that_clash_are_named_and_the_checkout_is_not_touched(self):
+        self.git("checkout", "-q", "theirs")
+        gone = self.commit("gone.txt", "base")
+        self.git("checkout", "-q", "main")
+        self.git("reset", "-q", "--hard", gone)
+        self.git("checkout", "-q", "theirs")
+        self.git("rm", "-q", "gone.txt")
+        self.git("commit", "-q", "-m", "deleted")
+        theirs = self.commit("a.txt", "theirs again")
+        self.git("checkout", "-q", "main")
+        self.commit("gone.txt", "edited")
+        head = self.commit("a.txt", "mine")
+        self.assertEqual(sorted(Tools().clashing(self.work, theirs)), ["a.txt", "gone.txt"])
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), (head, ""))
+        self.assertEqual(Tools().clashing(self.work, self.start), [])
+
     def test_a_merge_already_in_progress_is_left_alone(self):
         self.commit("a.txt", "fix")
         subprocess.run(["git", "merge", "theirs"], cwd=self.work, capture_output=True)
         with self.assertRaisesRegex(Conflict, "already in progress"):
             Tools().merge_in(self.work, self.theirs)
         self.assertTrue(Tools().merging(self.work))
+
+
+class DependabotJobs(unittest.TestCase):
+    """A commit's checks leave out the failed update jobs of Dependabot, told by the path of their run."""
+
+    def read(self, checks, runs, ref="main"):
+        self.asked = []
+        with github({ref: checks}, runs, self.asked), contextlib.redirect_stderr(io.StringIO()):
+            return [(c["name"], c["state"]) for c in Tools().commit_checks("o/r", ref)]
+
+    def test_a_failed_job_is_left_out_and_the_repo_and_codeql_checks_stay(self):
+        checks = [job(1), job(2, "test"), job(3, "Analyze")]
+        self.assertEqual(self.read(checks, {1: DEPENDABOT, 2: OWN, 3: CODEQL}), [("test", "FAILURE"), ("Analyze", "FAILURE")])
+
+    def test_jobs_of_one_name_are_told_apart_by_run(self):
+        checks = [job(1), job(2, conclusion="success"), job(3)]
+        self.assertEqual(self.read(checks, {1: DEPENDABOT, 2: DEPENDABOT, 3: OWN}), [("Dependabot", "SUCCESS"), ("Dependabot", "FAILURE")])
+
+    def test_several_failed_jobs_take_one_read_of_the_runs_by_full_commit_id(self):
+        self.assertEqual(self.read([job(1), job(2)], {1: DEPENDABOT, 2: DEPENDABOT}), [])
+        self.assertEqual([url for url in self.asked if "/actions/runs" in url], [f"repos/o/r/actions/runs?head_sha={FULL}&per_page=100"])
+
+    def test_with_nothing_failed_the_runs_are_not_read(self):
+        self.read([job(1, conclusion="success"), job(2, conclusion="cancelled"), job(3, conclusion=None) | {"status": "in_progress"}], {})
+        self.assertFalse([url for url in self.asked if "/actions/runs" in url])
+
+    def test_a_job_whose_run_cannot_be_told_still_counts(self):
+        for name, check, runs in (("read fails", job(1), OFFLINE), ("bad answer", job(1), ValueError("not JSON")), ("run missing", job(1), {2: DEPENDABOT}), ("no id in the link", job(1, link="https://github.com/o/r/runs/1"), {1: DEPENDABOT})):
+            with self.subTest(name):
+                self.assertEqual(self.read([check], runs), [("Dependabot", "FAILURE")])
+
+    def test_ignored_checks_names_what_was_left_out(self):
+        with github({"main": [job(1), job(2, "test")]}, {1: DEPENDABOT, 2: OWN}):
+            self.assertEqual(Tools().ignored_checks("o/r", "main"), {"Dependabot"})
+
+    def test_a_cancelled_update_job_keeps_its_name_among_those_left_out(self):
+        with github({"main": [job(1), job(2, conclusion="cancelled")]}, {1: DEPENDABOT, 2: DEPENDABOT}):
+            self.assertEqual(Tools().ignored_checks("o/r", "main"), {"Dependabot"})
 
 
 if __name__ == "__main__":

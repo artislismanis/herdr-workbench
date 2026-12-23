@@ -43,6 +43,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 | Findings by kind, by model, by month | What became of the review's findings (see Pipelines): each outcome's count, the share fixed, which is how often the review was right, and the share disputed or dropped, which is its noise. By the model that raised them, and the month they were settled |
 | Scores, by repo, by step model, by week | Each [scorer's](#scorers) grades: how many, how many passed and the mean score. The week is the ISO week the delivery finished |
 | Why runs stopped | By kind: login, budget, watch, conflict, round cap, time limit, command died, agent gone, quiet, deadline, question, Copilot, CI, setup, stack, safety, commit refused, push refused, report, proof, step failed, tool error, blocked, rejected, nothing to do, or other for a reason with no kind |
+| [Denied calls](../../plugins/workshop/workshop/features/denied.md) | Calls a rule denied, by kind, tool and step, most first. A kind high on the list can point to harmless work being blocked |
 | Interventions per ticket | Each thing you do to a run: answer, retry, pass, drop, approve, reject, resume, talk, `--override`, a ticket run's `--restart`, and your self-review, once each time a draft is handed to you. Pushing fixes, marking ready or a rework counts only as that self-review, and only if it wasn't already counted. Posting, merging, keeping a decision, claiming, preparing and what you agree in a prepare talk don't count, nor does anything the lead agent or workshop does. Over the tickets with spend or an intervention since the first one was recorded |
 | Where you stepped in | The five most frequent, by action and the step the run was at |
 | Retried by rule, before reaching you | Stops a rule took and flaky checks it reran, by rule. It doesn't say whether the retry cleared them |
@@ -95,6 +96,7 @@ Each of these stops at self-review:
 - any other cell, or a size or risk you didn't choose at prepare, such as one from a label or a default
 - a verdict that asks, or a failed check
 - a handover after rework, even before a restart
+- a run with a [clash fixed at `ci`](pipelines.md#a-clash-at-ci), as no review saw the fix
 - a commit with a line or a file that looks like a secret
 - an agent that changed its own Claude settings or reached the hidden acceptance tests, even before a restart
 

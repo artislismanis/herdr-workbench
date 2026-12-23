@@ -3,18 +3,15 @@
 ticket_stage = "Plan and Design"
 steps = ["tasks", "implement", "qa", "proof", "ai-review", "pr-text", "open-pr", "ci", "copilot"]
 
-# Steps that share an agent need the same model, effort, advisor, tools and read_only. There's no advisor,
-# as one on the agent's own model adds little.
+# Steps that share an agent need the same model, effort, tools and read_only.
 [step.tasks]
 read_only = false
 model = "opus"
 effort = "medium"
-advisor = ""
 tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
 
 [step.implement]
 fresh = false
 model = "opus"
 effort = "medium"
-advisor = ""
 tools = ["Bash", "Read", "Write", "Edit", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]

@@ -2,11 +2,12 @@
 
 import json
 import os
+import sys
 import tempfile
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .events import check
 
@@ -63,12 +64,18 @@ class Run:
     loops: dict[str, int] = field(default_factory=dict)
     arms: dict[str, dict[str, Any]] = field(default_factory=dict)  # by step id, the arm, model and share of its trial
     model_refused: dict[str, str] = field(default_factory=dict)  # by step id, Claude Code's words where it can't use the trial model
+    off_trial: dict[str, int] = field(default_factory=dict)  # by step id, the rounds on the trial prompt before the run left for good
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
     reworking: list[str] = field(default_factory=list)  # the [sender, step, round] of a send-back, until that step ends, for where.md
-    refused_early: list[str] = field(default_factory=list)  # commands the settings refused before a card went back for a rewrite, kept for the wait
+    denied_step: dict[str, list[str]] = field(default_factory=dict)  # by step id, the program and rule of each call denied it. Never the command
+    tidied_from: str = ""  # the worktree it had, as its transcripts are still found by that path
+    said_outside: str = ""  # what the last stop sent in place of the reason, after a denial
+    denied_seen: list[str] = field(default_factory=list)  # ids of the denied calls already logged, so none is logged twice
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
+    stopped_at: float = 0.0  # when it last stopped for the person
+    left_out: list[dict[str, str]] = field(default_factory=list)  # each shared path that held nothing: the other run, and why
     landed: str = ""  # what became of the PR
     moved: str = ""  # where the ticket last moved to
     opened: bool = False  # the PR has left draft
@@ -77,6 +84,7 @@ class Run:
     replied: bool = False  # those went out
     posted: str = ""  # the commit whose review went out
     landed_as: str = ""  # where the queue talk left its ticket, if it moved it
+    unqueued: str = ""  # the notice where its `QUEUE:` line was refused
     until: int = 0  # the step to stop before, for a run that does one stage of its pipeline
     sent: int = 0  # how many replies have, should a send stop halfway
     reviewed: str = ""  # what the last review looked at, a commit on a PR, otherwise a snapshot
@@ -111,7 +119,9 @@ class Run:
     left_unpushed: int = 0  # commits a reply or conflict run ended with that weren't on origin, or -1 where git couldn't count them
     kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
-    base_tip: str = ""  # the base's commit when that fix started, which has to be merged in before anything is pushed
+    base_tip: str = ""  # the base's commit when a conflict fix started, which has to be merged in before anything is pushed
+    clashes: int = 0  # conflict fixes `ci` has started for this run
+    clash_head: str = ""  # the branch's head when the last of those started
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
     below_head: str = ""  # the commit of that PR this branch last moved onto
     counted_pr: str = ""  # the PR whose files outside the plan were counted, so a stop between finding a PR and counting it can't skip it
@@ -143,6 +153,13 @@ class Run:
     agent_seen: str = ""  # the status herdr last gave the step's agent
     seen_since: float = 0.0  # when it first gave it, or a blocked pane last moved
     deadline_from: float = 0.0  # when the step was first prompted, less any usage limit's wait. Twice its time limit after, it stops
+    soft_spent: float = 0.0  # seconds its agent has worked on the step, which the soft limit counts
+    soft_seen: float = 0.0  # when the last look found its agent working on the step, or 0
+    soft_told: bool = False  # its agent has been told it passed the soft limit
+    send_backs: dict[str, int] = field(default_factory=dict)  # by sending step, its send-backs in this attempt, which a retry keeps
+    note: dict[str, Any] = field(default_factory=dict)  # the design note the builder owes: features/design_note.md
+    noted: dict[str, Any] = field(default_factory=dict)  # the latest design note written, for `explain`
+    old_reports: list[int] = field(default_factory=list)  # the write times of files set aside at a restart
     premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
     diagnosis: dict[str, str] = field(default_factory=dict)  # by fixing step, its one forced diagnostic: asked, then passed
     premise_base: list[str] = field(default_factory=list)  # the [head, tree] a diagnostic started on, which it mustn't change
@@ -158,8 +175,10 @@ class Run:
     files_planned: list[str] = field(default_factory=list)  # the `FILES:` line of the last tasks report, which a design talk's list outranks
     files_at: float = 0.0  # when its first tasks step ended, which orders two runs that wait on a file they share
     files_due: bool = False  # its tasks step ended with no talk list, and it has yet to pass its check of shared files
+    replan: bool = False  # restarted or rethought, and its tasks step has yet to end
     waits_on: str = ""  # the run a file hold waits for, read through `on_hold`
     held_since: float = 0.0  # when this file hold began, kept while the run it waits on changes
+    files_passed: list[str] = field(default_factory=list)  # the runs a `pass` let this plan go ahead of
     waived: list[str] = field(default_factory=list)  # the runs a `pass` let this one go ahead of
     underway: int = -1  # the step that has started, which a priority run never stops
     no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing
@@ -208,6 +227,11 @@ class Run:
         return self.pipeline.get("name") == "analysis"
 
     @property
+    def ticket(self) -> str:
+        """The key of the ticket the run is about. A planning run holds it behind `prep-`, which a ticket's own key can start with too."""
+        return self.key.removeprefix("prep-") if self.preparing else self.key
+
+    @property
     def solo(self) -> bool:
         """Only its step agents do anything here, so one of them has the workspace to itself."""
         return self.reviewing or self.preparing or bool(self.sweeping)
@@ -221,6 +245,11 @@ class Run:
     def on_hold(self) -> bool:
         """Whether a file hold has this run waiting at this moment."""
         return bool(self.status == "running" and self.waits_on and self.wake_at)
+
+    @property
+    def takes_word(self) -> bool:
+        """Whether a comment on the ticket can still act on it: stopped, in a timed wait, or with a queued answer."""
+        return self.status in ("parked", "waiting") or self.status == "running" and bool(self.wake_at or self.queued_at)
 
     def end_hold(self) -> None:
         self.waits_on, self.held_since = "", 0.0
@@ -338,6 +367,7 @@ def write_json(path: Path, data: dict[str, Any]) -> None:
 class Store:
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.clean: Callable[[str, dict[str, Any]], dict[str, Any]] = lambda worktree, fields: fields  # the engine sets it
         (root / "runs").mkdir(parents=True, exist_ok=True)
 
     def path(self, repo: str, key: str) -> Path:
@@ -348,6 +378,11 @@ class Store:
         path = self.root / "runs" / f"{run.repo}--{run.key}"
         path.mkdir(exist_ok=True)
         return path
+
+    def parts(self, repo: str, key: str) -> list[str]:
+        """The tickets split off from this one at its sign-off, from the log, as agents can write the run's folder."""
+        logged = [e for e in self.history() if e["type"] in ("part_filed", "split") and e["repo"] == repo and e["key"] == f"prep-{key}"]
+        return list(dict.fromkeys(part for e in logged for part in (e["parts"] if e["type"] == "split" else [e["part"]])))
 
     def exists(self, repo: str, key: str) -> bool:
         return self.path(repo, key).exists()
@@ -394,9 +429,20 @@ class Store:
             fields |= run.arms.get(fields["step"], {})
         elif kind in ("parked", "waiting") and run.current and run.current["id"] in run.arms:
             fields["step"] = run.current["id"]  # so a stop counts against its arm
-        self.note(run.repo, run.key, kind, **fields)
+        self._log(run.worktree or run.tidied_from, run.repo, run.key, kind, fields)
 
     def note(self, repo: str, key: str, kind: str, /, **fields: Any) -> None:
+        try:
+            run = self.load(repo, key) if self.exists(repo, key) else None
+            worktree = run.worktree or run.tidied_from if run else ""
+        except (OSError, ValueError, TypeError, KeyError):
+            worktree = ""  # a broken state file is itself what some notes report
+        self._log(worktree, repo, key, kind, fields)
+
+    def _log(self, worktree: str, repo: str, key: str, kind: str, fields: dict[str, Any]) -> None:
+        from .features.hide_tokens import clean  # here, as in `scrubbed`
+
+        fields = clean(self.clean(worktree, fields))  # a token of a known shape goes for every run, denial or not
         check(kind, fields)  # before the file is opened, so a refused event writes nothing
         line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
@@ -422,3 +468,15 @@ class Store:
 
     def events(self, run: Run) -> list[dict[str, Any]]:
         return [e for e in self.history() if e["repo"] == run.repo and e["key"] == run.key]
+
+
+def read_state(store: Store, file: str) -> dict[str, Any]:
+    """A state file that's broken or of the wrong shape reads as empty."""
+    try:
+        found = store.read(file)
+    except (OSError, ValueError) as failed:
+        found = failed
+    if isinstance(found, dict):
+        return found
+    print(f"workshop: {file} can't be read, so it counts as empty: {found}", file=sys.stderr)
+    return {}

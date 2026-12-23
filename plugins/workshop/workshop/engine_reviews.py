@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import app_evidence, autoapprove, causes, shadow
+from . import app_evidence, autoapprove, causes, hidden, shadow
 from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source
@@ -67,7 +67,8 @@ class Reviews:
             if not notes.exists() and not run.on_a_pr:  # a re-review that stopped leaves only the earlier rounds'. A PR's could be posted again.
                 notes = max(self._numbered(notes).items(), default=(0, notes))[1]
             written += [n | {"note": n["note"] if str(n["note"]).startswith(mark) else f"{mark}{n['note']}"} for n in load_notes(notes)]
-        placed, outside = place(written, files)
+        cleaned = self._cleaned(run.worktree or run.tidied_from, {i: n["note"] for i, n in enumerate(written)})
+        placed, outside = place([n | {"note": cleaned[i]} for i, n in enumerate(written)], files)
         self.tools.replace_notes(work, placed)
         if run.on_a_pr:
             self.tools.load_threads(work)
@@ -294,6 +295,9 @@ class Reviews:
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
             said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
         said = [*said, *(f"- {note}" for note in hidden_notes(events))]
+        files = self.store.files(run)
+        if hidden.in_pipeline(run.pipeline) and (tasks := files / "tasks.md").exists():
+            said = [*said, *(f"- {line}" for line in hidden.changes(files / hidden.FOLDER, tasks.read_text(encoding="utf-8", errors="replace")))]
         said = [*said, *self._unverified(run, events)]  # a passed run shows you this, not the review's Needs you
         said = [*said, *self._shown_in_app(run)]
         # This round's only, and never its verdict: seeing that would colour yours, and the two are compared.
@@ -336,8 +340,8 @@ class Reviews:
         return self.store.sized(run.repo, run.key)
 
     def _auto_approves(self, run: Run, verdict: str) -> str:
-        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with nothing in the branch that looks like a secret, and no rework or warning in the whole run that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
-        if verdict != "passes" or run.on_a_pr:
+        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with nothing in the branch that looks like a secret, and no clash fix, rework or warning in the whole run that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
+        if verdict != "passes" or run.on_a_pr or run.clashes:  # no review saw a clash fix
             return ""
         events = self.store.events(run)
         claimed = max((n for n, e in enumerate(events) if e["type"] == "claimed"), default=0)
@@ -443,6 +447,7 @@ class Reviews:
         self._new_guidance(run)
         run.loops["rework#"] = run.loops.get("rework#", 0) + 1
         run.reworked = True
+        run.send_backs, run.note = {}, {}
         run.rounds += 1
         self.store.event(run, "rework")
         self._post(run, said)

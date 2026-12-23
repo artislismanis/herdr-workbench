@@ -30,8 +30,9 @@ ACTING = {
     "follow-ups": (" file*", " skip*"),
     "workstream": (" on*", " off*", " open*"),
     "cause": " * *",
+    "focus": " *--top*",  # `--top` sets the top item, wherever it stands. The rest reads
 }
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "soft_minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -193,7 +194,7 @@ def shipped(name: str) -> bool:
 
 def prompts_of(pipeline: dict[str, Any]) -> list[str]:
     steps = pipeline["steps"]
-    named = [s[k] for s in steps for k in ("prompt", "again") if k in s] + [r["prompt"] for s in steps for r in s.get("then", {}).values() if "prompt" in r]
+    named = [t[k] for s in steps for t in (s, s.get("trial", {})) for k in ("prompt", "again") if k in t] + [r["prompt"] for s in steps for r in s.get("then", {}).values() if "prompt" in r]
     return list(dict.fromkeys(named))
 
 
@@ -223,10 +224,17 @@ def _check_trial(where: str, step: dict[str, Any]) -> None:
     trial = step["trial"]
     if not step.get("fresh"):
         raise PipelineError(f"{where}: trial needs fresh = true, as steps that aren't fresh share an agent, which has one model")
-    if not isinstance(trial, dict) or not {"model", "share"} <= set(trial) <= {"model", "share", "runs"}:
-        raise PipelineError(f"{where}: trial takes model, share and optionally runs")
-    if not isinstance(trial["model"], str) or not trial["model"]:
+    if not isinstance(trial, dict) or "share" not in trial or not {"model", "prompt"} & set(trial) or set(trial) - {"model", "prompt", "again", "share", "runs"}:
+        raise PipelineError(f"{where}: trial takes share, a model or a prompt or both, and optionally again and runs")
+    if "model" in trial and (not isinstance(trial["model"], str) or not trial["model"]):
         raise PipelineError(f"{where}: trial.model is a model name")
+    if "again" in trial and "prompt" not in trial:
+        raise PipelineError(f"{where}: trial.again needs trial.prompt")
+    if "prompt" in trial and "again" in step and "again" not in trial:
+        raise PipelineError(f"{where}: trial needs again as well as prompt, as the step has its own")
+    for key in ("prompt", "again"):
+        if key in trial:
+            _check_prompt(f"{where}: trial.{key}", trial[key])
     share = trial["share"]
     if isinstance(share, bool) or not isinstance(share, int | float) or not 0 < share < 100:
         raise PipelineError(f"{where}: trial.share is a percentage above 0 and below 100")
@@ -263,8 +271,9 @@ def validate(raw: Any) -> dict[str, Any]:
             _check_prompt(where, step["prompt"])
             if "again" in step:
                 _check_prompt(where, step["again"])
-            if "minutes" in step and not whole(step["minutes"], 1):
-                raise PipelineError(f"{where}: minutes must be 1 or more")
+            for key in ("minutes", "soft_minutes"):
+                if key in step and not whole(step[key], 1):
+                    raise PipelineError(f"{where}: {key} must be 1 or more")
             if not re.fullmatch(r"[a-z0-9-]+\.[a-z]+", step.get("output", "report.md")):
                 raise PipelineError(f"{where}: output is a plain file name, like spec.md")
             if step.get("publish", "pr") not in PUBLISH:
@@ -327,7 +336,7 @@ def validate(raw: Any) -> dict[str, Any]:
             raise PipelineError(f"{where}: needs fresh = true and read_only = true, as workshop checks what its own agent left behind")
     # They share the main agent, which has one model, one effort, one advisor and one launch.
     for key, unset in (("model", None), ("effort", EFFORT), ("advisor", None), ("tools", None), ("skills", None), ("subagent_model", None), ("read_only", False)):
-        if len({str(s.get(key, unset)) for s in steps if s["kind"] == "agent" and not s.get("fresh")}) > 1:
+        if len({str(s.get(key, unset)) for s in steps if s["kind"] == "agent" and not s.get("fresh") and (key != "advisor" or key in s)}) > 1:
             raise PipelineError(f"{raw['name']}: steps that aren't fresh share an agent, so they need the same {key}")
     return raw
 

@@ -3,24 +3,29 @@
 import json
 import math
 import re
+import secrets
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text
 from .proof import criteria
 from .review import section
 from .shell import ToolError
-from .store import Run, Store
+from .store import Run, Store, read_state
+from .tools import FAILED_CHECKS
 
 
 STEP_TIMEOUT = 45 * 60
 RETRY_AFTER = 60  # seconds past a usage limit's reset before a step it cut off goes on, so the new window is open
 QUIET_MINUTES = 20  # with herdr saying working, no new pane output or commit for this long means the turn has frozen
+SOFT_MINUTES = 30  # an agent step running this long is told to finish, once
+WRAP_UP = "This step has passed its soft limit of {minutes} minutes. Finish what the ticket needs and stop proving what you have already shown. Name what is left in your report, `{report}`, keeping every rule it has{verdict}, and end your turn."
 STALL_MINUTES = 45  # a working agent with no new commit for this long gets the stalled mark
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 PRIORITY = "priority"  # the label that puts a ticket ahead of file holds
+BUILT = "built_parts.json"  # by run, its start, the head and base last read, its changed parts and a failed read
 LABELS = "priority.json"  # what each ticket last answered, and when it was asked
 HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
@@ -92,6 +97,12 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
     return entry
 
 
+CANCELLED = "cancelled.json"  # by PR URL: why the tick holds a PR whose merge you cancelled, until a new go. features/land.md
+LANDING = "landing.json"  # by PR URL, each the tick set out to merge: the head it tried, empty to try again, and its marks. features/land.md
+LANDING_HELD = "landing-held.json"  # by PR URL: why the last tick held it, which `workshop status` says
+LANDED = "landed.json"  # by PR URL: the head workshop merged it at, as the PR snapshot lags behind
+
+
 def drop_merge(store: Any, url: str, why: str, repo: str, key: str) -> None:
     """Your go on a PR ends without you asking. The next tick tells the run that listed it, and needs-you says so until the PR merges or closes."""
     if entry := end_go(store, url, why):
@@ -111,6 +122,7 @@ SKILL_LINE = re.compile(r"/[\w:.-]+( .*)?")  # a prompt that opens with this sta
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
 AFTER_BRANCH = "-after-merge"
 FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open for its fix: branch, title and body
+REPLAN = "\n\nThis run is planning again, and the ticket may have changed. Read `{run}/brief.md` as it is now and plan afresh. Don't reuse an earlier plan, such as a `tasks-*.md` or `stale-*` file in `{run}`."  # after a restart or a rethink
 RETHINK = "rethink.md"  # the prompt that sends a builder back from a review stop to build another way
 RETHINK_OPEN = "rethink-open.md"  # the findings still open then, which the send-back would set aside
 CAPPED = re.compile(r"\S+ still says \S+ after \d+ rounds\.")  # how _follow words the stop at a round cap
@@ -211,12 +223,27 @@ NO_PUSH = "Don't push: the person's go decides what leaves this machine."
 FULL_SUITE = "Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper."
 NAMED_TESTS = "Never run the full test suite or a full lint on this machine, whatever else here or in the repo's docs tells you to: CI runs them all on the PR. Where you're told to run the repo's checks, run the test files that cover the change, by name."
 
+OWN_TESTS = (
+    "Run a small set of tests. These are the ones you wrote or changed, and any a report says failed. "
+    "Also run the tests named after each file you changed. A test that only imports or mentions that file is not in the set. "
+    "Leave the rest to `qa` and CI. Some lines here speak of the tests that cover the change. They mean this set. "
+    "A line on how to run a full suite does not ask you to run one."
+)
+
+
+def own_tests(commands: dict[str, Any]) -> str:
+    """The builder's limit on tests, with the repo's `touched` commands as the config has them."""
+    if not (touched := commands.get("touched")):
+        return OWN_TESTS
+    listed = "\n".join(f"- `{pattern}`: `{command}`" for pattern, command in touched.items())
+    return f"{OWN_TESTS}\n\nRun them with these commands, from the repo root. Change only `{{files}}`: put the test files of this set there. Give each command those that match its pattern:\n\n{listed}"
+
 
 def commit_rules(run: Run, step: dict[str, Any]) -> str:
     # Prepare, sweep and after-merge runs have no branch for workshop to deliver.
     if step.get("read_only") or run.reviewing or run.preparing or run.operating or run.merged_by:
         return NO_COMMITS
-    return f"{COMMITS} {NO_PUSH if run.on_a_pr else MAY_PUSH.format(branch=run.branch)}"
+    return f"{COMMITS} {NO_PUSH if run.on_a_pr or run.base_tip else MAY_PUSH.format(branch=run.branch)}"
 
 
 def hooks_of(text: str) -> str:
@@ -231,6 +258,14 @@ def hooks_of(text: str) -> str:
 def template_headings(work: Path) -> list[str]:
     found = next((work / path for path in TEMPLATES if (work / path).is_file()), None)
     return re.findall(r"^##\s+(.+?)\s*$", found.read_text(encoding="utf-8"), re.MULTILINE) if found else []
+
+
+def no_rule(run: Run, step: dict[str, Any]) -> dict[str, Any]:
+    """Where a no at a gate or a waiting merge goes. Empty means the run parks. A clash fix takes the route of its failed checks."""
+    if step["kind"] != "ci":
+        return step.get("then", {}).get("REJECTED", {})
+    routes = next((s for s in run.pipeline["steps"] if s.get("clash") and s["kind"] == "command"), step)
+    return routes.get("then", {}).get("FAILED", {})
 
 
 def _sorts_findings(step: dict[str, Any]) -> bool:
@@ -273,7 +308,7 @@ def _agreed_as(found: dict[str, Any]) -> str:
     return f"{'remove' if found.get('remove') else 'add'}: {learn.bare(found['line'])}"
 
 
-def pr_text(path: Path, key: str, headings: list[str], built: str = "") -> tuple[str, str, str]:
+def pr_text(path: Path, key: str, headings: list[str], built: str = "", gaps: list[str] | None = None) -> tuple[str, str, str]:
     """The title and description pr-text wrote, and what's wrong with them, if anything."""
     lines = path.read_text(encoding="utf-8").strip().splitlines() if path.exists() else []
     if not lines:
@@ -285,13 +320,16 @@ def pr_text(path: Path, key: str, headings: list[str], built: str = "") -> tuple
     problems += [f"The description is missing this row of the acceptance criteria table: {row['line']}" for row in criteria(built) or [] if row["line"] not in written]
     carried = {line.strip() for line in section(body, "departures")}
     problems += [f"The description is missing this line of `## Departures`: {line}" for found in section(built, "departures") if (line := found.strip()) not in carried]
+    listed = {line.strip() for line in section(body, "known gaps")}
+    problems += [f"The description is missing this line of `## Known gaps`: {line}" for line in gaps or [] if line.strip() not in listed]
     if not re.search(r"^##\s+How to revert\s*$", body, re.MULTILINE | re.IGNORECASE):
         problems.append("The description has no `## How to revert` section.")
     return title, body, "\n".join(problems)
 
 
 AFTER_MERGE_STEP = {"id": "after-merge", "stage": "Deploy", "kind": "agent", "prompt": "after-merge.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "LATER", "PERSON", "FAILED"], "then": {"LATER": {"wait": 6 * 3600, "max": 3}, "PERSON": {"hand": "Only you can do the checks left after the merge. The report says what to check, and when."}, "FAILED": {"park": "A check after the merge failed."}}}
-RESTACK_STEP = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "fresh": True, "model": "sonnet", "advisor": "opus", "verdict": ["DONE", "FAILED"], "then": {"FAILED": {"park": "The branch couldn't move onto the PR below it."}}}
+RESTACK_STEP = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "fresh": True, "model": "sonnet", "verdict": ["DONE", "FAILED"], "then": {"FAILED": {"park": "The branch couldn't move onto the PR below it."}}}
+STOPPED_HOLDS = 60 * 60  # seconds stopped for the person, after which a run holds no other on shared files
 RESTACKS = 3  # conflicts an agent resolves for one run before it waits on you
 ENVIRONMENTS = {"main": "prod", "master": "prod", "dev": "preprod", "preprod": "preprod"}  # a repo can name its own
 NO_STEPS = {"none", "n/a", "nothing", "no"}
@@ -301,7 +339,6 @@ PROD_CHECK = 30 * 60  # seconds between looks for a preprod merge in prod, as ea
 CI_MINUTES = 60
 COPILOT_MINUTES = 20
 CI_NONE = 600  # seconds with no checks at all before a delivery counts the repo as having no CI
-FAILED_CHECKS = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
 PASSED_CHECKS = ("SUCCESS", "NEUTRAL", "SKIPPED")
 CI_LIVE = "ci-live.json"  # the checks as last seen, each with when it got to its state, for the board
 SIDE_FILES = {"proof": ("evidence.md",), "pr-text": (PR_TEXT,), "ci": ("ci.md", CI_LIVE), "copilot": ("copilot-replies-posted.json",)}  # written by or for that step, beside its report
@@ -323,8 +360,14 @@ def blocked_by(parts: list[tuple[str, str, bool]], n: int) -> int:
 
 def listed(words: list[str]) -> list[str]:
     """The files and folders on an `OWNS:` or `FILES:` line, split by spaces or commas. A remark in brackets, such as `(high confidence)`, is no path. Raises ValueError where the line can't be used."""
-    text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " ", " ".join(words).replace(",", " "))
-    paths = [path for word in text.split() if (path := word.strip("`").removeprefix("./"))]
+    text = re.sub(r"(?<!\S)\([^()]*\)\.?(?!\S)", " # ", " ".join(words).replace(",", " "))
+    paths: list[str] = []
+    for word in text.replace("`", "").split():
+        word = word.removeprefix("./")
+        if paths and not _stands_alone(word) and (found := NAMED_PART.fullmatch(paths[-1])):
+            paths[-1] = found[1]
+        if word and ("/" in word or not re.match(r"""#|[^#]*\[["']""", word)):
+            paths.append(_whole(word))
     if not paths:
         raise ValueError("names no path")
     if any(mark in path for path in paths for mark in "*?["):
@@ -340,15 +383,44 @@ def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
         try:
             if not (number.isdecimal() and 1 <= int(number) <= count):
                 raise ValueError(f"gives no PR number from 1 to {count}")
-            owned.setdefault(int(number), []).extend(listed(words))
+            owned.setdefault(int(number), []).extend(map(bare, listed(words)))
         except ValueError as wrong:
             raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.") from wrong
     return owned
 
 
+SHELL = (".sh", ".bash", ".zsh", ".bats")
+NAMED = (".py", ".md", ".mdx", *SHELL)  # the files whose parts can be told apart
+
+
+NAMED_PART = re.compile(rf"(.*?(?:{'|'.join(map(re.escape, NAMED))}))#(.*)", re.IGNORECASE)
+NAME = re.compile(r"[\w-]+(\.[\w-]+)*")
+
+
+def bare(entry: str) -> str:
+    """The file or folder of an entry, without any part name."""
+    if found := NAMED_PART.fullmatch(entry):
+        return found[1]
+    path, _, name = entry.rpartition("#")
+    return path if path and "/" not in name else entry
+
+
+def _whole(entry: str) -> str:
+    """The bare path, unless the entry is a well formed part of a `NAMED` file."""
+    found = NAMED_PART.fullmatch(entry)
+    return entry if found and NAME.fullmatch(found[2]) else bare(entry)
+
+
+def _stands_alone(word: str) -> bool:
+    """Whether a word is sure to be a path, not one more part name."""
+    return not word.startswith("#") and ":" not in word and ("/" in word or bare(word).lower().endswith(NAMED))
+
+
 def _within(path: str, owner: str) -> bool:
-    """Whether a path is the file or folder `owner` names, or lies under it, a folder's name ending in `/`."""
-    return path == owner or (owner.endswith("/") and path.startswith(owner))
+    """Whether `path` is what `owner` names or lies under it. Either may be a file, a folder ending in `/` or a part such as `a.py#Store.event`."""
+    path, owner = _whole(path), _whole(owner)
+    under = (owner,) if owner.endswith("/") else (f"{owner}.",) if owner != bare(owner) else (f"{owner}#",)
+    return path == owner or path.startswith(under)
 
 
 def outside_plan(changed: list[str], owned: list[str]) -> int:
@@ -356,9 +428,33 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
     return sum(not any(_within(path, owner) for owner in owned) for path in set(changed))
 
 
+def all_shared(ours: list[str], theirs: list[str]) -> list[str]:
+    """What both lists hold: for each pair that meets, the narrower entry, as a part, a file or a folder."""
+    return list(dict.fromkeys(max(a, b, key=len) for a in map(_whole, ours) for b in map(_whole, theirs) if _within(a, b) or _within(b, a)))
+
+
 def shared(ours: list[str], theirs: list[str]) -> str:
-    """A path both lists hold: the file, or the folder inside the other one. Nothing where they share none."""
-    return next((max(a, b, key=len) for a in ours for b in theirs if _within(a, b) or _within(b, a)), "")
+    """The first thing both lists hold, or nothing."""
+    return next(iter(all_shared(ours, theirs)), "")
+
+
+def never_held(path: str, entries: list[str]) -> bool:
+    """Whether an entry of `never_holds` covers a shared part, file or folder."""
+    file = bare(path)
+    part = path[len(file) :]
+    for entry in (e.removeprefix("./") for e in entries):
+        named = bare(entry)
+        glob = re.escape(named).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*") + (".*" if named.endswith("/") else "")
+        wanted = entry[len(named) :]
+        if re.fullmatch(glob, file if "/" in named else file.rpartition("/")[2]) and (not wanted or part == wanted or part.startswith(f"{wanted}.")):
+            return True
+    return False
+
+
+def long_stopped(run: Run, now: float) -> bool:
+    """Whether a run has waited on the person for `STOPPED_HOLDS`. An answer that waits for a slot is no such wait."""
+    since = run.stopped_at or run.blocked_at  # a run parked before `stopped_at` was kept has the latter
+    return run.status in ("parked", "waiting") and not run.queued_at and 0 < since <= now - STOPPED_HOLDS
 
 
 def delivers(run: Run) -> bool:
@@ -366,9 +462,27 @@ def delivers(run: Run) -> bool:
     return not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent)
 
 
-def holding(store: Store, repo: str, until: str) -> list[Run]:
-    """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet."""
-    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr))]
+def unbuilt(tools: Any, run: Run) -> bool:
+    """Whether the checkout is on the branch of the run, with no commit past the base and no open edit. Where git can't say, it has code."""
+    name = f"{run.repo}/{run.key}"
+    if not run.worktree or name in tools.unread:
+        return False
+    try:
+        work = Path(run.worktree)
+        return tools.checked_out(work, run.branch) and not (tools.ahead(work, run.base) or tools.changes(work))
+    except (OSError, *STOPS):
+        tools.unread.add(name)
+        return False
+
+
+def planned(run: Run) -> bool:
+    """Whether its tasks step is behind it, so it can check its shared files."""
+    return any(s["id"] == "tasks" for s in run.pipeline["steps"][: run.step])
+
+
+def holding(store: Store, repo: str, until: str, tools: Any) -> list[Run]:
+    """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet. One at a gate with a plan from tasks and no code yet is left out."""
+    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr) or (r.status == "waiting" and r.current and r.current["kind"] == "gate" and planned(r) and unbuilt(tools, r)))]
 
 
 def awaits_files(run: Run) -> bool:
@@ -377,23 +491,100 @@ def awaits_files(run: Run) -> bool:
 
 
 def files_of(store: Store, run: Run) -> list[str]:
-    return workstreams.talked(store, run.repo, run.key) or run.files_planned
+    return [bare(entry) for entry in workstreams.talked(store, run.repo, run.key)] or run.files_planned
 
 
-def sharing(store: Store, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str]]:
-    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`, with that path."""
+def _last_read(known: dict[str, Any], run: Run) -> list[Any]:
+    """The [head and base, parts, failed read] kept for this start of the run, once it has left `implement`."""
+    entry = known.get(f"{run.repo}/{run.key}")
+    kept = isinstance(entry, list) and len(entry) == 4 and entry[0] == run.begun and "implement" in run.kept()
+    return entry[1:] if kept else ["", None, ""]
+
+
+def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
+    """The parts changed by the branch of a run that has left `implement`, or None where its plan counts, as with uncommitted work or no change.
+
+    Kept by the start of the run and its head, as reading a diff is slow and a checkout can go before its run lands.
+    """
+    name = f"{run.repo}/{run.key}"
+    if "implement" not in run.kept() or name in tools.unread:
+        return None
+    known = read_state(store, BUILT)
+    at, parts, said = last = _last_read(known, run)
+    built = None
+    try:
+        if run.worktree:
+            work = Path(run.worktree)
+            if not tools.checked_out(work, run.branch):
+                raise ToolError(f"the checkout isn't on {run.branch}")
+            if (now := f"{tools.head(work)} {run.base}") != at:
+                at, parts, said = now, None, ""
+            if parts is None:
+                found = tools.changed_parts(work, run.base, f"refs/heads/{run.branch}" if run.branch else "HEAD")
+                parts = found if found or tools.changed_lines(work, run.base) else None
+            built = None if parts is None or tools.changes(work) else parts
+        elif parts is None:
+            raise FileNotFoundError("the run has no checkout")
+        else:
+            built = parts
+    except Exception as failed:  # `ast` raises MemoryError on a long enough file
+        tools.unread.add(name)  # a hung git would stall each later look of this tick
+        if not said:  # once for each head, as each tick would log it again
+            said = f"built parts: {failed!r}"
+            store.note(run.repo, run.key, "check_failed", reason=said)
+    if [at, parts, said] != last:
+        store.write(BUILT, known | {name: [run.begun, at, parts, said]})
+    return built
+
+
+def counted(store: Store, tools: Any, run: Run) -> tuple[list[str], bool]:
+    """The list a run shares files by, and whether it's what its branch changes rather than its plan."""
+    built = built_parts(store, tools, run)
+    if built is not None:
+        return built, True
+    _, committed, _ = _last_read(read_state(store, BUILT), run)
+    return files_of(store, run) + (committed or []), False  # committed parts still hold beside the plan
+
+
+class Hit(NamedTuple):
+    run: Run
+    path: str
+    built: bool
+    left_out: str  # "" where it holds, else `listed` or `stopped`
+
+
+def note_left_out(found: list[dict[str, str]], hits: list[Hit]) -> None:
+    """Adds each hit that holds nothing to what `explain` names, once."""
+    for hit in hits:
+        entry = {"run": hit.run.key, "path": hit.path, "why": hit.left_out}
+        if hit.left_out and entry not in found:
+            found.append(entry)
+
+
+def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: set[str], now: float, never: list[str], before: float = math.inf) -> Iterator[Hit]:
+    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`.
+
+    A run gives one hit for each path it leaves out, and one for the first path that holds.
+    """
     for run in runs:
-        if run.key not in skip and (not run.files_due or run.files_at < before) and (both := shared(ours, files_of(store, run))):
-            yield run, both
+        if run.key in skip or run.files_due and run.files_at >= before:
+            continue
+        theirs, built = counted(store, tools, run)
+        stopped, held = long_stopped(run, now), False
+        for path in all_shared(ours, theirs):
+            why = "listed" if never_held(path, never) else "stopped" if stopped else ""
+            if why or not held:
+                yield Hit(run, path, built, why)
+            held = held or not why
 
 
-def waits_reason(key: str, path: str, until: str) -> str:
-    return f"Waits for {key}, which plans to change `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+def waits_reason(key: str, path: str, built: bool, until: str) -> str:
+    return f"Waits for {key}, which {'has changed' if built else 'plans to change'} `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
 
 
-def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
-    """Why a delivery with these files waits on the first run `sharing` gives. Nothing where it gives none."""
-    return next((waits_reason(run.key, path, until) for run, path in sharing(store, runs, ours, skip, before)), "")
+def waits_for(store: Store, tools: Any, runs: list[Run], ours: list[str], until: str, skip: set[str], now: float, never: list[str], before: float = math.inf) -> str:
+    """Why a delivery with these files waits on the first run that holds it. Nothing where none does."""
+    return next((waits_reason(hit.run.key, hit.path, hit.built, until) for hit in sharing(store, tools, runs, ours, skip, now, never, before) if not hit.left_out), "")
 
 
 def has_priority(store: Store, source_for: Callable[[], Any], repo: str, key: str, now: float) -> bool:
@@ -457,6 +648,12 @@ class Park(Exception):
 
 
 REFUSED = "The settings refused the agent"
+ON_BOARD = "The run needs you. Read the rest on the board."  # all a stop sends once a call is denied, with the labels
+DENIED_TEXT = "<denied command>"
+NONCE = secrets.token_hex(16)  # new in each process, so no agent can type the marks
+SAID = f"\ue000{NONCE}", f"{NONCE}\ue001"  # round the words of a person or a label of workshop, which lose tokens alone. Every outlet takes the marks off
+MARKS = re.compile("[\ue000\ue001]")
+HEREDOC = re.compile(r"""((?<!<)<<-?[ \t]*(["']?)(\w+)\2[^\n]*)\n.*?^\t*\3$""", re.DOTALL | re.MULTILINE)  # its body is often a whole document, which text may rightly repeat
 
 
 def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
@@ -470,10 +667,61 @@ def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
     return [f"{step} reached the hidden acceptance tests in {reached[step]} {'call' if reached[step] == 1 else 'calls'}." for step in reached if reached[step]] + [f"{step} tried to reach the hidden acceptance tests, and the settings refused {refused[step]} {'call' if refused[step] == 1 else 'calls'}." for step in refused if refused[step]]
 
 
+def spoken(text: str) -> str:
+    """The words of a person, or a label workshop built, marked so `scrubbed` cuts no denied command from them."""
+    return f"{SAID[0]}{MARKS.sub('', text)}{SAID[1]}" if text else ""
+
+
+def scrubbed(text: str, commands: dict[str, str]) -> str:
+    """Text on its way out, less each denied command, its lines and parts, and each value the token scanner flags in it. What `spoken` marked loses tokens alone, as all text does with no denied call."""
+    from .features.hide_tokens import HIDDEN, hide  # here, as `workshop update` loads no feature file
+    from .tools import _parts
+
+    spans: set[str] = set()
+    for command in (MARKS.sub("", one) for one in commands.values()):  # stripped as the text is, so the two still match
+        spans.add(command)
+        for line in re.sub(HEREDOC, r"\1", command).split("\n"):
+            spans.update(span for span in [line, *_parts(line)] if len(span.split()) > 1)  # a lone word, such as `implement` in a quoted pattern, would cut it from every event
+        kept = hide(command).split(HIDDEN)  # what lies between these in the command is what the scanner took out
+        at = len(kept[0])
+        for piece in [*filter(None, kept[1:-1]), *kept[1:][-1:]]:  # an empty piece stands for the end only when it is last
+            end = command.index(piece, at) if piece else len(command)
+            spans.add(command[at:end])
+            at = end + len(piece)
+    pieces = re.split(rf"({SAID[0]}.*?{SAID[1]})", text, flags=re.DOTALL)
+    pieces[::2] = [MARKS.sub("", piece) for piece in pieces[::2]]  # before the cut, as a typed mark inside a command would hide it
+    for span in sorted({span.strip() for span in spans}, key=len, reverse=True):
+        if len(span) >= 8:  # shorter, such as `fi` or `EOF`, would cut up ordinary words
+            pieces[::2] = [piece.replace(span, DENIED_TEXT) for piece in pieces[::2]]
+    pieces[1::2] = [piece[len(SAID[0]) : -len(SAID[1])] for piece in pieces[1::2]]
+    return hide("".join(pieces))
+
+
+# The methods of a ticket source that send text out.
+TEXT_WRITES = {"add_part", "attach", "close", "close_ticket", "comment", "create", "hand_on", "hand_on_new", "note", "publish", "reply", "report", "retitle", "rewrite", "signed"}
+
+
+class Outlet:
+    """A ticket source whose writes are cleaned on the way out."""
+
+    def __init__(self, source: Any, clean: Callable[[dict[Any, Any]], dict[Any, Any]]) -> None:
+        self.source, self.clean = source, clean
+
+    @property
+    def __class__(self) -> type:
+        return type(self.source)  # `sources.owner` tells a MultiSource by `isinstance`
+
+    def __getattr__(self, name: str) -> Any:
+        found = getattr(self.source, name)
+        if name not in TEXT_WRITES:
+            return found
+        return lambda *args, **kwargs: found(*self.clean(dict(enumerate(args))).values(), **self.clean(kwargs))
+
+
 def refused_note(denied: list[str], worktree: str) -> str:
     """A yes can't lift a deny rule, so the person runs it or names another way."""
-    shown = "\n".join(f"- `{command}`" for command in denied[:3])
-    return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nRun what you agree to yourself in `{worktree}`, then answer that it's done. Or answer with another way."
+    shown = "\n".join(f"- {label}" for label in list(dict.fromkeys(denied))[:3])
+    return f"\n\n{REFUSED} before it asked, and a yes won't lift that:\n{shown}\nThe full command is in the agent's pane, which stays open. Run what you agree to yourself in `{worktree}`, then answer that it's done. Or answer that it goes on without it."
 
 
 PLACES = "places.md"  # where you confirmed an analysis report goes, one place a line

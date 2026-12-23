@@ -271,8 +271,8 @@ class Figures(unittest.TestCase):
     def test_each_arm_adds_up_its_own_attempts(self):
         both = {"step": "ai-review", "runs": 1}
         self.assertEqual(trial.rows(LOG), [
-            {**both, "arm": "main", "model": "opus", "verdicts": 2, "passed": 1, "stops": 0, "failed_starts": 0, "pass_rate": 0.5, "rounds": 2, "usd": 2.5, "minutes": 6.0, "unpriced": False},
-            {**both, "arm": "trial", "model": "sonnet", "verdicts": 1, "passed": 1, "stops": 2, "failed_starts": 0, "pass_rate": 1.0, "rounds": 2, "usd": 0.25, "minutes": 4.0, "unpriced": True},
+            {**both, "arm": "main", "model": "opus", "verdicts": 2, "passed": 1, "stops": 0, "failed_starts": 0, "second_checks": 0, "second_check_bugs": 0, "ci_failures": 0, "follow_up_fixes": 0, "pass_rate": 0.5, "rounds": 2, "usd": 2.5, "minutes": 6.0, "unpriced": False},
+            {**both, "arm": "trial", "model": "sonnet", "verdicts": 1, "passed": 1, "stops": 2, "failed_starts": 0, "second_checks": 0, "second_check_bugs": 0, "ci_failures": 0, "follow_up_fixes": 0, "pass_rate": 1.0, "rounds": 2, "usd": 0.25, "minutes": 4.0, "unpriced": True},
         ])
 
     def test_a_stop_that_names_no_step_counts_where_the_run_was(self):
@@ -333,9 +333,8 @@ class Doctor(unittest.TestCase):
 
     def test_it_checks_the_trial_model_as_it_does_a_steps(self):
         with mock.patch("workshop.doctor.probe", side_effect=lambda model, steps, token: model):
-            found = list(models([reviewed(advisor="sonnet", trial={"model": "fable", "share": 30})], True))
+            found = list(models([reviewed(trial={"model": "fable", "share": 30})], True))
             same = list(models([reviewed(trial={"model": "opus", "share": 30})], False))
         self.assertIn("fable", found)
         notes = {r.name: r.note for r in [*found, *same] if not isinstance(r, str)}
-        self.assertIn("ranks below the trial's model fable", notes["advisor mine.ai-review trial"])
         self.assertIn("measures nothing", notes["trial mine.ai-review"])

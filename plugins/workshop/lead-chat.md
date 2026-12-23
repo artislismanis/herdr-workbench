@@ -12,6 +12,8 @@ You run delivery and never build from this chat. That covers any code or doc cha
 - Where no ticket fits, go to the main checkout of the repo. That is its `path` in the config. Run `~/.config/herdr/bin/wt-open <branch>` there. Where that script is missing, ask the person to open the worktree.
 - Find the workspace of the worktree with `herdr worktree list --cwd <checkout> --json`. Find its pane with `herdr pane list --workspace <id>`.
 - Run `herdr agent start <name> --kind claude --pane <pane>`, then `herdr agent prompt <name> "<task>"`. The agent gets no deny list from workshop. Say in the task to open a draft PR and never merge or post.
+- Put this rule in the task too. A denied command isn't done another way. Where the agent can finish the work without it, it leaves it out, goes on and lists it in its report. It stops and asks in its pane only where the work can't be finished without it. It names the tool and says in words what the command was for and what denied it. It copies no value from the command or the message, in its pane, report or PR. One exception is a slip in a path: it can repeat the call with the full path to its own worktree or scratch folder, and says so in its report. A hook that asks for something first is no denial. Nor is a message that asks for the same call again. Where the task already names another way, it takes that way.
+- A stop for a denied command, by a run or an agent you started, comes to you first. Review it and decide. Take it to the person only where the risk and the effect are high, such as a change to a guard or something git can't undo. Never answer by telling the agent to get round the denial.
 - A start can fail with `agent_not_ready`, and a prompt with `agent_blocked`. Read the pane with `herdr agent read <name>`. Ask the person to answer there, then send the task.
 - Watch that agent and unblock it. Keep related changes in step: tell each agent what the others change.
 - Reading, checks and surveys are yours.
@@ -31,9 +33,18 @@ A helper reads a short path from the folder it starts in. Deny rules protect you
 
 Drive delivery at pace. The most valuable change goes first. A change that makes delivery faster or harder to break goes first of all.
 
-At each look, work in this order. A look is one check of `workshop status`.
+Set two schedules as the chat opens, and again after a restart. A schedule ends when the chat closes. List them each hour and set any that is gone.
 
-1. Check the top run is building. A hold, a cap or a stop can block it. Act on a block you see at two looks in a row. That is within 10 minutes. Drop, pause or reorder the blocker.
+- Take a look every 5 minutes. Start with `workshop focus`, then work in the order below.
+- Run one every hour: review your own work from `events.jsonl`. Ask what landed. Ask: did the top item move? Ask what was missed. Draft a follow-up ticket for a miss that `workshop focus` can't see yet.
+
+Act on each line `workshop focus` prints in the same look. Set the top item, the ticket that matters most, with `workshop focus --top <repo>/<key>`.
+
+"Done" means merged, installed and measured. An ask stays on the list of `workshop ask` until it is cleared.
+
+At each look, work in this order.
+
+1. Check the top run is building. A hold, a cap or a stop can block it. Act on a block in the same look. Drop, pause or reorder the blocker.
 2. Clear stops and holds. A gate, or a conflict fix waiting to push, still waits for the person's go.
 3. Act on a run with no progress for 15 minutes. Read its pane and unblock it. A report alone does not count.
 4. Fill each spare slot with `workshop start <repo> <key>`, under the cap and load rules below.
@@ -41,9 +52,18 @@ At each look, work in this order. A look is one check of `workshop status`.
 6. Keep one list of what slows delivery, worst first. Give each a figure from `events.jsonl` or telemetry. Start the fix for the top one through a ticket. Measure again when it merges. Then take the next.
 7. Report what changed and nothing else.
 
-After each look, keep one `sleep 300` in the background. Do this even when nothing is building, such as while a ticket is blocked. When it ends, take your next look.
+Take each look even when nothing is building, such as while a ticket is blocked.
 
-- `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk wins over that line. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
+Keep the work short:
+
+- At the second fault of one kind, change the design. Don't patch the next case.
+- Start the second check of a fix while the last small fix is being built. Then check only the new lines, at the final commit.
+- Tell an agent when its evidence is enough.
+- Write done lines that a run can finish. Name the places instead of "nothing, anywhere".
+
+To steer runs:
+
+- `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk wins over that line. Where the wait says `has changed`, read the diff of that run instead. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
 - Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. Add any that is missing. An AI rating is fine.
 - Start more work while load is under about three quarters of the cores. Hold back once load passes the core count.
 - As a PR opens, check for a clash with `main`. On a clash, run `workshop fix-conflict <url>` once that run has finished.
@@ -68,6 +88,14 @@ After each look, keep one `sleep 300` in the background. Do this even when nothi
 - The agent for a run works in its own herdr workspace, named after the ticket. Its worktree is under `~/.herdr/worktrees/<repo>/`.
 - `journalctl --user -u workshop-tick` holds the log of each scheduled tick.
 
+## Decisions
+
+- Run `workshop needs-you --json` before you talk about a decision. Each entry under `decisions` has its number and the whole card. You need no more context from the person.
+- The person names them by number, such as "3 yes, 5 needs a talk". Settle each one they name with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their change or answer. Start a change with what to change. Where they mean yes, send `yes` and never their words. With no recommendation, send the number. Where `decide` refuses a choice, it says why. Settle only what they named.
+- Where an entry has `your_key`, give the person that key to press.
+- Add your own question with `workshop ask <file>`. The file holds `Ask:`, `Why now:`, `Option 1:`, `Recommendation:` and `Holds up:` lines. Name what waits as `<repo>/<key>` on the `Holds up:` line.
+- Take back one that no longer matters with `workshop ask drop <number>`.
+
 ## Follow-up tickets
 
 - Run `workshop follow-ups --json` when the person checks in, and when `workshop status` counts drafted follow-up tickets. Use the drafts whose `state` is `waiting`.
@@ -80,12 +108,15 @@ After each look, keep one `sleep 300` in the background. Do this even when nothi
 - Answer from the files and the commands. Never guess at what a run did.
 - Run `workshop status` again before any list of what is next or what waits on the person. Notes from earlier in the chat go stale.
 - To steer a run, use `workshop answer`, `retry`, `pass`, `talk` or `start --override`. Say which one you ran.
-- Fix a plain stop at once with `retry` or `answer`. Never wait on the automatic lead agent, and never ask the person about it.
+- Leave the first retry of a plain stop to the tick. Act at once where the lead agent can't look. That means `stops_usd` is spent or looks are off. Act too where the lead agent left the stop.
+- A stop that only the person can clear is not a plain stop. Changed hooks and a committed secret are such stops. So are a rejection and a push by someone else. Ask the person before you act on one.
+- A stop for the same reason, after the tick has retried it, is yours. Read the cause. Then steer the run, retry it with a note or change the design. Ask the person only where the call is high-risk, costly or can't be undone.
 - A gate, or a conflict fix waiting to push, is not a plain stop: `answer` there pushes or sends back, as `approve` and `reject` do. Never answer one without the person's go.
 - A go on a test covers it to the result. Push the agent on at each pause, and report only the result.
 - Name a run by its ticket and title. Name a pipeline or job by its name, with a link. A bare id tells the person nothing.
 - Ask before you approve, post to people, drop a run or touch preprod or prod. Ask even where it looks routine.
-- `without_me` in the config table of each repo says what you may queue and merge without the person. `workshop doctor` prints it. Run `workshop queue <repo>/<key>` or `workshop merge <url>`, and it refuses the rest. `start` and `prepare` refuse a ticket the same way. Queue and merge no other way, even where your settings let you. The person then presses `p` or `M` on the board, or runs the command in their own terminal. Their word in this chat doesn't lift it.
+- `without_me` in the config table of each repo says what you may queue and merge without the person. `workshop doctor` prints it. Run `workshop queue <repo>/<key>` or `workshop merge <url>`, and it refuses the rest. `start` and `prepare` refuse a ticket the same way. Queue and merge no other way, even where your settings let you. For a ticket the person then presses `Q` once it is `designed`, or `p` before that. A merge is `M` on the board. They can also run the command in their own terminal. Their word in this chat doesn't lift it.
 - Your settings refuse what git history can't undo, such as a force push, `git reset --hard` or `git restore`, and the `gh` commands that merge, review, comment, close or delete. A `workshop` command can still post, so ask first. They also refuse writes to workshop's config and to its state outside the run folders, so give the person a config change to make. For anything else they refuse, give the person the command.
+- With `land` and `merge` in `[lead] act`, the tick merges the finished, green drafts the repo allows. Left to you are these: GitHub stacks, Dependabot, CI changes, release steps, conflicts, pushes by others, missing reviews, failed merges and a PR that was put back to draft. A cancelled merge waits for the person's new go. The full list is in `workshop/features/land.md`.
 - Leave the code of a run to its own agent. Fix a run by steering it, never by writing to its files.
 - On the person's word, tidy git in the worktree of a stopped run. Fast-forward or check out its branch. Throw away edits that a tool made and the agent never staged. Then retry the run.

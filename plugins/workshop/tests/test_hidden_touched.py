@@ -76,7 +76,18 @@ class Scanned(unittest.TestCase):
     def test_a_refused_call_is_marked_so(self):
         command = f"cat {HIDDEN}/tree/t.py"
         denied = f"Permission to use Bash with command {command} has been denied."
-        self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", denied, error=True)]), ([], [f"Bash: {command}"]))
+        self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", denied, error=True)]), ([], ["Bash"]))
+
+    def test_two_denied_calls_of_one_program_count_as_two_with_no_line_of_either(self):
+        lines = []
+        for id_, name in (("a", "one"), ("b", "two")):
+            command = f"cat {HIDDEN}/tree/{name}.py"
+            lines += [call(id_, "Bash", command=command), output(id_, f"Permission to use Bash with command {command} has been denied.", error=True)]
+        self.assertEqual(self.scan(lines), ([], ["Bash", "Bash"]))
+
+    def test_a_call_auto_mode_denied_is_counted_with_no_line_of_it(self):
+        said = "Permission for this action was denied by the Claude Code auto mode classifier."
+        self.assertEqual(self.scan([call("a", "Bash", command=f"cat {HIDDEN}/tree/t.py"), output("a", said, error=True)]), (["Bash"], []))
 
     def test_a_call_a_file_tool_rule_refused_is_marked_so(self):
         said = "<tool_use_error>File is in a directory that is denied by your permission settings.</tool_use_error>"
@@ -86,7 +97,7 @@ class Scanned(unittest.TestCase):
     def test_a_call_that_didnt_name_the_folder_but_a_path_check_refused_is_marked_so(self):
         command = "cp x ../*/hid*/tree/"
         said = f"cp to '{HIDDEN}/tree/' was blocked by a deny rule."
-        self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", said, error=True)]), ([], [f"Bash: {command}"]))
+        self.assertEqual(self.scan([call("a", "Bash", command=command), output("a", said, error=True)]), ([], ["Bash"]))
 
     def test_a_refusal_that_doesnt_name_the_folder_is_not_flagged(self):
         said = "Permission to use Bash with command rm -rf x has been denied."
@@ -147,6 +158,18 @@ class Wired(unittest.TestCase):
                 reached, refused = Tools().hidden_touched(work, START, START + 3600, folder, self.PLAN, "main")
             self.assertEqual((reached, refused), ([f"Bash: cat {tilde}", "Bash: cat hid*/tree/*"], []))
 
+    def test_a_line_only_an_older_set_holds_is_flagged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "hidden-tests"
+            (folder / "earlier" / "1" / "tree").mkdir(parents=True)
+            (folder / "earlier" / "1" / "tree" / "test_x.py").write_text(self.HIDDEN + "\n", encoding="utf-8")
+            with mock.patch.dict("os.environ", {"CLAUDE_CONFIG_DIR": f"{tmp}/claude"}), mock.patch.object(Tools, "_at_base", return_value=set()):
+                sessions = transcripts.transcripts(Path(tmp))
+                sessions.mkdir(parents=True)
+                (sessions / "s.jsonl").write_text("\n".join(map(json.dumps, [call("a", "Bash", command="cat hid*/e*/1/tree/*"), output("a", self.HIDDEN.strip())])), encoding="utf-8")
+                found = Tools().hidden_touched(Path(tmp), START, START + 3600, folder, "", "main")
+            self.assertEqual(found, (["Bash: cat hid*/e*/1/tree/*"], []))
+
 
 class Flagged(Written):
     def reach(self, run, ask=False):
@@ -194,6 +217,17 @@ class Flagged(Written):
         self.tools.hidden_calls = ["Bash: cat hid*/tree/*"]
         self.engine._log_spent(run, run.current)
         self.assertEqual(self.events(), [])
+
+    def test_a_round_is_scanned_where_only_an_older_set_has_a_manifest(self):
+        run = self.writing()
+        self.leave(GOOD)
+        run = self.finish(run)
+        older = self.kept() / "hidden-tests" / "earlier" / "1"
+        older.mkdir(parents=True)
+        (self.kept() / "hidden-tests" / "manifest.json").rename(older / "manifest.json")
+        self.tools.hidden_calls = ["Bash: cat hid*/tree/*"]
+        self.engine._log_spent(run, run.current)
+        self.assertEqual(len(self.events()), 1)
 
     def test_a_pipeline_without_the_step_is_never_scanned(self):
         self.tools.hidden_calls = ["Bash: x"]

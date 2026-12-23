@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import transcripts  # noqa: E402
 from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, branch_cleanup, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
-from workshop.pipeline import SHIPPED, blocks  # noqa: E402
+from workshop.pipeline import SHIPPED, blocks, load  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.tools import KILLS, ToolError, Tools, acting_rules, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
 
@@ -149,7 +149,7 @@ class Launch(unittest.TestCase):
         self.assertIn("blocked", found.detail)
 
     def test_fails_without_the_deny_list_on_the_process_or_in_the_file(self):
-        for gone in ("Bash(git reset --hard*)", "Bash(git push * HEAD:main)"):
+        for gone in ("Bash(git reset --hard*)", "Bash(git push *:main)"):
             short = {"permissions": {"deny": [r for r in trimmed()["permissions"]["deny"] if r != gone]}, "autoMemoryEnabled": False}
             for found, where in ((self.launch(process={}), "its process"), (self.launch(local=short), "settings.local.json")):
                 self.assertFalse(found.ok)
@@ -379,7 +379,7 @@ class AgentSettings(unittest.TestCase):
 
     def test_a_launched_agent_carries_the_deny_list_and_keeps_your_own(self):
         work, flag, kept = self.argv(base="trunk")
-        git = ("push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push -d*", "push * -d*", "push * :**", "commit --no-verify*", "commit * --no-verify*", "commit -n*", "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*", "checkout -- *", "restore *", "stash drop*", "stash clear*", "push * trunk", "push * HEAD:trunk")
+        git = ("push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push -d*", "push * -d*", "push * :**", "commit --no-verify*", "commit * --no-verify*", "commit -n*", "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*", "checkout -- *", "restore *", "stash drop*", "stash clear*", "push * trunk", "push *:trunk")
         rules = [f"Bash(git {options}{command})" for command in git for options in ("", "-C * ", "-c * ")]
         rules += [f"Bash(gh {command} *)" for command in ("pr merge", "pr review", "pr comment", "pr close", "issue comment", "issue close", "issue delete", "repo delete", "release delete", "api graphql")]
         for rule in (*rules, "Bash(gh api -X*)", "Bash(gh api * -f*)", f"Edit(/{work}/.claude/settings*.json)", "mcp__*"):
@@ -422,7 +422,7 @@ class AgentSettings(unittest.TestCase):
         for wrapper in ("/*/git *", "sh -c *git *", "bash -c *git *", "bash -lc *git *", "zsh -c *git *"):
             for command in ("push* --force*", "push* -f*", "push* -d*", "push* --delete*", "push* :**", "commit* --no-verify*", "commit -n*", "reset --hard*", "branch* -D*", "restore *"):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
-        for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
+        for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push*:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push*:main'*)"):
             self.assertIn(rule, deny)
         # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare or an acting command, so only theirs do. Any wording of reset-auto is refused, and a kill by name or pattern, or of a group, is whatever shell wraps it.
         anywhere = {*own_folder_rules(Path("/w")), *KILLS, *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")), *(r for r in acting_rules() if r.startswith(("Bash(*=* *", "Bash(*/")))}
@@ -437,7 +437,8 @@ class AgentSettings(unittest.TestCase):
         for rule in ("Bash(git commit*)", "Bash(git commit * -n*)", "Bash(sh -c *git *commit* -n*)", "Bash(sh -c *git *push*)", "Bash(/*/git *push*)"):
             self.assertNotIn(rule, deny)
         self.assertFalse([r for r in deny if "gh pr create" in r or "gh run" in r])
-        self.assertFalse([r for r in agent_settings()["permissions"]["deny"] if "HEAD:" in r])
+        with mock.patch("workshop.tools.BASES", []):
+            self.assertFalse([r for r in agent_settings()["permissions"]["deny"] if "refs/heads/" in r])
 
     def test_a_named_server_comes_only_from_the_flag(self):
         _, flag, kept = self.argv(servers=["https://mcp.slack.com/mcp", "local"])
@@ -484,7 +485,7 @@ class AgentSettings(unittest.TestCase):
         return json.loads(argv[argv.index("--settings") + 1])
 
     def test_a_single_call_is_denied_too_and_keeps_only_the_connectors_it_names(self):
-        self.assertEqual(self.one_call(["Read"]), agent_settings())
+        self.assertEqual(self.one_call(["Read"]), agent_settings(bases=False))
         chat = self.one_call(["mcp__slack__search"])
         self.assertIn("Bash(git push --force*)", chat["permissions"]["deny"])
         self.assertNotIn("mcp__*", chat["permissions"]["deny"])
@@ -1334,6 +1335,14 @@ class ClaudeSettings(unittest.TestCase):
             found = {r.name: r for r in doctor({"repos": {}}, launch=False)}
         self.assertIn("opusplan", found["your Claude settings"].note)
 
+    def test_doctor_warns_of_your_advisor_model(self):
+        config = Path(tempfile.mkdtemp())
+        (config / "settings.json").write_text('{"advisorModel": "fable"}')
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)):
+            found = {r.name: r for r in doctor({"repos": {}}, launch=False)}
+        self.assertTrue(found["your Claude settings"].ok)
+        self.assertEqual(found["your Claude settings"].note, "warning: advisorModel is fable, which agents inherit")
+
 
 def steps(*agents):
     return {"name": "mine", "steps": [{"id": id, "kind": "agent", **keys} for id, keys in agents]}
@@ -1359,7 +1368,7 @@ class Models(unittest.TestCase):
         self.assertIn("workshop.restack", found["model sonnet"].note)
 
     def test_a_failed_probe_names_its_steps(self):
-        found, _ = self.check(steps(("a", {"model": "made-up"}), ("b", {"advisor": "made-up"})), answers={"made-up": ToolError("claude failed: no such model")})
+        found, _ = self.check(steps(("a", {"model": "made-up"}), ("b", {"model": "made-up"})), answers={"made-up": ToolError("claude failed: no such model")})
         self.assertFalse(found["model made-up"].ok)
         self.assertIn("mine.a, mine.b: claude failed: no such model", found["model made-up"].detail)
 
@@ -1378,12 +1387,50 @@ class Models(unittest.TestCase):
         found, probed = self.check(steps(("a", {"model": "opus"})), launch=False)
         self.assertEqual((probed, found["models"].note), ([], "not probed under --no-launch"))
 
-    def test_an_advisor_below_its_steps_model_warns(self):
-        loaded = steps(("a", {"model": "opus", "advisor": "sonnet"}), ("b", {"model": "sonnet", "advisor": "opus"}), ("c", {"model": "claude-opus-9", "advisor": "haiku"}))
-        found, _ = self.check(loaded, launch=False)
-        self.assertEqual([name for name in found if name.startswith("advisor")], ["advisor mine.a"])
-        self.assertTrue(found["advisor mine.a"].ok)
-        self.assertIn("warning: advisor sonnet", found["advisor mine.a"].note)
+    def test_a_step_in_a_file_that_names_an_advisor_warns(self):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "mine.toml").write_text('steps = ["pr-text"]\n\n[step.pr-text]\nadvisor = "opus"\n')
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder)}):
+            found, _ = self.check(load("mine"), launch=False)
+        warned = found["advisor mine.pr-text"]
+        self.assertTrue(warned.ok)
+        self.assertEqual(warned.note, "warning: advisor is opus. Claude Code turns the advisor off on 5 January 2027, so take the setting out")
+
+    def test_a_replaced_cell_that_names_an_advisor_warns_with_its_cell(self):
+        repo = {"profiles": {"S-low": {"step": {"implement": {"advisor": "fable"}}}}}
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(Path(tempfile.mkdtemp()))}):
+            _, cells = profiles("r", repo, Path(tempfile.mkdtemp()))
+        found, _ = self.check(*cells, launch=False)
+        self.assertEqual([name for name in found if name.startswith("advisor")], ["advisor ticket.implement in cell S-low"])
+        self.assertIn("advisor is fable", found["advisor ticket.implement in cell S-low"].note)
+
+    def test_the_shipped_config_and_an_empty_advisor_say_nothing(self):
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(Path(tempfile.mkdtemp()))}):
+            _, cells = profiles("r", {}, Path(tempfile.mkdtemp()))
+            shipped = [load(path.stem) for path in SHIPPED.glob("*.toml")]
+        found, _ = self.check(*shipped, *cells, steps(("a", {"model": "opus", "advisor": ""})), launch=False)
+        self.assertEqual([name for name in found if name.startswith("advisor")], [])
+
+    def test_an_advisor_model_you_dont_have_is_not_probed(self):
+        found, probed = self.check(steps(("a", {"model": "opus", "advisor": "made-up"})), answers={"made-up": ToolError("claude failed: no such model")})
+        self.assertNotIn("made-up", probed)
+        self.assertTrue(all(r.ok for r in found.values()), found)
+
+    def test_one_line_names_every_repo_that_has_the_advisor(self):
+        mine = steps(("a", {"model": "opus", "advisor": "fable"}))
+        found, _ = self.check(mine | {"repo": "r"}, mine | {"repo": "s"}, launch=False)
+        self.assertIn("advisor is fable in r, s.", found["advisor mine.a"].note)
+
+    def test_the_pipelines_a_run_loads_without_being_named_are_checked(self):
+        folder, checkout = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (checkout / ".git").mkdir()
+        for name in ("mine", "fix-conflict", "other"):
+            (folder / f"{name}.toml").write_text('steps = ["pr-text"]\n\n[step.pr-text]\nadvisor = "opus"\n')
+        repo = {"path": str(checkout), "conflict_pipeline": "other", "profiles": {"S-low": {"prepare": "mine"}}}
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder), "WORKSHOP_REPOS": str(Path(tempfile.mkdtemp()))}), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)):
+            found = {r.name: r for r in doctor({"repos": {"r": repo}}, launch=False)}
+        for name in ("mine", "fix-conflict", "other"):
+            self.assertIn("in r.", found[f"advisor {name}.pr-text"].note)
 
 
 class Preflight(unittest.TestCase):

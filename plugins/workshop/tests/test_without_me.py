@@ -339,6 +339,108 @@ class Queue(Case):
             begin_prepare(self.engine, self.cfg(None), "repo/7")
         self.assertEqual(self.tickets.held, ["size-s", "risk-low"])
 
+    def split(self, *part, person=False):
+        """Ticket 7 with a part, 8, filed at its sign-off."""
+        self.on("size-s", "risk-low", person=person)
+        held = {"7": self.tickets.held, "8": list(part)}
+        self.tickets.labels = lambda key: list(held[key])
+        self.tickets.tag = lambda key, label: held[key].append(label)
+        self.tickets.untag = lambda key, label: held[key].remove(label)
+        self.engine.store.note("repo", "prep-7", "part_filed", part="8")
+        return held
+
+    def test_queue_takes_the_parts_split_off_too(self):
+        held = self.split("size-l", "risk-high", person=True)
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7, repo/8.")
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [True, True])
+
+    def test_queue_takes_no_ticket_named_in_the_run_folder(self):
+        self.on("size-s", "risk-low", person=True)
+        noted = self.engine.store.root / "runs" / "repo--prep-7"
+        noted.mkdir(parents=True, exist_ok=True)
+        (noted / "parts.json").write_text('["99"]', encoding="utf-8")
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7.")
+
+    def test_queue_refuses_a_closed_ticket(self):
+        held = self.split("size-s", "risk-low", person=True)
+        self.tickets.closed = lambda key: key == "7"
+        with self.assertRaisesRegex(ToolError, "7 is closed, so nothing was queued"):
+            queue(self.engine, self.cfg(None), "repo/7")
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, False])
+
+    def test_the_lead_cant_queue_an_unlisted_part_through_its_parent(self):
+        held = self.split("size-l", "risk-high")
+        with self.assertRaisesRegex(ToolError, "7 waits for you: 8 is L-high"):
+            queue(self.engine, self.cfg(self.TABLE), "repo/7")
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, False])
+
+    def test_the_lead_cant_queue_a_parent_with_an_unlisted_labelled_part_outside_the_queue(self):
+        held = self.split("size-l", "risk-high", "ai")
+        moved = []
+        self.tickets.ready = lambda: []
+        self.tickets.move = lambda key, to: moved.append(key)
+        with self.assertRaisesRegex(ToolError, "7 waits for you: 8 is L-high"):
+            queue(self.engine, self.cfg(self.TABLE), "repo/7")
+        self.assertEqual((moved, "ai" in held["7"]), ([], False))
+
+    def test_queue_leaves_a_part_in_delivery_alone(self):
+        held = self.split("size-s", "risk-low", person=True)
+        moved = []
+        self.tickets.move = lambda key, to: moved.append(key)
+        self.engine.store.path("repo", "8").write_text("{}", encoding="utf-8")
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7.")
+        self.assertEqual((moved, "ai" in held["8"]), (["7"], False))
+
+    def test_queue_on_a_queued_ticket_takes_the_parts_left_out(self):
+        held = self.split("size-s", "risk-low", person=True)
+        moved = []
+        self.tickets.ready = lambda: ["7"]
+        self.tickets.move = lambda key, to: moved.append(key)
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/8.")
+        self.assertEqual((moved, "ai" in held["8"]), (["8"], True))
+        self.tickets.ready = lambda: ["7", "8"]
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "7 is already queued.")
+
+    def test_the_lead_is_refused_on_a_queued_ticket_by_the_name_of_the_part_left_out(self):
+        held = self.split("size-l", "risk-high")
+        moved = []
+        self.tickets.ready = lambda: ["7"]
+        self.tickets.move = lambda key, to: moved.append(key)
+        with self.assertRaisesRegex(ToolError, "^8 waits for you: it is L-high"):
+            queue(self.engine, self.cfg(self.TABLE), "repo/7")
+        self.assertEqual((moved, "ai" in held["8"]), ([], False))
+
+    def test_a_part_that_wont_queue_takes_the_others_back_out(self):
+        held = self.split("size-s", "risk-low", person=True)
+
+        def move(key, to):
+            if key == "8":
+                raise ToolError("no such move")
+
+        self.tickets.move = move
+        with self.assertRaisesRegex(ToolError, "no such move"):
+            queue(self.engine, self.cfg(None), "repo/7")
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, False])
+
+    def test_a_refusal_names_the_key_that_works_on_the_card(self):
+        for labels, press in ((("designed",), "Press Q on its card on the Backlog tab"), ((), "Press p on the Backlog tab")):
+            with self.subTest(labels=labels):
+                self.on(*labels)
+                with self.assertRaisesRegex(ToolError, f"{press}, or add the delivery label yourself"):
+                    queue(self.engine, self.cfg(self.TABLE), "repo/7")
+
+    def test_the_command_line_gives_the_engine_the_repos_list(self):
+        self.on("size-s", "risk-low")
+        config = self.root / "config.toml"
+        for text, why in (('[repos.repo]\nwithout_me = { queue = ["S-low"] }\n', ""), ("[repos.repo]\n", "repos.repo.without_me allows no queueing")):
+            with self.subTest(text=text):
+                config.write_text(text, encoding="utf-8")
+                handed = {}
+                env = {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": str(self.root / "xdg")}
+                with mock.patch.dict(os.environ, env), cli_patch("Engine", side_effect=lambda *_, **kwargs: handed.update(kwargs) or self.engine), contextlib.redirect_stdout(io.StringIO()):
+                    main(["status"])
+                self.assertEqual(handed["off_list_for"](mock.Mock(repo="repo"), ["7"]), why)
+
     def test_a_move_that_fails_leaves_no_label(self):
         self.on("size-s", "risk-low")
         self.tickets.move = mock.Mock(side_effect=ToolError("no such move"))
@@ -384,7 +486,7 @@ class Config(unittest.TestCase):
     def test_doctor_says_what_each_repo_allows_high_risk_first(self):
         table = {"queue": ["S-low"], "merge": ["S-low", "M-low", "S-high"], "admin": ["S-low"]}
         said = [r.note for r in doctor({"lead": {"act": ["merge"]}, "repos": {"a": {"merge": "admin", "without_me": table}, "b": {}}})]
-        self.assertEqual(said, ["the lead queues S at low risk. Workshop merges S at high risk, M at low risk, S at low risk. Of those, S at low risk without a review by others. Your own merge skips a review by others", "only you queue. Only you merge. Your own merge needs a review by others"])
+        self.assertEqual(said, ["talks and the lead queue S at low risk. Workshop merges S at high risk, M at low risk, S at low risk. Of those, S at low risk without a review by others. Your own merge skips a review by others", "only you queue. Only you merge. Your own merge needs a review by others"])
         self.assertIn("once `[lead] act` has merge", doctor({"repos": {"a": {"without_me": table}}})[0].note)
 
 

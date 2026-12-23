@@ -4,7 +4,7 @@ import json
 import re
 import shutil
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
@@ -410,25 +410,27 @@ def _about(store: Store, run: Run, history: list[dict[str, Any]], floor: float) 
     )
 
 
-def _entry(one: Round, copies: Path) -> str:
+def _entry(one: Round, copies: Path, clean: Callable[[str, bool], str]) -> str:
     """A round in a digest: a line that links its report, copied whole, as the sweep's agent can't follow a link into another run's folder. What only the log has is written out."""
+    theirs = one.name.startswith(("you ", "feedback"))  # only a person writes these
     if one.source is None:
-        return f"### {one.name}, {_day(one.at)}\n\n~~~~~~\n{one.text}\n~~~~~~"
+        return f"### {one.name}, {_day(one.at)}\n\n~~~~~~\n{clean(one.text, theirs)}\n~~~~~~"
     copies.mkdir(parents=True, exist_ok=True)
     copy, note = copies / one.source.name, ""
+    raw = clean(one.source.read_bytes().decode("utf-8", "surrogateescape"), theirs).encode("utf-8", "surrogateescape")  # in bytes, so line ends stay
     if one.part:
         whole = copies / f"{one.source.stem}.whole.md"
-        shutil.copyfile(one.source, whole)
-        copy.write_text(f"{one.text}\n", encoding="utf-8")
+        whole.write_bytes(raw)
+        copy.write_text(f"{clean(one.text, theirs)}\n", encoding="utf-8")
         note = f" (only what's new since the earlier briefs of this run; your own description and what was already said are left out; the whole brief: `{whole}`)"
     else:
-        shutil.copyfile(one.source, copy)
+        copy.write_bytes(raw)
     found = verdicts(_read(one.source))
     verdict = f", {found[-1]}" if found else ""
     return f"- {one.name}, {_day(one.at)}{verdict}, {copy.stat().st_size:,} bytes: `{copy}`{note}"
 
 
-def gather(store: Store, run: Run, now: float) -> None:
+def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable[[str, bool], str]]) -> None:
     """Writes this repo's failed rounds of the last 90 days into the sweep's folder: each report whole, an index of those since the last sweep, one of the rest, and the PR each run counts as."""
     files = store.files(run)
     if (files / COPIES).exists():  # from a gather before a restart, whose window was another
@@ -448,8 +450,9 @@ def gather(store: Store, run: Run, now: float) -> None:
         seen[key] = _keys(store.files(found), found, events, rounds, floor)
         pr = _counts_as(found, runs)
         index[key] = {"pr": pr, "new": any(one.at >= since and not one.name.startswith("implement") for one in rounds)}
+        clean = cleaner(found)  # by its own denials, as the agent of the sweep has none of them
         for into, wanted in ((new, True), (earlier, False)):
-            if some := [_entry(one, files / COPIES / key) for one in rounds if (one.at >= since) is wanted]:
+            if some := [_entry(one, files / COPIES / key, clean) for one in rounds if (one.at >= since) is wanted]:
                 into.append("\n\n".join([f"## Run {key}, counts as PR {pr}", *some]))
     records = ledger(history, run.repo)
     corrections = _corrected(seen, index, records)

@@ -1,6 +1,7 @@
 """A feature is one file in workshop/features/, and workshop finds it there with no list to edit."""
 
 import isolation  # noqa: F401
+import contextlib
 import importlib
 import io
 import json
@@ -12,6 +13,7 @@ import tempfile
 import unittest
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import test_acting_commands
@@ -20,8 +22,133 @@ import test_share
 import test_stop_kinds
 import workshop.doctor
 from cli_patch import cli_patch
+from fakes import Case
 from workshop import __main__ as cli, events, features, tick
 from workshop.store import Store
+
+def broken(hook, error="ValueError('boom')"):
+    return f"def {hook}(*args):\n    raise {error}\n"
+
+
+class Hooks(unittest.TestCase):
+    """A fault in one feature file costs that feature alone."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.engine = SimpleNamespace(store=Store(Path(folder.name)))
+        self.engine.store.root.mkdir(exist_ok=True)
+
+    def logged(self):
+        return [(line["key"], line["reason"]) for line in self.engine.store.history() if line["type"] == "check_failed"]
+
+    def consult(self):
+        with mock.patch.object(tick.lead, "consult_proposals", return_value=None), mock.patch("workshop.features.digest.consult", return_value=None), mock.patch.object(tick.reconcile, "consult", return_value=[]), mock.patch.object(tick.followups, "consult", return_value=[]), redirect_stdout(io.StringIO()) as out:
+            found = tick.consult_lead(SimpleNamespace(store=self.engine.store), {})
+        return found, out.getvalue()
+
+    def test_a_consult_that_raises_leaves_the_others_and_is_logged_once(self):
+        with added(abad=broken("consult"), good="def consult(engine, cfg):\n    return {'x': 1}\n"):
+            found, out = self.consult()
+            self.assertIn(("", "good", "feature", {"x": 1}), found)
+            self.assertIn("features/abad.py consult failed: ValueError: boom", out)
+            self.assertIn("ValueError: boom", self.consult()[1])
+        self.assertEqual(self.logged(), [("abad", "features/abad.py consult failed: ValueError: boom")])
+
+    def test_a_new_error_or_one_after_it_worked_is_logged_again(self):
+        for error in ("ValueError('boom')", "ValueError('other')", "", "ValueError('other')"):
+            with added(abad=broken("consult", error) if error else "def consult(engine, cfg):\n    pass\n"):
+                self.consult()
+        self.assertEqual([reason.rpartition(" ")[2] for _, reason in self.logged()], ["boom", "other", "other"])
+
+    def test_ctrl_c_still_ends_it(self):
+        with added(abad=broken("consult", "KeyboardInterrupt")), self.assertRaises(KeyboardInterrupt):
+            self.consult()
+
+    def test_a_settle_that_raises_leaves_the_other_findings(self):
+        good = "def settle(engine, found):\n    found.append('settled')\n"
+        settled = []
+        with added(abad=broken("settle"), good=good), redirect_stdout(io.StringIO()):
+            tick.ask_lead(self.engine, {}, [("", "abad", "feature", []), ("", "good", "feature", settled)])
+        self.assertEqual(settled, ["settled"])
+        self.assertEqual(self.logged(), [("abad", "features/abad.py settle failed: ValueError: boom")])
+
+    def test_a_doctor_that_raises_is_a_failed_result_and_the_rest_print(self):
+        good = "from ..doctor import Result\n\ndef doctor(cfg):\n    return [Result('zz fine', True)]\n"
+        with added(abad=broken("doctor"), zgood=good):
+            found = {result.name: result for result in features.doctor_results({})}
+        self.assertEqual((found["feature abad"].ok, found["feature abad"].detail), (False, "features/abad.py doctor failed: ValueError: boom"))
+        self.assertTrue(found["zz fine"].ok)
+
+    def test_an_agent_token_in_the_error_of_a_doctor_stays_masked(self):
+        with added(abad=broken("doctor", "ValueError('sekrit-token')")), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=workshop.doctor.Result("x", True)), mock.patch("workshop.doctor.settings_check", return_value=workshop.doctor.Result("s", True)), mock.patch("workshop.doctor.models", return_value=[]), mock.patch("workshop.doctor.token_file", return_value=workshop.doctor.Result("t", True)):
+            found = workshop.doctor.doctor({"repos": {}, "github": {"agent_token_file": "/t"}}, launch=False, token="sekrit-token")
+        said = next(result.detail for result in found if result.name == "feature abad")
+        self.assertNotIn("sekrit-token", said)
+
+
+class Checks(unittest.TestCase):
+    """A settings check that raises stops every command but doctor, with the file named."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        config = Path(folder.name) / "config.toml"
+        config.write_text("[repos]\n[abad]\n", encoding="utf-8")
+        patch = mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": folder.name})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_check_that_raises_stops_a_command_with_one_line(self):
+        for hook in ("check_settings", "check_config"):
+            for command in ("list", "tick"):
+                with self.subTest(hook=hook, command=command), added(abad=broken(hook)):
+                    self.assertEqual(run(command), (1, "", f"workshop: features/abad.py {hook} failed: ValueError: boom"))
+
+    def test_doctor_names_it_and_still_prints_the_rest(self):
+        objects = "def check_config(cfg):\n    return 'zz objects'\n"
+        fine = workshop.doctor.Result("s", True)
+        with added(abad=broken("check_config"), zbad=objects), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor.settings_check", return_value=fine), mock.patch("workshop.doctor.models", return_value=[]):
+            code, out, _ = run("doctor")
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL feature abad: features/abad.py check_config failed: ValueError: boom", out)
+        self.assertIn("FAIL feature zbad: zz objects", out)
+        self.assertIn("ok   s", out)
+
+
+class OnTheEngine(Case):
+    def test_a_tick_ended_that_raises_leaves_the_others_and_the_tick_finishes(self):
+        names = ("advance_all", "ask_lead", "check_tickets", "check_approvals", "finish_merges", "watch_prs", "check_outcomes", "start_reviews", "check_chat", "start_ready", "start_sweeps", "note_herdr")
+        good = "def tick_ended(engine, cfg):\n    cfg['ran'] = True\n"
+        cfg = {"repos": {}}
+        with contextlib.ExitStack() as stack:
+            for name in names:
+                stack.enter_context(cli_patch(name))
+            with added(abad=broken("tick_ended"), good=good), mock.patch.object(tick.lead, "resume"), redirect_stdout(io.StringIO()):
+                tick.tick(self.engine, cfg)
+        self.assertTrue(cfg["ran"])
+        self.assertIn("features/abad.py tick_ended failed: ValueError: boom", [line.get("reason") for line in self.engine.store.history()])
+
+    def test_a_pr_opened_that_raises_still_records_the_pr(self):
+        with added(abad=broken("pr_opened")), redirect_stdout(io.StringIO()):
+            run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: PASS\n")
+        self.assertNotEqual(run.status, "parked")
+        self.assertTrue(run.pr)
+        self.assertEqual(run.counted_pr, run.pr)
+        self.assertIn("features/abad.py pr_opened failed: ValueError: boom", [line.get("reason") for line in self.engine.store.history()])
+
+    def test_a_run_hook_that_raises_leaves_the_others_and_the_run_goes_on(self):
+        for hook in ("prompt_added", "turn_ended", "step_finished", "sent_back"):
+            with self.subTest(hook):
+                self.setUp()
+                good = f"CALLS = []\n\ndef {hook}(*args):\n    CALLS.append(1)\n"
+                with added(abad=broken(hook), zgood=good), redirect_stdout(io.StringIO()):
+                    run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+                    self.assertTrue(features.having(hook)["zgood"].CALLS)
+                self.assertNotEqual(run.status, "parked")
+                self.assertEqual(run.current["id"], "implement")
+                self.assertIn(f"features/abad.py {hook} failed: ValueError: boom", [line.get("reason") for line in self.engine.store.history()])
+
 
 def entries(text):
     """Each usage entry, as ` | ` also splits the flags inside square brackets."""
@@ -124,6 +251,15 @@ class Added(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("features/bad.py won't import: ModuleNotFoundError: No module named 'no_such_module'", err)
 
+    def test_the_guard_holds_whatever_an_import_raises(self):
+        for text in ("raise KeyboardInterrupt\n", "import asyncio\nraise asyncio.CancelledError\n"):
+            with self.subTest(text), added(bad=text):
+                for command, code in (("workshop approve r/5", 2), ("git status", 0)):
+                    call = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "session_id": "s", "cwd": str(Path.home() / ".herdr" / "worktrees" / "r" / "b")})
+                    with mock.patch("sys.stdin", io.StringIO(call)):
+                        self.assertEqual(run("acting-guard")[0], code, command)
+                self.assertIn("features/bad.py won't import", run("status")[2])
+
     def test_cli_patch_reaches_a_file_nothing_had_imported(self):
         with added(late="from ..launch import config\n"):
             self.assertNotIn("workshop.features.late", sys.modules)
@@ -167,7 +303,7 @@ class Added(unittest.TestCase):
         work = "CALLS = []\n\ndef consult(engine, cfg):\n    return cfg.get('seen')\n\ndef settle(engine, found):\n    CALLS.append(found)\n"
         with added(decisions=work):
             engine = mock.Mock()
-            engine.store.all.return_value = []
+            engine.store.all.return_value, engine.store.read.return_value = [], {}
             calls = importlib.import_module("workshop.features.decisions").CALLS
             with mock.patch("workshop.features.digest.consult", return_value=None), mock.patch("workshop.reconcile.consult", return_value=[]), mock.patch("workshop.followups.consult", return_value=[]), mock.patch("workshop.lead.consult_proposals", return_value=None):
                 tick.ask_lead(engine, {})
@@ -230,7 +366,7 @@ def settle(engine, found):
                 loaded.extend(module for module in sys.modules if module.startswith("workshop.features."))
                 return "updated"
 
-            with self.subTest(name), added(**files), mock.patch.dict(sys.modules), mock.patch("workshop.updates.update", side_effect=updated):
+            with self.subTest(name), added(**files), mock.patch.dict(sys.modules), mock.patch.dict(vars(features)), mock.patch("workshop.updates.update", side_effect=updated):
                 for module in [module for module in sys.modules if module.startswith("workshop.features.")]:
                     del sys.modules[module]
                 self.assertEqual(run("update")[:2], (0, "updated"))

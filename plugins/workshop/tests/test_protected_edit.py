@@ -22,7 +22,8 @@ from workshop.__main__ import advance_all  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.boardview import columns, edit_card, visible  # noqa: E402
 from workshop.engine_base import PROTECTED, step_prompt  # noqa: E402
-from workshop.features import protected_edit  # noqa: E402
+from workshop.features import asks, protected_edit  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from workshop.tools import LEAD_TAB, Tools, agent_settings  # noqa: E402
@@ -217,6 +218,18 @@ class Stop(Edits):
         self.assertEqual((lead.question(run), lead.stopped(run)), ("", ""))
         said = "\n".join([*self.source.reports, *map(str, self.engine.store.events(run))])
         self.assertNotIn("@@", said)
+
+    def test_decide_never_applies_a_diff_and_sends_your_words_as_a_note(self):
+        self.ask()
+        [one] = asks.listing(self.engine, {})
+        sent = []
+        with mock.patch.object(self.engine, "dispatch", lambda *args, still: sent.append(args) or 0, create=True):
+            for word in ("apply", "Apply it", "yes"):
+                with self.assertRaises(ToolError):
+                    asks.decide(self.engine, {}, str(one.number), word)
+            self.assertEqual(sent, [])
+            asks.decide(self.engine, {}, str(one.number), "Keep the old value")
+        self.assertEqual(sent, [("retry", "repo/DE-1", "Keep the old value")])
 
     def test_a_yes_applies_it_logs_it_and_the_step_goes_on(self):
         self.assertEqual(self.command(self.ask().edit_digest)[0], 0)

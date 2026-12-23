@@ -11,6 +11,8 @@ If any comment needs rework, change no code at all, not even the small fixes. Pu
 
 <!-- workshop -->
 
+{own-tests}
+
 Workshop pushes your fixes to a draft PR once you're done, unless they change check config or may hold a secret. On a PR open to the team, the author reads them first. The replies always wait for the author. {commits}
 
 Do not post, comment, reply to or resolve anything on GitHub.

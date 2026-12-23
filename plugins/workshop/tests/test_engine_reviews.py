@@ -301,6 +301,7 @@ class ReviewKinds(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.tools.writes_notes = True
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         review = next(s for s in load("ticket")["steps"] if s["id"] == "ai-review")
         self.pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, review]}
@@ -923,6 +924,7 @@ class RoundCap(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.tools.writes_notes = True
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         by = {s["id"]: s for s in profiles.build("M-medium", profiles.shipped()["M-medium"])["steps"]}
         pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"]]}
@@ -1578,6 +1580,8 @@ class Review(Case):
         self.assertEqual(len(self.tools.reviews), 1)
 
 class Rework(Case):
+    writes_notes = True
+
     def test_changes_needed_goes_back_with_the_fix_prompt_and_a_new_verifier(self):
         run = self.to_verify()
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
@@ -1898,6 +1902,18 @@ class AutoApprove(unittest.TestCase):
         run = self.deliver()
         self.assertEqual((self.logged("auto_approved"), len(self.tools.reviews), run.handed_at), ([], 1, 1000.0))
         self.assertIn("auto-approve: gh pr ready failed", self.logged("check_failed")[0]["reason"])
+
+    def test_a_clash_fixed_after_the_review_stops_for_you(self):
+        start = self.engine.start
+
+        def clashed(*args, **kwargs):
+            run = start(*args, **kwargs)
+            run.clashes = 1
+            return run
+
+        with mock.patch.object(self.engine, "start", clashed):
+            self.deliver()
+        self.assert_stops_for_you()
 
     def test_a_secret_in_the_branch_stops_for_you(self):
         self.tools.in_branch = ["app/config.py:3"]

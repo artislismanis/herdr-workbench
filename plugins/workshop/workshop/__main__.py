@@ -16,20 +16,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, suite, tools, updates, where, workstream_lead
+from . import acting, answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, suite, tools, updates, where, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, ago, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor, Result
-from .engine_base import BASES, DATA_WAIT, DROPPED
+from .engine_base import BASES, DATA_WAIT, DROPPED, LANDING_HELD
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STALL_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
-from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, auto_approve_for, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, load_held, flaky_for, follow_up, overlap_waits_for, lead_token, locked, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile, bad_prose_skill, prose_skills, set_room
+from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, auto_approve_for, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, load_held, flaky_for, follow_up, overlap_waits_for, lead_token, locked, never_holds, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile, bad_prose_skill, prose_skills, set_room, risk_for, needs_labels_for
 from .launch import waited as take_turn
-from .merging import cancel, merge, merge_listed
+from .merging import cancel, merge, merge_listed, landing_on
 from .pipeline import PROSE_SKILLS, RISKS, PipelineError, load
 from .publishers import publishers
 from .remind import remind
@@ -39,13 +39,13 @@ from .share import parse as parse_share, write as write_share
 from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, failures, make_source, together
 from .stats import stats, stats_data
-from .store import SIZING, Run, Store, run_fields
+from .store import SIZING, Run, Store, read_state, run_fields
 from .system import Meter, agents_open
 from .throttle import Throttle, hours_of, usage_path
 from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
 from .tools import Tools, temp_folder
 from .usage import sample
-from .without_me import by_person, label_guard, start_check
+from .without_me import by_person, label_guard, off_list, start_check
 
 
 # Commands that print JSON on --json. Only these take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
@@ -164,6 +164,7 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     skipped = {ticket: reason for ticket, reason in found.items() if not engine.store.exists(*ticket.split("/", 1))}
     kept = {f"{run.repo}/{run.key}": f"{run.worktree or run.branch}: {why}" for run in runs if (why := engine.kept_why(run))}
     unpushed = {f"{run.repo}/{run.key}": left for run in runs if run.status == "done" and (left := engine.unpushed_left(run))}
+    holds = engine.store.read(LANDING_HELD) if landing_on(cfg) else {}
     if line := suite.holding():
         owner = suite.run_in(runs, line["folder"])
         line["run"] = f"{owner.repo}/{owner.key}" if owner else ""
@@ -177,6 +178,9 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
             continue
         queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
         print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
+    for run in runs:
+        if run.status == "done" and not (run.landed or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
+            print(f"unlanded {run.repo}/{run.key} {' '.join(why.split())}")
     for ref, why in kept.items():
         print(f"kept     {ref} {why}")
     for ref, left in unpushed.items():
@@ -197,12 +201,15 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
 
 def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> None:
     """The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
+    from .features import asks  # here, as `workshop update` loads no feature file
+
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
     runs = [run for row in standing.rows if row.group in ("Needs you", "Snoozed") for run in row.people if heading(run) == "Needs you"]
-    dropped, red = engine.store.read(DROPPED), red_merges(engine.store.read(BASES))
+    dropped, red = read_state(engine.store, DROPPED), red_merges(read_state(engine.store, BASES))
     if as_json:
         listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
-        print(json.dumps({"runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()], "red_bases": [{"pr": url, "why": red_advice(entry)} for url, entry in red.items()]}, indent=2))
+        decisions = [one.entry() for one in asks.listing(engine, cfg)]
+        print(json.dumps({"decisions": decisions, "runs": listed, "dropped_merges": [{"pr": url, "why": notice["why"]} for url, notice in dropped.items()], "red_bases": [{"pr": url, "why": red_advice(entry)} for url, entry in red.items()]}, indent=2))
         return
     for run in runs:
         why = f"A draft PR waits for your self-review: {run.pr}" if engine.reviewable(run) else run.reason
@@ -211,6 +218,8 @@ def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -
         print(f"{'dropped':9} {url} {notice['why']}")
     for url, entry in red.items():
         print(f"{'red':9} {url} {red_advice(entry)}")
+    if found := asks.listing(engine, cfg):
+        print("\n".join(["Decisions:", *map(asks.text_of, found)]))
 
 
 def show_list(cfg: dict[str, Any], as_json: bool) -> None:
@@ -260,6 +269,24 @@ NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "m
 
 
 def main(argv: list[str]) -> int:
+    if refused := acting.refusal(argv):  # here alone: what a command runs inside itself was checked with it
+        print(refused, file=sys.stderr)
+        return 2
+    after: list[Callable[[int], None]] = []
+    code = 1
+    try:
+        code = dispatch(argv, after)
+        return code
+    finally:
+        for record in after:
+            record(code)
+
+
+def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, still: Callable[[], None] = lambda: None) -> int:
+    """One command. `after` takes what to run with its exit code. A command run by another gets none, so an answer is logged once.
+
+    `still` runs under the lock, before the command acts, and raises to stop it. `merge` skips it, as it names its commit.
+    """
     command = argv[0] if argv else ""
     via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
     as_json = command in JSON_COMMANDS and "--json" in argv[1:]
@@ -361,18 +388,43 @@ def main(argv: list[str]) -> int:
     except ValueError as bad:
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
-    if scans and (bad := features.bad_settings(cfg)):
+    try:
+        bad = features.bad_settings(cfg) if scans else ""
+    except ToolError as broken:
+        if command != "doctor":  # doctor names it among its results
+            print(f"workshop: {broken}", file=sys.stderr)
+            return 1
+        bad = ""
+    if bad:
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     root = state_root()
     root.mkdir(parents=True, exist_ok=True)
-    waited = partial(take_turn, what=f"{command} {argv[1]}" if command in NAMES_A_RUN else command)
+    what = f"{command} {argv[1]}" if command in NAMES_A_RUN else command
+
+    def waited(root: Path, work: Callable[[], None]) -> None:
+        take_turn(root, lambda: (still(), work()), what=what)
+
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
-    engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg))
+    tools.BASES[:] = [repo.get("base", "main") for repo in cfg.get("repos", {}).values()]
+    engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), risk_for=risk_for(cfg), needs_labels_for=needs_labels_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), never_holds_for=lambda run: never_holds(cfg, run.repo), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg), off_list_for=lambda run, keys: off_list(engine, cfg, run.repo, keys, it=run.key.removeprefix("prep-")), note_rounds=cfg.get("design_note", {}).get("rounds", 2) if scans else 2)
     engine.acts = acts_of(cfg)
     engine.person = by_person(command, via, os.environ)
     set_room(engine, cfg)
+    engine.via, engine.environ = via, os.environ
+
+    def again(*args: str, still: Callable[[], None] = still) -> int:
+        if via:
+            os.environ["WORKSHOP_VIA"] = via
+        return dispatch(list(args), still=still)
+
+    engine.dispatch = again
     try:
+        if scans and after is not None:
+            from .features import asks  # here, as `workshop update` loads no feature file
+
+            if command in asks.ANSWERING and (record := asks.watch(engine, cfg, Store(root), argv, via)):
+                after.append(record)
         match command:
             case "tick":
                 timed_tick(engine, cfg, root)
@@ -459,8 +511,8 @@ def main(argv: list[str]) -> int:
                     os.environ["WORKSHOP_VIA"] = via  # popped above, and the command below asks for it again
                     chosen = next(((cmd, words) for label, cmd, words in options if label.strip().lower() == argv[2].strip().lower()), None)
                     if chosen is None:
-                        return main([typed, argv[1], argv[2]])
-                    return main([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])])
+                        return dispatch([typed, argv[1], argv[2]], still=still)
+                    return dispatch([chosen[0], argv[1], *([chosen[1]] if chosen[1] else [])], still=still)
                 else:
                     waited(root, lambda: print(engine.explain(engine.answer(engine.store.find(argv[1]), argv[2]))))
             case "merge-listed":

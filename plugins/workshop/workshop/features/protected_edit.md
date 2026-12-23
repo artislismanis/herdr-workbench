@@ -34,6 +34,8 @@ You then see a good diff, and a bad one goes back to the agent. No file changes,
 
 The Lead tab, a Claude session and the timer can't apply a diff. No setting changes that. The lead agent leaves this stop to you.
 
+`workshop decide` can't apply one either. It refuses `apply`, `yes` or other words that agree, and sends nothing. It sends other words to the agent as a note.
+
 Your yes is for the diff you saw. The yes carries one hash over every path, with the bytes before and after. A later change to the diff or to one of those files voids your yes. You then get a new stop.
 
 Workshop also checks the fit again before it applies the diff. A diff that fails goes back to the agent with the reason.

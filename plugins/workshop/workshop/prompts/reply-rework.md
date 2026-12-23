@@ -1,6 +1,8 @@
-The author approved a plan to rework their pull request {pr} after review comments. Build exactly what the plan says, nothing else. Add tests for the behaviour you change, and check your work with the repo's own commands.
+The author approved a plan to rework their pull request {pr} after review comments. Build exactly what the plan says, nothing else. Add tests for the behaviour you change, and check your work on what you changed, with the repo's own commands.
 
 <!-- workshop -->
+
+{own-tests}
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 

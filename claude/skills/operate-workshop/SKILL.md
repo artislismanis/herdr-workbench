@@ -20,20 +20,20 @@ Only a message the person sends is their go. A yes you write yourself is not one
 Always pass `--json`: the text changes its wording, the JSON's field names are stable.
 
 - `workshop status --json`: every run, what is held and what is skipped.
-- `workshop needs-you --json`: the runs the board lists under Needs you. Each has `next` and `choices`. `dropped_merges` lists each go on a merge that ended without the person asking, with `pr` and `why`.
+- `workshop needs-you --json`: `decisions` lists each open decision with its number and whole card. `runs` lists what the board has under Needs you, each with `next` and `choices`. `dropped_merges` lists each go on a merge that ended without the person asking, with `pr` and `why`.
 - `workshop explain --json <repo>/<key>`: one run. `why` and `next` say the stop and what to do, `choices` the commands that answer it, `report` the file a gate asks the person to read, `files` the brief and each step's report, and `events` the last moves.
 - `workshop list --json`: what is ready to start, with an `error` for a repo whose source failed.
 - `workshop stats --json`: the headline figures: first pass, cost per ticket, send-backs, stops and interventions, and what became of the review's findings.
 
 Read the files `explain` names before you say why a run stopped. Never guess.
 
-PRs waiting for the person's review are not runs, so `needs-you` doesn't list them. They are under `prs.items` in `~/.local/state/workshop/board.json`, where `move == "you"`.
+PRs of others that wait for the person's review are not in `needs-you`. They are under `prs.items` in `~/.local/state/workshop/board.json`, where `move == "you"`.
 
 ## Every command
 
 Read only, free to run: `status`, `needs-you`, `explain`, `list`, `stats`.
 
-Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `apply-edit`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
+Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `decide`, `ask`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `apply-edit`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
 
 Spends tokens or changes state without speaking for anyone. Leave these to the timer and the board: `refresh`, `size`, `ci`, `pr-context`, `doctor` (without `--no-launch`), `sample`, `tick`, `advance`.
 
@@ -44,7 +44,7 @@ Opens something on the person's screen. Run only when they ask: `talk`, `board`,
 See `docs/reference/commands.md` in the `herdr-workshop` repo.
 
 - A wait on shared files ends by itself once the other PR opens or merges, as set for the repo. To end it sooner, use `pass`. To end the run, use `drop`.
-- A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`. `answer` needs an agent step or a stopped `ci` watch. At a round cap, `rethink` works too. `pass` needs an agent, command or proof step, or a stopped `ci` watch.
+- A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`. `answer` needs an agent step or a stopped `ci` watch. At a round cap, `rethink` works too. `rethink` also suits a run with a wrong plan and no commit yet. It sends that run back to planning, at work or held. `pass` needs an agent, command or proof step, or a stopped `ci` watch.
 - A run that wants a protected file changed stops for `apply-edit`. No session can run that for the person. Tell them to press "a" on the board, read the diff and type "apply". `answer` and `retry` send a note and leave the diff unapplied, even where the note says "apply".
 - A usage hold shows as `held` on a run. It ends by itself with no command.
 - A `merge-after` order ends when you run `workshop merge-after <repo>/<key>` with no order.

@@ -18,9 +18,9 @@ from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
-from .engine_base import has_priority, holding, sharing, size_named, waits_reason
+from .engine_base import has_priority, holding, sharing, size_named, waits_reason, note_left_out
 from .keep import WATCH_DAYS
-from .pipeline import PipelineError, config_path, load, state_root, whole
+from .pipeline import RISKS, PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
@@ -37,7 +37,7 @@ TITLE = 72
 
 OVERLAP_WAITS = ("merge", "pr")  # what a ticket waits for when a started run plans to change one of its files
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
-ACTS = ("fix", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
+ACTS = ("fix", "land", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
 
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
@@ -124,10 +124,10 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
         fields[name] = lines.pop(0).partition(":")[2].strip()
     if "labels" in fields:
         fields["labels"] = [label.strip() for label in fields["labels"].split(",") if label.strip()]
-    source = PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {}))
+    source = engine.outlet(run, PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {})))
     rating = source.rating(size_named(fields.get("size", "")), fields.pop("risk", "").lower())
     fields["labels"] = list(dict.fromkeys([*fields.get("labels", []), *rating]))
-    if needs_labels(cfg["repos"][run.repo], run.key) and (why := source.unrated(fields["labels"])):
+    if needs_labels(cfg["repos"][run.repo], run.ticket) and (why := source.unrated(fields["labels"])):
         raise KeyError(f"{path} {why} Add a `size:` line, a choice of the estimate or else S, M or L, and a `risk:` line of low, medium or high. Where the estimate has no such size, name the size label on the `labels:` line.")
     key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), **fields)
     engine.store.event(run, "follow_up_filed", ticket=key)
@@ -141,6 +141,21 @@ def budget_for(cfg: dict[str, Any]) -> Callable[[Run], float]:
         return 0 if repo is None else repo.get("max_usd", cfg.get("max_usd", run.cell_usd))
 
     return find
+
+def risk_for(cfg: dict[str, Any]) -> Callable[[Run], str]:
+    """The highest risk the run's ticket is labelled with, or none. A PR's run and a sweep have no ticket, and one whose repo has left the config has none."""
+
+    def find(run: Run) -> str:
+        if run.on_a_pr or run.sweeping or run.repo not in cfg.get("repos", {}):
+            return ""
+        source = prepare_source(cfg, run.repo)
+        held = {label.lower() for label in source.ticket.labels(run.ticket)}
+        return next((risk for risk in reversed(RISKS) if source._risk_label(risk).lower() in held), "")
+
+    return find
+
+def needs_labels_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
+    return lambda run: needs_labels(cfg.get("repos", {}).get(run.repo, {}), run.ticket)
 
 def bad_budget(cfg: dict[str, Any]) -> bool:
     """Checked at startup, as a wrong type would only fail once a step ends, outside what stops a run cleanly."""
@@ -184,6 +199,9 @@ def bad_queue(cfg: dict[str, Any]) -> str:
                 return f"repos.{name}.{key} must be a whole number, 0 or more"
         if repo.get("overlap_waits_for", "pr") not in OVERLAP_WAITS:
             return f"repos.{name}.overlap_waits_for must be \"merge\" or \"pr\""
+        never = repo.get("never_holds", [])
+        if not isinstance(never, list) or not all(isinstance(one, str) and one.strip() for one in never):
+            return f"repos.{name}.never_holds must be a list of files or parts, none of them empty"
     return "" if whole(cfg.get("max_load", 0), 0) else "max_load must be a whole number, 0 or more"
 
 def qa_minutes_for(cfg: dict[str, Any]) -> Callable[[Run], int]:
@@ -581,7 +599,7 @@ def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str, key: 
     return below if depth < STACK_DEPTH else None
 
 def running(engine: Engine) -> list[Run]:
-    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at and not r.queued_at]  # a talk waits on you, so it takes no slot
+    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at and not r.queued_at and not r.your_turn]  # a talk waits on you, so it takes no slot
 
 def work_of(cfg: dict[str, Any]) -> Work:
     """Your hours, which any wait on you is counted in."""
@@ -614,13 +632,16 @@ def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
     count = sum(bool(r.repo == name and r.pr and not r.on_a_pr and not r.landed and not r.merged_by) for r in engine.store.all())
     return f"{count} open PRs, at max_open_prs" if count >= limit else ""
 
-def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below: Run | None) -> str:
-    """Why a ticket waits, if a started delivery in its repo plans to change one of its files. The runs below it in its stack hold nothing, as it builds on them."""
+def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below: Run | None, left_out: list[dict[str, str]] | None = None) -> str:
+    """Why a ticket waits, if a started delivery in its repo counts a part it plans to change. The runs below it in its stack hold nothing, as it builds on them."""
     until = cfg["repos"][name].get("overlap_waits_for", "pr")
-    if not (runs := holding(engine.store, name, until)) or not (ours := workstreams.talked(engine.store, name, key)):
+    if not (runs := holding(engine.store, name, until, engine.tools)) or not (ours := workstreams.talked(engine.store, name, key)):
         return ""
     under = {below.key, *(layer.key for layer in engine.store.stacked_on(below))} if below else set()
-    if not (found := list(sharing(engine.store, runs, ours, under))):
+    hits = list(sharing(engine.store, engine.tools, runs, ours, under, engine.clock(), never_holds(cfg, name)))
+    if not (found := [hit for hit in hits if not hit.left_out]):
+        if left_out is not None:
+            note_left_out(left_out, hits)
         return ""
 
     def first(ticket: str) -> bool:
@@ -628,8 +649,12 @@ def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below
 
     if first(key):
         return ""
-    other, path = next((pair for pair in found if first(pair[0].key)), found[0])
-    return waits_reason(other.key, path, until)
+    hit = next((hit for hit in found if first(hit.run.key)), found[0])
+    return waits_reason(hit.run.key, hit.path, hit.built, until)
+
+
+def never_holds(cfg: dict[str, Any], name: str) -> list[str]:
+    return cfg.get("repos", {}).get(name, {}).get("never_holds", [])
 
 def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
     """Makes the move q makes, for a ticket labelled in Jira itself. One it can't move says why under status."""

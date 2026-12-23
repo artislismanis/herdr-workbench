@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import CI_SETTLE, Engine  # noqa: E402
+from workshop.features import plan_check  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop import shell, transcripts  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -107,6 +108,8 @@ def allow_merges(case):
 class OnAPr(unittest.TestCase):
     """A run that fixes your own PR, whose checks a test sets."""
 
+    writes_notes = False  # set where a test about something else is asked for a design note
+
     URL = "https://example.test/o/r/pull/7"
     RED = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
     GREEN = [{"name": "test", "state": "SUCCESS", "link": "https://ci.test/2"}, {"name": "lint", "state": "SKIPPED", "link": ""}]
@@ -114,6 +117,7 @@ class OnAPr(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.tools.writes_notes = self.writes_notes
         self.tools.behind, self.tools.pr = 1, {"isDraft": True}
         self.now = 1000.0
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
@@ -155,7 +159,10 @@ def to_draft(*kept):
 class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
 
+    writes_notes = False  # a test whose agent is asked for a design note, and is about something else, sets it
+
     def __init__(self, root):
+        self.unread = set()
         self.root, self.work = root, root / "wt"
         self.identity = True
         self.statuses = {}
@@ -168,6 +175,7 @@ class FakeTools:
         self.notes = []
         self.reviews, self.review_notes, self.open_already = [], None, False
         self.prompts, self.lines, self.started, self.closed = [], [], [], []
+        self.told = []
         self.commands, self.stopped, self.limits = [], [], []
         self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails, self.blocked, self.edited_under = [], [], [], [], False, [], []
         self.dead = set()  # pids of commands that were killed
@@ -175,6 +183,7 @@ class FakeTools:
         self.edited_files = []
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
+        self.built = False  # whether the branch holds a build, so a test writer gets the code from before it
         self.pr = ""
         self.created = 0
         self.ahead_count = 1
@@ -184,7 +193,7 @@ class FakeTools:
         self.snapshots, self.tree = 0, None  # a tree set here is every snapshot's, as with no change
         self.removed, self.closed_workspaces, self.remove_fails = [], [], False
         self.lost, self.boards, self.rerequested = set(), [], []
-        self.denied = []
+        self.denials, self.denied_text = [], {}
         self.hidden_calls, self.hidden_refused = [], []
         self.heads, self.ancestor = ["one", "two"], True
         self.behind_pr = False
@@ -239,8 +248,15 @@ class FakeTools:
     def same_work(self, work, was, now, base, sat=()):
         return self.own_changes.get(was, was) == self.own_changes.get(now, now)
 
-    def refused(self, work, since):
-        return list(self.denied)
+    def denied_commands(self, work):
+        return dict(self.denied_text)
+
+    def timed_calls(self, work, since, until, wanted):
+        return []
+
+    def denied_calls(self, work, since, until):
+        return list(self.denials)
+
     def unresolved(self, hosts):
         return [host for host in hosts if host in self.unresolved_hosts]
 
@@ -414,6 +430,10 @@ class FakeTools:
     def load_threads(self, work):
         self.threads_loaded += 1
 
+    def export_before(self, work, base, into):
+        if self.built:
+            into.mkdir(parents=True)
+
     def head(self, work):
         return self.heads[0]
 
@@ -438,6 +458,11 @@ class FakeTools:
 
     def contains(self, work, commit):
         return self.ancestor and commit not in self.absent
+
+    clashes = ("a.py",)
+
+    def clashing(self, work, commit):
+        return list(self.clashes)
 
     def merge_in(self, work, commit):
         if self.merge_fails:
@@ -484,6 +509,12 @@ class FakeTools:
 
     def replace_notes(self, work, notes):
         self.review_notes = notes
+
+    def cool(self):
+        pass
+
+    def author(self, url):
+        return (self.pr.get("author") or {}).get("login", "") if isinstance(self.pr, dict) else ""
 
     def notify(self, title, body):
         self.notes.append(title)
@@ -566,6 +597,11 @@ class FakeTools:
     def parents(self, url, sha):
         return self.parented.get(sha, [])
 
+    forged = ()  # heads whose files differ from a clean merge of their parents
+
+    def took_base(self, work, url, was, taken, now, base):
+        return now not in self.forged
+
     mergeable = "MERGEABLE"
     reviews_said, comments_said, threads_said = (), (), ()
 
@@ -631,6 +667,7 @@ class FakeTools:
 
     def begin_tick(self):
         self.silent = ""
+        self.unread = set()
 
     def agent_status(self, name):
         if name in self.unanswered:
@@ -648,6 +685,11 @@ class FakeTools:
 
     def pane_text(self, pane):
         return self.panes.get(pane, "")
+
+    def tell(self, name, text):
+        if self.prompt_fails:
+            raise ToolError(self.prompt_fails)
+        self.told.append((name, text))
 
     def nudge(self, name, pane, text):
         self.nudges.append((name, pane, text))
@@ -704,6 +746,10 @@ class FakeTools:
         pointed = re.search(r"read `([^`]+)` and follow it\.$", text, re.IGNORECASE)
         self.lines.append(text)
         self.prompts.append((name, text + "\n\n" + Path(pointed[1]).read_text(encoding="utf-8") if pointed else text))
+        held = re.search(r"following `([^`]+)`", text)
+        read = self.prompts[-1][1] + (Path(held[1]).read_text(encoding="utf-8") if held else "")
+        if self.writes_notes and (asked := re.search(r"write `([^`]*design-note\.md)`", read)):
+            Path(asked[1]).write_text("KIND: several\nRULE: none ends them all\n")
         self.statuses[name] = "working"
 
     def changes(self, work):
@@ -745,6 +791,12 @@ class FakeTools:
     def scan(self, work, since):
         return getattr(self, "scans", "")
 
+    def changed_parts(self, work, base, ref="HEAD"):
+        return plan_check.changed(work, base) if (work / ".git").exists() else []  # only a test that makes a repo has parts to read
+
+    def planned_parts(self, work, planned):
+        return plan_check.planned_parts(work, planned) if (work / ".git").exists() else planned
+
     def changed_lines(self, work, base):
         if isinstance(self.diff, Exception):
             raise self.diff
@@ -777,6 +829,9 @@ class FakeTools:
 
     def current_branch(self, work):
         return getattr(self, "on_branch", getattr(self, "made_branch", ""))
+
+    def checked_out(self, work, branch):
+        return True  # runs share the one checkout here, so it's on each one's branch
 
     branch_kept = True
 
@@ -823,11 +878,14 @@ class FakeTools:
         self.retargeted = (pr, base)
 
 class Case(unittest.TestCase):
+    writes_notes = False  # set where a test about something else is asked for a design note
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.tools = FakeTools(self.root)
+        self.tools.writes_notes = self.writes_notes
         self.source = FakeSource()
         self.now = 1000.0
         self.throttle = FakeThrottle()

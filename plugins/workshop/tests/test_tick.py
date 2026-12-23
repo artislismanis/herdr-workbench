@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from workshop.features import otel
 from workshop import __main__ as cli, tools, workstreams  # noqa: E402
 from fakes import ALONE, FakeThrottle, FakeTools, allow_merges  # noqa: E402
 from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
@@ -44,7 +45,7 @@ class FinishMerges(unittest.TestCase):
         self.tools.open_threads.return_value = 0
         self.tools.stale_below.return_value = None
         self.tools.parents.return_value = ["approved1", "base1"]
-        self.tools.took_base.return_value = False
+        self.tools.took_base.return_value = True
         self.tools.required_checks.return_value = []
         self.behind = 0
         self.tools.against_base.side_effect = lambda url, head: {"behind": self.behind, "base": "base2", "branch": "main", "mergeable": "MERGEABLE"}
@@ -54,7 +55,7 @@ class FinishMerges(unittest.TestCase):
 
     def finish(self, table=None, act=("merge",)):
         with cli_patch("repo_of", return_value=("r", "9")):
-            finish_merges(self.engine, {"lead": {"act": list(act)}, "repos": {"r": {"merge": "admin", "path": "/clone", "without_me": ALONE} if table is None else table}})
+            finish_merges(self.engine, {"lead": {"act": list(act)}, "repos": {"r": {"path": "/clone"} | ({"merge": "admin", "without_me": ALONE} if table is None else table)}})
         return self.engine.store.read(MERGING)
 
     def logged(self):
@@ -300,6 +301,7 @@ class FinishMerges(unittest.TestCase):
 
     def test_a_push_beside_the_update_is_refused(self):
         self.tools.parents.return_value = ["approved1", "someone-elses"]
+        self.tools.took_base.return_value = False
         self.assertEqual(self.finish(), {})
         self.tools.merge.assert_not_called()
         self.tools.notify.assert_called_once()
@@ -345,6 +347,7 @@ class FinishMerges(unittest.TestCase):
                 self.ready_wait(checks=checks)
                 self.head, self.now = head, now
                 self.tools.parents.return_value = ["approved1", "someone-elses"]
+                self.tools.took_base.return_value = False
                 self.assertEqual(self.finish(), {})
                 self.assertIn(why, self.tools.notify.call_args.args[1])
                 self.assertEqual(self.logged(), [logged])
@@ -494,7 +497,6 @@ class FinishMerges(unittest.TestCase):
 
     def test_the_base_merged_in_by_someone_else_keeps_your_go(self):
         self.tools.parents.return_value = ["approved1", "main-2"]
-        self.tools.took_base.return_value = True
         self.assertEqual(self.finish(), {})
         self.tools.took_base.assert_called_with(Path("/clone"), self.URL, "approved1", "main-2", "update1", "main")
         self.tools.merge.assert_called_once_with(self.URL, True, "update1")
@@ -503,10 +505,46 @@ class FinishMerges(unittest.TestCase):
         for parents in (["approved1", "main-2"], ["someone-elses", "base1"], ["approved1"]):
             with self.subTest(parents=parents):
                 self.setUp()
-                self.tools.parents.return_value = parents  # took_base says no for the first
+                self.tools.parents.return_value = parents
+                self.tools.took_base.return_value = False
                 self.assertEqual(self.finish(), {})
                 self.tools.merge.assert_not_called()
                 self.assertEqual(self.logged(), ["merge_refused"])
+
+    def test_a_forged_update_with_the_recorded_parents_ends_your_go(self):
+        self.tools.took_base.return_value = False
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+        self.assertEqual(self.logged(), ["merge_refused"])
+
+    def test_a_forged_update_ends_a_merge_of_the_tick(self):
+        self.tools.took_base.return_value = False
+        self.engine.store.write(MERGING, {self.URL: self.engine.store.read(MERGING)[self.URL] | {"tick": True}})
+        with cli_patch("hold", return_value=("", "")):
+            self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+
+    def test_files_that_cant_be_compared_make_the_merge_wait(self):
+        self.tools.took_base.side_effect = tools.Uncompared("no clone")
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.assertIn("no clone", self.engine.store.history()[-1]["reason"])
+        self.tools.took_base.side_effect = None
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_called_once_with(self.URL, True, "update1")
+
+    def test_a_second_compare_that_fails_keeps_the_merge_too(self):
+        self.tools.took_base.side_effect = [True, tools.Uncompared("no clone")]
+        self.assertIn(self.URL, self.finish())
+        self.tools.merge.assert_not_called()
+        self.assertEqual(self.logged(), ["check_failed"])
+
+    def test_a_merge_is_given_up_where_the_files_stay_uncompared(self):
+        self.tools.took_base.side_effect = tools.Uncompared("no clone")
+        self.now += CI_MINUTES * 60
+        self.assertEqual(self.finish(), {})
+        self.tools.merge.assert_not_called()
+        self.assertIn("no clone", self.notices()[self.URL]["why"])
 
     def test_a_notice_is_told_to_its_run_once_by_the_next_tick(self):
         folder = self.listed()
@@ -563,6 +601,7 @@ class Order(unittest.TestCase):
 
         engine = mock.Mock()
         engine.store.all.return_value = []
+        engine.store.read.return_value = {}
         with (
             mock.patch("workshop.lead.consult_proposals", step("consult lead", {"a": 1})),
             mock.patch("workshop.lead.settle_proposals", step("settle lead", None)),
@@ -1198,8 +1237,8 @@ class CheckOutcomes(unittest.TestCase):
         self.look(later=False)  # closed then too, but the later sighting is the one that counts
         self.assertEqual(self.reopened_between(14.5, 14.9), 0)
 
-    def tick(self):
-        quiet = ("read_limits", "warm_tickets", "warm_watched", "consult_lead", "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps", "sync_checkouts")
+    def tick(self, consulting=False):
+        quiet = ("read_limits", "warm_tickets", "warm_watched", *([] if consulting else ["consult_lead"]), "check_chat", "poll", "advance_all", "ask_lead", "check_tickets", "restack_all", "watch_prs", "start_ready", "start_sweeps", "sync_checkouts")
         with cli_patch_multiple(**{name: mock.DEFAULT for name in quiet}), cli_patch("make_source", return_value=self.source), cli_patch("name_check", return_value=False):
             cli.timed_tick(self.engine, self.cfg, self.root)
 
@@ -1227,6 +1266,23 @@ class CheckOutcomes(unittest.TestCase):
             cli.timed_tick(self.engine, self.cfg, self.root)
         self.assertEqual(calls, ["poll", "sync"])
         self.assertEqual(free, [True])
+
+    def test_a_dead_telemetry_store_holds_no_lock_and_the_ticks_work_goes_on(self):
+        env = {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "otlp", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:1"}
+        (self.root / "settings.json").write_text(json.dumps({"env": env}), encoding="utf-8")
+        free, out = [], io.StringIO()
+
+        def dead(*args):
+            free.append(cli.locked(self.root, lambda: None))
+            raise otel.Failed("it's dead")
+
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.root)}), mock.patch.object(otel, "post", dead), mock.patch("workshop.workstream_lead.collect") as collected, contextlib.redirect_stdout(out):
+            otel.consult(self.engine, self.cfg)  # the first only marks where live events start
+            self.engine.store.note("r", "7", "resumed")
+            self.tick(consulting=True)
+        self.assertEqual(free, [True])
+        collected.assert_called_once_with(self.engine)
+        self.assertIn("as it's dead", out.getvalue())
 
     def test_a_tick_logs_the_workstream_leads_turns(self):
         with mock.patch("workshop.workstream_lead.collect") as collected:
@@ -1441,7 +1497,9 @@ class SharedFiles(unittest.TestCase):
 
         def begin(_engine, _cfg, name, key, below=None, floor=""):
             begun.append(key if below is None else f"{key} on {below.key}")
-            self.store.save(Run(name, key, "/x", "main", {"name": "ticket", "steps": []}, below=below.key if below else ""))
+            run = Run(name, key, "/x", "main", {"name": "ticket", "steps": []}, below=below.key if below else "")
+            self.store.save(run)
+            return run
 
         source = mock.Mock()
         source.ready.return_value, source.held.return_value, source.body.return_value = self.ready, [], ""
@@ -1458,6 +1516,13 @@ class SharedFiles(unittest.TestCase):
         self.assertEqual(begun, ["1"])
         self.assertEqual(skipped, {"r/2": "Waits for 1, which plans to change `src/a.py` too, until its PR merges."})
         self.assertEqual(self.tick(overlap_waits_for="merge"), ([], skipped))
+
+    def test_a_started_ticket_keeps_what_never_holds_left_out(self):
+        self.ready = ["1"]
+        self.started("9", tasks=["src/a.py"])
+        self.queued("1", "src/a.py")
+        self.assertEqual(self.tick(never_holds=["a.py"])[0], ["1"])
+        self.assertEqual(self.engine.save.call_args.args[0].left_out, [{"run": "9", "path": "src/a.py", "why": "listed"}])
 
     def test_a_queued_priority_ticket_starts_past_a_run_that_shares_a_file(self):
         self.started("9", tasks=["src/a.py"])

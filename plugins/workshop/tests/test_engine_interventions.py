@@ -2,17 +2,22 @@ import isolation  # noqa: F401
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import Engine, Park  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
-from workshop.sources import Comment  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.sources import Comment, Ticket  # noqa: E402
 from workshop.store import Run  # noqa: E402
+from workshop.tick import check_tickets  # noqa: E402
 from fakes import Case, acted, to_draft  # noqa: E402
 
 
 class Concluding(Case):
+    writes_notes = True
+
     def parked_after_rounds(self):
         run = self.to_verify()
         for attempt in (1, 2):
@@ -240,8 +245,9 @@ class Interventions(Case):
         again = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
         self.assertIn(run.step_pane, self.tools.closed)
         self.assertNotIn(again.step_pane, (run.step_pane,))
-        for gone in ("ask.md", "tasks.md", "hidden-tests"):
+        for gone in ("ask.md", "tasks.md", "hidden-tests/manifest.json"):
             self.assertFalse((self.kept() / gone).exists(), gone)
+        self.assertTrue((self.kept() / "hidden-tests" / "earlier" / "1" / "manifest.json").exists())
         self.assertTrue((self.kept() / "tasks-1.md").exists())
         self.assertTrue((self.kept() / "answers.md").exists())
         self.assertEqual((again.status, again.current["id"]), ("running", "tasks"))
@@ -347,7 +353,222 @@ class Interventions(Case):
             self.assertEqual(acted(self.engine), [("self-review", "")])
 
 PANE_OFFER = "Auto mode works better when it knows your environment. Takes about a minute.\n\n❯ 1. Yes\n  2. Not now\n  3. Don't show again\n\nEnter to select · Esc to cancel\n\n❯\n  auto mode on"
-FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "step", "files", "why", "next", "report", "choices", "left_alone", "passed_lines", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
+FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "step", "files", "why", "next", "report", "choices", "left_alone", "passed_lines", "left_out", "design_note", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
+
+
+class FinishedRuns(Case):
+    """Each run is saved straight to the store, as the real ones were, so `blocked_at` stays set."""
+
+    def stale(self, **fields):
+        run = self.start()
+        for name, value in ({"status": "done", "blocked_at": 1.0, "pr": "https://example.test/pr/9"} | fields).items():
+            setattr(run, name, value)
+        self.engine.store.save(run)
+        self.source.is_closed, self.source.closed_asked = True, 0
+        return run
+
+    def two_ticks(self, run):
+        with mock.patch.object(self.source, "comments", wraps=self.source.comments) as comments:
+            check_tickets(self.engine)
+            check_tickets(self.engine)
+        failed = [e["reason"] for e in self.engine.store.events(run) if e["type"] == "check_failed"]
+        return failed, self.source.closed_asked, comments.call_count
+
+    def test_a_merged_run_is_asked_for_nothing(self):
+        self.assertEqual(self.two_ticks(self.stale(landed="merged")), ([], 0, 0))
+
+    def test_an_ended_reply_run_whose_pr_closed_is_asked_for_nothing(self):
+        self.tools.pr = {"state": "CLOSED", "headRefOid": "one"}
+        run = self.stale(replying=True, replied=True)
+        self.assertEqual(self.two_ticks(run), ([], 0, 0))
+        self.assertEqual(self.engine.store.load(run.repo, run.key).landed, "closed")
+
+    def test_a_done_run_not_yet_landed_is_followed_to_its_merge(self):
+        self.tools.pr = {"state": "MERGED", "headRefOid": "one", "mergeCommit": {"oid": "abc"}}
+        run = self.stale()
+        self.assertEqual(self.two_ticks(run), ([], 0, 0))
+        self.assertEqual(self.engine.store.load(run.repo, run.key).landed, "merged")
+
+    def test_a_running_run_with_a_stale_mark_reads_no_ticket(self):
+        self.assertEqual(self.two_ticks(self.stale(status="running")), ([], 0, 0))
+
+    def test_a_closed_ticket_still_drops_a_timed_wait_and_a_queued_answer(self):
+        for waiting in ({"wake_at": 1e12}, {"queued_at": 1.0}):
+            with self.subTest(**waiting):
+                run = self.stale(status="running", **waiting)
+                check_tickets(self.engine)
+                self.assertEqual(self.engine.store.load(run.repo, run.key).landed, "dropped")
+                self.engine.store.path(run.repo, run.key).unlink()
+
+    def stopped(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        run.blocked_at = 1.0  # as one carried from an earlier stop
+        self.engine.store.save(run)
+        return run
+
+    def test_approve_leaves_no_blocked_mark(self):
+        run = self.engine.approve(self.stopped())
+        self.assertEqual((run.status == "parked", self.engine.store.load(run.repo, run.key).blocked_at), (False, 0.0))
+
+    def test_a_send_back_leaves_no_blocked_mark(self):
+        run = self.engine.reject(self.stopped(), "Again", to="tasks")
+        self.assertEqual((run.status, self.engine.store.load(run.repo, run.key).blocked_at), ("running", 0.0))
+
+
+class PlanningAgain(Case):
+    """`start --restart`, and `rethink` on a run with a plan and no commit."""
+
+    def ticket(self, context="", word="Cut"):
+        self.source.get = lambda key: Ticket(key, f"{word} title", f"{word} body", context=context)
+
+    def read(self, name):
+        return (self.kept() / name).read_text(encoding="utf-8")
+
+    def planned(self):
+        return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+
+    def gate(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("gated"), self.source)
+        return self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+
+    def agent_at_work(self):
+        """The run's own agent is mid-turn in p1, and gone once that pane closes."""
+        self.tools.at_work.add("p1")
+        close = self.tools.close_pane
+
+        def closed(pane):
+            close(pane)
+            if pane == "p1":
+                self.tools.at_work.discard(pane)
+                self.tools.statuses.pop("ws-fd420d-de-1", None)
+
+        self.tools.close_pane = closed
+
+    def restart(self):
+        return self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
+
+    def assert_planning_afresh(self, run):
+        self.assertEqual((run.status, run.current["id"], run.phase), ("running", "tasks", "prompted"))
+        self.assertIn("# DE-1: Cut title\n\nCut body", self.read("brief.md"))
+        self.assertIn("plan afresh", self.tools.prompts[-1][1])
+        self.assertFalse((self.kept() / "tasks.md").exists())
+
+    def test_a_restart_plans_from_the_ticket_as_it_reads_now(self):
+        self.ticket("Old comment", "Old")
+        self.planned()
+        (self.kept() / "answers.md").write_text("A: keep", encoding="utf-8")
+        self.ticket("New comment")
+        self.agent_at_work()
+        started = len(self.tools.started)
+        self.assert_planning_afresh(self.restart())
+        self.assertIn("p1", self.tools.closed)
+        self.assertEqual(self.tools.started[started:], ["ws-fd420d-de-1"])
+        self.assertIn("New comment", self.read("context.md"))
+        self.assertNotIn("Old comment", self.read("context.md"))
+        self.assertEqual(self.read("answers.md"), "A: keep")
+
+    def test_a_restart_drops_comments_that_have_all_gone(self):
+        self.ticket("Old comment", "Old")
+        self.planned()
+        self.ticket()
+        self.restart()
+        self.assertFalse((self.kept() / "context.md").exists())
+
+    def test_the_line_about_planning_again_ends_with_the_plan(self):
+        self.planned()
+        run = self.restart()
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        self.assertFalse(run.replan)
+        self.assertNotIn("plan afresh", self.tools.prompts[-1][1])
+
+    def test_a_ticket_that_cant_be_read_leaves_the_old_run(self):
+        run = self.planned()
+        brief, claimed = self.read("brief.md"), len(self.source.claimed)
+
+        def unread(key):
+            raise ToolError("no answer")
+
+        self.source.get = unread
+        for act in (self.restart, lambda: self.engine.rethink(run)):
+            with self.assertRaises(ToolError):
+                act()
+        kept = self.engine.store.load(run.repo, run.key)
+        self.assertEqual((kept.current["id"], kept.step_pane, self.read("brief.md")), ("implement", run.step_pane, brief))
+        self.assertEqual((len(self.source.claimed), self.tools.closed), (claimed, []))
+        self.assertTrue((self.kept() / "tasks.md").exists())
+
+    def test_rethink_sends_a_running_build_back_to_tasks(self):
+        self.ticket("Old comment", "Old")
+        run = self.planned()
+        self.ticket()
+        self.agent_at_work()
+        started = len(self.tools.started)
+        builder = run.step_pane
+        again = self.engine.rethink(run, "The plan is too big")
+        self.assert_planning_afresh(again)
+        self.assertIn(builder, self.tools.closed)
+        self.assertIn("p1", self.tools.closed)
+        self.assertEqual(self.tools.started[started:], ["ws-fd420d-de-1"])
+        self.assertIn("feedback.md", self.tools.prompts[-1][1])
+        self.assertIn("The plan is too big", self.read("feedback.md"))
+        self.assertTrue((self.kept() / "stale-1.tasks.md").exists())
+        self.assertFalse((self.kept() / "context.md").exists())
+        self.assertEqual(acted(self.engine), [("rethink", "implement")])
+
+    def test_rethink_without_a_note_points_at_none(self):
+        self.engine.rethink(self.planned())
+        self.assertNotIn("feedback.md", self.tools.prompts[-1][1])
+
+    def test_rethink_while_the_planner_has_written_its_plan(self):
+        run = self.start()
+        (self.kept() / "tasks.md").write_text("Too big", encoding="utf-8")
+        self.ticket()
+        self.agent_at_work()
+        self.assert_planning_afresh(self.engine.rethink(run))
+
+    def test_rethink_ends_a_hold(self):
+        def on_files(run):
+            run.status, run.waits_on, run.wake_at, run.held_since, run.files_due = "running", "DE-2", self.now + 60, self.now, True
+
+        def queued(run):
+            run.queued_at, run.queued_prompt = self.now, "Go on"
+
+        def later(run):
+            run.status, run.wake_at = "running", self.now + 60
+
+        def parked(run):
+            run.status, run.reason = "parked", "It broke"
+
+        for hold in (None, on_files, queued, later, parked):
+            with self.subTest(hold and hold.__name__):
+                self.setUp()
+                run = self.gate()
+                if hold:
+                    hold(run)
+                    self.engine.save(run)
+                self.ticket()
+                self.agent_at_work()
+                again = self.engine.rethink(run, "Cut it")
+                self.assert_planning_afresh(again)
+                self.assertEqual((again.waits_on, again.wake_at, again.queued_at, again.files_due), ("", 0.0, 0.0, False))
+
+    def test_rethink_refuses_a_run_with_a_commit(self):
+        run = self.planned()
+        brief, prompts = self.read("brief.md"), len(self.tools.prompts)
+        self.ticket()
+        self.tools.own = 1
+        with self.assertRaisesRegex(KeyError, "has commits"):
+            self.engine.rethink(run)
+        self.assertEqual((run.current["id"], self.read("brief.md"), len(self.tools.prompts), self.tools.closed), ("implement", brief, prompts, []))
+        self.assertTrue((self.kept() / "tasks.md").exists())
+
+    def test_rethink_refuses_a_pipeline_with_no_tasks_step(self):
+        run = self.planned()
+        run.pipeline["steps"] = [s for s in run.pipeline["steps"] if s["id"] != "tasks"]
+        run.step = 0
+        with self.assertRaisesRegex(KeyError, "no plan"):
+            self.engine.rethink(run)
 
 
 class DialogOnPrompt(Interventions):
@@ -391,12 +612,13 @@ class DialogOnPrompt(Interventions):
         run = self.engine.answer(run, "v2")
         self.assertIn("offer to teach auto mode", run.reason)
 
-    def test_another_failed_prompt_keeps_the_error_and_adds_the_pane(self):
+    def test_another_failed_prompt_keeps_the_error_and_points_at_the_pane(self):
         run = self.asked()
         self.tools.prompt_fails, self.tools.screens[run.pane] = self.BLOCKED, "Allow edit? | 1. Yes 2. No"
         run = self.engine.answer(run, "v2")
         self.assertIn("agent_blocked", run.reason)
-        self.assertIn("Allow edit? | 1. Yes 2. No", run.reason)
+        self.assertIn("Look in the agent's pane", run.reason)
+        self.assertNotIn("Allow edit?", "".join([run.reason, *self.source.sent, *self.tools.bodies, (self.engine.store.root / "events.jsonl").read_text()]))
         self.assertNotIn("auto-mode", run.reason)
 
 

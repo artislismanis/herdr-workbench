@@ -47,7 +47,7 @@ def scratchpads(folder: Path, files: Path) -> list[str]:
 def started(pid: int) -> str:
     """When the process began, in /proc/<pid>/stat's own units, or nothing if there is none."""
     try:
-        return (Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split())[19]  # the name in front of it can hold spaces
+        return (Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split())[19]  # the name in front of it can hold spaces
     except (OSError, IndexError):
         return ""
 
@@ -104,6 +104,83 @@ def refused(folder: Path, since: float) -> list[str]:
 REFUSALS = re.compile(r"^Permission to use |File is in a directory that is denied by your permission settings| was blocked by a deny rule")
 
 
+GUARD_HOOK = "workshop acting-guard"
+# How each kind of rule words its refusal, from the start of the result, so output that only quotes one never counts. A hook that asks for a step first is none of these: features/denied.md.
+DENIALS = {
+    "bash_rule": DENIED,
+    "tool_rule": re.compile(r"^Permission to use \S+( .*)? has been denied\.$", re.DOTALL),
+    "path_rule": re.compile(r"^(<tool_use_error>)?(File is in a directory that is denied by your permission settings|(\S+ (from|to)|Output redirection to) '[^\n]*' was blocked by a deny rule|\S+ reads '[^\n]*' after a cd whose target cannot be resolved, and a deny rule )"),
+    "auto_mode": re.compile(r"^Permission for this action was denied by the Claude Code auto mode classifier\."),
+    "safety_check": re.compile(r"^Permission for this command was denied by a built-in Claude Code safety check"),
+    "guard": re.compile(rf"^PreToolUse:\w+ hook error: \[{GUARD_HOOK}\]: Refused: "),
+}
+
+
+def denials(folder: Path, since: float, until: float) -> list[tuple[str, str, str]]:
+    """Each call a rule denied in this window, in the session's transcripts and its subagents', as its id, tool and kind of rule. Nothing of the call or the message."""
+    return list({call: (call, tool, kind) for call, tool, kind, _ in _denied(folder, since, until)}.values())  # two transcripts can hold one call
+
+
+def denied_commands(folder: Path) -> dict[str, str]:
+    """Each denied call's Bash command in full, or "" for another tool, by the call's id. For memory only: a command can hold a token."""
+    return {call: command for call, _, _, command in _denied(folder, 0, float("inf"))}
+
+
+def _denied(folder: Path, since: float, until: float) -> Iterator[tuple[str, str, str, str]]:
+    for path in folder.glob("**/*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        tools: dict[str, str] = {}
+        commands: dict[str, str] = {}
+        for entry in entries(path):
+            for block in blocks(entry):
+                if block.get("type") == "tool_use":
+                    tools[str(block.get("id"))] = str(block.get("name"))
+                    if block.get("name") == "Bash":
+                        commands[str(block.get("id"))] = str(fields(block.get("input")).get("command", ""))
+                elif block.get("type") == "tool_result" and block.get("is_error") and (call := str(block.get("tool_use_id"))) in tools:
+                    said = _result_text(block.get("content"))
+                    kind = next((kind for kind, wording in DENIALS.items() if wording.match(said)), "")
+                    if kind and (at := when(entry)) is not None and since <= at <= until:
+                        yield call, tools[call], kind, commands.get(call, "")
+
+
+def timed(folder: Path, since: float, until: float, wanted: Callable[[str], bool]) -> list[tuple[float, float]]:
+    """When each Bash call that `wanted` picks ran inside this window, in the session's transcripts and its subagents'. A call sent to the background ends at its task's notice or stop. A refused call never ran."""
+    began: dict[str, float] = {}
+    ended: dict[str, float] = {}
+    tasks: dict[str, str] = {}  # by call
+    done: dict[str, float] = {}  # by task
+    for path in folder.glob("**/*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        for entry in entries(path):
+            if (at := when(entry)) is None:
+                continue
+            result = fields(entry.get("toolUseResult")) if entry.get("type") == "user" else {}
+            told = TASK_ID.search(notice(entry))
+            if task := told[1] if told else result.get("task_id") if "task_type" in result else "":
+                done[str(task)] = min(at, done.get(str(task), at))
+            for block in blocks(entry):
+                if block.get("type") == "tool_use" and block.get("name") == "Bash" and wanted(str(fields(block.get("input")).get("command", ""))):
+                    began.setdefault(str(block.get("id")), at)
+                elif block.get("type") == "tool_result" and (call := str(block.get("tool_use_id"))) in began:
+                    if block.get("is_error") and any(wording.match(_result_text(block.get("content"))) for wording in DENIALS.values()):
+                        del began[call]
+                        continue
+                    ended.setdefault(call, at)
+                    if task := result.get("backgroundTaskId"):
+                        tasks[call] = str(task)
+    spans = []
+    for call, start in began.items():
+        end = done.get(tasks[call]) if call in tasks else ended.get(call)
+        if end is None:  # still running. From an earlier round, its end was lost, and it would fill each round after
+            end = until if start >= since else since
+        if (end := min(end, until)) > (start := max(start, since)):
+            spans.append((start, end))
+    return spans
+
+
 def _result_text(content: object) -> str:
     return content if isinstance(content, str) else plain(content)
 
@@ -112,6 +189,7 @@ def touched(folder: Path, since: float, until: float, spots: list[str], codes: s
     """The calls in this window, in the session's transcripts and its subagents', that reached the hidden tests, each as its tool and the first line of its input: those that got through, then those the settings refused. A call counts when its input names the folder in any of its `spots`, or its output holds the folder's full path or a line from `codes`, unless `known` says that line is already at the base. Only calls and their outputs are read: Claude Code copies the deny rules, which name the folder, into every transcript.  No output goes in the result, as the builder reads what's recorded."""
     reached: dict[str, str] = {}
     refused: dict[str, str] = {}
+    hidden_lines: set[str] = set()  # labels of denied Bash calls, named by their tool alone, once counted
     pending: list[tuple[str, str, set[str]]] = []
     calls: dict[str, tuple[str, bool]] = {}  # by transcript and id: its label, and whether its input names the folder
     for path in folder.glob("**/*.jsonl"):
@@ -131,6 +209,8 @@ def touched(folder: Path, since: float, until: float, spots: list[str], codes: s
                     said = _result_text(block.get("content"))
                     label, named = calls.get(key, ("output", False))
                     denied = bool(block.get("is_error")) and REFUSALS.search(said) is not None
+                    if label.startswith("Bash:") and block.get("is_error") and (denied or any(wording.match(said) for wording in DENIALS.values())):
+                        hidden_lines.add(label)
                     if named:
                         (refused if denied else reached)[key] = label
                     elif since <= at <= until and denied:
@@ -145,7 +225,8 @@ def touched(folder: Path, since: float, until: float, spots: list[str], codes: s
     for key, label, found in pending:
         if found - old:
             reached[key] = label
-    return list(dict.fromkeys(reached.values())), list(dict.fromkeys(refused.values()))
+    got_through, turned_away = (["Bash" if label in hidden_lines else label for label in dict.fromkeys(found.values())] for found in (reached, refused))
+    return got_through, turned_away
 
 
 def entries(path: Path) -> Iterator[dict[str, Any]]:

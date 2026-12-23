@@ -114,21 +114,51 @@ def skips_review(engine: Engine, cfg: dict[str, Any], name: str, url: str, pendi
     return set(cells) <= set(allowed(cfg, name, "admin"))
 
 
-def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size: str = "", risk: str = "") -> str:
+def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: str, left: str) -> str:
+    """Why the reviews hold a merge the tick starts: features/land.md. head is the commit reviewed, now the one an update left and left the one the run pushed."""
+    history = [e for e in engine.store.history() if e["repo"] == name]
+    said = [e["verdict"] for e in history if e["type"] == "independent_verdict" and e.get("head") in (head, now)]
+    if said[-1:] == ["CHANGES_NEEDED"]:
+        return "an independent review of this commit asks for changes"
+    runs = [r for r in engine.store.all() if r.repo == name and r.pr == url]
+    for run in runs:
+        if run.wants_review:
+            other = engine.store.load(name, run.reviewed_by) if run.reviewed_by and engine.store.exists(name, run.reviewed_by) else None
+            if not run.reviewed_by or other and not other.landed and not any(e["type"] == "independent_verdict" and e["key"] == other.key for e in history):
+                return "its independent review hasn't ended"
+    if any(e["type"] == "passed" and e.get("step") == "ai-review" and e["key"] in {r.key for r in runs} for e in history):
+        return "its ai-review was passed by hand"
+    whole = [r for r in runs if not (r.replying or r.fixing)]  # those two review only their own commits
+    reviewed = said[-1:] == ["PASS"] or any(r.passed.get("ai-review", ["", ""])[1] == head for r in whole)
+    if reviewed or cell.endswith("-low") and head == left:
+        return ""
+    return "someone else pushed to it, and no AI review passed on that commit" if cell.endswith("-low") else "no AI review passed on this commit"
+
+
+def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], given: tuple[str, ...] = (), it: str = "") -> str:
+    """Why `without_me.queue` leaves out one of these tickets, or nothing. Each is rated alone, as the list needn't hold the highest of their sizes and risks."""
+    if not (cells := allowed(cfg, name, "queue")):
+        return f"repos.{name}.without_me allows no queueing"
+    source = prepare_source(cfg, name)
+    for key in keys:
+        which = "it" if key == it else key
+        if not (cell := cell_now(engine, cfg, name, {key: [*source.ticket.labels(key), *given]})):
+            return f"{which} has no size or no risk"
+        if cell not in cells:
+            return f"{which} is {cell}, which repos.{name}.without_me.queue leaves out"
+    return ""
+
+
+def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size: str = "", risk: str = "", keys: tuple[str, ...] = ()) -> str:
     """Why the lead can't queue this ticket or start one that isn't queued, or nothing."""
     if engine.person:
         return ""
     source = prepare_source(cfg, name)
-    given = [label for label in (size and source._size_label(size), risk and source._risk_label(risk)) if label]
-    if not (cells := allowed(cfg, name, "queue")):
-        why = f"repos.{name}.without_me allows no queueing"
-    elif not (cell := cell_now(engine, cfg, name, {key: [*source.ticket.labels(key), *given]})):
-        why = "it has no size or no risk"
-    elif cell not in cells:
-        why = f"it is {cell}, which repos.{name}.without_me.queue leaves out"
-    else:
+    given = tuple(label for label in (size and source._size_label(size), risk and source._risk_label(risk)) if label)
+    if not (why := off_list(engine, cfg, name, list(keys or (key,)), given, key)):
         return ""
-    return f"{key} waits for you: {why}. Press p on the Backlog tab, or add the delivery label yourself."
+    press = "Press Q on its card on the Backlog tab" if "designed" in source.stages(key) else "Press p on the Backlog tab"
+    return f"{key} waits for you: {why}. {press}, or add the delivery label yourself."
 
 
 def start_check(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> None:

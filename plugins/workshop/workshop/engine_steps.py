@@ -8,21 +8,25 @@ import shutil
 import tempfile
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
+from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, OTHERS, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, STEP_TIMEOUT, STOPS, TALKS, WAITING, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, sharing, step_prompt, waits_reason
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
+from .sources import Source, Ticket
 from .store import Run
-from .tools import HUNG, PREFLIGHT_SECONDS, launch_profile
+from .tools import HUNG, PREFLIGHT_SECONDS, denied_label, launch_profile
 
 
 
+SECURITY_NOTE = re.compile(r"[\W_]*(unconfirmed[\W_]+)?security(?![^\W_])", re.IGNORECASE)
+LEFT_OUT = "left out here. The report of the review holds"
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
 
 
@@ -46,6 +50,16 @@ def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
 
 class Steps:
     """The part of the engine that runs one step of a run."""
+
+    def _feature_hook(self, run: Run, name: str, hook: str, act: Callable[[], Any]) -> Any:
+        """Runs one feature's hook on a run, so its error costs that feature alone."""
+        try:
+            return act()
+        except Exception as failed:
+            why = features.failure(name, hook, failed)
+            print(why)
+            self.store.event(run, "check_failed", reason=why)
+            return None
 
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         step = _armed(run, step)
@@ -83,14 +97,16 @@ class Steps:
 
     def _fresh_agent(self, run: Run, step: dict[str, Any]) -> None:
         """A new agent for a fresh step. A trial start gets two tries, then the run takes the main arm for this step. See features/trial.md."""
-        if "trial" in step and step["id"] not in run.arms:
+        if "prompt" in step.get("trial", {}) and step["id"] not in run.off_trial and (why := self._light_refused(run, step)):
+            self._leave_light(run, step, why)
+        if "trial" in step and step["id"] not in run.arms and step["id"] not in run.off_trial and not run.cell.endswith("-high"):
             from .features import trial  # here, as `workshop update` loads no feature file
 
             run.arms[step["id"]] = trial.draw(step)
             self.save(run)
         if said := run.model_refused.pop(step["id"], ""):
             self._leave_trial(run, step, said)
-        if run.arms.get(step["id"], {}).get("arm") == "trial":
+        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}):  # a prompt can't stop a start
             for _ in range(2):
                 try:
                     return self._new_agent(run, step)
@@ -100,6 +116,39 @@ class Steps:
                     reason = str(failed)
             self._leave_trial(run, step, reason)
         self._new_agent(run, step)
+
+    def _light_refused(self, run: Run, step: dict[str, Any]) -> str:
+        """Why this round of a step may not use the trial prompt, or nothing where it may. See features/trial.md."""
+        if _sorts_findings(step) and "pr-text" not in [s["id"] for s in run.pipeline["steps"][run.index_of(step["id"]) + 1 :]]:
+            return "no `pr-text` step comes after the review"
+        if run.cell.endswith("-high"):
+            return f"the run is in cell {run.cell}"
+        rated = self.store.rated(run.repo, run.ticket)
+        risks = [rated] if rated == "high" else [rated, self.risk_for(run)]  # the ticket is read only where it can matter
+        if "high" in risks:
+            return "the ticket is high risk"
+        return "" if any(risks) else "the ticket has no risk rating"
+
+    def _leave_light(self, run: Run, step: dict[str, Any], reason: str) -> None:
+        """Takes the step off its trial for the rest of the run, which then counts for neither arm."""
+        drawn = run.arms.pop(step["id"], None)
+        run.off_trial[step["id"]] = self._round(run, step) if drawn and drawn["arm"] == "trial" else 0
+        run.model_refused.pop(step["id"], None)
+        if drawn:
+            self.store.event(run, "trial_left", step=step["id"], reason=reason)
+        self.save(run)
+
+    def _rejudge(self, run: Run, step: dict[str, Any]) -> str:
+        """Asks the first full review after the trial prompt to judge that prompt's notes again, until a round ends."""
+        if not _sorts_findings(step) or not run.off_trial.get(step["id"]):
+            return ""
+        events = self.store.events(run)
+        left = max((n for n, e in enumerate(events) if e["type"] == "trial_left" and e["step"] == step["id"]), default=0)
+        if any(e["type"] == "step" and e["step"] == step["id"] and e["state"] == "done" for e in events[left:]):
+            return ""
+        report = self._report(run, step)
+        earlier = report.with_name(f"{report.stem}-*{report.suffix}")
+        return f"\n\nEarlier rounds used a lighter rule, which filed real faults as `note`. Read each earlier `{earlier}` report. Judge each `note` still open in them by the rule in this prompt, even where its code hasn't changed. One that blocks goes under `## Findings` as `blocking`, with the same id. A heading that starts `Security:` keeps that start."
 
     def _leave_trial(self, run: Run, step: dict[str, Any], reason: str) -> None:
         """The main arm for this step from here on, counted as one failed trial start."""
@@ -117,11 +166,45 @@ class Steps:
         kind = on_screen(self.tools.screen_text(pane))
         if kind in (AUTO_MODE, AUTO_MODE_OFFER):
             return f"{reason}. The agent sits at {kind}. Press esc in its pane, then retry."
-        shown = self.tools.screen(pane)
-        return f"{reason}. The pane shows: {shown}" if shown else reason
+        return f"{reason}. Look in the agent's pane for what it shows."  # not quoted: it can show a denied command
 
     def _flag(self, agent: str) -> Path:
         return self.store.root / "agent-settings" / f"{agent}.json"
+
+    def outlet(self, run: Run, source: Any) -> Any:
+        return Outlet(source, lambda fields: self._cleaned(run.worktree or run.tidied_from, fields))
+
+    def _scrub(self, run: Run, text: str) -> str:
+        return self._cleaned(run.worktree or run.tidied_from, {"": text})[""]
+
+    def _cleaned(self, worktree: str, fields: dict[Any, Any]) -> dict[Any, Any]:
+        """Each text in `fields`, less what a denied command in this worktree holds."""
+        commands = self.tools.denied_commands(Path(worktree)) if worktree else {}
+        return {name: scrubbed(value, commands) if isinstance(value, str) else [scrubbed(one, commands) if isinstance(one, str) else one for one in value] if isinstance(value, list) else value for name, value in fields.items()}
+
+    def _cleaner(self, run: Run) -> Callable[[str, bool], str]:
+        """Cleans by the denials of `run`, for text copied out of its folder. Its transcripts are read once."""
+        work = run.worktree or run.tidied_from
+        commands = self.tools.denied_commands(Path(work)) if work else {}
+        return lambda text, theirs: scrubbed(spoken(text) if theirs else text, commands)
+
+    def _outward(self, run: Run) -> str:
+        """All a stop sends after a denial, so that no word of an agent goes with it. "" with none."""
+        work = run.worktree or run.tidied_from
+        commands = self.tools.denied_commands(Path(work)) if work else {}
+        if not commands:
+            return ""
+        rules = self._deny_rules(run)
+        labels = dict.fromkeys(denied_label(tool, kind, commands.get(call, ""), rules) for call, tool, kind in self.tools.denied_calls(Path(work), 0, float("inf")))
+        now = run.denied_step.get(run.current["id"], []) if run.current else []  # first, as the cap would else drop what stopped it
+        shown = list(dict.fromkeys([*now, *labels]))[:3]
+        return ON_BOARD + ("\nDenied so far:" if shown else "") + "".join(f"\n- {label}" for label in shown)
+
+    def _deny_rules(self, run: Run) -> list[str]:
+        try:
+            return json.loads(self._flag(run.step_agent or run.agent).read_text(encoding="utf-8"))["permissions"]["deny"]
+        except (OSError, ValueError, KeyError):
+            return []  # the label then gives the kind of rule alone
 
     def _wrote_kind(self, run: Run, kind: str, own: bool = False) -> None:
         """The local settings now hold this kind's token, which a resume after a herdr restart gives whoever it brings back. The run's agent holding another kind starts again at its next step, and a talk beside it is closed."""
@@ -200,6 +283,7 @@ class Steps:
         ids = {s["id"] for s in ours}
         # What can come to the agent: its steps' prompts, and the prompts of rules that send work back to them.
         names = [s[k] for s in ours for k in ("prompt", "again") if k in s] + [r["prompt"] for s in steps for r in s.get("then", {}).values() if "prompt" in r and r.get("goto") in ids]
+        names += [s["trial"][k] for s in ours if run.arms.get(s["id"], {}).get("arm") == "trial" for k in ("prompt", "again") if k in s.get("trial", {})]
         names += ["sweep-revise.md"] * any(s.get("proposes") for s in ours) + ["self-review.md"] * (not step.get("fresh"))
         repo = Path(run.repo_path) if run.repo_path else None
         work = Path(run.worktree)
@@ -218,9 +302,12 @@ class Steps:
 
         return any(s.get("skills") for s in ours) or keeps_skills(repo, run.repo, work) or any(map(opens_with_skill, dict.fromkeys(names))) or any(map(names_the_prose_skill, dict.fromkeys(names)))
 
-    def _write_brief(self, run: Run) -> None:
-        source = self.source_for(run)
-        ticket = source.get(run.key)
+    def _read_ticket(self, source: Source, key: str) -> tuple[Ticket, list[tuple[str, str]]]:
+        """The ticket, and what the tickets before it agreed."""
+        return source.get(key), source.upstream(key) if hasattr(source.__class__, "upstream") else []  # type: ignore[attr-defined]  # only ticket sources have it
+
+    def _write_brief(self, run: Run, read: tuple[Ticket, list[tuple[str, str]]] | None = None) -> None:
+        ticket, decided = read or self._read_ticket(self.source_for(run), run.key)
         run.bug = run.bug or ticket.bug
         marked = "\nThe tracker marks this ticket a bug.\n" if ticket.bug else ""
         stack = (
@@ -230,7 +317,6 @@ class Steps:
             if run.below
             else ""
         )
-        decided = source.upstream(run.key) if hasattr(type(source), "upstream") else []
         workstream, decided = workstreams.for_brief(self.store, run.repo, run.key.removeprefix("prep-"), ticket.body, decided)
         before = (
             "\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n"
@@ -263,6 +349,7 @@ class Steps:
             self._agent_finished(run, step)
             return
         if run.phase == "":
+            run.soft_seen = 0.0
             if self._unchanged(run, step):
                 return
             if not self._held(run):
@@ -270,18 +357,19 @@ class Steps:
             return
         agent = run.step_agent or run.agent
         status = self.tools.agent_status(agent)
+        seen, run.soft_seen = run.soft_seen, 0.0  # after the lookup, as no answer from herdr leaves the run as it was
         if status != run.agent_seen:
             run.agent_seen, run.seen_since, run.pane_mark = status, self.clock(), ""
         if step.get("interactive"):
             self._talk(run, step, agent, status)
             return
         said = status
-        run.deadline_from = run.deadline_from or self.clock()  # kept over a rule's restart, and set afresh after a stop or a finished step
+        if not run.deadline_from:  # kept over a rule's restart, and set afresh after a stop or a finished step
+            run.deadline_from, run.soft_spent, run.soft_told, seen = self.clock(), 0.0, False, 0.0
         limit = step.get("minutes", STEP_TIMEOUT / 60) * 60
         # Outside the agent's own time limit, which a status other than working never reaches. A usage limit's wait doesn't count.
         if said in ("working", "blocked", "unknown") and run.deadline_from and not run.resumes_at and self.clock() - run.deadline_from > 2 * limit:
-            tail = self._tail(run)
-            raise Park(f"{step['id']} passed its deadline of {int(2 * limit // 60)} minutes, twice its time limit. It had said {said} for {int((self.clock() - run.seen_since) // 60)} minutes." + (f" Its pane: {tail}" if tail else ""))
+            raise Park(f"{step['id']} passed its deadline of {int(2 * limit // 60)} minutes, twice its time limit. It had said {said} for {int((self.clock() - run.seen_since) // 60)} minutes. Look in its pane for where it stopped.")
         # The report, or a diagnostic's premise.md, ends the round, even with a background task the transcript never closed, such as one it killed.
         if status not in ("working", "blocked", "gone") and not self._reported(run, step) and not self._diagnosed(run, step) and self.tools.background(Path(run.worktree), run.started_at):
             status = "working"  # it ended its turn to wait for its own background work, and wakes when that's done
@@ -294,6 +382,7 @@ class Steps:
             if said == "working":  # one waiting on its own background work holds still by design
                 self._quiet(run, agent)
                 self._stall(run, step)
+            self._wrap_up(run, step, agent, said, seen)
             return
         run.stalled = False
         if status == "blocked":
@@ -304,14 +393,35 @@ class Steps:
             if waited <= self.prompt_minutes * 60:
                 return
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
-            shown = self.tools.screen(run.step_pane if run.step_agent else run.pane)
-            raise Park(f"Agent {agent} {WAITING}" + (f": {shown}." if shown else ".") + f" It had said blocked for {int(waited // 60)} minutes.")
+            raise Park(f"Agent {agent} {WAITING}. It had said blocked for {int(waited // 60)} minutes. Look in its pane for what it asks.")
         if status == "unknown" and not self._reported(run, step) and not self._asks(run) and not self._diagnosed(run, step):
             return  # only the report, or a question, proves a turn ended
         if status == "gone":
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
         if not self._waits_for_limit(run, step, agent):
             self._agent_finished(run, step)
+
+    def _wrap_up(self, run: Run, step: dict[str, Any], agent: str, said: str, seen: float) -> None:
+        """Tells a step's agent to finish, once, at its soft limit. It never stops the run."""
+        if said not in ("working", "idle", "done") or self._reported(run, step) or self._asks(run) or run.diagnosis.get(step["id"]) == "asked":
+            return
+        # Time counts only between two looks in a row that both find it here, so no way out of a wait has to take time off.
+        run.soft_seen = self.clock()
+        if seen:
+            run.soft_spent += run.soft_seen - seen
+        minutes = step.get("soft_minutes", SOFT_MINUTES)
+        if run.soft_told or minutes * 60 >= self._time_limit(run, step) or run.soft_spent < minutes * 60:
+            return
+        verdict = ", its verdict line included" if step.get("verdict") else ""
+        text = WRAP_UP.format(minutes=minutes, report=self._report(run, step), verdict=verdict)
+        try:
+            # A busy agent gets no keys first, as an esc would end its turn.
+            (self.tools.tell if said == "working" else self.tools.prompt)(agent, text)
+        except ToolError as failed:
+            self.store.event(run, "check_failed", reason=f"soft limit message: {failed}")  # the next look sends it again
+            return
+        run.soft_told = True
+        self.store.event(run, "soft_limit", step=step["id"], minutes=minutes)
 
     def _stall(self, run: Run, step: dict[str, Any]) -> None:
         """The board marks a build step with no new commit for stall_minutes. It never stops the run, and a read-only step never commits."""
@@ -331,7 +441,7 @@ class Steps:
             return
         still = self.clock() - max(run.moved_at, run.started_at)
         if still > self.quiet_minutes * 60:
-            raise Park(f"Agent {agent} showed nothing new for {int(still // 60)} minutes, with no new commit, while herdr said it was working. Its pane: {self._tail(run)}")
+            raise Park(f"Agent {agent} showed nothing new for {int(still // 60)} minutes, with no new commit, while herdr said it was working. Look in its pane for where it stopped.")
 
     def _moved(self, run: Run) -> bool | None:
         """Whether the agent's pane or branch head changed since the last look, or None if the pane can't be read."""
@@ -343,10 +453,6 @@ class Steps:
             return False
         run.pane_mark, run.moved_at = mark, self.clock()
         return True
-
-    def _tail(self, run: Run) -> str:
-        shown = self.tools.pane_text(run.step_pane if run.step_agent else run.pane)
-        return " | ".join(line.strip() for line in shown.splitlines() if line.strip())[-300:]
 
     def _unchanged(self, run: Run, step: dict[str, Any]) -> bool:
         """A read-only step that passed, or wrote its text for, this very tree, on a head still in the branch, passes again: nothing new for it to read. Else the tree is kept, as what it saw."""
@@ -455,6 +561,7 @@ class Steps:
     def _fail_step(self, run: Run, step: dict[str, Any], text: str) -> Path:
         """Ends the step FAILED with this as its report, for the caller to route."""
         report = self._report(run, step)
+        self._keep_earlier(report)
         report.write_text(f"{text}\n\nVERDICT: FAILED\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
         return report
@@ -472,7 +579,7 @@ class Steps:
             self._finding_tests(run, step)
             return
         if run.phase == "":
-            if qa and run.on_a_pr and not run.reviewing and self._block_weakened(run, step):
+            if qa and (run.on_a_pr or run.base_tip) and not run.reviewing and self._block_weakened(run, step):
                 return
             if not run.commands.get(step["id"]):
                 if qa and self._tests_due(run):
@@ -509,10 +616,14 @@ class Steps:
                 if not hung:  # else it is stopped already
                     self.tools.stop_command(run.command_pid)
                 run.phase, run.command_pid = "", 0
+                if qa:
+                    self._log_qa_tests(run, since, finished)
                 what = "process died without an exit code" if gone and not hung else "ran past its time limit"
                 raise Park(f"{step['id']} {what}{self._also_changed(run, step, report)}. See {report}.")
             return
         run.phase, run.command_pid = "", 0
+        if qa:
+            self._log_qa_tests(run, self._line_taken(run, report), finished)
         if run.reviewing and self.tools.tracked_changes(Path(run.worktree)):
             raise Park(f"{step['id']} changed tracked files, and a review only posts from a clean checkout. Restore them in {run.worktree}, then pass or retry.")
         verdict = "PASS" if finished.read_text(encoding="utf-8").strip() == "0" else "FAILED"
@@ -568,6 +679,14 @@ class Steps:
         except ValueError:  # still waiting
             return None
         return max(taken, run.started_at)
+
+    def _log_qa_tests(self, run: Run, since: float | None, finished: Path) -> None:
+        """qa's own run, from when it left the line. It ends when its exit code was written, as a tick can come late."""
+        from .features import test_minutes  # here, as `workshop update` loads no feature file
+
+        if since is not None:
+            until = min(self.clock(), finished.stat().st_mtime) if finished.exists() else self.clock()
+            test_minutes.record(self, run, "qa", [(since, until)])
 
     def _time_limit(self, run: Run, step: dict[str, Any]) -> float:
         """In seconds. The repo's qa_minutes beats the qa step's own, and is read as it is now, so raising it reaches a run already going."""
@@ -690,7 +809,7 @@ class Steps:
         last = self._keep_earlier(self._report(run, step))
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
             self._release_keys(run)  # first, so the rounds show what it freed
-            learn.gather(self.store, run, self.clock())
+            learn.gather(self.store, run, self.clock(), self._cleaner)
         notes, checked = _review_files(step)
         if run.on_a_pr or step.get("again") or _is_security(step):  # a later round writes over the notes, and a re-review starts from them
             self._keep_earlier(self.store.files(run) / notes)
@@ -702,8 +821,8 @@ class Steps:
         run.loops.pop(f"{step['id']}~", None)  # and what's wrong with what it left is said once more
         run.loops.pop(f"{step['id']}=", None)  # and its bad diffs are counted afresh
         run.loops.pop(f"{step['id']}^", None)  # and a missing verdict line is asked for once more
-        if step["id"] == hidden.STEP and (earlier := self.store.files(run) / hidden.FOLDER).exists():
-            shutil.rmtree(earlier)  # an earlier round's tests are for an earlier plan
+        if step["id"] == hidden.STEP:
+            self._clear_for_writer(run)
         if _sorts_findings(step):
             self._keep_earlier(self.store.files(run) / checked)
         if step.get("publish") == "pr" and not run.on_a_pr and self.keeps_adrs(run):
@@ -736,22 +855,25 @@ class Steps:
         self._held_back(run, step)
         revising = step.get("proposes") and run.revised
         prompt = "sweep-revise.md" if revising else run.next_prompt or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
+        asks = self._trial_prompt(run, step, prompt)  # the text alone: `prompt` still says which review this is
         if prompt == RED_CI:
             self._list_red(run)
         if step["id"] == "after-merge":
             self._keep_earlier(self.store.files(run) / FIX_PR)  # an earlier round's would open its PR again
         try:
-            method = prompt_text(prompt, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
+            method = prompt_text(asks, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
         except PipelineError as missing:
             raise Park(str(missing)) from missing
         if prompt == RETHINK:  # on top of the step's own method, which still says what to build and report
-            method = f"{prompt_text(step['prompt'], Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
-        if not shipped(prompt) or step.get("own"):  # a step of your own: its rules come from its settings
+            method = f"{prompt_text(self._trial_prompt(run, step, step['prompt']), Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
+        if not shipped(asks) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
         sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
         notes = self._estimating(run) if step.get("queues") and "section" in step else ""  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             notes += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
+        if run.replan and step["id"] == "tasks":
+            notes += REPLAN
         if run.brief_changed and step["id"] != "restack":  # the fresh agent that resolves a conflict has read nothing before, and the one that read the old brief is still to be told
             own = [s for s in run.pipeline["steps"] if s["kind"] == "agent" and not s.get("fresh")]
             notes += workstreams.BRIEF_CHANGED
@@ -760,6 +882,8 @@ class Steps:
         told = self._told_tests(run) if run.sent_back and not step.get("read_only") and _sorts_findings(sender) else ""
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
             told += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
+        if step["id"] == hidden.STEP:
+            told += self._writer_notes(run)
         draft = step_prompt(run, step, method, {}, notes=notes, told=told)  # keeps every mark, so only what it asks for is gathered
         tests = self._asked_tests(run) if "{tests}" in draft else ""
         asked = draft + tests
@@ -784,6 +908,8 @@ class Steps:
             fills["{publishers}"] = ", ".join(f"`{name}`" for name in self.publishers) or "none, so list none"
         if "{topic" in asked:
             fills |= self._topic_fills(run, step)
+        if "{own-tests}" in asked:  # after the others, so a mark in a command stays as written
+            fills["{own-tests}"] = own_tests(run.commands)
         if step["id"] == app_evidence.STEP:  # last, so a mark in a done line stays as written
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
         if prompt == RETHINK:  # last, as what a reviewer wrote may hold a mark
@@ -792,7 +918,15 @@ class Steps:
         records = adr.TALK if step.get("interactive") and step.get("section") == "Design" and self.keeps_adrs(run) else self._adr_notes(run, step, prompt)
         if prompt in PACKED:
             records += self._pack(run, step, prompt, lambda: since or start())
+        if step["id"] == "pr-text" and (gaps := self._gaps(run)):
+            records += "\n\nAdd a `## Known gaps` section to the description, with each line below word for word:\n\n" + "\n".join(gaps)
+            if LEFT_OUT in gaps[-1]:
+                records += "\n\nNever describe the notes left out anywhere in the title or description, as the repo can be public."
+        records += self._rejudge(run, step)
         text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
+        for name, module in features.having("prompt_added").items():
+            if added := self._feature_hook(run, name, "prompt_added", partial(module.prompt_added, self, run, step)):
+                text = f"{text.rstrip()}\n\n{added}"
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
         if run.commands.get("touched"):
@@ -809,6 +943,52 @@ class Steps:
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running", usage=self.throttle.snapshot())
+
+    def _clear_for_writer(self, run: Run) -> None:
+        files = self.store.files(run)
+        hidden.begin(files / hidden.FOLDER)
+        if (before := files / hidden.BEFORE).exists():
+            shutil.rmtree(before)
+        self.tools.export_before(Path(run.worktree), run.base, before)
+
+    def _writer_notes(self, run: Run) -> str:
+        """What a writer is told where this isn't the first writing."""
+        files = self.store.files(run)
+        said = ""
+        if (before := files / hidden.BEFORE).exists():
+            said += f"\n\nThis branch holds a build, which you must not see. Read the code, and try your tests, only in `{before}`: the repo from before the branch's work. Never read the worktree you start in, its git history or the report of a later step."
+        if kept := hidden.earlier(files / hidden.FOLDER):
+            said += f"\n\nThe last tests are in `{kept[-1]}`. Write the whole set again under `{files / hidden.FOLDER}`, and copy a test unchanged where neither the plan nor a person's note changes its line."
+        return said
+
+    def _trial_prompt(self, run: Run, step: dict[str, Any], prompt: str) -> str:
+        """The prompt whose text the agent gets: the trial's in place of the step's own, on the trial arm."""
+        if not self._on_trial_prompt(run, step) or prompt not in (step["prompt"], step.get("again")):
+            return prompt
+        later = self._last_seen(run, step) and self._round(run, step)
+        trial = step["trial"]
+        return trial.get("again", trial["prompt"]) if later else trial["prompt"]
+
+    def _on_trial_prompt(self, run: Run, step: dict[str, Any]) -> bool:
+        return run.arms.get(step.get("id"), {}).get("arm") == "trial" and "prompt" in step.get("trial", {})
+
+    def _gaps(self, run: Run) -> list[str]:
+        """The notes that reviews on a trial prompt left open, a line each, for the PR text to list. A security one is only counted."""
+        lines, held = [], 0
+        found = ledger.load(self.store.files(run) / ledger.FILE).values()
+        for step in filter(_sorts_findings, run.pipeline["steps"]):
+            light = run.off_trial.get(step["id"], 0)  # the rounds before the run left, as the full prompts mark no security note
+            if not light and not self._on_trial_prompt(run, step):
+                continue
+            # `accepted` stays in: a pass accepts every open note.
+            notes = [e["summary"] for e in found if e["step"] == step["id"] and e["kind"] == "note" and e["outcome"] not in ("fixed", "dropped", "disputed") and (not light or e["round"] <= light)]
+            listed = [] if _is_security(step) else [f"- {summary}" for summary in notes if not SECURITY_NOTE.match(summary)]
+            lines += listed
+            held += len(notes) - len(listed)
+        if held:
+            said = "1 note about a suspected security fault is" if held == 1 else f"{held} notes about suspected security faults are"
+            lines.append(f"- {said} {LEFT_OUT} {'it' if held == 1 else 'them'}.")
+        return lines
 
     def _agent_finished(self, run: Run, step: dict[str, Any]) -> None:
         if run.phase != "finished":
@@ -860,6 +1040,8 @@ class Steps:
             run.rerun_red = self.tools.head(Path(run.worktree))
         if step["id"] == "after-merge":
             self._open_fix_pr(run, report)
+        for name, module in features.having("step_finished").items():
+            self._feature_hook(run, name, "step_finished", partial(module.step_finished, self, run, step))
         self._record_attempt(run, step)
         self._step_done(run, step, report, verdict)
 
@@ -899,7 +1081,7 @@ class Steps:
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
         self._log_spent(run, step)
         run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
-        if run.arms.get(step["id"], {}).get("arm") == "trial" and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
+        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}) and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
             run.model_refused[step["id"]] = said  # read when the step next starts
         # The agent going quiet only triggers the check. The report decides.
         if self._edit_file(run).exists():
@@ -909,18 +1091,16 @@ class Steps:
             return
         ask = self._ask_file(run)
         if ask.exists() and (told := self._card_back(run, step, ask)):
-            run.refused_early += [c for c in (self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []) if c not in run.refused_early]
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, told)
             return
         if ask.exists():
             self._record_heads(run)
-            denied = [*run.refused_early, *(c for c in (self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []) if c not in run.refused_early)]
-            run.refused_early = []
+            denied = run.denied_step.get(step["id"], [])
             run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again after the answer
             self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}" + (refused_note(denied, run.worktree) if denied else ""))
             if denied:
-                self.store.event(run, "refused", step=step["id"], commands=denied)
+                self.store.event(run, "refused", step=step["id"], commands=[spoken(label) for label in denied])
             self._block(run)
             return
         if self._check_premise(run, step):
@@ -945,6 +1125,11 @@ class Steps:
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, f"`{self._report(run, step)}` has no valid verdict line. Add only its last line, `VERDICT:` and one of {', '.join(f'`{v}`' for v in step['verdict'])}, and change nothing else.")
             return
+        for name, module in features.having("turn_ended").items():
+            if told := self._feature_hook(run, name, "turn_ended", partial(module.turn_ended, self, run, step)):
+                run.started_at = self.clock()
+                self.tools.prompt(run.step_agent or run.agent, told)
+                return
         wrong, told, _ = self._left_problems(run, step)
         if wrong and not run.loops.get(f"{step['id']}~"):
             run.loops[f"{step['id']}~"] = 1
@@ -953,6 +1138,7 @@ class Steps:
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = run.edit_told = ""
+        run.denied_step.pop(step["id"], None)
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
         if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
@@ -985,13 +1171,23 @@ class Steps:
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
-        self.store.event(run, "spent", step=step["id"], asked=self._asks(run), launch="trimmed", **spent)
+        self.store.event(run, "spent", step=step["id"], asked=self._asks(run), launch="trimmed", round=run.rounds, **spent)
         self._log_hidden_touched(run, step, since, until)
+        from .features import test_minutes  # here, as `workshop update` loads no feature file
+
+        test_minutes.record(self, run, step["id"], self.tools.timed_calls(Path(run.worktree), since, until, test_minutes.picker(run.commands)))
+        new = [found for found in self.tools.denied_calls(Path(run.worktree), since, until) if found[0] not in run.denied_seen]
+        commands, rules = (self.tools.denied_commands(Path(run.worktree)), self._deny_rules(run)) if new else ({}, [])
+        for call, tool, kind in new:
+            if call not in run.denied_seen:
+                run.denied_step.setdefault(step["id"], []).append(denied_label(tool, kind, commands.get(call, ""), rules))
+                run.denied_seen.append(call)
+                self.store.event(run, "denied", step=step["id"], tool=tool, kind=kind)
 
     def _log_hidden_touched(self, run: Run, step: dict[str, Any], since: float, until: float) -> None:
         """A flag for the person where this round's agent reached the hidden tests. Not for their writer, and not once proof has copied them in, as they're meant to be read there."""
         files = self.store.files(run)
-        if step["id"] == hidden.STEP or not hidden.in_pipeline(run.pipeline) or run.hidden_laid or not (files / hidden.FOLDER / hidden.MANIFEST).exists():
+        if step["id"] == hidden.STEP or not hidden.in_pipeline(run.pipeline) or run.hidden_laid or not any((tree.parent / hidden.MANIFEST).exists() for tree in hidden.trees(files / hidden.FOLDER)):
             return
         texts = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
         reached, refused = self.tools.hidden_touched(Path(run.worktree), since, until, files / hidden.FOLDER, hidden.public_text(*texts), run.base)
@@ -1015,6 +1211,8 @@ class Steps:
             return
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
+        if step["id"] == hidden.STEP:
+            self._writer_done(run, verdict)
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
             self._record_findings(run, step, "passed" if verdict == "PASS" else "")
             self._hand_on_tests(run, step, verdict)
@@ -1044,19 +1242,34 @@ class Steps:
         else:
             self._follow(run, step, rule, verdict, f"See {report}.")
 
+    def _writer_done(self, run: Run, verdict: str) -> None:
+        files = self.store.files(run)
+        if (before := files / hidden.BEFORE).exists():
+            shutil.rmtree(before)
+        if verdict != "BLOCKED":
+            tasks = files / "tasks.md"
+            hidden.finish(files / hidden.FOLDER, tasks.read_text(encoding="utf-8", errors="replace") if tasks.exists() else "")
+
     def _note_plan(self, run: Run, step: dict[str, Any]) -> None:
         """Read as the tasks step ends, as a later step could rewrite the file to skip the proof or the evidence."""
         report = self._report(run, step)
+        if step["id"] == "tasks":
+            run.replan = False
         if step["id"] == "tasks" and report.exists():
             tasks = report.read_text(encoding="utf-8", errors="replace")
             run.bug = run.bug or bug_flag(tasks)
             run.no_visible_part = app_evidence.no_visible_part(tasks)  # a revised plan can take it back
-            run.files_planned = []
+            run.files_planned, run.files_passed = [], []  # a pass was for the old plan
             if found := re.findall(r"^FILES:(.*)$", tasks, re.MULTILINE):
                 try:
                     run.files_planned = listed([found[-1]])
                 except ValueError as wrong:  # only a guess, so it never stops the run
                     self.store.event(run, "check_failed", reason=f"files planned: the `FILES:` line {wrong}")
+                try:
+                    run.files_planned = self.tools.planned_parts(Path(run.worktree), run.files_planned)
+                except Exception as failed:  # `ast` raises MemoryError on a long enough file
+                    self.store.event(run, "check_failed", reason=f"files planned: {failed!r}")
+                    run.files_planned = [bare(entry) for entry in run.files_planned]
             run.files_due = delivers(run) and not workstreams.talked(self.store, run.repo, run.key)
             run.files_at = run.files_at or (self.clock() if run.files_due else 0.0)  # a run with a talk list had it from its start
 
@@ -1087,31 +1300,30 @@ class Steps:
     def _file_hold(self, run: Run) -> tuple[str, str]:
         """The run this one waits for and why, or two blanks."""
         due, starting = awaits_files(run), run.underway != run.step
-        planned = any(s["id"] == "tasks" for s in run.pipeline["steps"]) and run.step > run.index_of("tasks")
-        if not (planned and delivers(run) and not (run.landed or run.merged_by) and (due or starting)):
+        if not (planned(run) and delivers(run) and not (run.landed or run.merged_by) and (due or starting)):
             return "", ""
         until = self.overlap_waits_for(run)
-        others = holding(self.store, run.repo, until)
+        others = holding(self.store, run.repo, until, self.tools)
         stack = {run.key, *(layer.key for layer in self.store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in self.store.stacked_on(r)})}
         if all(r.key in stack for r in others):
+            run.left_out = []
             return "", ""
         try:
-            ours = files_of(self.store, run)
-            found = list(sharing(self.store, others, ours, stack))
+            ours, _ = counted(self.store, self.tools, run)
+            hits = list(sharing(self.store, self.tools, others, ours, stack, self.clock(), self.never_holds_for(run)))
         except STOPS as failed:  # a record that can't be read must not end a tick at any later step
             if due:
                 raise
             self.store.event(run, "check_failed", reason=f"file holds: {failed}")
             return "", ""
-        if not found or self._priority(run):
+        run.left_out = []
+        note_left_out(run.left_out, hits)
+        if not hits or self._priority(run):
             return "", ""
-        for other, path in found:
-            if starting and other.key not in run.waived and self._priority(other):
-                return other.key, waits_reason(other.key, path, until)
-        if due:
-            for other, path in sharing(self.store, others, ours, stack, run.files_at):
-                return other.key, waits_reason(other.key, path, until)
-        return "", ""
+        found = [hit for hit in hits if starting and hit.run.key not in run.waived and self._priority(hit.run)]
+        if due:  # behind the runs that are past their own wait, or had their list first
+            found += [hit for hit in hits if hit.run.key not in run.files_passed and not (hit.run.files_due and hit.run.files_at >= run.files_at)]
+        return next(((hit.run.key, waits_reason(hit.run.key, hit.path, hit.built, until)) for hit in found if not hit.left_out), ("", ""))
 
     def _priority(self, run: Run) -> bool:
         return has_priority(self.store, lambda: self.source_for(run), run.repo, run.key, self.clock())
@@ -1239,7 +1451,8 @@ class Steps:
         """The findings raised again after an earlier round settled them, on code that hasn't changed since. A finding is the same one by id, or, under a new id, by a file it shares with a settled one and a claim the judge calls the same."""
         known = ledger.load(self.store.files(run) / ledger.FILE)
         round_ = self._round(run, step)
-        settled = [e for e in known.values() if e["step"] == step["id"] and e["outcome"] in ledger.SETTLED and e["settled"] < round_ and e["tree"]]
+        light = run.off_trial.get(step["id"], 0)  # a note the trial prompt filed may be raised again, as blocking
+        settled = [e for e in known.values() if e["step"] == step["id"] and e["outcome"] in ledger.SETTLED and e["settled"] < round_ and e["tree"] and not (e["kind"] == "note" and e["round"] <= light)]
         raised = findings(text) or []
         if not settled or not raised:
             return []
@@ -1276,7 +1489,7 @@ class Steps:
         """Which round of a step this is, from the prompts it was sent. A rework round carries on counting."""
         return sum(bool(re.fullmatch(rf"prompt-{re.escape(step['id'])}-\d+\.md", path.name)) for path in self.store.files(run).glob("prompt-*.md"))
 
-    def _record_findings(self, run: Run, step: dict[str, Any], how: str = "", reason: str = "") -> None:
+    def _record_findings(self, run: Run, step: dict[str, Any], how: str = "", reason: str = "", theirs: str = "") -> None:
         """Takes the review's report into the ledger, and settles what's left where `how` says the run is moving on."""
         path = self.store.files(run) / ledger.FILE
         known = ledger.load(path)
@@ -1293,22 +1506,23 @@ class Steps:
             ledger.take(known, step["id"], round_, model, tree, findings(text) or [], finding_blocks(text), addressed(text), [d for d in dropped if not d.get("repeat")])
         if how:
             ledger.finish(known, how, reason, round_, tree, step["id"])
-        self._log_findings(run, known)
+        self._log_findings(run, known, theirs)
 
-    def _close_findings(self, run: Run, reason: str) -> None:
+    def _close_findings(self, run: Run, reason: str, theirs: str = "") -> None:
         """A run that ends here leaves what's unsettled open."""
         known = ledger.load(self.store.files(run) / ledger.FILE)
         ledger.finish(known, "ended", reason)
-        self._log_findings(run, known)
+        self._log_findings(run, known, theirs)
 
-    def _log_findings(self, run: Run, known: ledger.Ledger) -> None:
+    def _log_findings(self, run: Run, known: ledger.Ledger, theirs: str = "") -> None:
+        """`theirs` is the reason a person typed, if they typed one."""
         if not known:
             return
         due = ledger.unlogged(known)
         ledger.save(self.store.files(run) / ledger.FILE, known)  # first, so a tick killed here loses an event and never logs it twice
         for entry in due:
-            said = {"reason": entry["reason"]} if entry["reason"] else {}
-            self.store.event(run, "finding", step=entry["step"], id=entry["id"], kind=entry["kind"], outcome=entry["outcome"], round=entry["round"], model=entry["model"], **said)
+            why = {"reason": spoken(theirs) if entry["reason"] == theirs else entry["reason"]} if entry["reason"] else {}
+            self.store.event(run, "finding", step=entry["step"], id=entry["id"], kind=entry["kind"], outcome=entry["outcome"], round=entry["round"], model=entry["model"], **why)
 
     def _ask_checker(self, run: Run, step: dict[str, Any], new: list[dict[str, str]], blocks_of: dict[str, str]) -> dict[str, str]:
         """Why each finding is to be dropped, by id. Anything but a clear DROP keeps it, as a wrong drop ships a bug and a wrong keep costs a round."""

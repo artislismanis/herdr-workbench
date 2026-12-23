@@ -5,13 +5,14 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import causes, where, workstreams
+from . import causes, features, hidden, where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, outside_plan, pr_text, template_headings
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, outside_plan, pr_text, spoken, template_headings
 from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
@@ -39,8 +40,14 @@ REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub re
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr") -> None:
-        self.tools, self.store, self.source_for, self.throttle, self.clock = tools, store, source_for, throttle, clock
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", never_holds_for: Callable[[Run], list[str]] = lambda run: [], risk_for: Callable[[Run], str] = lambda run: "", note_rounds: int = 2, needs_labels_for: Callable[[Run], bool] = lambda run: False, off_list_for: Callable[[Run, list[str]], str] = lambda run, keys: "workshop has no list of what it may queue") -> None:
+        self.tools, self.store, self.throttle, self.clock = tools, store, throttle, clock
+        self.holds: dict[str, str] = {}  # what this tick holds from landing, by PR URL
+        self.source_for: Callable[[Run], Source] = lambda run: self.outlet(run, source_for(run))
+        store.clean = self._cleaned  # the one way out for the event log
+        self.off_list_for = off_list_for  # why `without_me.queue` leaves out one of these tickets, or nothing
+        self.risk_for = risk_for  # the highest risk the run's ticket is labelled with now, or none
+        self.needs_labels_for = needs_labels_for  # whether a ticket filed beside the run's own must have a size and a risk label
         self.auto_approve_for = auto_approve_for  # the sources your own config.toml switches on for the run's repo
         self.publishers = publishers or {}  # where an approved analysis report can go besides its ticket, by name
         self.keeps_adrs = keeps_adrs  # the repo's `decisions` key: a glossary and ADRs, not workflow.md's standing decisions
@@ -49,9 +56,11 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.budget_stops = budget_stops  # false when the budget only warns
         self.qa_minutes_for = qa_minutes_for  # the repo's time limit for qa, 0 for the step's own
         self.overlap_waits_for = overlap_waits_for  # `merge` or `pr`: how long a run that shares a file with an earlier one waits after tasks
+        self.never_holds_for = never_holds_for
         self.flaky_for = flaky_for  # the repo's checks that get one rerun before the builder looks for a cause
         self.quiet_minutes = quiet_minutes  # how long a working agent's pane may hold still before it's told to carry on
         self.prompt_minutes = prompt_minutes  # how long an agent may sit at a prompt in its pane before the run stops for you
+        self.note_rounds = note_rounds  # the send-backs by one step before the builder writes a design note
         self.stall_minutes = stall_minutes  # how long a working agent may go with no new commit before the board marks the run stalled
         self.full: Callable[[], bool] = lambda: False  # whether max_active is reached, set from the config by the command line and the tick
         self.mark = prefix + " "
@@ -90,6 +99,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._end_review(repo, pr)
         # Asked before the claim, which takes the label off.
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
+        read = self._read_ticket(source, key) if old and old.worktree else None  # before anything changes, so a ticket that can't be read leaves the run as it was
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent)
         if old:
@@ -97,8 +107,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.below_head = below_head
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
                 self._cut_off_attempt(old, run)
+                run.replan = True
             run.brief_changed = old.brief_changed  # work sent back reads the brief again
-            run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
+            run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
+            run.bug = old.bug  # a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.talk_pane, run.agent_kind = old.talk_pane, old.agent_kind  # the pane is still open, and the agent still holds its token
@@ -107,11 +119,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.fixing:  # a new red or a new conflict, so nothing said or found about the last one counts
                 for name in ("answers.md", "feedback.md", "qa.md", "ci.md"):
                     self._keep_earlier(self.store.files(run) / name)
-            if run.replying:
-                self.save(run)
-                self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
-                self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
-                self._write_brief(run)  # the comments have moved on
             if run.reviewing:
                 if run.worktree:
                     self._catch_up(run, old.reviewed)
@@ -133,8 +140,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._keep_earlier(self.store.files(run) / FINDING_TESTS)  # nor holds it to the last one's tests
         self._keep_earlier(self.store.files(run) / FINDING_TESTS_REPORT)
         self._forget_copies(run)
-        if old and below and below != old.below and run.worktree:
-            self._write_brief(run)  # its branch starts from somewhere new
+        if old:
+            if run.replying:
+                self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
+            self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
+            if run.worktree:  # a new checkout gets its brief when it's made
+                self._write_brief(run, read)
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)
         if override:
             self._intervened(run, "override", "")
@@ -247,6 +258,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def save(self, run: Run) -> None:
         """Every change goes through here, so herdr's sidebar shows the run's state as it changes."""
+        if not run.takes_word:
+            run.blocked_at = 0.0
         self.store.save(run)
         try:
             where.write(self.store.files(run), run)  # a convenience copy: the state file above is the record
@@ -340,10 +353,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if used > rule["max"]:
                 self._say_tried(run, step)
                 raise Park(f"{step['id']} still says {verdict} after {rule['max']} rounds. {where}")
+        back = target < run.step  # by place, as a clash fix adds a second `qa`
         run.step, run.phase = target, ""
-        back = target < run.index_of(step["id"])
         if back:
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
+            for name, module in features.having("sent_back").items():
+                self._feature_hook(run, name, "sent_back", partial(module.sent_back, self, run, step, run.pipeline["steps"][target], verdict))
             self.store.event(run, "sent_back", step=rule["goto"], by=step["id"], verdict=verdict)
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])
@@ -361,7 +376,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         ticket = self.source_for(run).get(run.key)
         title, body = f"{ticket.key}: {ticket.title}", ""
         if "pr-text" in [s["id"] for s in run.pipeline["steps"]]:
-            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run))
+            title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run), self._gaps(run))
             if problem:
                 step = run.current
                 report = self._fail_step(run, step, problem)
@@ -384,6 +399,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if self.tools.ahead(work, run.base) == 0:
             raise Park("The agents changed nothing, so there is no PR to open.")
         self._push(run, work)
+        if run.base_tip and not run.resolving:  # the builder has had the branch since, so `ci` looks afresh
+            self._drop_clash_fix(run)
+            run.clash_head = ""
         run.pr = self.tools.find_pr(work, run.branch)
         if run.pr and body:  # a round after rework rewrites the text too
             self.tools.edit_pr(work, run.pr, title, body)
@@ -393,6 +411,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.pr = self.tools.create_pr(work, run.branch, run.base, title, body)
         if run.pr != run.counted_pr:  # a round of rework keeps its PR, a closed one is replaced by a new one
             self._count_outside_plan(run, work)
+            for name, module in features.having("pr_opened").items():
+                self._feature_hook(run, name, "pr_opened", partial(module.pr_opened, self, run, work))
             run.counted_pr = run.pr
         self.store.event(run, "step", step=run.current["id"], state="done", pr=run.pr)
         run.step, run.phase = run.step + 1, ""
@@ -448,7 +468,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.status, run.landed = "done", run.landed_as or next((s["label"] for s in reversed(run.pipeline["steps"][: run.step]) if "label" in s), "prepared")
             self.store.event(run, "prepared")
             self.save(run)
-            self.tools.notify(f"Workshop: {run.key} {run.landed}", {"queued": "It's in the queue.", "designed": "It's designed, and out of the queue. p on the Backlog with its number queues it."}.get(run.landed_as, "It's on the ticket. p on the Backlog with its number starts the next stage."))
+            said = {"queued": "It's in the queue.", "designed": "It's designed, and out of the queue. Q on its card on the Backlog queues it."}.get(run.landed_as, "It's on the ticket. p on the Backlog with its number starts the next stage.")
+            self.tools.notify(f"Workshop: {run.key} {run.landed}", run.unqueued or said)
             self._tidy(run)
             return
         if run.fixing:
@@ -465,7 +486,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self.store.event(run, "swept")
             self.save(run)
             if run.left_alone:
-                self.tools.notify(f"Workshop: {run.key} left {len(run.left_alone)} alone", " ".join(run.left_alone))
+                self._notify(run, f"left {len(run.left_alone)} alone", " ".join(run.left_alone))
             self._tidy(run)
             return
         if run.analysing:
@@ -529,7 +550,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         report = self.store.files(run) / "report.md"
         if not report.exists():
             raise Park(f"{report} is missing, so there is nothing to post. Retry the last step to write it.")
-        text = for_readers(report.read_text(encoding="utf-8"))
+        text = for_readers(self._scrub(run, report.read_text(encoding="utf-8")))
         summary = short_summary(text)
         links, missed = self._publish(run, text)
         posted = "".join(f"\n- {found['place']}: {found['link']}" for found in links) + "".join(f"\n- {place}: not posted, as no publisher is called {place.partition(':')[0].strip()}" for place in missed)
@@ -575,16 +596,19 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
-        self.store.event(run, "parked", reason=reason, yours=yours)
-        self._tell(run, f"Workshop stopped: {reason}")
+        run.stopped_at = self.clock()
+        run.said_outside = self._outward(run)
+        self.store.event(run, "parked", reason=spoken(run.said_outside) or reason, yours=yours)  # a rule can hold the command it denied
+        self._tell(run, f"Workshop stopped: {spoken(run.said_outside) or reason}")
         self._block(run)
         self._maybe_quarantine(run)
 
     def _wait(self, run: Run, reason: str) -> None:
-        run.status, run.reason, run.deadline_from = "waiting", reason, 0.0
-        self.store.event(run, "waiting", reason=reason)
+        run.status, run.reason, run.deadline_from, run.stopped_at = "waiting", reason, 0.0, self.clock()
+        run.said_outside = self._outward(run)
+        self.store.event(run, "waiting", reason=spoken(run.said_outside) or reason)
         asks = [item["Ask"] for item in decisions(reason)[1] if "Ask" in item]  # the brief is for the card, and the ticket keeps the record
-        self._tell(run, "Workshop needs a decision: " + " ".join(asks) if asks else f"Workshop is waiting: {reason}")
+        self._tell(run, spoken(run.said_outside) or ("Workshop needs a decision: " + " ".join(asks) if asks else f"Workshop is waiting: {reason}"))
 
     def ask_again(self, run: Run, brief: str) -> None:
         """A question workshop puts itself, such as after a refused merge. It waits as an agent's does, and the agent isn't resumed."""
@@ -598,11 +622,15 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _notify(self, run: Run, what: str, text: str) -> None:
         self.store.write(FOCUS, {"ref": [run.repo, run.key], "at": self.clock()})
-        self.tools.notify(f"Workshop: {run.key} {what}", text)
+        self.tools.notify(f"Workshop: {run.key} {what}", self._scrub(run, text))
 
     def _tell(self, run: Run, text: str) -> None:
         self._notify(run, "needs you", text)
-        self._post(run, text)
+        self._post(run, self._for_builder(run, text))
+
+    def _for_builder(self, run: Run, text: str) -> str:
+        # Here, so no stop or question has to know about hidden tests. `run.reason` stays whole, as other code reads it.
+        return hidden.withhold(self.store.files(run) / hidden.FOLDER, text, run.hidden_entries)
 
     def _post(self, run: Run, text: str) -> None:
         self._send(run, "comment", self.mark + text)

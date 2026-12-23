@@ -19,6 +19,7 @@ SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*
 # How a re-review says what became of a finding it closed.
 ADDRESSED = re.compile(rf"^[-*] +(F\d+) +(?:{WHERE} +)?(fixed|withdrawn|disputed|accepted): *(.*)$", re.IGNORECASE)
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
+SMALL_FIX = re.compile(r"^[-*\s]*[*`]*Small fix:[*`]*\s*yes[*`.\s]*$", re.IGNORECASE)
 VERDICT = re.compile(r"^VERDICT: ([A-Z_]+)\s*$", re.MULTILINE)
 BRIEF_LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|What|Why|Background|Bottom line|Ask):\*{0,2}\s*(.+)$")
 
@@ -114,6 +115,8 @@ def _parsed(text: str) -> tuple[list[tuple[int, dict[str, str]]], int] | None:
             found.append((number, {"id": match[1].upper(), "kind": match[3].lower(), "summary": match[4], "tried": "", "location": match[2] or ""}))
         elif found and (tried := TRIED.match(lines[number])):
             found[-1][1]["tried"] = tried[1].strip()
+        elif found and number not in code and SMALL_FIX.match(lines[number]):
+            found[-1][1]["small"] = "yes"
     return found, end
 
 
