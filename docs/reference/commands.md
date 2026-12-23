@@ -17,7 +17,7 @@ Commands that act on a run take the lock in the order they asked, `workshop adva
 
 A file in `features/` can hold any of these names:
 
-- `COMMANDS` and `EVENTS`: a dict of name to `Command` or `Event`. Mark a command `reads=True` where it changes nothing. Run agents are [refused](safety.md#safety) the rest.
+- `COMMANDS` and `EVENTS`: a dict of name to `Command` or `Event`. Mark a command `reads=True` where it changes nothing, or acts for nobody but the agent that runs it. Run agents are [refused](safety.md#safety) the rest.
 - `check_settings(table)`: checks the config table with the same name as the file. It returns what is wrong, or an empty string.
 - `check_config(cfg)`: the same for the whole config, such as a setting in the table of each repo.
 - `doctor(cfg)`: a list of results, printed after those of workshop.
@@ -59,6 +59,8 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 ### Reading runs
 
 `workshop status`: Every run, plus what is skipped or held. `--json` prints it for scripts.
+
+`workshop test-copy`: Makes a worktree at a commit for an agent to [try a merge in](../../plugins/workshop/workshop/features/leftovers.md#test-copies), and prints its folder.
 
 `workshop explain`: One run in detail.
 
@@ -171,7 +173,7 @@ Every run has the same fields wherever it appears: `repo`, `key`, `label`, `stat
 
 | Command | Top-level keys | Each entry |
 |---|---|---|
-| `status` | `runs`, `held`, `skipped`, `kept`, `unpushed`, `suite`, `suite_waits` | `runs`: the run fields. `skipped`, `kept` and `unpushed`: ticket or run to a line of text. A `kept` line starts with the worktree path, or the branch where no worktree is left. `suite`: the `command` that has the line for full test suites, its `folder`, `run` and `since`, or empty. `suite_waits`: each `qa` that waits in that line, with its `run` and `since`. `behind` is the run or folder that has the line and `command` is what that one runs. Both are empty where nothing has it |
+| `status` | `runs`, `held`, `skipped`, `kept`, `unpushed`, `suite`, `suite_waits`, `copies` | `runs`: the run fields. `skipped`, `kept` and `unpushed`: ticket or run to a line of text. A `kept` line starts with the worktree path, or the branch where no worktree is left. `suite`: the `command` that has the line for full test suites, its `folder`, `run` and `since`, or empty. `suite_waits`: each `qa` that waits in that line, with its `run` and `since`. `behind` is the run or folder that has the line and `command` is what that one runs. Both are empty where nothing has it. `copies`: the folder of each [test copy](../../plugins/workshop/workshop/features/leftovers.md#test-copies) that stays, mapped to the reason |
 | `needs-you` | `decisions`, `runs`, `dropped_merges`, `red_bases` | `decisions`: `number`, `kind` (`stop`, `gate`, `talk`, `draft`, `merge` or `lead`), `ref`, `ask`, `why_now`, `options` (each a `number` and `text`), `recommendation` (`option` and `why`), `holds_up`, `since`, `choice` and `your_key`. `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why`. `red_bases`: `pr` and `why`, for the last red merge on each base |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `left_out` (each a `run`, `path` and `why`), `design_note` (`by`, `round` and `text`, or empty: see [design note](../../plugins/workshop/workshop/features/design_note.md)), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](tickets.md#several-sources), `ready` still lists what the others have |
@@ -189,7 +191,7 @@ While the load on the machine is above `max_load`, no new tickets or sweeps star
 
 `never_holds`, in a repo's table, lists files and parts that never hold a run, such as `["store.py#Run", "docs/**"]`. An entry with no folder matches that file name in any folder. One with a folder counts from the repo root, and a folder ends in `/`. In a pattern, `**` crosses folders and `*` stays in one name. An entry for `store.py#Run` covers `Run.pr` too. Name a whole file to cover each of its parts. Two runs that share any other part still wait. An entry for one part has no effect where both runs list the whole file. They still wait.
 
-`workshop explain` names each shared part that held nothing. It gives the other run and the reason. In JSON this is `left_out`: a list of `run`, `path` and `why`, where `why` is `listed` or `stopped`. `listed` means the path matches `never_holds`. `stopped` means the other run had been stopped for an hour.
+`workshop explain` names each shared part that held nothing. It gives the other run and the reason. In JSON this is `left_out`: a list of `run`, `path` and `why`, where `why` is `listed`, `new` or `stopped`. `listed` means the path matches `never_holds`. `new` means the other run only adds that [field or row](pipelines.md#pipelines) to a class or dict. `stopped` means the other run had been stopped for an hour.
 
 Until a started run leaves `implement`, the parts in its plan can hold others. A run at a gate with no code is the exception above. After that, only the parts its branch changes can, whatever either list named. This stays true if a later step sends the run back. A new commit is seen at the next look. Uncommitted work brings the plan back, as do new files. The committed parts still count with it. A branch with no change past its base also brings the plan back, as after a stash of all its work. In Python and shell, a changed import or blank line is no part. So runs that change only those don't hold each other. A checkout that is off the branch of its run also brings the plan back. Where the diff can't be read, `check_failed` says why. The plan then counts, plus any parts read before. The same rule picks the parts of the run that waits. A failed read is tried again at the next tick. The git calls that check a checkout have a time limit. The reason says `has changed` for a diff and `plans to change` for a plan.
 

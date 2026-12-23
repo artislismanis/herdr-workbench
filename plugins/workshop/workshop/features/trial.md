@@ -57,7 +57,7 @@ If you have that file, add the `trial` line under `[step.ai-review]`. Add that h
 
 The `trial` arm reads the light files. An `ai-review.md` of your own reaches only the `main` arm.
 
-After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The second check is the independent review. It must also find no more serious faults for each PR. That check still calls every reproduced fault `blocking`, and it never reads the PR text. Expect its count to run high on the `trial` arm. Read its `independent-review.md` reports to judge how serious each fault is.
+After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The second check is the independent review, or [the one workshop starts](second_check.md). It must also find no more serious faults for each PR. That check still calls every reproduced fault `blocking`, and it never reads the PR text. Expect its count to run high on the `trial` arm. Read its `independent-review.md` reports to judge how serious each fault is.
 
 ### Read the result
 

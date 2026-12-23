@@ -38,12 +38,17 @@ def cell_now(engine: Engine, cfg: dict[str, Any], name: str, tickets: dict[str, 
     return f"{max(sizes, key=SIZES.index)}-{max(risks, key=RISKS.index)}" if tickets else ""
 
 
-def pr_cell(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, str]:
-    """What the PR is for, in words, and its cell: from the ticket of the run that opened it, or else from the tickets GitHub says it closes."""
+def pr_tickets(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, dict[str, list[str]], str]:
+    """The key of the run that opened the PR, the labels of its tickets and the cell it began in. With no such run, no key, and the tickets GitHub says the PR closes."""
     if run := next((run for run in engine.store.all() if run.pr == url and not (run.on_a_pr or run.solo or run.independent)), None):
-        return run.key, cell_now(engine, cfg, name, {run.key: prepare_source(cfg, name).ticket.labels(run.key)}, run.cell)
-    tickets = engine.tools.closes(url)
-    return f"{url} closes {' and '.join(tickets) or 'no ticket'}, which", cell_now(engine, cfg, name, tickets)
+        return run.key, {run.key: prepare_source(cfg, name).ticket.labels(run.key)}, run.cell
+    return "", engine.tools.closes(url), ""
+
+
+def pr_cell(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, str]:
+    """What the PR is for, in words, and its cell."""
+    key, tickets, began = pr_tickets(engine, cfg, name, url)
+    return key or f"{url} closes {' and '.join(tickets) or 'no ticket'}, which", cell_now(engine, cfg, name, tickets, began)
 
 
 def landing(engine: Engine, url: str) -> list[str]:
@@ -114,7 +119,7 @@ def skips_review(engine: Engine, cfg: dict[str, Any], name: str, url: str, pendi
     return set(cells) <= set(allowed(cfg, name, "admin"))
 
 
-def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: str, left: str) -> str:
+def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: str, left: str, checked: bool = False) -> str:
     """Why the reviews hold a merge the tick starts: features/land.md. head is the commit reviewed, now the one an update left and left the one the run pushed."""
     history = [e for e in engine.store.history() if e["repo"] == name]
     said = [e["verdict"] for e in history if e["type"] == "independent_verdict" and e.get("head") in (head, now)]
@@ -122,7 +127,7 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
         return "an independent review of this commit asks for changes"
     runs = [r for r in engine.store.all() if r.repo == name and r.pr == url]
     for run in runs:
-        if run.wants_review:
+        if run.wants_review and (run.reviewed_by or not checked):
             other = engine.store.load(name, run.reviewed_by) if run.reviewed_by and engine.store.exists(name, run.reviewed_by) else None
             if not run.reviewed_by or other and not other.landed and not any(e["type"] == "independent_verdict" and e["key"] == other.key for e in history):
                 return "its independent review hasn't ended"

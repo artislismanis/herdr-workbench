@@ -1,0 +1,2 @@
+# The second check of one commit of a delivery. Workshop starts it, and only its `safe` lands a covered PR: ../workshop/features/second_check.md.
+steps = ["second-check"]

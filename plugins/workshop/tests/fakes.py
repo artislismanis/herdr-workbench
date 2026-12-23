@@ -35,6 +35,9 @@ class FakeSource:
     def get(self, key):
         return Ticket(key, "Title", "Body")
 
+    def labels(self, key):
+        return []
+
     def claim(self, key):
         self.claimed.append(key)
 
@@ -192,7 +195,7 @@ class FakeTools:
         self.tracked = []
         self.reloads, self.threads_loaded, self.followed = [], 0, 0
         self.snapshots, self.tree = 0, None  # a tree set here is every snapshot's, as with no change
-        self.removed, self.closed_workspaces, self.remove_fails = [], [], False
+        self.removed, self.closed_workspaces, self.remove_fails, self.beside = [], [], False, False
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denials, self.denied_text = [], {}
         self.hidden_calls, self.hidden_refused = [], []
@@ -279,6 +282,9 @@ class FakeTools:
     def rerun_checks(self, work, links):
         self.reruns.append(links)
 
+    def run_head(self, pr, link):
+        return self.heads[0]
+
     def ask_copilot(self, work, pr):
         self.copilot_asked += 1
         return self.copilot_on
@@ -352,10 +358,33 @@ class FakeTools:
             raise self.timeline_events
         return self.timeline_events
 
-    def remove_worktree(self, repo, work):
+    def lone_commit(self, work, url="", pr_head=""):
+        return ""
+
+    def submodule_repo(self, work):
+        return ""
+
+    def processes_in(self, work, panes=()):
+        return []
+
+    def panes_beside(self, panes):
+        return self.beside
+
+    def remove_worktree(self, repo, work, keep_branch=False):
         if self.remove_fails:
             raise ToolError("wt: worktree has uncommitted changes")
         self.removed.append(work)
+
+    def checkout_at(self, repo, path, commit, base, branch):
+        self.checkouts = [*getattr(self, "checkouts", []), (path, commit)]
+        path.mkdir(parents=True, exist_ok=True)
+
+    def remove_checkout(self, repo, work):
+        self.removed.append(work)
+        work.rmdir()
+
+    def since_checked(self, work, base, last):
+        return "tree1" if self.contains(work, last) else ""
 
     def back_to_board(self, pane):
         self.boards.append(pane)
@@ -445,7 +474,7 @@ class FakeTools:
         if self.built:
             into.mkdir(parents=True)
 
-    def head(self, work):
+    def head(self, work, ref="HEAD"):
         return self.heads[0]
 
     def follow_pr(self, work, branch, base, to=""):
@@ -457,7 +486,7 @@ class FakeTools:
 
     own = 0  # commits the branch holds past its base
 
-    def own_commits(self, work, since):
+    def own_commits(self, work, since, tip="HEAD"):
         self.counted_since = since
         return self.own
 

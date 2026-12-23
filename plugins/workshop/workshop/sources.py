@@ -1202,6 +1202,16 @@ class IndependentSource(PullRequestSource):
         return self.ticket()
 
 
+class CheckSource(IndependentSource):
+    """The second check of a commit that may have no PR yet, so nothing here asks GitHub for one."""
+
+    def guard(self, key: str) -> str:
+        return ""
+
+    def activity(self, key: str, since: float) -> list[str]:
+        return []
+
+
 class CiSource(ReplySource):
     """Your own PR with failing checks. The agent reads them itself, with whatever the repo's CI uses."""
 

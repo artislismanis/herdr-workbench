@@ -911,6 +911,7 @@ class Status(unittest.TestCase):
         run = cli.Run("r", "7", "/x", "main", {"steps": [{"id": "implement"}]}, status="parked", reason="tests fail", pr="https://pr/1", begun=5.0)
         engine.store.all.return_value = [run]
         engine.store.exists.return_value = False
+        engine.store.read.return_value = {}
         engine.throttle.hold_new.return_value = "5h pace"
         engine.qa_waits.return_value = False
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}), contextlib.redirect_stdout(io.StringIO()) as out:
@@ -921,12 +922,13 @@ class Status(unittest.TestCase):
         self.assertEqual(shown["held"], "5h pace")
         self.assertEqual(shown["skipped"], {"r/9": "blocked by #3."})
         self.assertEqual({k: shown["runs"][0][k] for k in ("key", "status", "step", "reason", "pr", "begun")}, {"key": "7", "status": "parked", "step": "implement", "reason": "tests fail", "pr": "https://pr/1", "begun": 5.0})
-        self.assertEqual(set(shown), {"runs", "held", "skipped", "kept", "unpushed", "suite", "suite_waits"})
+        self.assertEqual(set(shown), {"runs", "held", "skipped", "kept", "unpushed", "suite", "suite_waits", "copies"})
         self.assertEqual(set(shown["runs"][0]), RUN_KEYS)
 
     def test_a_held_run_is_listed_as_held_with_the_run_it_waits_on_and_for_how_long(self):
         engine = mock.Mock()
         engine.store.all.return_value = [a_run("7", reason="Waits for 8.", waits_on="8", held_since=100.0, wake_at=8000.0)]
+        engine.store.read.return_value = {}
         engine.clock.return_value = 7300.0
         engine.throttle.hold_new.return_value = ""
         engine.kept_why.return_value = ""

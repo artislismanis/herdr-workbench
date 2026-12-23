@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
+from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
@@ -54,7 +54,7 @@ class Interventions:
         try:
             source = self.source_for(run)
             if source.closed(run.key):
-                return self.drop(run, "The ticket was closed.", person=False)
+                return self.drop(run, TICKET_CLOSED, person=False)
             comments = [c for c in source.comments(run.key, run.blocked_at) if not self._split_quote(c.text)[1].startswith(self.mark)]
             guidance = [c.text for c in comments if c.mine]
             if not guidance:
@@ -92,6 +92,8 @@ class Interventions:
         timed = word != "retry" and run.status == "running" and (run.wake_at > self.clock() or _on_files(run))  # a step waiting to try again, or on shared files, which a person can call off
         queued = word != "pass" and bool(run.queued_at)  # an answer waiting for a free slot, which a person can call off
         if run.status not in ("parked", "waiting") and not timed and not queued and not (word == "drop" and run.your_turn):
+            if run.landed == "dropped" and run.reason == TICKET_CLOSED and not (run.on_a_pr or run.preparing):  # those start by other commands
+                raise KeyError(f"{run.key} ended as its ticket was closed. Open the ticket again, then run `workshop start {run.repo} {run.key} --restart`")
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
@@ -173,6 +175,8 @@ class Interventions:
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None) -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the ticket in place of the note."""
         self._check(run, "retry")
+        if run.check_of:
+            return self._check_again(run, "retry" if person else "")
         agreed = not note and not run.queued_at and run.phase == "finished" and not run.over_budget and run.current is not None and self._talk_agreed(run, run.current)  # only the write to the ticket failed
         if run.queued_at:  # the answer is in answers.md, and the step starts again below
             run.queued_at, run.queued_prompt, run.status = 0.0, "", "parked"
@@ -223,6 +227,8 @@ class Interventions:
     def accept(self, run: Run, note: str = "") -> Run:
         """A person takes the stopped step as good enough, even failing tests. Gates have their own approve."""
         self._check(run, "pass")
+        if run.check_of:
+            return self._check_again(run, "pass")
         step = run.current
         assert step is not None  # _check made sure of it
         self._intervened(run, "pass", said=note or "pass")
@@ -274,7 +280,7 @@ class Interventions:
             run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again below
         self._keep_guidance(run, note)
         self._let_go(run)
-        run.status, run.reason, run.blocked_at, run.cut_step, run.wake_at = "running", "", 0.0, "", 0.0
+        run.status, run.reason, run.blocked_at, run.cut_step, run.wake_at, run.ci_owed = "running", "", 0.0, "", 0.0, False
         if step["id"] != "restack":  # its saved prompt is for the step after it
             run.next_prompt = ""
         if agreed := self._talk_agreed(run, step):  # a talk you agreed still needs its write and its route, or the ticket never hears
@@ -330,7 +336,8 @@ class Interventions:
         self._check(run, "drop")
         return self._drop(run, reason, person)
 
-    def _drop(self, run: Run, reason: str, person: bool) -> Run:
+    def _drop(self, run: Run, reason: str, person: bool, clear: bool = True) -> Run:
+        """`clear` is off for the hourly look, which has removed the worktree already and keeps the branch."""
         run.queued_at, run.queued_prompt = 0.0, ""
         self._end_github_wait(run)
         self._rearm(run)
@@ -377,7 +384,8 @@ class Interventions:
                 self.tools.notify(f"Workshop: {run.key} dropped", f"{run.pr} {left}")
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"notice: {failed}")
-        self._clear_dropped(run)
+        if clear:
+            self._clear_dropped(run)
         return run
 
     def resume(self, run: Run, person: bool = False) -> Run:
@@ -602,6 +610,8 @@ class Interventions:
             return self._watch_on(run, text)
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
             raise KeyError(f"{run.key} isn't waiting for an answer")
+        if run.check_of:
+            return self._check_again(run, "answer" if person else "")
         if self._is_question(run) and not replied:
             self._post(run, f"No longer needed: answered {where}.")
         self._rearm(run)
@@ -849,7 +859,7 @@ class Interventions:
         elif run.phase == "prompted":
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
-        why = {"listed": "it is on `never_holds`", "stopped": "that run was stopped for you for an hour"}
+        why = {"listed": "it is on `never_holds`", "new": "that run only adds it to a class or dict", "stopped": "that run was stopped for you for an hour"}
         lines += [f"Held nothing: `{one['path']}`, shared with {one['run']}, as {why[one['why']]}." for one in facts["left_out"]]
         lines += [f"Passed by hand: {line['line']} Note: {line['note'] or 'none'}" for line in facts["passed_lines"]]
         if note := facts["design_note"]:

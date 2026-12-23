@@ -256,7 +256,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(20, sum by (repo) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format repo=`{{ default \"untagged\" .repo }}` | unwrap cost_usd [1d])))",
+          "expr": "topk(20, sum by (repo) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format repo=`{{ if .repo }}{{ .repo }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [1d])))",
           "queryType": "range",
           "step": "1d",
           "legendFormat": "",
@@ -323,7 +323,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (ticket, step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format ticket=`{{ default \"untagged\" .ticket }}`,step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [$__range])) and on (ticket) topk(20, sum by (ticket) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format ticket=`{{ default \"untagged\" .ticket }}`,step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [$__range])))",
+          "expr": "sum by (ticket, step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format ticket=`{{ if .ticket }}{{ .ticket }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}`,step=`{{ if .step }}{{ .step }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [$__range])) and on (ticket) topk(20, sum by (ticket) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format ticket=`{{ if .ticket }}{{ .ticket }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}`,step=`{{ if .step }}{{ .step }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [$__range])))",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true
@@ -377,7 +377,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(10, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | unwrap cache_creation_5m_tokens [$__range])))",
+          "expr": "topk(10, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format step=`{{ if .step }}{{ .step }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cache_creation_5m_tokens [$__range])))",
           "queryType": "instant",
           "legendFormat": ""
         },
@@ -387,7 +387,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(10, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | unwrap cache_creation_1h_tokens [$__range])))",
+          "expr": "topk(10, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format step=`{{ if .step }}{{ .step }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cache_creation_1h_tokens [$__range])))",
           "queryType": "instant",
           "legendFormat": ""
         }
@@ -439,7 +439,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | line_format \"{{.model}} {{.repo}} {{.ticket}} {{.step}} ${{.cost_usd}} in={{.input_tokens}} out={{.output_tokens}} 5m={{.cache_creation_5m_tokens}} 1h={{.cache_creation_1h_tokens}}\"",
+          "expr": "{service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format repo=`{{ if .repo }}{{ .repo }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}`,ticket=`{{ if .ticket }}{{ .ticket }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}`,step=`{{ if .step }}{{ .step }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | line_format \"{{.model}} {{.repo}} {{.ticket}} {{.step}} ${{.cost_usd}} in={{.input_tokens}} out={{.output_tokens}} 5m={{.cache_creation_5m_tokens}} 1h={{.cache_creation_1h_tokens}}\"",
           "queryType": "range",
           "legendFormat": ""
         }
@@ -471,7 +471,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(50, sum by (size, risk) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format size=`{{ default \"untagged\" (regexReplaceAll \"-.*\" .cell \"\") }}`, risk=`{{ default \"-\" (regexReplaceAll \"^[^-]*-?\" .cell \"\") }}` | unwrap cost_usd [$__range])))",
+          "expr": "topk(50, sum by (size, risk) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format size=`{{ if .cell }}{{ regexReplaceAll \"-.*\" .cell \"\" }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}`,risk=`{{ if .cell }}{{ default \"-\" (regexReplaceAll \"^[^-]*-?\" .cell \"\") }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [$__range])))",
           "queryType": "instant",
           "legendFormat": ""
         }
@@ -529,7 +529,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(20, sum by (round) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format round=`{{ default \"untagged\" (regexReplaceAll \"^([4-9]|[1-9][0-9]+)$\" .round \"4+\") }}` | unwrap cost_usd [1d])))",
+          "expr": "topk(20, sum by (round) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format round=`{{ if .round }}{{ regexReplaceAll \"^([4-9]|[1-9][0-9]+)$\" .round \"4+\" }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [1d])))",
           "queryType": "range",
           "step": "1d",
           "legendFormat": "{{round}}"
@@ -572,7 +572,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(20, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format step=`{{ default \"untagged\" .step }}` | unwrap cost_usd [1d])))",
+          "expr": "topk(20, sum by (step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format step=`{{ if .step }}{{ .step }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [1d])))",
           "queryType": "range",
           "step": "1d",
           "legendFormat": "",
@@ -639,7 +639,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(20, sum by (host) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format host=`{{ default \"untagged\" .host }}` | unwrap cost_usd [1d])))",
+          "expr": "topk(20, sum by (host) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format host=`{{ if .host }}{{ .host }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else }}no host{{ end }}` | unwrap cost_usd [1d])))",
           "queryType": "range",
           "step": "1d",
           "legendFormat": "{{host}}"

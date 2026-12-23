@@ -45,7 +45,7 @@ def _armed(run: Run, step: dict[str, Any]) -> dict[str, Any]:
 
 def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
     """Step last: a handed-over worktree's local settings swap it for self-review."""
-    return {"repo": run.repo, "ticket": run.key, "cell": run.cell or "none", "round": str(run.rounds), "role": "run", "step": step.get("id", "")}
+    return {"repo": run.repo, "ticket": run.key, "cell": run.cell or run.tag_cell or "none", "round": str(run.rounds), "role": "run", "step": step.get("id", "")}
 
 
 class Steps:
@@ -959,6 +959,8 @@ class Steps:
             fills["{own-tests}"] = own_tests(run.commands)
         if step["id"] == app_evidence.STEP:  # last, so a mark in a done line stays as written
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
+        if "{scope}" in asked:  # as late, as it quotes what the last check wrote
+            fills["{scope}"] = self._scope(run)
         if prompt == RETHINK:  # last, as what a reviewer wrote may hold a mark
             fills["{open}"] = (self.store.files(run) / RETHINK_OPEN).read_text(encoding="utf-8")
         # A path in an ADR could hold a mark, so these go in after the fills.

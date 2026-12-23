@@ -15,9 +15,15 @@ Sometimes a stop or a question holds the path or id of a hidden test. The builde
 
 The prompt that carries an answer gets that line too. The full text goes into `hidden-tests/stop-reason.md`, which the deny rules keep from the builder. An answer or a retry note stays as typed.
 
+A [second check](../../plugins/workshop/workshop/features/second_check.md) writes `second-check.md` in the folder of the run that built the change. The check has its own run folder, `<repo>--check-<key>`, with its checkout inside until it ends.
+
 A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR description and `ticket` posts it as a ticket comment.
 
 `protected-edit.md` is a [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md) that waits for you. An applied one stays as `protected-edit-<n>.md`, and the last one not applied is `refused-edit.md`.
+
+## Test copies
+
+Agents make test copies in `~/.herdr/worktrees/test-copies`, each with a file beside it that says whose it is. [Test copies](../../plugins/workshop/workshop/features/leftovers.md#test-copies) says when the tick removes them. `leftovers.json` in the state folder has the time of the last look and why each copy stayed.
 
 ## Temp files
 

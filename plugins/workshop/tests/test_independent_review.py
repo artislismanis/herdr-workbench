@@ -18,6 +18,7 @@ from workshop.pipeline import prompt_text  # noqa: E402
 from workshop.tick import advance_all, check_tickets  # noqa: E402
 from workshop.sources import IndependentSource, ReplySource, Ticket  # noqa: E402
 from workshop.tick import start_reviews  # noqa: E402
+from workshop.shell import Limited  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 from fakes import Case, FakeSource  # noqa: E402
 from test_cli import merging_engine  # noqa: E402
@@ -187,6 +188,34 @@ class Review(Case):
         self.assertEqual(url, URL)
         self.assertIn("total.py:12", found)
         self.assertEqual([e["findings"] for e in self.engine.store.history() if e["type"] == "independent_reply"], [["F1"]])
+
+    def replies_after(self, failed):
+        """The calls to start a reply and what was said of the first two, which fail."""
+        self.review(BLOCKED)
+        self.tick()  # the patches are in place, and it starts the one reply
+        (review,) = self.reviews()
+        review.handed = False
+        self.engine.save(review)
+        said = lambda: (len(self.tools.notes), [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"])
+        before = said()
+        with mock.patch("workshop.tick.begin_reply", side_effect=failed) as start:
+            for _ in range(2):
+                start_reviews(self.engine, self.cfg)
+        notes, reasons = said()
+        self.replies.clear()
+        start_reviews(self.engine, self.cfg)
+        return start.call_count, notes - before[0], reasons[len(before[1]) :]
+
+    def test_a_reply_the_limit_refused_starts_after_the_wait_and_says_nothing(self):
+        wrapped = ToolError("the start failed")
+        wrapped.__cause__ = Limited("used up")
+        self.assertEqual(self.replies_after(wrapped), (2, 0, []))
+        self.assertEqual([url for url, _ in self.replies], [URL])
+        self.assertTrue(self.reviews()[0].handed)
+
+    def test_a_reply_that_fails_for_another_reason_is_said_once_and_not_tried_again(self):
+        self.assertEqual(self.replies_after(ToolError("gh is down")), (1, 1, ["The reply to the independent review didn't start: gh is down"]))
+        self.assertEqual(self.replies, [])
 
     def test_a_report_with_no_findings_section_is_not_acted_on(self):
         run = self.review("VERDICT: PASS\n")

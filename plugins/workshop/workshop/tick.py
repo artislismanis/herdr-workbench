@@ -24,7 +24,7 @@ from .scoring import score
 from .shell import ToolError, dns_failure, hosts, limited_by
 from .sources import ReplySource, failures, for_key, make_source, needs_labels
 from .store import HERDR, SNAPSHOT, Run, read_state
-from .tools import owner_repo
+from .tools import FAILED_CHECKS, owner_repo
 
 
 APPROVALS_AFTER = 60  # seconds after a push before comparing, as GitHub takes a moment to dismiss an approval
@@ -139,9 +139,9 @@ def warm_tickets(engine: Engine) -> None:
 def check_tickets(engine: Engine) -> None:
     for found in engine.store.all():
         run = engine.store.load(found.repo, found.key)  # landing a delivery ends its fix runs, which an older copy would undo
-        if run.reviewing and not run.claimed and not run.landed:
+        if run.reviewing and not run.check_of and not run.claimed and not run.landed:
             run = engine.watch(run)
-        if run.independent and not run.landed and run.status in ("parked", "waiting") and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
+        if run.independent and not run.check_of and not run.landed and run.status in ("parked", "waiting") and not any(r.repo == run.repo and r.reviewed_by == run.key for r in engine.store.all()):
             engine.drop(run, "the delivery run it reviews has restarted", person=False)  # nothing is left to read its ticket from
             continue
         if run.blocked_at and run.takes_word:  # a saved run can be done and still carry it
@@ -216,12 +216,14 @@ def watched_runs(engine: Engine, cfg: dict[str, Any]) -> list[Run]:
 
 def warm_watched(engine: Engine, cfg: dict[str, Any]) -> dict[str, str]:
     """The GitHub reads watch_prs and check_approvals make, batched before the lock, and why each repo's batch failed."""
+    from .features import second_check
+
     runs = {(r.repo, r.key): r for r in engine.store.all()}
     due = [
         url for url, entry in engine.store.read(APPROVALS).items()
         if (run := runs.get((entry["repo"], entry["key"]))) and not run.landed and not run.merged_by and compare_due(engine, entry)
     ]
-    return engine.tools.read_watched([*(r.pr for r in watched_runs(engine, cfg)), *due], due)
+    return engine.tools.read_watched([*(r.pr for r in watched_runs(engine, cfg)), *due, *second_check.watched(engine, cfg)], due)
 
 @dataclass
 class Batch:
@@ -352,8 +354,9 @@ def look_again(engine: Engine, before: float, looked: list[Look]) -> None:
     if looked and state.get("looked") == looked[0].at:  # not where another has looked since
         engine.store.write(outcomes.STATE, state | {"looked": before})
 
-def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Facts:
-    work, active = Path(run.worktree), running(engine)
+def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, health: dict[str, Any]) -> Facts:
+    head, work, active = health["head"], Path(run.worktree), running(engine)
+    red = {c["name"] for c in health["checks"] if c["state"] in (*FAILED_CHECKS, "SKIPPED")}  # as at `ci`
     return Facts(
         on=True,
         days=cfg["repos"][run.repo].get("watch_days", WATCH_DAYS),
@@ -366,6 +369,7 @@ def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Fac
         unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch) or engine.tools.head(work) != head),
         full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or load_held(cfg)),  # not max_waiting, as a fix shrinks that pile
         replying=any(r.replying and r.pr == run.pr and not r.landed and not r.replied for r in engine.store.all()),
+        red_passed=head in run.left_red and not red & set(engine._required(run)),
     )
 
 def hold_thread(engine: Engine, run: Run, entry: dict[str, Any], thread: str, reason: str, why: str) -> dict[str, Any]:
@@ -414,7 +418,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
             health = engine.tools.health(run.pr)
             entry = cleared(entry, health)
             engine.keep_watched(run.pr, entry)
-            facts = watch_facts(engine, cfg, run, health["head"])
+            facts = watch_facts(engine, cfg, run, health)
         except STOPS as failed:
             engine.store.event(run, "check_failed", reason=str(failed))
             continue
@@ -436,6 +440,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
         elif action == "held":
             hold_thread(engine, run, entry, why, "three tries", f"A thread has had three replies, so the watch leaves it to you: {run.pr}")
         elif action:
+            unmarked = entry
             # Recorded first, so a start that fails isn't tried again every tick, and a comment that needs no answer isn't heard twice.
             if action == "reply":
                 tries = entry.get("tries", {})
@@ -448,15 +453,22 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
             try:
                 begin_it(engine, cfg, run.pr)
             except (Park, PipelineError, *STOPS) as failed:
+                if limited_by(failed):
+                    engine.keep_watched(run.pr, unmarked)
+                    print(f"{run.repo}: the {what} on {run.pr} waits for GitHub's hourly limit")
+                    continue
                 print(f"{run.repo}: the {what} on {run.pr} didn't start: {failed}")
                 engine.store.event(run, "check_failed", reason=f"The {what} didn't start: {failed}")
                 engine.tools.notify(f"Workshop: {run.key}'s {what} didn't start", f"{failed} {run.pr}")
     count_watch(engine, watched, batch.calls + (earlier or Counter()) + (Counter(engine.tools.reads) - before), batch.failed)
 
 def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
-    """One independent review for each drafted PR whose cell asks for one, then a reply run for each blocking verdict. Both obey max_active and the usage limits, and neither needs the watch."""
+    """The second checks, then one independent review for each other drafted PR whose cell asks for one, then a reply run for each blocking verdict. All obey max_active and the usage limits, and none needs the watch."""
+    from .features import second_check
+
+    hooked(engine, "second_check", "tick_reviews", partial(second_check.tick_reviews, engine, cfg))
     for run in engine.store.all():
-        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)) or engine.writer_on(run):
+        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)) or engine.writer_on(run) or second_check.covers(engine, cfg, run):
             continue
         if no_room(engine, cfg):
             return
@@ -467,7 +479,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             engine.store.event(run, "check_failed", reason=f"The independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")
     for run in engine.store.all():
-        blocking = engine.blocking(run) if run.independent and run.landed == "reviewed" and not run.offered and not run.handed else []
+        blocking = engine.blocking(run) if run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed else []
         if not blocking:
             continue
         if no_room(engine, cfg):
@@ -479,6 +491,12 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             begin_reply(engine, cfg, run.pr, engine.all_found(run))
             engine.store.event(run, "independent_reply", pr=run.pr, findings=blocking)
         except (Park, PipelineError, *STOPS) as failed:
+            if limited_by(failed):
+                run = engine.store.load(run.repo, run.key)  # the start can have saved it too
+                run.handed = False
+                engine.save(run)
+                print(f"{run.repo}: the reply on {run.pr} waits for GitHub's hourly limit")
+                continue
             engine.store.event(run, "check_failed", reason=f"The reply to the independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the reply to {run.key} didn't start", f"{failed} {run.pr}")
 
