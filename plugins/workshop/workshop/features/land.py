@@ -19,11 +19,14 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
     """Whether this PR takes the repo's turn: a merge of it started, failed or still waits for checks."""
     entry, pr = engine.store.read(LANDING).get(url), engine.tools.pr_state(url)
     if pr["state"] != "OPEN":
-        note_landing(engine, url, None)
+        if not (entry and entry.get("sent")):  # finish_merges records that one
+            note_landing(engine, url, None)
         return False
-    if not (pr["isDraft"] or entry):  # a person marked it ready
+    if not (pr["isDraft"] or entry and entry.get("ready")):  # a person marked it ready
         return False
     head, checks = engine.tools.checks(url)
+    if not pr["isDraft"] and entry["ready"] != head:  # pushed to since the tick marked it
+        return False
     if entry and not entry["head"]:  # it set out
         if unfinished(checks):
             since = entry["since"] if entry.get("on") == head else engine.clock()
@@ -57,7 +60,7 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
     except STOPS as failed:
         note_landing(engine, url, "")  # first, so a read that fails below leaves it to be tried again
         now = engine.tools.pr_state(url, fresh=True)
-        if isinstance(failed, (HeadMoved, Offline)) or hold(engine, cfg, url, engine.tools.checks(url)[0])[0] in ("wait", "held"):
+        if isinstance(failed, (HeadMoved, Offline)) or now["state"] == "MERGED" or hold(engine, cfg, url, engine.tools.checks(url)[0])[0] in ("wait", "held"):
             note_landing(engine, url, None if now["isDraft"] else "")
         else:
             note_landing(engine, url, engine.tools.checks(url)[0])

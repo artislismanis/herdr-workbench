@@ -176,17 +176,18 @@ def _paths(compared: dict[str, Any]) -> list[str] | None:
 
 
 def _latest(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One of each check GitHub lists twice, by name and workflow: the run that started last. One yet to start is the newest. One with no workflow is kept, as another app can use its name."""
-    found: dict[tuple[str, ...], tuple[str, dict[str, Any]]] = {}
+    """Each check, less a cancelled one that a later run of the same name and workflow replaced. One yet to start is the newest. One with no workflow is kept, as another app can use its name."""
+    rows: list[tuple[tuple[str, ...], tuple[str, int], dict[str, Any]]] = []
+    last: dict[tuple[str, ...], tuple[str, int]] = {}
     for at, c in enumerate(checks):
         workflow = c.get("workflowName") or (((c.get("checkSuite") or {}).get("workflowRun") or {}).get("workflow") or {}).get("name", "")
         key = (c.get("__typename", ""), workflow, c.get("name") or c.get("context", "")) if workflow else ("", "", str(at))
         started = c.get("startedAt") or ""
         if started.startswith("0001") or not started and c.get("status") not in (None, "COMPLETED"):
             started = "~"  # after any date
-        if key not in found or started >= found[key][0]:
-            found[key] = started, c
-    return [c for _, c in found.values()]
+        rows.append((key, (started, at), c))
+        last[key] = max(last.get(key, ("", 0)), (started, at))
+    return [c for key, order, c in rows if c.get("conclusion") != "CANCELLED" or order == last[key]]
 
 
 def _checks(pr: dict[str, Any]) -> list[dict[str, str]]:

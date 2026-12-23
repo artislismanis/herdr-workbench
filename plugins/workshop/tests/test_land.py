@@ -3,6 +3,7 @@
 import isolation  # noqa: F401
 import contextlib
 import io
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -10,10 +11,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine_base import CANCELLED, CI_MINUTES, DROPPED, LANDING_HELD, MERGING  # noqa: E402
+from workshop.engine_base import CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
 from workshop.__main__ import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
-from workshop.merging import cancel, finish_merges, merge  # noqa: E402
+from workshop.merging import cancel, finish_merges, hold, merge, merge_listed  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
 from workshop.tools import Tools, _checks  # noqa: E402
@@ -157,7 +158,7 @@ class Lands(Case):
                         self.engine.wait = lambda seconds, change=change: change()
                     else:
                         self.tools.pr["isDraft"] = False
-                        self.engine.store.write("landing.json", {URL: {"head": ""}})
+                        self.engine.store.write("landing.json", {URL: {"head": "", "ready": "a1"}})
                         self.tools.against_base = self.changing_at_the_last_read(change)
                     self.assertEqual(self.tick(), [])
 
@@ -221,6 +222,7 @@ class Lands(Case):
         self.tick()
         self.assertEqual(self.status(), ["unlanded repo/DE-1 its last merge failed at this commit: GitHub said no"])
         self.tools.merge, self.tools.heads, self.tools.ci_head = real, ["a2"], "a2"
+        self.tools.pr["isDraft"] = True
         self.change(pushed="a2")
         self.tick()
         self.assertEqual((self.merged, self.status()), ([(URL, "a2")], []))
@@ -404,9 +406,9 @@ class Lands(Case):
         self.tick()
         self.tick()
         self.assertEqual((self.tools.merge.call_count, len(self.tools.notes)), (1, 1))
-        self.tools.heads, self.tools.ci_head = ["a2"], "a2"
+        self.tools.heads, self.tools.ci_head, self.tools.pr["isDraft"] = ["a2"], "a2", True
         self.change(pushed="a2")
-        self.tick()  # no longer a draft, and still the tick's to try
+        self.tick()
         self.assertEqual((self.tools.merge.call_count, len(self.tools.notes)), (2, 2))
 
     def test_a_waiting_merge_holds_the_next_in_its_repo(self):
@@ -444,6 +446,122 @@ class Lands(Case):
         self.assertEqual((self.tick(), self.tools.pr["isDraft"], self.tools.notes), ([], True, []))
         self.assertEqual(self.status(), ["unlanded repo/DE-1 it is in a stack"])
 
+    def held(self, head="a1"):
+        return hold(self.engine, self.cfg(), URL, head)
+
+    def test_hold_waits_where_the_head_moved(self):
+        self.tools.ci_head = "a2"
+        self.assertEqual(self.held(), ("wait", "its head moved"))
+
+    def test_hold_waits_for_a_required_check_missing_on_the_tip_of_the_base(self):
+        self.tools.required, self.tools.ci = ("ci", "test"), GREEN + [{"name": "test", "state": "SUCCESS", "link": ""}]
+        self.assertEqual(self.held(), ("wait", "the checks on main haven't all passed"))
+
+    def test_hold_keeps_a_cancelled_pr(self):
+        self.engine.store.write(CANCELLED, {URL: "it waits for a new go"})
+        self.assertEqual(self.held(), ("held", "it waits for a new go"))
+
+    def test_hold_leaves_a_pr_that_is_not_open(self):
+        self.tools.pr["state"] = "CLOSED"
+        self.assertEqual(self.held(), ("leave", "it is no longer open"))
+
+    def test_hold_leaves_a_pr_that_conflicts(self):
+        read = self.tools.against_base
+        self.tools.against_base = lambda url, head: read(url, head) | {"mergeable": "CONFLICTING"}
+        self.assertEqual(self.held()[0], "leave")
+
+    def test_one_tick_starts_one_merge_in_a_repo(self):
+        self.other("DE-2", pr=TOP)
+        self.tools.merge = mock.Mock(side_effect=ToolError("GitHub said no"))  # a failed one takes the turn too
+        self.tools.mark_ready = lambda work, url: None  # one fake holds both PRs, so it stays a draft
+        self.tick()
+        self.assertEqual(self.tools.merge.call_count, 1)
+
+    def test_the_tick_leaves_a_pr_pushed_to_after_it_marked_it_ready(self):
+        self.tools.merge = mock.Mock(side_effect=ToolError("GitHub said no"))
+        self.tick()
+        self.tools.heads, self.tools.ci_head = ["a2"], "a2"
+        self.change(pushed="a2")
+        self.tick()
+        self.assertEqual(self.tools.merge.call_count, 1)
+
+    def test_a_mark_ready_github_refused_is_no_mark(self):
+        self.tools.mark_ready = mock.Mock(side_effect=ToolError("GitHub said no"))
+        self.tick()
+        self.tools.pr["isDraft"], self.tools.heads, self.tools.ci_head = False, ["a2"], "a2"
+        self.change(pushed="a2")
+        self.assertEqual(self.tick(), [])
+
+    def test_a_head_it_pushed_keeps_its_mark(self):
+        self.waits_on_checks()
+        self.tools.heads, self.tools.ci_head = ["a2"], "a2"
+        self.tools.parents = lambda url, sha: ["a1", "b1"]
+        self.engine.store.write(MERGING, {url: entry | {"base": "b1", "ready": False, "checks": ["ci"]} for url, entry in self.engine.store.read(MERGING).items()})
+        self.change(merge_after="DE-0 ships")
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual(self.engine.store.read(LANDING)[URL]["ready"], "a2")
+
+    def tick_waits(self):
+        self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", RUNNING))
+        self.tick()
+        self.engine.person, self.tools.pr["reviewDecision"] = True, "APPROVED"
+        return self.engine.store.read(MERGING)[URL]
+
+    def test_your_go_replaces_the_entry_of_the_tick_before_any_call(self):
+        self.tick_waits()
+        seen, read = [], self.tools.checks
+        self.tools.checks = lambda url: (seen.append(self.engine.store.read(MERGING)[URL]), read(url))[1]
+        merge(self.engine, self.cfg(), URL)
+        self.assertEqual((seen[0].keys() & {"tick", "lead"}), set())
+
+    def test_a_refused_go_puts_the_entry_of_the_tick_back(self):
+        entry = self.tick_waits()
+        with self.assertRaises(ToolError):
+            merge(self.engine, self.cfg(), URL, "b2" * 4)
+        self.assertEqual(self.engine.store.read(MERGING)[URL], entry)
+
+    def test_a_refused_listed_go_puts_the_entry_of_the_tick_back(self):
+        entry = self.tick_waits()
+        listing = self.other("DE-5", status="waiting", independent=True, offered=True, read_head="a1")
+        folder = self.engine.store.files(listing)
+        for why, head, approve in (("a moved head", "b2", None), ("no commit", "", None), ("an approval GitHub refuses", "a1", ToolError("no"))):
+            with self.subTest(why):
+                (folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")
+                (folder / MERGE_HEADS).write_text(json.dumps({URL: head} if head else {}), encoding="utf-8")
+                self.tools.approve = mock.Mock(side_effect=approve)
+                with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(self.engine, "answer"), mock.patch.object(self.engine, "ask_again"):
+                    merge_listed(self.engine, self.cfg(), listing)
+                self.assertEqual(self.engine.store.read(MERGING)[URL], entry)
+
+    def test_a_go_that_cannot_reach_github_stays_yours(self):
+        self.tick_waits()
+        self.tools.checks = mock.Mock(side_effect=Offline("offline"))
+        with self.assertRaises(Offline):
+            merge(self.engine, self.cfg(), URL)
+        self.assertEqual((self.engine.store.read(MERGING)[URL].keys() & {"tick", "lead"}), set())
+
+    def test_a_merge_it_sent_is_recorded_for_a_run_already_landed(self):
+        def merge_then_offline(url, admin, sha):
+            self.tools.pr["state"], real = "MERGED", self.tools.pr_state
+            self.tools.pr_state = mock.Mock(side_effect=Offline("offline"))
+            self.back = lambda: setattr(self.tools, "pr_state", real)
+            raise Offline("offline")
+
+        self.tools.merge = merge_then_offline
+        self.tick()
+        self.back()
+        self.change(landed="merged")
+        self.tick()
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual([e["pr"] for e in self.kinds("landed_by_tick")], [URL])
+
+    def test_a_merge_github_did_not_take_is_not_credited_to_the_tick_later(self):
+        self.tools.merge = mock.Mock(side_effect=Offline("offline"))
+        self.tick()
+        self.tools.pr["state"] = "MERGED"  # by you, on GitHub
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual(self.kinds("landed_by_tick"), [])
+
     def test_checks_that_never_end_are_told_and_give_up_the_turn(self):
         self.tools.mark_ready = lambda work, url: self.tools.pr.update(isDraft=False)
         self.engine.wait = lambda seconds: setattr(self, "tip", RUNNING)
@@ -469,18 +587,20 @@ class Lands(Case):
 
 
 class ListedTwice(unittest.TestCase):
-    def test_the_run_that_started_last_counts_for_its_workflow(self):
+    def test_only_a_cancelled_run_gives_way_to_a_later_one_of_its_workflow(self):
         def run(state, started, workflow="CI", status="COMPLETED"):
             return {"__typename": "CheckRun", "name": "test", "workflowName": workflow, "conclusion": state, "status": status, "startedAt": started}
 
         def states(*runs):
             return [c["state"] for c in _checks({"statusCheckRollup": list(runs)})]
 
-        self.assertEqual(states(run("FAILURE", "2026-01-02"), run("SUCCESS", "2026-01-01")), ["FAILURE"])
-        self.assertEqual(states(run("SUCCESS", "2026-01-01"), run("", "0001-01-01", status="QUEUED")), ["QUEUED"])
-        self.assertEqual(states(run("SUCCESS", "2026-01-01"), run("FAILURE", "2026-01-01", "Docs")), ["SUCCESS", "FAILURE"])
+        self.assertEqual(states(run("FAILURE", "2026-01-01"), run("SUCCESS", "2026-01-02")), ["FAILURE", "SUCCESS"])
+        self.assertEqual(states(run("CANCELLED", "2026-01-01"), run("SUCCESS", "2026-01-02")), ["SUCCESS"])
+        self.assertEqual(states(run("CANCELLED", "2026-01-02"), run("SUCCESS", "2026-01-01")), ["CANCELLED", "SUCCESS"])
+        self.assertEqual(states(run("CANCELLED", "2026-01-01"), run("", "0001-01-01", status="QUEUED")), ["QUEUED"])
+        self.assertEqual(states(run("CANCELLED", "2026-01-01"), run("SUCCESS", "2026-01-02", "Docs")), ["CANCELLED", "SUCCESS"])
         batched = run("SUCCESS", "2026-01-02") | {"workflowName": None, "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}}
-        self.assertEqual(states(run("FAILURE", "2026-01-01"), batched), ["SUCCESS"])
+        self.assertEqual(states(run("CANCELLED", "2026-01-01"), batched), ["SUCCESS"])
 
 
 if __name__ == "__main__":

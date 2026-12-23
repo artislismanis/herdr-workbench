@@ -51,10 +51,10 @@ These are left to the Lead, also without a notice:
 
 A stack workshop built with `stack = true` is no GitHub stack. The tick lands it from the bottom, one PR at a time.
 
-An open thread, asked changes or a missing approval on GitHub is a failed merge. A failed merge is told once, with its reason. Where the merge was the tick's own, it leaves that PR alone until its head changes. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
+An open thread, asked changes or a missing approval on GitHub is a failed merge. A failed merge is told once, with its reason. Where the merge was the tick's own, it leaves that PR alone until its head changes. A new head gets a new try while the PR is a draft. The mark of the tick on a ready PR holds at that head, and at one the tick pushes. After any other push, the Lead gets the PR. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
 
 Once the tick has marked a PR ready, you are told of a failed check. You are also told if checks it waits for run too long. The tick then gives up, after the same time as any waiting merge.
 
-Where GitHub reads a PR as merged, the tick counts its merge as landed. That holds even after an error.
+Where GitHub reads a PR as merged, the tick counts its merge as landed. That holds even after an error. Where GitHub can't be read then, the tick records the merge once it can.
 
-A `merge-listed` go takes over a waiting merge of the tick. The rules on this page then stop holding it.
+You give a go with `M`, `workshop merge` or `merge-listed`. It takes over a waiting merge of the tick at once. The rules on this page then stop holding it. A refused go hands the merge back to the tick. A go that only failed to reach GitHub stays yours.
