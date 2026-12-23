@@ -862,7 +862,8 @@ class Steps:
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
         revising = step.get("proposes") and run.revised
-        prompt = "sweep-revise.md" if revising else run.next_prompt or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
+        waits = step["id"] == "restack"  # workshop put it in front of the step the saved prompt and sender are for
+        prompt = "sweep-revise.md" if revising else (not waits and run.next_prompt) or (self._last_seen(run, step) and self._round(run, step) and step.get("again")) or step["prompt"]
         asks = self._trial_prompt(run, step, prompt)  # the text alone: `prompt` still says which review this is
         if prompt == RED_CI:
             self._list_red(run)
@@ -876,7 +877,7 @@ class Steps:
             method = f"{prompt_text(self._trial_prompt(run, step, step['prompt']), Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
         if not shipped(asks) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
-        sender = next(iter(self._senders(run)), {})
+        sender = {} if waits else next(iter(self._senders(run)), {})
         notes = self._estimating(run) if step.get("queues") and "section" in step else ""  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             notes += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
@@ -892,7 +893,7 @@ class Steps:
             told += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
         if step["id"] == hidden.STEP:
             told += self._writer_notes(run)
-        if not step.get("read_only"):
+        if not (step.get("read_only") or waits):
             told += self._also_sent(run)
         draft = step_prompt(run, step, method, {}, notes=notes, told=told)  # keeps every mark, so only what it asks for is gathered
         tests = self._asked_tests(run) if "{tests}" in draft else ""
@@ -941,8 +942,9 @@ class Steps:
             text = self._before_fix(run, step, text)
         if run.commands.get("touched"):
             text = text.replace(FULL_SUITE, NAMED_TESTS)
-        run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]
-        run.next_prompt, run.sent_back = "", ""
+        run.prompted_with = ["" if waits else run.next_prompt, "" if waits else run.sent_back, str(last or "")]
+        if not waits:
+            run.next_prompt, run.sent_back = "", ""
         # One short typed line: a long paste reaches the agent as pasted text, where a /skill is only words.
         # A new name each round: an agent that keeps its session reads the same line twice as nothing new to do.
         sent = self.store.files(run) / f"prompt-{step['id']}-{self._round(run, step) + 1}.md"
