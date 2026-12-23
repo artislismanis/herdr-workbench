@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
-from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
+from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _review_files, _risk_line, hidden_notes
 from .engine_landing import unpushed_line
-from .pipeline import approvals_source
+from .pipeline import approvals_source, is_security as _is_security
 from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
@@ -21,6 +21,7 @@ class Reviews:
         work = Path(run.worktree)
         if self.tools.tracked_changes(work) or self.tools.head(work) != reviewed:
             raise Park(f"{work} has changed since the last review, so it can't follow the PR. Put it back, or remove it and the run.")
+        self._park_look_alikes(run)
         self.tools.follow_pr(work, run.branch, run.base)
         if self.tools.head(work) == reviewed:
             raise Park(f"{run.key} has no new commits since the last review.")
@@ -55,6 +56,7 @@ class Reviews:
         """Opens the change in hunk with the reviewer's notes on it."""
         if not run.pr and run.status not in ("parked", "waiting"):  # a stopped run's card opens its diff
             raise KeyError(f"{run.key} has no PR to review yet")
+        self._look_alikes(run)
         work, kept = Path(run.worktree), self.store.files(run)
         if self.tools.review_open(work) and not fresh:  # reloading would drop what's been added since
             return "Already open in hunk."
@@ -165,6 +167,7 @@ class Reviews:
         """Your go on what review changed: what's committed, and anything left over, reaches the PR."""
         if not self.delivered(run):
             raise KeyError(f"{run.key} has no open PR to push to")
+        self._look_alikes(run)
         work = Path(run.worktree)
         self._commit(run, work, f"{run.key}: Address review comments")
         self._push(run, work)
@@ -215,6 +218,7 @@ class Reviews:
     def _push_reply(self, run: Run, work: Path) -> None:
         """Pushes a reply's fixes before it ends, where nothing has them wait for your go. Always a plain push, so git refuses one that would lose a commit."""
         run.push_waits = ""
+        self._park_look_alikes(run)  # ahead of the count below, which a tag makes 0
         try:
             changed = bool(self.tools.changes(work) or self.tools.unpushed(work, run.branch))
         except STOPS:  # not known, which must not read as none
@@ -253,6 +257,7 @@ class Reviews:
         """Your go: fixes first, so a reply that says fixed is true when it lands. Sent ones are recorded, so a retry doesn't repeat them."""
         if not run.replying or run.status != "done":
             raise KeyError(f"{run.key} has no replies waiting")
+        self._look_alikes(run)  # or the count below is 0, and a reply says fixed for a commit that never left
         work = Path(run.worktree)
         self._commit(run, work, f"Address review comments on {run.key.removeprefix('reply-')}")
         if self.tools.unpushed(work, run.branch):

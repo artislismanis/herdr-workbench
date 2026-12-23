@@ -24,6 +24,7 @@ from .engine_reviews import Reviews
 from .engine_rules import Rules
 from .engine_safety import Safety
 from .engine_steps import Steps
+from .engine_together import Together
 from .engine_writes import Writes
 from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
@@ -33,13 +34,13 @@ from .shell import Offline, Unanswered
 from .sources import Source, for_readers, owner, short_summary
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
-from .tools import CommitRefused, Tools, slug
+from .tools import CommitRefused, Shadowed, Tools, slug
 
 
 REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub refuses one over 65,536 characters
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
-class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
+class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests, Together):
     def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", never_holds_for: Callable[[Run], list[str]] = lambda run: [], risk_for: Callable[[Run], str] = lambda run: "", note_rounds: int = 2, needs_labels_for: Callable[[Run], bool] = lambda run: False, off_list_for: Callable[[Run, list[str]], str] = lambda run, keys: "workshop has no list of what it may queue") -> None:
         self.tools, self.store, self.throttle, self.clock = tools, store, throttle, clock
         self.holds: dict[str, str] = {}  # what this tick holds from landing, by PR URL
@@ -97,7 +98,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
         read = self._read_ticket(source, key) if old and old.worktree else None  # before anything changes, so a ticket that can't be read leaves the run as it was
         source.claim(key)
-        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent)
+        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent, together=True)
         if old:
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
@@ -168,6 +169,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             step = run.current
             if step is None:
                 try:
+                    if self._reviews_hold(run, step):
+                        self.save(run)
+                        continue
                     self._finish(run)
                 except (Park, *STOPS) as stop:
                     self._park(run, str(stop))
@@ -194,11 +198,17 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 run.step += 1  # its move is done, and a rework round comes back past it
                 self.save(run)
                 continue
+            if run.phase == "" and run.leaves_out(step):
+                run.step += 1
+                self.save(run)
+                continue
             before = (run.step, run.phase)
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
-                if step["kind"] == "agent":
+                if run.phase == "" and self._reviews_hold(run, step):
+                    pass  # the run is at a review again, or stopped on one
+                elif step["kind"] == "agent":
                     self._agent(run, step)
                 elif step["kind"] == "command":
                     self._command(run, step)
@@ -324,7 +334,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.phase == "prompted":  # what its agent did went with the folder
             run.phase = ""
 
-    def _follow(self, run: Run, step: dict[str, Any], rule: dict[str, Any], verdict: str, where: str) -> None:
+    def _follow(self, run: Run, step: dict[str, Any], rule: dict[str, Any], verdict: str, where: str, also: list[str] | None = None) -> None:
         if "park" in rule:
             raise Park(f"{rule['park']} {where}")
         if "hand" in rule:  # no agent can do what is left, so it waits on your list
@@ -353,7 +363,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 raise Park(f"{step['id']} still says {verdict} after {rule['max']} rounds. {where}")
         back = target < run.step  # by place, as a clash fix adds a second `qa`
         run.step, run.phase = target, ""
+        run.sent_to(target)
         if back:
+            run.senders = [step["id"], *(also or [])]
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
             for name, module in features.having("sent_back").items():
                 self._feature_hook(run, name, "sent_back", partial(module.sent_back, self, run, step, run.pipeline["steps"][target], verdict))
@@ -428,6 +440,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _push(self, run: Run, work: Path) -> None:
         """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it's workshop's own and holds a push of workshop's or of an agent here."""
+        self._park_look_alikes(run)
         if (on := self.tools.current_branch(work)) and on != run.branch:
             raise Park(f"The worktree is on {on}, not {run.branch}, so a push would leave out the commits on {on}. Move {run.branch} to that work, check it out, then retry.")
         tip = self.tools.remote_tip(work, run.branch) if self._owned(run) else ""  # an agent can push before there's a PR
@@ -532,7 +545,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._notify(run, "ready", f"{run.pr} It's open in hunk: g on the board goes there, and prefix+shift+u there {'posts' if run.on_a_pr else 'finishes'} it. {left}".strip())
         except (Park, *STOPS) as failed:  # the PR is delivered either way, and g tries again
             self.store.event(run, "review_failed", reason=str(failed))
-            self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again. {left}".strip())
+            why = f"{failed} " if isinstance(failed, Shadowed) else ""
+            self._notify(run, "ready", f"{run.pr} hunk didn't open: {why}g on the board tries again. {left}".strip())
 
     def _report_gate(self, run: Run) -> None:
         """Your go on an analysis report: the ticket hears only that it waits, and the board shows the summary and the places it proposes."""

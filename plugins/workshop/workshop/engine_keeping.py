@@ -14,7 +14,7 @@ from .review import section
 from .rules import FLAKY
 from .shell import Offline, ToolError
 from .store import Run
-from .tools import Conflict
+from .tools import Conflict, Shadowed
 
 
 class Keeping:
@@ -38,6 +38,7 @@ class Keeping:
             tip = self.tools.tip(work, onto)
             if (tip == run.below_head and not merged) or self.tools.tracked_changes(work):
                 return run
+            self.tools.look_alikes(Path(run.repo_path), run.base, self._root_base(run), run.branch, onto)
             if not self.tools.contains(work, tip):  # a conflict's agent may have moved it already
                 self.tools.move_onto(work, onto, run.below_head)
             head = self.tools.head(work)
@@ -53,6 +54,17 @@ class Keeping:
             if yours(self, run):  # the branch catches up once you act
                 return run
             self._resolve(run, onto, (layer, was, tip, merged))
+            return run
+        except Shadowed as found:
+            if run.status == "done":  # parked, a retry would hand it over again, so it moves at a later tick
+                since = self.store.events(run)
+                since = since[max((n for n, e in enumerate(since) if e["type"] == "restacked"), default=0):]
+                if not any(e["type"] == "check_failed" and e["reason"] == str(found) for e in since):
+                    self.store.event(run, "check_failed", reason=str(found))
+                    self._notify(run, "needs you", str(found))
+            elif run.status != "parked":  # told once, not at each tick
+                self._park(run, str(found))
+                self.save(run)
             return run
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=str(failed))
@@ -198,6 +210,7 @@ class Keeping:
         run.base_tip, run.clash_head, run.clashes = tip, self.tools.head(work), run.clashes + 1
         run.step, run.phase, run.next_prompt, run.sent_back, run.rerun_red, run.qa_failed_tree = start, "", "", "", "", ""
         run.loops.pop("qa", None)  # rounds the build used up aren't this merge's
+        run.fix_read = False
         if not files:
             try:
                 self.tools.merge_in(work, tip)
@@ -538,6 +551,7 @@ class Keeping:
         return f"watch: three pushes haven't settled {what}{so}. See {report}."
 
     def _push_ci(self, run: Run, theirs: bool = False) -> None:
+        self._park_look_alikes(run)
         work = Path(run.worktree)
         pushed = bool(self.tools.unpushed(work, run.branch))
         if pushed:

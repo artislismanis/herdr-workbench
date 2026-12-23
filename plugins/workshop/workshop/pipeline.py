@@ -52,6 +52,27 @@ HIGH_RISK = SHIPPED.parent / "rubric-high.md"  # beside STANDARDS, for the same 
 REVIEW = "REVIEW.md"  # its `## High risk` section is a repo's own high-risk rubric, only ever read from the base branch
 
 
+def is_security(step: dict[str, Any]) -> bool:
+    """Workshop's own security step. A repo's own may use the same prompt name, and there's no knowing the shape of its report."""
+    return step.get("id") == "security" and step.get("prompt") == "security.md" and not step.get("own")
+
+
+def moves_branch(step: dict[str, Any]) -> bool:
+    """A step workshop slips in to move the branch: `restack`, or one of `fix-conflict`. None of them is a step of the repo's pipeline."""
+    return step["id"] == "restack" or bool(step.get("clash"))
+
+
+def read_together(steps: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Workshop's own `ai-review` with its own `security` straight after, where both send work back to one step. See docs/reference/pipelines.md."""
+    ours_only = [step for step in steps if not moves_branch(step)]
+    for first, second in zip(ours_only, ours_only[1:]):
+        ours = first["id"] == "ai-review" and first.get("prompt") == "ai-review.md" and "NEEDS_YOU" in first.get("verdict", []) and not first.get("own")
+        if ours and is_security(second):
+            backs = {step.get("then", {}).get("CHANGES_NEEDED", {}).get("goto") for step in (first, second)}
+            return (first, second) if len(backs) == 1 and None not in backs else None
+    return None
+
+
 def whole(value: Any, least: int) -> bool:
     """A whole number of at least that. TOML's true is an int to Python, so it's ruled out by name."""
     return isinstance(value, int) and not isinstance(value, bool) and value >= least

@@ -531,6 +531,25 @@ def _headline(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> tupl
     return found, ticket_rounds, len(done)
 
 
+def _security_rounds(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The send-backs `security` alone made, `before` it read along with `ai-review` and `after`, over the claims it ended in."""
+    found = {side: {"runs": 0, "rounds": 0, "per_run": None} for side in ("before", "after")}
+    for attempts in claims(events).values():
+        for attempt in attempts:
+            ended = [e for e in attempt if e["type"] == "step" and e["step"] == "security" and e["state"] == "done"]
+            if ended:
+                side = found["after" if any(e.get("together") for e in ended) else "before"]
+                side["runs"] += 1
+                side["rounds"] += sum(e["by"] == "security" for e in _machine_send_backs(attempt))
+                side["per_run"] = side["rounds"] / side["runs"]
+    return found
+
+
+def _security(events: list[dict[str, Any]]) -> list[str]:
+    lines = [f"  {side}: {n['per_run']:.2f} ({n['rounds']} over {n['runs']} runs)" for side, n in _security_rounds(events).items() if n["runs"]]
+    return ["Rounds security caused, per run it ended in:", *lines] if lines else []
+
+
 def _senders(events: list[dict[str, Any]]) -> dict[str, int]:
     """Who sent work back, most first."""
     senders = Counter(e["by"] for e in _machine_send_backs(events))
@@ -638,6 +657,7 @@ def stats_data(events: list[dict[str, Any]], work: Work = WORK) -> dict[str, Any
         "analysis": _analysis(events, spent),
         "sent_back": _senders(events),
         "send_back_causes": _causes(events),
+        "security_rounds": _security_rounds(events),
         "send_backs_per_merged": _send_back_figures(events),
         "interventions": interventions,
         "board": _board_figures(events),
@@ -676,7 +696,7 @@ def stats(events: list[dict[str, Any]], work: Work = WORK) -> str:
         lines += ["Sent back, by sender:", *(f"  {who}: {n}" + (f" ({n / tickets:.2f} per ticket)" if tickets else "") for who, n in senders.items())]
     if found := _causes(events):
         lines += ["Sent back, by cause:", *(f"  {source}: " + ", ".join(f"{cause} {n}" for cause, n in counts.items()) for source, counts in found.items())]
-    lines += added + _interventions(events, work) + _board(events) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events) + _send_backs(events)
+    lines += _security(events) + added + _interventions(events, work) + _board(events) + _ruled(events) + _skipped(events) + _findings(events) + _scores(events) + _shadow(events) + _risk(events) + _outcomes(events) + _send_backs(events)
     lines += _table("By step:", _by(spent, _step_of)) + _table("By model:", _by(spent, _model_of)) + _table("By repo:", _by(spent, _repo_of)) + _table("By ticket:", _by(spent, _ticket_of))
     if alone := _unapproved(events):
         lines += ["Merged without approval:", *(f"  {repo}: {n}" for repo, n in alone.items())]

@@ -60,6 +60,14 @@ def end_ticks(engine: Engine, named: dict[str, str | None]) -> None:
             note_landing(engine, url, "")  # so the next tick looks at it again
 
 
+def read_by_name(engine: Engine, cfg: dict[str, Any], url: str, pr: dict[str, Any]) -> tuple[Any, ...]:
+    """What look_alikes() takes for a merge: the clone, the base of the PR, the foot of its stack and the branch of each run on it."""
+    table = cfg["repos"][repo_of(cfg, url)[0]]
+    base = pr["baseRefName"]
+    foot = basewatch.base_of(engine, url, base, table.get("base", "main"))
+    return (Path(table["path"]).expanduser(), base, foot, *(r.branch for r in engine.store.all() if r.pr == url))
+
+
 def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str = "", tries: int = 3, tick: Callable[[str], tuple[str, str]] | None = None) -> str:
     """With admin override where the repo's table says merge = "admin", so you can merge alone. GitHub records who.
 
@@ -91,6 +99,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
         doing = "waiting for the checks that leaving draft started" if ready else f"being brought up to date with {pending['branch']}"
         return Updating(f"{url} is {doing}. It merges once its checks pass.")
     pr, usual = engine.tools.pr_state(url), cfg["repos"][repo].get("base", "main")
+    engine.tools.look_alikes(*read_by_name(engine, cfg, url, pr))
     if why := basewatch.refusal(engine, url, pr, head, usual, checks):
         raise ToolError(why)
     if tick and (said := held_back(url, tick(head))):  # before the PR leaves draft or its branch is updated
@@ -588,7 +597,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
         if pending and pending.get("tick"):  # the tick's own, which this go neither waits on nor ends
             pending = None
         try:
-            if engine.tools.pr_state(url)["state"] != "MERGED":
+            if (pr := engine.tools.pr_state(url))["state"] != "MERGED":
                 if url in stopped:
                     continue
                 if pending and url != ready:
@@ -607,6 +616,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
                 carried = bool(pending) and (head != approved or head != pending["from"]) and carries(engine, cfg, url, pending, head)
                 if head != approved and not (carried and names(approved, pending["approved"])):
                     raise head_moved(engine, repo_of(cfg, url)[0], url, approved, head)
+                engine.tools.look_alikes(*read_by_name(engine, cfg, url, pr))
                 if not alone(engine, pending):  # an approval is in your name
                     engine.tools.approve(url, f"{engine.mark}Approved for {run.key} on your go in workshop.")
                 said = merge(engine, cfg, url, approved, f"{run.repo}/{run.key}")
@@ -721,11 +731,14 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         red = basewatch.refusal(engine, url, pr, head, usual, checks if done else None) if weigh else ""
         ours = pending.get("tick") and state == "OPEN" and not pr["isDraft"]
         kind, why = hold(engine, cfg, url, head, pending.get("fixed") or pending["approved"]) if ours else ("", "")
+        named = read_by_name(engine, cfg, url, pr) if state == "OPEN" else ()  # its GitHub reads wait out a fault as these do
     except STOPS as failed:
         if waited >= CI_MINUTES * 60:
             raise
         engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "check_failed", reason=f"finishing the merge of {url}: {failed}")
         return
+    if named:  # outside the try above, as a name found there must end the go at once
+        engine.tools.look_alikes(*named)
     listed, tick = pending["run"], pending.get("tick")
     name = repo_of(cfg, url)[0]
     if tick and state == "OPEN" and not pr["isDraft"]:
@@ -791,7 +804,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         except STOPS as failed:
             if engine.store.read(LANDING).get(url, {}).get("sent"):  # unknown whether it merged, so settle_sent asks again
                 return
-            if isinstance(failed, Offline) or hold(engine, cfg, url, head, reviewed)[0] not in ("wait", "held"):
+            if isinstance(failed, (Offline, tools.Shadowed)) or hold(engine, cfg, url, head, reviewed)[0] not in ("wait", "held"):
                 raise
     elif not isinstance(merge(engine, cfg, url, head), Updating) and pending.get("fixed"):
         engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "lead_acted", act="merge", pr=url)

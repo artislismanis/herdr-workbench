@@ -9,7 +9,7 @@ from .cost import figures, summary
 from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
-from .pipeline import blocks
+from .pipeline import blocks, is_security as _is_security, moves_branch
 from .review import proposed_places, verdicts
 from .shell import Unanswered
 from .store import Run, run_fields
@@ -264,9 +264,12 @@ class Interventions:
         if _sorts_findings(step):
             try:
                 self._record_findings(run, step, "waved", note or "passed by hand", theirs=note)
-                self._forget_tests(run)
+                if not (run.paired(step) and _is_security(step)):
+                    self._forget_tests(run)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
+        if not moves_branch(step):
+            run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again below
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.reason, run.blocked_at, run.next_prompt, run.cut_step, run.wake_at = "running", "", 0.0, "", "", 0.0
@@ -276,6 +279,16 @@ class Interventions:
             self._sign_off(run, step)
             run.phase = ""
             self._step_done(run, step, report, verdict)
+        elif run.paired(step):  # the other's findings still go back, so the next step isn't always next
+            try:
+                tree = self.tools.snapshot(Path(run.worktree))
+                run.reads[step["id"]] = [tree, "PASS"]  # not `seen_by`, as a hand pass read nothing
+                self._check_passed(run, step["id"])  # or its failed fixes hold back the next one
+                self._route_reviews(run)
+            except (Park, *STOPS) as stop:
+                self._park(run, str(stop))
+                self.save(run)
+                return run
         else:
             if step["id"] == OUTLINE and self._agreed(run, step):  # its sub-topics still need their steps
                 try:
@@ -524,7 +537,11 @@ class Interventions:
             run.passed.pop(s["id"], None)
         if any(s.get("again") for s in later):
             run.reviewed = run.checking = ""
-            run.seen_by.clear()
+            for s in later:  # one before the target keeps what it read
+                run.seen_by.pop(s["id"], None)
+                if not moves_branch(s):
+                    run.reads.pop(s["id"], None)
+            run.senders = []
         # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
@@ -537,6 +554,7 @@ class Interventions:
             run.end_hold()
             run.deadline_from, run.agent_seen, run.stalled = 0.0, "", False
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
+        run.sent_to(at)
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         self.save(run)
         return self.advance(run)
@@ -652,6 +670,7 @@ class Interventions:
         self.store.event(run, "answered")
         self._move(run, "working")
         try:
+            self._look_alikes(run)
             head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
             if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
                 self._push_ci(run, theirs=True)
@@ -721,6 +740,7 @@ class Interventions:
         self._check(run, "rethink")
         step = run.current
         listed = self._tried(run, step)[0] if self._report(run, step).exists() else []
+        listed += [f"- {one['id']}: {one['summary']}" for one in self._held_blocking(run, step["id"])]
         (self.store.files(run) / RETHINK_OPEN).write_text("\n".join(listed) or "None is left open.", encoding="utf-8")
         return self._send_back(run, note, "implement", stopped=True, prompt=RETHINK, what="rethink")
 
@@ -730,6 +750,7 @@ class Interventions:
         tasks = next((s for s in steps if s["id"] == "tasks"), None)
         if run.status == "done" or run.on_a_pr or run.merged_by or not tasks or not (run.worktree and Path(run.worktree).is_dir() and self._report(run, tasks).exists()):
             raise KeyError(f"{run.key} didn't stop at a review's round cap, and has no plan to make again")
+        self._look_alikes(run)  # a tag makes the count below 0
         if self.tools.own_commits(Path(run.worktree), run.below_head or f"origin/{run.base}"):
             raise KeyError(f"{run.key} has commits and didn't stop at a review's round cap, so it can't be planned again")
         return self._send_back(run, note, "tasks", stopped=True, prompt=tasks["prompt"], what="rethink")

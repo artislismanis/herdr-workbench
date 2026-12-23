@@ -489,7 +489,7 @@ class RealCommit(unittest.TestCase):
             self.git(*args, cwd=other)
         theirs = Tools().remote_tip(self.work, "work")
         self.assertFalse(Tools().made_here(self.work, theirs))
-        engine, run = Engine(Tools(), mock.Mock(), None, None), Run(repo="r", key="1", repo_path="", base="main", pipeline={}, branch="work")
+        engine, run = Engine(Tools(), mock.Mock(**{"stacked_on.return_value": []}), None, None), Run(repo="r", key="1", repo_path=str(self.work), base="main", pipeline={}, branch="work")
         with self.assertRaisesRegex(Park, "Someone else pushed"):
             engine._push(run, self.work)
 
@@ -506,8 +506,8 @@ class RealCommit(unittest.TestCase):
         self.git("commit", "-qam", "mine")
         self.git("push", "-q", "origin", "work")
         self.git("commit", "-q", "--amend", "-m", "mine, reworded")
-        run = Run(repo="r", key="1", repo_path="", base="main", pipeline={}, branch="work")
-        Engine(Tools(), mock.Mock(), None, None)._push(run, self.work)
+        run = Run(repo="r", key="1", repo_path=str(self.work), base="main", pipeline={}, branch="work")
+        Engine(Tools(), mock.Mock(**{"stacked_on.return_value": []}), None, None)._push(run, self.work)
         self.assertEqual((Tools().remote_tip(self.work, "work"), run.pushed), (self.head(), self.head()))
 
     def hooked(self, command):
