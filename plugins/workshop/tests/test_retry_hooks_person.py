@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -7,10 +8,12 @@ import unittest
 from unittest import mock
 
 from workshop.__main__ import main
+from workshop.engine import hooks_of
 from workshop.tools import lead_brief
 from cli_patch import cli_patch
 from fakes import HOOKS, Case
 
+SWAPPED = '{"hooks": {"Stop": ["y"]}}'
 BOARD = {"via": "board"}
 TERMINAL = {"claude": False, "tty": True}
 
@@ -22,8 +25,8 @@ class Stopped(Case):
         super().setUp()
         (self.root / "config.toml").write_text(f'[repos.repo]\npath = "{self.root}"\n', encoding="utf-8")
 
-    def change_hooks(self):
-        self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = HOOKS
+    def change_hooks(self, settings=HOOKS):
+        self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = settings
 
     def stopped(self, later=False):
         """Stopped before the first agent starts, or `later` at a step that has one to go back to."""
@@ -80,6 +83,35 @@ class Stopped(Case):
                     code, _, err = self.run_main("retry", "repo/DE-1", *argv, **who)
                     self.assertEqual(code, 0, err)
                     self.assertEqual((self.now_at().status, len(self.accepted())), ("running", 1))
+
+    def assert_stopped_over_swapped_hooks(self):
+        run = self.now_at()
+        self.assertEqual((run.status, run.hooks_accepted, self.accepted()), ("parked", [], []))
+        self.assertEqual((self.tools.started, len(self.tools.prompts)), self.before[1:])
+        mark = hashlib.sha256(hooks_of(SWAPPED).encode()).hexdigest()[:12]
+        self.assertIn(f"The hooks changed since the last stop. Short hash: {mark} for .claude/settings.json.", run.reason)
+
+    def test_hooks_swapped_before_your_retry_stop_it_again_and_say_so(self):
+        for who in (BOARD, TERMINAL):
+            for later, argv in ((False, ()), (False, ("They're", "fine")), (True, ("--to", "implement"))):
+                with self.subTest(who=who, argv=argv):
+                    self.setUp()
+                    self.stopped(later)
+                    self.change_hooks(SWAPPED)
+                    code, _, err = self.run_main("retry", "repo/DE-1", *argv, **who)
+                    self.assertEqual(code, 0, err)
+                    self.assert_stopped_over_swapped_hooks()
+
+    def test_hooks_swapped_before_the_leads_retry_or_a_resume_give_a_stop_that_says_so(self):
+        for command in ("retry", "resume"):
+            with self.subTest(command=command):
+                self.setUp()
+                self.stopped()
+                self.change_hooks(SWAPPED)
+                for _ in range(2):
+                    code, _, err = self.run_main(command, "repo/DE-1")
+                    self.assertEqual(code, 0, err)
+                    self.assert_stopped_over_swapped_hooks()
 
     def test_the_leads_answer_accepts_nothing(self):
         self.stopped()
