@@ -142,6 +142,25 @@ class Rounds(Case):
         self.assertIn("Design note from round 2, sent back by ai-review:\n" + NOTE.strip(), self.engine.explain(run))
         self.assertNotIn("keep no text", (self.engine.store.root / "events.jsonl").read_text())
 
+    def test_explain_takes_terminal_escapes_out_of_the_note(self):
+        run = self.build(self.review(self.build(self.review(self.start()))), NOTE + "\x1b[2Jgone\n")
+        said = self.engine.explain(run)
+        self.assertNotIn("\x1b", said)
+        self.assertIn("RULE: keep no text at all\n", said)
+
+    def test_a_failed_step_keeps_the_report_it_writes_over(self):
+        run = self.start()
+        step = run.current
+        for text in ("first", "second"):
+            self.engine._fail_step(run, step, text)
+        self.assertIn("first", (self.kept() / f"{step['id']}-1.md").read_text())
+
+    def test_the_request_never_has_an_empty_list_of_reports(self):
+        run = self.review(self.build(self.review(self.start())))
+        for path in self.kept().glob("ai-review*.md"):
+            path.unlink()
+        self.assertIn(f"those in `{self.kept()}`", design_note.prompt_added(self.engine, run, run.current))
+
     def test_stats_counts_the_no_that_stops_the_run_at_its_cap(self):
         run = self.start()
         for step in run.pipeline["steps"]:

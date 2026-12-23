@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ..engine_finding_tests import REPORT as FINDING_TESTS_REPORT
 from ..events import ID, NAME, Event, Field
 from ..pipeline import blocks
 from ..review import findings
@@ -47,8 +48,9 @@ def _owed(run: Run, step: dict[str, Any]) -> bool:
 def _reports(engine: Any, run: Run, by: str) -> list[Path]:
     from ..boardview import latest_name  # it imports the engine, which loads this file
 
-    name = engine._report(run, run.pipeline["steps"][run.index_of(by)]).name
-    return sorted((path for path in engine.store.files(run).glob("*") if latest_name(path.name) == name and path.stat().st_mtime_ns not in run.old_reports), key=lambda path: path.stat().st_mtime_ns)
+    sender = run.pipeline["steps"][run.index_of(by)]
+    names = {engine._report(run, sender).name} | ({FINDING_TESTS_REPORT} if sender["kind"] in ("command", "proof") else set())
+    return sorted((path for path in engine.store.files(run).glob("*") if latest_name(path.name) in names and path.stat().st_mtime_ns not in run.old_reports), key=lambda path: path.stat().st_mtime_ns)
 
 
 def prompt_added(engine: Any, run: Run, step: dict[str, Any]) -> str:
@@ -56,7 +58,7 @@ def prompt_added(engine: Any, run: Run, step: dict[str, Any]) -> str:
         return ""
     run.note.pop("told", None)
     by = run.note["by"]
-    reports = ", ".join(f"`{path}`" for path in _reports(engine, run, by))
+    reports = ", ".join(f"`{path}`" for path in _reports(engine, run, by)) or f"those in `{engine.store.files(run)}`"
     return (
         f"## Design note first\n\n`{by}` has sent this work back {run.note['round']} times. Before you change anything, read every report it wrote in this run: {reports}. "
         f"Then write `{engine.store.files(run) / NOTE}` with {SHAPE}.\n\n"

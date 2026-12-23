@@ -509,6 +509,7 @@ class Steps:
     def _fail_step(self, run: Run, step: dict[str, Any], text: str) -> Path:
         """Ends the step FAILED with this as its report, for the caller to route."""
         report = self._report(run, step)
+        self._keep_earlier(report)
         report.write_text(f"{text}\n\nVERDICT: FAILED\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict="FAILED")
         return report

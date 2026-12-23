@@ -1463,6 +1463,12 @@ class TicketCopilot(Case):
         self.assertEqual(self.tools.answered_threads, {"T1": (11, "[ai] Fixed: the loop keeps the last row.")})
         self.assertEqual(self.tools.copilot_asked, 1)
 
+    def test_a_second_copilot_report_keeps_the_first(self):
+        run = self.at_copilot()
+        (self.kept() / "copilot.md").write_text("an earlier review\n")
+        self.reviewed(run)
+        self.assertEqual((self.kept() / "copilot-1.md").read_text(), "an earlier review\n")
+
     def test_a_thread_left_without_a_reply_stops_the_run(self):
         run = self.reviewed(self.at_copilot(), self.THREAD)
         (self.kept() / "copilot-replies.json").write_text("[]")

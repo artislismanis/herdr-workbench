@@ -759,7 +759,9 @@ class Interventions:
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
         lines += [f"Passed by hand: {line['line']} Note: {line['note'] or 'none'}" for line in facts["passed_lines"]]
         if note := facts["design_note"]:
-            lines += [f"Design note from round {note['round']}, sent back by {note['by']}:", note["text"]]
+            from .boardview import clean  # it imports the engine, which loads this file
+
+            lines += [f"Design note from round {note['round']}, sent back by {note['by']}:", *map(clean, note["text"].splitlines())]
         if run.pr:
             lines.append(f"PR: {run.pr}")
         lines += [f"  {e['at']} {e['type']} {e['step']}".rstrip() for e in facts["events"]]
