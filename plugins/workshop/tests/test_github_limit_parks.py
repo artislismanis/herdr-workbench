@@ -10,7 +10,7 @@ from workshop import shell
 
 GH = """#!/bin/sh
 echo "$@" >> "$GH_DIR/calls"
-if [ "$2" = rate_limit ]; then cat "$GH_DIR/limits"; exit 0; fi
+case "$*" in *" -i") cat "$GH_DIR/head-$2" 2>/dev/null;; esac
 if [ -f "$GH_DIR/once" ]; then rm "$GH_DIR/once"; echo "API rate limit already exceeded" >&2; exit 1; fi
 if [ -f "$GH_DIR/limited" ]; then echo "GraphQL: API rate limit already exceeded for user ID 1." >&2; exit 1; fi
 if [ -f "$GH_DIR/reply" ]; then cat "$GH_DIR/reply"; else echo '{}'; fi

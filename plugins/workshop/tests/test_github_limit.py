@@ -22,6 +22,7 @@ from workshop.pipeline import load
 from workshop.tick import timed_tick
 
 RESET = 4000
+LOOK = "api graphql -f query=query { viewer { login } } -i"  # the one call that reads the counts
 
 
 class FakeGitHub:
@@ -40,9 +41,9 @@ class FakeGitHub:
             self.addCleanup(patch.stop)
 
     def counted(self, graphql, core, reset=RESET):
-        """What `gh api rate_limit` says."""
-        pool = lambda used: {"used": used, "remaining": 0 if (self.gh / "limited").exists() else 100, "reset": reset}
-        (self.gh / "limits").write_text(json.dumps({"resources": {"graphql": pool(graphql), "core": pool(core)}}))
+        """The headers a real reply has, for each limit."""
+        for name, used in (("graphql", graphql), ("user", core)):
+            (self.gh / f"head-{name}").write_text(f"HTTP/2.0 200 OK\nX-Ratelimit-Used: {used}\nX-Ratelimit-Reset: {reset}\n\n")
 
     def limit(self):
         (self.gh / "limited").touch()
@@ -57,9 +58,9 @@ class FakeGitHub:
         self.next_tick()
 
     def calls(self):
-        """Each `gh` call that costs points."""
+        """Each `gh` call sent."""
         path = self.gh / "calls"
-        return [line for line in path.read_text().splitlines() if line != "api rate_limit"] if path.exists() else []
+        return path.read_text().splitlines() if path.exists() else []
 
 
 class Waits(FakeGitHub, Case):
@@ -74,13 +75,13 @@ class Waits(FakeGitHub, Case):
 
     def waits_then_goes_on(self, run):
         self.assertEqual((run.status, run.github_until, self.parked()), ("running", RESET, []))
-        self.assertEqual(len(self.calls()), 2)  # the call, and once more
+        self.assertEqual(self.calls()[2:], [LOOK])  # after the call and once more
         run = self.engine.advance(run)
-        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual(len(self.calls()), 3)
         self.next_tick()
         for _ in range(3):
             run = self.engine.advance(run)
-        self.assertEqual((run.status, self.calls()[2:]), ("running", ["api graphql -f query=query { viewer { login } }"]))
+        self.assertEqual((run.status, self.calls()[3:]), ("running", [LOOK]))
         self.answers_again()
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.github_until, run.held), ("running", 0.0, ""))
@@ -268,7 +269,12 @@ class Points(FakeGitHub, Case):
     def test_the_hourly_entry_splits_them_by_caller_and_keeps_the_rest_apart(self):
         self.github()
         meter = shell.METER
-        self.assertEqual(meter.entry(), {})
+
+        def entry():
+            with shell.calling("tick"):
+                return meter.entry()
+
+        self.assertEqual(entry(), {})
         with shell.calling("tick"):
             (self.gh / "reply").write_text(json.dumps({"data": {"rateLimit": {"cost": 7}}}))
             shell.run("gh", "api", "graphql", "-f", "query=q")
@@ -276,12 +282,12 @@ class Points(FakeGitHub, Case):
         with shell.calling("step"):
             shell.run("gh", "issue", "view", "1")
             shell.run("gh", "api", "user")
-        self.counted(50, 3)
+        self.counted(50, 6)
         self.now += 1800
-        self.assertEqual(meter.entry(), {})
-        self.counted(60, 3)
+        self.assertEqual(entry(), {})
+        self.counted(60, 6)
         self.now += 1800
-        self.assertEqual(meter.entry(), {"graphql": {"tick": 7, "step": 1, "unplaced": 52}, "rest": {"step": 1, "unplaced": 2}})
+        self.assertEqual(entry(), {"graphql": {"tick": 10, "step": 1, "unplaced": 50}, "rest": {"tick": 3, "step": 1, "unplaced": 3}})
 
     def test_calls_before_the_first_look_take_nothing_off_unplaced(self):
         self.github()
@@ -290,7 +296,16 @@ class Points(FakeGitHub, Case):
         shell.METER.entry()
         self.counted(90, 0)
         self.now += 3600
-        self.assertEqual(shell.METER.entry()["graphql"], {"command": 1, "unplaced": 50})
+        self.assertEqual(shell.METER.entry()["graphql"], {"command": 3, "unplaced": 49})  # GitHub's 50 more hold the second look
+
+    def test_a_held_tick_reads_no_counts(self):
+        self.github()
+        self.limit()
+        with self.assertRaises(shell.Limited):
+            shell.run("gh", "issue", "view", "1")
+        sent = self.calls()
+        shell.METER.entry()
+        self.assertEqual(self.calls(), sent)
 
     def test_the_tick_logs_the_entry(self):
         from workshop.features import github_limit

@@ -6,9 +6,11 @@ GitHub charges points for each call, and gives so many an hour. Once they run ou
 
 A refused call gets one more try after a few seconds. A second refusal starts the wait. Each tick then makes one small call, and an answer ends the wait.
 
-The wait also ends when GitHub resets the limit. It lasts an hour where that time is unknown or further off. `gh api rate_limit` can show points left while GitHub still refuses, so it can't end the wait.
+The wait also ends when GitHub resets the limit. Workshop reads that time from the headers of a real reply. It never asks `gh api rate_limit`, which can show points left while GitHub still refuses.
 
-- `workshop doctor` asks GitHub for most of its checks, and your own `gh` runs as usual. Workshop and other `workshop` commands send nothing else but the free `gh api rate_limit`.
+The wait lasts an hour where the reset time is unknown or further off.
+
+- `workshop doctor` asks GitHub for most of its checks, and your own `gh` runs as usual. During a wait, `workshop` sends nothing but that one call each tick.
 - A run with a step that needs GitHub stays `running`. `workshop status` gives the latest end of the wait.
 - A saved merge is kept, and merges after the wait.
 - Comments and moves on GitHub tickets go later. The wait uses up none of their tries.
@@ -16,7 +18,9 @@ The wait also ends when GitHub resets the limit. It lasts an hour where that tim
 
 ## The log gets the points each hour
 
-Once an hour, a tick logs a `github_points` event. GitHub limits REST and GraphQL calls apart, so the event splits them too. A call that moves a run on counts as `step`, whoever started it.
+Once an hour, a tick logs a `github_points` event. To count the points, a tick outside a wait calls GitHub once per limit. It keeps two headers of the reply and drops the rest.
+
+GitHub limits REST and GraphQL calls apart, so the event splits them too. A call that moves a run on counts as `step`, whoever started it.
 
 | Caller | What it counts |
 | --- | --- |

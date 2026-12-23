@@ -3,6 +3,7 @@
 import contextlib
 import fcntl
 import json
+import re
 import subprocess
 import sys
 import time
@@ -16,8 +17,8 @@ from ..events import Event, Field
 
 FILE = "github.json"  # the hold, and the points since the last entry
 HOUR = 3600
-PROBES = {"graphql": ["gh", "api", "graphql", "-f", "query=query { viewer { login } }"], "rest": ["gh", "api", "user"]}  # one point each
-POOLS = {"graphql": "graphql", "core": "rest"}  # GitHub's name for each limit, and the log's
+PROBES = {"graphql": ["gh", "api", "graphql", "-f", "query=query { viewer { login } }", "-i"], "rest": ["gh", "api", "user", "-i"]}  # one point each
+HEADERS = re.compile(r"(?im)^x-ratelimit-(used|reset): *(\d+)")
 GRAPHQL = ("issue", "pr", "repo", "label")
 REST = (["pr", "diff"], ["label", "create"])
 
@@ -58,28 +59,42 @@ class Meter:
             yield state
             write_json(self.root / FILE, state)
 
-    def _limits(self) -> dict[str, dict[str, int]]:
-        """GitHub charges nothing for this read."""
+    def _look(self, pool: str) -> tuple[bool, int]:
+        """One real call: whether GitHub answered it, and when the limit resets. Only two headers of the reply are kept."""
+        argv = PROBES[pool]
         try:
-            found = json.loads(subprocess.run(["gh", "api", "rate_limit"], capture_output=True, text=True, timeout=30).stdout)["resources"]
-            return {label: {part: int(found[name][part]) for part in ("used", "remaining", "reset")} for name, label in POOLS.items()}
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-            return {}
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return False, 0
+        found = {name.lower(): int(value) for name, value in HEADERS.findall(done.stdout)}
+        if done.returncode == 0:
+            self.answered(argv, done.stdout, lift=True)
+        if {"used", "reset"} <= found.keys():
+            self._count(pool, found)
+        return done.returncode == 0, found.get("reset", 0)
+
+    def _count(self, pool: str, found: dict[str, int]) -> None:
+        """Adds what GitHub counts since the last reply that said."""
+        try:
+            with self._changing() as state:
+                seen, used = state.setdefault("seen", {}), state.setdefault("used", {})
+                if before := seen.get(pool):
+                    gained = found["used"] - before["used"] if found["reset"] == before["reset"] else found["used"]
+                else:  # or calls placed before the first look come off `unplaced`
+                    gained = sum(state.get("spent", {}).get(pool, {}).values())
+                used[pool] = used.get(pool, 0) + max(gained, 0)
+                seen[pool] = found
+        except OSError as failed:
+            print(f"workshop: GitHub points aren't counted: {failed}", file=sys.stderr)
 
     def held(self) -> bool:
-        """Whether the limit still holds. A tick asks GitHub once, as `gh api rate_limit` can say there's room while calls are refused."""
+        """Whether the limit still holds. A tick asks GitHub once."""
         hold = self.read().get("hold")
         if not hold or hold["latest"] <= self.clock():
             return False
         if self.probes:
             self.probes = False
-            probe = PROBES[hold["pool"]]
-            try:
-                done = subprocess.run(probe, capture_output=True, text=True, timeout=30)
-            except (OSError, subprocess.SubprocessError):
-                return True
-            if done.returncode == 0:
-                self.answered(probe, done.stdout, lift=True)
+            if self._look(hold["pool"])[0]:
                 return False
         return True
 
@@ -95,7 +110,7 @@ class Meter:
         """Starts the hold, and says the latest it can last."""
         now, self.probes = self.clock(), False
         pool = (price(argv, "") or ("graphql", 0))[0]
-        reset = self._limits().get(pool, {}).get("reset", 0)
+        reset = self._look(pool)[1]
         latest = reset if now < reset <= now + HOUR else now + HOUR
         try:
             with self._changing() as state:
@@ -118,22 +133,17 @@ class Meter:
             print(f"workshop: GitHub points aren't counted: {failed}", file=sys.stderr)
 
     def entry(self) -> dict[str, dict[str, int]]:
-        """Adds what GitHub counts since the last look. Once an hour, the points by caller, with the rest as `unplaced`."""
-        now, limits = self.clock(), self._limits()
+        """Reads what GitHub counts. Once an hour, the points by caller, with the rest as `unplaced`."""
+        now = self.clock()
+        if self.read().get("hold", {}).get("latest", 0.0) <= now:  # under a hold a tick sends one call, in `held`
+            for pool in PROBES:
+                self._look(pool)
         with self._changing() as state:
             since = state.setdefault("since", now)
-            seen, used = state.setdefault("seen", {}), state.setdefault("used", {})
-            for label, pool in limits.items():
-                if before := seen.get(label):
-                    gained = pool["used"] - before["used"] if pool["reset"] == before["reset"] else pool["used"]
-                else:  # or calls placed before the first look come off `unplaced`
-                    gained = sum(state.get("spent", {}).get(label, {}).values())
-                used[label] = used.get(label, 0) + max(gained, 0)
-                seen[label] = {"used": pool["used"], "reset": pool["reset"]}
             if now - since < HOUR:
                 return {}
-            spent = state.get("spent", {})
-            found = {label: spent.get(label, {}) | {"unplaced": max(used.get(label, 0) - sum(spent.get(label, {}).values()), 0)} for label in POOLS.values()}
+            spent, used = state.get("spent", {}), state.get("used", {})
+            found = {pool: spent.get(pool, {}) | {"unplaced": max(used.get(pool, 0) - sum(spent.get(pool, {}).values()), 0)} for pool in PROBES}
             state.update(since=now, spent={}, used={})
         return found
 
