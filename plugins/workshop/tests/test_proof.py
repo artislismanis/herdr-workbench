@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.proof import bug_flag, criteria, finding_tests, regression, table_problems, weakenings  # noqa: E402
+from workshop.proof import bug_flag, criteria, finding_tests, form_problems, regression, table_problems, weakenings  # noqa: E402
 
 HEAD = "| Criterion | Status | Evidence |\n|---|---|---|\n"
 
@@ -40,6 +40,35 @@ class Criteria(unittest.TestCase):
         self.assertIsNone(criteria("## Acceptance criteria\n\nAll done.\n"))
         self.assertIsNone(criteria("Nothing here."))
         self.assertEqual(criteria(report("")), [])
+
+    FINDINGS = "| Finding | Tests |\n|---|---|\n| F1 | `test_one` |\n| F2 fail | fail |"
+
+    def test_a_second_table_with_other_columns_isnt_read(self):
+        ours = "| Keeps lines | pass | `test_keeps` |"
+        for name, text in {
+            "after a line of prose": report(f"{ours}\n\nEach finding of the review has a test:\n\n{self.FINDINGS}"),
+            "after a blank line": report(f"{ours}\n\n{self.FINDINGS}"),
+            "under a subheading": report(f"{ours}\n\n### Findings\n{self.FINDINGS}"),
+            "with as many columns": report(f"{ours}\n\n| Suite | Pass | Fail |\n|:--|--:|--:|\n| unit | 20 | 0 |"),
+            "before it": report(ours).replace(HEAD, f"{self.FINDINGS}\n\n{HEAD}"),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual([row["line"] for row in criteria(text)], [ours])
+
+    def test_no_row_of_the_table_is_lost_in_silence(self):
+        first, failing = "| A | pass | `x` |", "| B | fail | `y` |"
+        for name, rows in {
+            "after a blank line": f"{first}\n\n{failing}",
+            "after a line of prose": f"{first}\n\nAnd:\n\n{failing}",
+            "under the header again": f"{first}\n\n{HEAD}{failing}",
+            "under the header again, after another table": f"{first}\n\n{self.FINDINGS}\n\n{HEAD}{failing}",
+            "after another table": f"{first}\n\n{self.FINDINGS}\n\n{failing}",
+            "under a rule between rows": f"{first}\n|---|---|---|\n{failing}",
+        }.items():
+            with self.subTest(name):
+                found = criteria(report(rows))
+                self.assertEqual([row["line"] for row in found], [first, failing])
+                self.assertEqual(table_problems(found), ["B: the row says fail."])
         self.assertIn("no table", table_problems(None)[0])
         self.assertIn("no rows", table_problems([])[0])
 
@@ -50,6 +79,15 @@ class Criteria(unittest.TestCase):
         self.assertIn("B: the status is done", problems[1])
         self.assertIn("C: a pass needs evidence.", problems)
         self.assertIn("D: a pass needs evidence.", problems)
+
+    def test_a_table_with_a_fail_row_has_no_fault_of_form_alone(self):
+        for rows in ("", "| A | done | `y` |", "| A | | `y` |", "| A | pass | |"):
+            with self.subTest(rows=rows):
+                self.assertEqual(form_problems(report(rows)), table_problems(criteria(report(rows))))
+                self.assertEqual(len(form_problems(report(rows))), 1)
+        self.assertEqual(len(form_problems("Done.")), 1)
+        self.assertEqual(form_problems(report("| A | pass | |\n| B | fail | `y` |")), [])
+        self.assertEqual(form_problems(report("| A | pass | `x` |")), [])
 
 
 class Regression(unittest.TestCase):

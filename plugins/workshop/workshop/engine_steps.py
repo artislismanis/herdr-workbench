@@ -16,7 +16,7 @@ from . import adr, app_evidence, covering, features, findings as ledger, hidden,
 from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
-from .proof import bug_flag
+from .proof import bug_flag, form_problems
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
 from .sources import Source, Ticket
@@ -255,6 +255,15 @@ class Steps:
             told = f"Workshop checked your report and it can't be used yet:\n{listed}\nPut it right in `{report}`, saving any capture it lacks, and keep the rest as it is."
             return wrong, told, f"{step['id']} left a report that can't be used: {' '.join(wrong)} See {report}."
         return [], "", ""
+
+    def _table_told(self, run: Run, step: dict[str, Any]) -> str:
+        """What to tell the builder where only the form of its table is wrong. It never stops the run, as `proof` sends back what's still wrong."""
+        report = self._report(run, step)
+        if step["id"] != "implement" or not report.exists() or not any(s["kind"] == "proof" for s in run.pipeline["steps"]):
+            return ""
+        wrong = form_problems(report.read_text(encoding="utf-8", errors="replace"))
+        listed = "\n".join(f"- {line}" for line in wrong)
+        return f"Workshop checked your report and its acceptance criteria table can't be used yet:\n{listed}\nPut the table right in `{report}`, keep the rest as it is, and change no code. The table is under `## Acceptance criteria`, with the columns `| Criterion | Status | Evidence |`. Status is `pass`, `fail` or `unverified`, and a `pass` needs evidence. Where you can't tell the status, write `unverified`." if wrong else ""
 
     def _evidence_problems(self, run: Run, step: dict[str, Any]) -> list[str]:
         """What's wrong with the report the evidence step left."""
@@ -1136,8 +1145,8 @@ class Steps:
                 run.started_at = self.clock()
                 self.tools.prompt(run.step_agent or run.agent, told)
                 return
-        wrong, told, _ = self._left_problems(run, step)
-        if wrong and not run.loops.get(f"{step['id']}~"):
+        told = self._left_problems(run, step)[1] or self._table_told(run, step)
+        if told and not run.loops.get(f"{step['id']}~"):
             run.loops[f"{step['id']}~"] = 1
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, told)

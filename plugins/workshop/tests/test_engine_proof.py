@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from fakes import Case, Ticket, edited, to_draft
-from workshop.engine_base import CI_SETTLE, Park
+from workshop.engine_base import CI_SETTLE, Park, pr_text
 from workshop.pipeline import load, prompt_text
 
 WEAKENED = {
@@ -28,6 +28,14 @@ def built(rows=PASSING, regression=""):
     return f"## Acceptance criteria\n\n| Criterion | Status | Evidence |\n|---|---|---|\n{rows}{regression}\n\n## How to revert\n\nRevert the squash commit.\n"
 
 
+def left_as_it_is(test, run):
+    """The builder ends its short turn on the table without fixing it."""
+    test.assertEqual(run.current["id"], "implement")
+    test.assertIn("table can't be used yet", test.tools.prompts[-1][1])
+    test.tools.statuses[run.step_agent] = "idle"
+    return test.engine.advance(run)
+
+
 class Table(Case):
     writes_notes = True
 
@@ -39,9 +47,11 @@ class Table(Case):
     def file(self, name):
         return (self.kept() / name).read_text(encoding="utf-8")
 
-    def sent_back(self, rows):
-        """What the proof said, having sent this table's report back to the builder."""
+    def sent_back(self, rows, form=True):
+        """What the proof said, having sent this table's report back to the builder. A fault of form gets its short turn first."""
         run = self.to_proof(built(rows))
+        if form:
+            run = left_as_it_is(self, run)
         self.assertEqual((run.current["id"], run.status), ("implement", "running"))
         self.assertIn("The proof of the change didn't stand", self.tools.prompts[-1][1])
         self.assertIn(str(self.kept() / "proof.md"), self.tools.prompts[-1][1])
@@ -49,14 +59,14 @@ class Table(Case):
         return self.file("proof.md")
 
     def test_a_report_without_the_table_is_sent_back(self):
-        run = self.to_proof("Done.")
+        run = left_as_it_is(self, self.to_proof("Done."))
         self.assertEqual(run.current["id"], "implement")
         self.assertIn("has no table", self.file("proof.md"))
         self.assertFalse((self.kept() / "evidence.md").exists())
 
     def test_a_fail_row_is_sent_back_and_parks_after_two_rounds(self):
         failing = "| Keeps the lines | fail | `test_keeps` |"
-        self.assertIn("Keeps the lines: the row says fail.", self.sent_back(failing))
+        self.assertIn("Keeps the lines: the row says fail.", self.sent_back(failing, form=False))
         run = self.engine.store.load("repo", "DE-1")
         run = self.finish_agent(run, run.step_agent, "implement", built(failing))
         run = self.finish_agent(run, run.step_agent, "implement", built(failing))
@@ -68,6 +78,43 @@ class Table(Case):
 
     def test_an_unknown_status_is_sent_back(self):
         self.assertIn("the status is done", self.sent_back("| Keeps the lines | done | `test_keeps` |"))
+
+    def test_a_fault_of_form_gets_one_short_turn_and_no_send_back(self):
+        for name, report, fault in (("no table", "Done.", "has no table"), ("no rows", built(""), "has no rows"), ("no status", built("| Keeps the lines | | `x` |"), "the status is empty"), ("no evidence", built("| Keeps the lines | pass | |"), "a pass needs evidence")):
+            with self.subTest(name):
+                self.setUp()
+                run = self.to_proof(report)
+                builder, started, sent = run.step_agent, len(self.tools.started), self.tools.prompts[-1]
+                self.assertEqual((run.current["id"], run.status, sent[0]), ("implement", "running", builder))
+                for said in (fault, str(self.kept() / "implement.md"), "`unverified`", "change no code"):
+                    self.assertIn(said, sent[1])
+                run = self.finish_agent(run, builder, "implement", built())
+                self.assertEqual(run.current["id"], "ai-review")
+                self.assertEqual(len(self.tools.started), started + 1)  # the reviewer
+                self.assertNotIn("proof", run.loops)
+                self.assertFalse([e for e in self.engine.store.events(run) if e["type"] == "sent_back" or e.get("verdict") == "FAILED"])
+
+    def test_a_fail_row_gets_no_short_turn_even_beside_a_fault_of_form(self):
+        said = self.sent_back("| Keeps the lines | fail | `test_keeps` |\n| Says so | pass | |", form=False)
+        self.assertIn("Keeps the lines: the row says fail.", said)
+        self.assertIn("Says so: a pass needs evidence.", said)
+
+    def test_a_run_with_no_proof_step_gets_no_short_turn(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source)
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement", "Done.")
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertFalse([text for _, text in self.tools.prompts if "table can't be used yet" in text])
+
+    def test_a_second_table_reaches_neither_the_reviewer_nor_the_pull_request(self):
+        text = built(PASSING + "\n\nEach finding of the review has a test:\n\n| Finding | Tests |\n|---|---|\n| F1 | `test_one` |\n| F2 | `test_two` |")
+        run = self.to_proof(text)
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertIn("| Keeps the lines | `test_keeps` |", self.file("evidence.md"))
+        self.assertNotIn("test_one", self.file("evidence.md"))
+        described = self.kept() / "pr.md"
+        described.write_text(f"DE-1 Keep the lines\n\n{built()}", encoding="utf-8")
+        self.assertEqual(pr_text(described, "DE-1", [], text)[2], "")
 
     def test_a_good_table_moves_on_with_evidence_and_no_verdicts(self):
         run = self.to_proof()
@@ -172,9 +219,9 @@ class Table(Case):
         self.assertIn("has `## Acceptance criteria` and `## How to revert`, both sections too", prompt_text("fix-copilot.md"))
 
     def test_a_parked_proof_can_be_passed_by_hand(self):
-        run = self.to_proof("Done.")
-        run = self.finish_agent(run, run.step_agent, "implement", "Done.")
-        run = self.finish_agent(run, run.step_agent, "implement", "Done.")
+        run = left_as_it_is(self, self.to_proof("Done."))
+        for _ in range(2):  # each round of the builder gets its own short turn
+            run = left_as_it_is(self, self.finish_agent(run, run.step_agent, "implement", "Done."))
         self.assertEqual((run.status, run.current["id"]), ("parked", "proof"))
         self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
 
@@ -517,7 +564,7 @@ class Bugs(Proving):
 
     def test_a_bad_table_is_still_sent_back_without_a_test_command(self):
         self.commands = {}
-        run = self.to_proof("Done.")
+        run = left_as_it_is(self, self.to_proof("Done."))
         self.assertIn("has no table", self.sent_back(run))
         self.assertIn("FAILED", [e.get("verdict") for e in self.events(run, "step")])
 

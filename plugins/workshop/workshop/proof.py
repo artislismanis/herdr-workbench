@@ -31,13 +31,31 @@ DOC_LINE = re.compile(r"\*(\s|/|$)")  # not `*p = 1`, which is code
 
 
 def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[str]]] | None:
-    """The rows under this heading's table with these columns: each line as written, and its cells. None where there's no such table."""
-    lines = [line.strip() for line in section(text, heading) if line.strip().startswith("|")]
-    cells = [[cell.strip() for cell in CELL.split(line.removeprefix("|").removesuffix("|"))] for line in lines]
-    head = next((n for n, row in enumerate(cells) if [cell.strip("*").lower() for cell in row] == columns), None)
-    if head is None:
-        return None
-    return [(line, row) for line, row in zip(lines[head + 1:], cells[head + 1:]) if not all(re.fullmatch(r":?-+:?", cell) for cell in row)]
+    """The rows under this heading's table with these columns: each line as written, and its cells. None where there's no such table.
+
+    As in Markdown, another table starts with a header and a rule below it, and ends at the first line that isn't a row. Any other row counts as this table's, so a stray one is judged and never lost.
+    """
+    lines = [line.strip() for line in section(text, heading, blanks=True)]
+    cells = [[cell.strip() for cell in CELL.split(line.removeprefix("|").removesuffix("|"))] if line.startswith("|") else [] for line in lines]
+    rows: list[tuple[str, list[str]]] | None = None
+    above: list[str] = []
+    another = False
+    for line, row, below in zip(lines, cells, [*cells[1:], []]):
+        if not row:
+            another = False
+        elif [cell.strip("*").lower() for cell in row] == columns:
+            rows, another = rows or [], False
+        elif not above and _rule(below):
+            another = True
+        elif rows is not None and not another and not _rule(row):
+            rows.append((line, row))
+        above = row
+    return rows
+
+
+def _rule(row: list[str]) -> bool:
+    """Whether this is the line of dashes under a header."""
+    return bool(row) and all(re.fullmatch(r":?-+:?", cell) for cell in row)
 
 
 def criteria(text: str) -> list[dict[str, str]] | None:
@@ -196,3 +214,9 @@ def table_problems(rows: list[dict[str, str]] | None) -> list[str]:
         elif row["status"] == "pass" and not row["evidence"]:
             found.append(f"{name}: a pass needs evidence.")
     return found
+
+
+def form_problems(text: str) -> list[str]:
+    """What's wrong with the table where only its form is. None where a row says fail, as that's a fault in the work."""
+    rows = criteria(text)
+    return [] if any(row["status"] == "fail" for row in rows or []) else table_problems(rows)
