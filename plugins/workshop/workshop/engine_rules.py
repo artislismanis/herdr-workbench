@@ -31,7 +31,8 @@ class Rules:
     def _rule_for(self, run: Run, step: dict[str, Any], reason: str) -> Rule | None:
         rule = match(reason)
         # A gate or a talk is yours, and closing a talk's agent is your choice. A talk frozen mid-turn is no one's choice.
-        if rule is None or step["kind"] == "gate" or step.get("interactive") and rule != QUIET or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:
+        # A second check never carries on: features/second_check.md.
+        if rule is None or run.check_of or step["kind"] == "gate" or step.get("interactive") and rule != QUIET or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:
             return None
         # A question is yours to answer, and left behind it would come back as the new agent's.
         if rule in (GONE, TIME) and self._asks(run):

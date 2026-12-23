@@ -1,13 +1,13 @@
 ---
 type: Reference
 title: "Skill evals"
-description: "`.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, once each."
+description: "`.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, three times each."
 tags: ["evals", "skills", "ci"]
 status: draft
 ---
-`.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, once each. A case fails below a score of 0.8, the share of its graders that pass.
+`.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, three times each. One run of a case scores the share of its graders that pass. A case fails where its mean score is below 0.8. One lost mark in one of three runs doesn't fail it.
 
-Each run attaches the HTML report, each skill's `aggregate-result.json` (every grader's judge votes; the runner records no reasons) and, when a case fails, each case run's whole trace under `traces/`. The repo is public, so a passing run keeps no trace, and every upload is kept for 7 days. Files holding a credential are deleted first.
+Each workflow run attaches the HTML report, each skill's `aggregate-result.json` (every grader's judge votes; the runner records no reasons) and, when a case fails, each case run's whole trace under `traces/`. The repo is public, so a passing run keeps no trace, and every upload is kept for 7 days. Files holding a credential are deleted first.
 
 These results sit here, away from the cases, so an eval run can't read its own answers.
 
@@ -122,15 +122,13 @@ The sandbox's rules are the runner's own, unchanged: Bash can now write the run'
 
 The regex of grader 06 is fitted to the order 2.1.319 writes a result's keys in. After a version bump, check a failing 06 against a kept trace before blaming the sandbox.
 
-## Gating by majority
-
-**Nothing is gated.** A case would run 3 times and pass on 2 if its runs still fell below 0.8 after its fix. None did: see "Runs at or above 0.8" above.
-
 ## Cost per pull request
+
+The table has the cost of one run a case. The workflow runs three, so a pull request costs about three times as much. `--max-cost-usd` in the workflow caps each skill.
 
 | | A pass of both skills |
 | --- | --- |
 | Before (mean of the 5 baseline passes) | $1.57 |
 | After (sum of each case's mean in the rows above) | $1.35 |
 
-The regex graders cost no judge call. No case is gated, so nothing runs 3 times.
+The regex graders cost no judge call.

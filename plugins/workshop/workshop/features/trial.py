@@ -84,16 +84,23 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
     numbered: dict[tuple[str, str], tuple[str, str]] = {}
     checked: defaultdict[tuple[tuple[str, str], tuple[tuple[str, str, str], ...]], set[tuple[str, str]]] = defaultdict(set)  # the second check's blocking findings
     fixes: set[tuple[tuple[str, str], tuple[tuple[str, str, str], ...], str]] = set()
+    early: list[dict[str, Any]] = []  # a second check can end before its PR is open
     for e in events:
         if id(e) in builds:
             pr = (e["repo"], e["pr"])
             built[pr], numbered[e["repo"], "rev-" + e["pr"].rsplit("/", 1)[-1]] = builds[id(e)], pr
+            numbered[e["repo"], "check-" + e["key"]] = pr
         elif e["at"][:10] < since:
             continue
         elif e["type"] == "independent_verdict" and (pr := numbered.get((e["repo"], e["key"]))):
             checked[pr, built[pr]].update((e["head"], id_) for id_ in e["blocking"])  # each head has a fresh reviewer, who starts again at F1
+        elif e["type"] == "independent_verdict":
+            early.append(e)
         elif e["type"] == "followed_up" and (pr := (e["repo"], e["pr"])) in built:
             fixes.add((pr, built[pr], e["fix"]))
+    for e in early:
+        if pr := numbered.get((e["repo"], e["key"])):
+            checked[pr, built[pr]].update((e["head"], id_) for id_ in e["blocking"])
     for (_, drawn), bugs in checked.items():
         for key in drawn:
             row(*key)["second_checks"] += 1

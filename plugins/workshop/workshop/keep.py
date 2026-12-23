@@ -23,6 +23,7 @@ class Facts:
     unfinished: bool = False  # tracked changes or unpushed commits in the checkout, such as your self-review's
     full: bool = False  # max_active is reached, or the throttle holds
     replying: bool = False  # a reply on the PR has drafts you haven't sent, or is still making them
+    red_passed: bool = False  # the delivery's `ci` step passed this head with red checks, and no required one is red
 
 
 def fresh(repo: str, key: str, now: float) -> dict[str, Any]:
@@ -87,7 +88,7 @@ def decide(health: dict[str, Any], entry: dict[str, Any], facts: Facts, waiting:
     if facts.stacked and health["mergeable"] == "CONFLICTING":
         return "", ""
     # A conflict goes first, as CI may not run on a PR that has one.
-    issue = "conflict" if health["mergeable"] == "CONFLICTING" else "ci" if checks == "failed" else ""
+    issue = "conflict" if health["mergeable"] == "CONFLICTING" else "ci" if checks == "failed" and not facts.red_passed else ""
     if not issue:
         # A reply waits for a PR with neither, as a fix can change what the comments are about.
         for thread in waiting or {}:

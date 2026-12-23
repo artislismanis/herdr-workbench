@@ -5,10 +5,10 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
-from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _review_files, _risk_line, hidden_notes
+from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, verdict_key
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
-from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
+from .review import check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
 
@@ -108,6 +108,9 @@ class Reviews:
 
     def _finish_independent(self, run: Run) -> None:
         """A clean verdict is offered for merge at the commit the reviewer read. A blocking one waits for the tick to start a reply run. Nothing here approves or merges."""
+        if run.check_of:
+            self._finish_check(run)
+            return
         report, text = self.store.files(run) / "independent-review.md", self._independent_report(run)
         found, said = findings(text), (verdicts(text) or [""])[-1]
         if found is None or not run.read_head:
@@ -134,6 +137,59 @@ class Reviews:
             "Option 2: Leave it unmerged, and say what to change.",
             "Recommendation: 1, as the review is clean.",
         ]))
+
+    def _finish_check(self, run: Run) -> None:
+        """Writes what the second check said into the folder of the run it read, and records it, as only that lands the PR. The tick sends a not safe back."""
+        report = self._report(run, run.pipeline["steps"][-1])
+        text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+        said, untested = check_verdict(text), "\n".join(section(text, "not tested")).strip()
+        blocking = {f["id"]: block for f, block in zip(findings(text) or [], finding_blocks(text).values()) if f["kind"] == "blocking"}
+        safe = said == "SAFE"
+        why = "" if said else "it needs one verdict line outside code, and a `## Findings` section that holds findings alone."
+        if safe and (not untested or blocking):
+            why = "a SAFE needs nothing blocking and a `## Not tested` section."
+        if run.read_head != run.start:  # moved before the agent was first prompted
+            why = "its checkout had moved to another commit."
+        if why:
+            run.step, run.phase = 0, ""  # the stop is at the check's step, where retry, answer and pass apply
+            raise Park(f"{report} gave no valid verdict: {why}")
+        fault = "" if safe else "\n\n".join(blocking.values()) or "\n".join(section(text, "findings")).strip()
+        delivery = self.store.load(run.repo, run.check_of) if self.store.exists(run.repo, run.check_of) else None
+        if delivery and delivery.begun <= run.begun:
+            verdict = "safe" if safe else "not safe"
+            faults = f"## Findings\n\n{fault}\n\n" if fault else ""
+            (self.store.files(delivery) / SECOND_CHECK).write_text(f"Verdict: {verdict}\nCommit: {run.start}\n\n{faults}## Not tested\n\n{untested or 'The check did not say.'}\n", encoding="utf-8")
+            said_of = {"url": delivery.pr, "head": run.start, "verdict": verdict, "findings": fault}
+            records = self.store.read(SECOND_VERDICTS) | {verdict_key(delivery): said_of, commit_key(run.start): {"verdict": verdict}}
+            if safe:  # lifts an earlier not safe of this commit, under any PR
+                del records[commit_key(run.start)]
+            self.store.write(SECOND_VERDICTS, records)
+        self.store.event(run, "independent_verdict", verdict="PASS" if safe else "CHANGES_NEEDED", blocking=list(blocking), head=run.start, delivery=run.check_of)
+        self._release(run)
+        run.status, run.landed = "done", "reviewed"
+        self.save(run)
+
+    def _check_again(self, run: Run, what: str = "") -> Run:
+        """Ends a stopped check, so the tick starts a new one in a fresh checkout. `what` is what a person did to it."""
+        if what:
+            self._intervened(run, what)
+        if self.store.exists(run.repo, run.check_of):
+            delivery = self.store.load(run.repo, run.check_of)
+            delivery.check_tried = ""
+            self.save(delivery)
+        return self._drop(run, "A stopped check never carries on, so a new one starts.", person=False)
+
+    def _scope(self, run: Run) -> str:
+        """What a second check is told to read: the lines added since the last one, or the whole change."""
+        work, last = Path(run.worktree), last_verdict(self.store, self.store.load(run.repo, run.check_of))
+        checked = last.get("head", "")
+        tree = self.tools.since_checked(work, run.base, checked) if checked not in ("", run.start) else ""  # from the commit itself, the diff is empty
+        read = (
+            f"An earlier check read `{last['head']}`. Read only the lines added since: `git diff {tree} HEAD`, which leaves out what came in from `{run.base}`."
+            if tree
+            else f"The change is `git diff {self.tools.fork_point(work, run.base)} HEAD`."
+        )
+        return f"{read}\n\nThat check found the faults below. Say whether each still holds.\n\n{last['findings']}" if last.get("findings") else read
 
     def close_offer(self, run: Run, text: str) -> Run:
         """The merge was settled, or ended unmerged. This run has nothing else to do, so its reviewer is not asked again."""
@@ -299,6 +355,7 @@ class Reviews:
         if run.replying and run.left_unpushed:
             said = [f"- When it ended: {unpushed_line(run.left_unpushed, run.branch)} {run.push_waits} prefix+shift+u pushes what's left with the replies.", *said]
         said = [*said, *self._security_handover(run)]
+        said = [*said, *(f"- {line}" for lines in run.left_red.values() for line in lines)]
         events = self.store.events(run) if events is None else events
         # From what workshop saw, as an agent's report can leave it out.
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
@@ -349,8 +406,8 @@ class Reviews:
         return self.store.sized(run.repo, run.key)
 
     def _auto_approves(self, run: Run, verdict: str) -> str:
-        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with nothing in the branch that looks like a secret, and no clash fix, rework or warning in the whole run that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
-        if verdict != "passes" or run.on_a_pr or run.clashes:  # no review saw a clash fix
+        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with no red check left by `ci`, with nothing in the branch that looks like a secret, and no clash fix, rework or warning in the whole run that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
+        if verdict != "passes" or run.on_a_pr or run.clashes or run.left_red:  # no review saw a clash fix
             return ""
         events = self.store.events(run)
         claimed = max((n for n, e in enumerate(events) if e["type"] == "claimed"), default=0)

@@ -23,7 +23,7 @@ from .keep import WATCH_DAYS
 from .pipeline import RISKS, PipelineError, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
-from .sources import CLAIMS, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
+from .sources import CLAIMS, CheckSource, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
 from .store import SIZING, Run, Store
 from .throttle import hours_of
 from .tools import Tools
@@ -102,8 +102,9 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
             declined = Store(state_root()).read(SWEEPS).get(f"{run.repo}/{run.sweeping}", {}).get("declined", [])
             return SweepSource(make_source(run.repo, repo, cfg.get("jira", {})), run.sweeping, declined, repo.get("sweep_into", ""), cfg.get("backlog", {}))
         if run.independent:
-            delivery = next((r for r in Store(state_root()).all() if r.repo == run.repo and r.reviewed_by == run.key), None)
-            return IndependentSource(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key) if delivery else _gone(run))
+            store = Store(state_root())
+            delivery = next((r for r in store.all() if r.repo == run.repo and (r.key == run.check_of or r.reviewed_by == run.key)), None)
+            return (CheckSource if run.check_of else IndependentSource)(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key) if delivery else _gone(run))
         if run.replying:
             return ReplySource(path, repo.get("bots", []), run.review_findings)
         if run.fixing:
@@ -367,6 +368,9 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
     if wants_review or "rounds" in settings:
         run.wants_review, run.edit_rounds = wants_review, settings.get("rounds", run.edit_rounds)
         engine.save(run)
+    if cfg["repos"][name].get("second_check") and not (cell or analysing):  # a repo's own pipeline has no cell to hold the risk
+        run.risk = risk_of(engine, cfg, name, key)[0]
+        engine.save(run)
     engine.store.event(run, "profiled", cell=cell, size=size, sized_by=by, risk=risk, rated_by=rated_by, decided=decided, floor=floor)
     return run
 
@@ -428,6 +432,20 @@ def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run
     engine.save(delivery)
     source = IndependentSource(path, lambda: make_source(name, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key))
     run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, delivery.pr), independent=True)
+    engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)
+    return run
+
+def begin_check(engine: Engine, cfg: dict[str, Any], delivery: Run, head: str) -> Run:
+    """The second check of one commit of a delivery: a fresh agent, in a checkout of its own, that is refused every push and write to GitHub."""
+    name = delivery.repo
+    repo = cfg["repos"][name]
+    path = Path(repo["path"]).expanduser()
+    key = f"check-{delivery.key}"
+    if engine.store.exists(name, key) and not engine.store.load(name, key).check_of:
+        raise Park(f"The second check of {delivery.key} needs the run name {key}, which another run has.")
+    source = CheckSource(path, lambda: make_source(name, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key))
+    pipeline = load("second-check", path, name)
+    run = engine.start(name, key, path, delivery.base, pipeline, source, restart=engine.store.exists(name, key), commands=repo.get("commands"), independent=True, check_of=delivery.key, commit=head)
     engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)
     return run
 

@@ -21,6 +21,9 @@ ADDRESSED = re.compile(rf"^[-*] +(F\d+) +(?:{WHERE} +)?(fixed|withdrawn|disputed
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
 SMALL_FIX = re.compile(r"^[-*\s]*[*`]*Small fix:[*`]*\s*yes[*`.\s]*$", re.IGNORECASE)
 VERDICT = re.compile(r"^VERDICT: ([A-Z_]+)\s*$", re.MULTILINE)
+# A line that reads as a verdict, or as a blocking fault, however it's marked up.
+VERDICT_SHAPED = re.compile(r"^[\s>#*_`+-]*VERDICT\b", re.IGNORECASE)
+BLOCKING_SHAPED = re.compile(r"^[^A-Za-z0-9]*(?:\d+[.)][^A-Za-z0-9]*)?blocking\b", re.IGNORECASE)
 BRIEF_LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|What|Why|Background|Bottom line|Ask):\*{0,2}\s*(.+)$")
 
 
@@ -124,6 +127,21 @@ def findings(text: str) -> list[dict[str, str]] | None:
     """What's under `## Findings`: each one's id, kind, summary, location and what was last tried. The reviewer writes this by hand, so no section or anything odd means none are known, which isn't the same as none."""
     parsed = _parsed(text)
     return None if parsed is None else [finding for _, finding in parsed[0]]
+
+
+def check_verdict(text: str) -> str:
+    """The `SAFE` or `NOT_SAFE` of a second check's report, or nothing where it leaves room for doubt."""
+    lines = text.splitlines()
+    code = fenced(lines)
+    said = [line for number, line in enumerate(lines) if number not in code and VERDICT_SHAPED.match(line)]
+    if len(said) != 1 or (parsed := _parsed(text)) is None or not (given := VERDICT.fullmatch(said[0])) or given[1] not in ("SAFE", "NOT_SAFE"):
+        return ""
+    found, end = parsed
+    start = next(number for number, level, words in headings(lines) or [] if level == 2 and words.lower() == "findings")
+    own = {number for number, _ in found}
+    loose = any(line.strip() and not line.startswith("VERDICT:") for line in lines[start + 1 : min(own, default=end)])
+    unfiled = any(BLOCKING_SHAPED.match(lines[number]) for number in range(start + 1, end) if number not in code and number not in own)
+    return "" if loose or unfiled else given[1]
 
 
 def addressed(text: str) -> dict[str, tuple[str, str]]:
