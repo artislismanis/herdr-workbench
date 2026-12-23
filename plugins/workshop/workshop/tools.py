@@ -49,6 +49,7 @@ USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
 COMPARE_TIMEOUT = 60
 # 100 reviews, as each reply you make to a thread is a review too.
+WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")  # the author_association of someone with a part in the repo
 APPROVAL_REVIEWS = "reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } }"
 APPROVALS_QUERY = f"query($url: URI!) {{ resource(url: $url) {{ ... on PullRequest {{ author {{ login }} {APPROVAL_REVIEWS} }} }} }}"
 COPILOT ="""query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
@@ -1430,7 +1431,7 @@ class Tools:
         """The tickets GitHub says the PR closes, by number, with the labels of each. Raises where one is in another repo, there are more than it lists, or the PR comes from someone with no part in the repo, as anyone can write "closes" on theirs."""
         query = "query($url:URI!){resource(url:$url){...on PullRequest{authorAssociation baseRepository{nameWithOwner} closingIssuesReferences(first:50){totalCount nodes{number repository{nameWithOwner} labels(first:100){nodes{name}}}}}}}"
         pr = run_json("gh", "api", "graphql", "-f", f"url={url}", "-f", f"query={query}")["data"]["resource"]
-        if pr["authorAssociation"] not in ("OWNER", "MEMBER", "COLLABORATOR"):
+        if pr["authorAssociation"] not in WRITERS:
             raise ToolError(f"{url} waits for you: its author has no part in the repo.")
         issues = pr["closingIssuesReferences"]
         if issues["totalCount"] > len(issues["nodes"]) or any(issue["repository"] != pr["baseRepository"] for issue in issues["nodes"]):
