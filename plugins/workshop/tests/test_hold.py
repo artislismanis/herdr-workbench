@@ -16,7 +16,7 @@ import test_asks  # noqa: E402
 import test_focus  # noqa: E402
 import test_lead  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
-from fakes import Case, to_draft  # noqa: E402
+from fakes import Case, stacked_on_a_conflict, to_draft  # noqa: E402
 from workshop import lead, tick  # noqa: E402
 from workshop.features import asks, hold  # noqa: E402
 from workshop.launch import set_room, state_root  # noqa: E402
@@ -112,6 +112,28 @@ class Ticks(Case):
                     tick.ask_lead(self.engine, {}, found)
                     self.assertEqual(self.load(run).status, run.status)
                     self.assertFalse((self.engine.store.files(run) / lead.LEAD).exists())
+
+    def test_a_conflict_below_leaves_the_stop(self):
+        for way in ("question_on", "held"):
+            for stop in ("plain", "waiting"):
+                with self.subTest(way=way, stop=stop):
+                    self.setUp()
+                    run = getattr(self, stop)()
+                    getattr(self, way)(run)
+                    held = self.load(run).hold_reason
+                    stacked_on_a_conflict(self, run)
+                    tick.restack_all(self.engine)
+                    found = self.load(run)
+                    self.assertEqual((found.status, found.reason, found.hold_reason), (run.status, run.reason, held))
+
+    def test_a_clean_move_keeps_the_hold(self):
+        run = self.plain()
+        self.held(run)
+        stacked_on_a_conflict(self, run)
+        self.tools.conflict = False
+        tick.restack_all(self.engine)
+        found = self.load(run)
+        self.assertEqual((found.status, found.hold_reason, found.below_head), ("parked", "Design is open", "new"))
 
     def test_resume_leaves_it_too(self):
         for way in ("question_on", "held"):

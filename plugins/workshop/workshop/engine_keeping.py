@@ -48,6 +48,10 @@ class Keeping:
                 if merged:
                     self.tools.retarget(work, run.pr, onto)  # GitHub does it when the branch below is deleted, but not every repo deletes it
         except Conflict:
+            from .lead import yours  # here, as lead.py imports engine.py, which imports this file
+
+            if yours(self, run):  # the branch catches up once you act
+                return run
             self._resolve(run, onto, (layer, was, tip, merged))
             return run
         except STOPS as failed:

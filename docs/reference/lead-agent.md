@@ -73,7 +73,7 @@ A run stops when `ai-review` says `CHANGES_NEEDED` after its last round. With `f
 It retries where the report allows a pass too, as it never passes a review. Each retry gives a fresh set of rounds. The run budget still holds.
 
 - It does this twice for a run, and your own retries don't count.
-- A high-risk run gets no look and no retry, so the stop stays yours. A run is high-risk where its cell ends in `-high`. So is one whose rating or ticket label is `high`. Where nothing says `high` and the ticket can't be read, the tick asks again.
+- A high-risk run gets no look and no retry, so the stop stays yours. Such a run also waits for you on a conflict with the PR below. A run is high-risk where its cell ends in `-high`. So is one whose rating or ticket label is `high`. Where nothing says `high` and the ticket can't be read, the tick asks again.
 - It leaves you a stop with a finding on scope or design. The same goes for a report it can't read findings in. The board says why.
 - Each retry logs `lead_retried`, and `lead_acted` with `act` as `fix`.
 - You still clear a stop at a round cap in `security`, `proof`, `qa`, `ci` or `reply`.

@@ -140,10 +140,27 @@ def stopped(run: Run) -> str:
 
 def capped(engine: Engine, run: Run) -> str:
     """The stop at `ai-review`'s round cap, where `fix` in `[lead] act` lets the lead agent send it back."""
+    return run.reason if "fix" in engine.acts and at_cap(run) else ""
+
+
+def at_cap(run: Run) -> bool:
     step = run.current
-    if run.status != "parked" or "fix" not in engine.acts or step is None or step["id"] != "ai-review" or not run.reason.startswith(CAP):
-        return ""
-    return run.reason
+    return run.status == "parked" and step is not None and step["id"] == "ai-review" and run.reason.startswith(CAP)
+
+
+def yours(engine: Engine, run: Run) -> bool:
+    """Whether only you may set this stop going: a decision about it is open, or it is high-risk at the cap."""
+    if run.status not in ("parked", "waiting"):
+        return False
+    if set_aside(engine, run):
+        return True
+    if not at_cap(run):
+        return False
+    try:
+        return bool(engine.high_risk(run)[0])
+    except STOPS as failed:  # unknown isn't low
+        engine.store.event(run, "check_failed", reason=f"restack: {failed}")
+        return True
 
 
 def parks(engine: Engine, run: Run) -> int:

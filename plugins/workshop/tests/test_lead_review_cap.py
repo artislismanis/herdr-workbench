@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_lead  # noqa: E402
-from fakes import Case, to_draft  # noqa: E402
+from fakes import Case, stacked_on_a_conflict, to_draft  # noqa: E402
 
 from workshop import lead, stopcards, tick  # noqa: E402
 from workshop.boardview import heading  # noqa: E402
@@ -108,6 +108,18 @@ class Capped(Case):
                 run = self.engine.store.load(run.repo, run.key)
                 self.assertEqual(heading(run), "Needs you")
                 self.assertTrue(stopcards.cards(self.engine, run)[0].options)
+
+    def test_a_conflict_below_leaves_a_high_risk_run_stopped(self):
+        for way, risk in {"high": mock.Mock(return_value="high"), "unreadable ticket": mock.Mock(side_effect=ToolError("Jira is down")), "low": mock.Mock(return_value="low")}.items():
+            for acts in ({"fix"}, set()):
+                with self.subTest(way=way, acts=acts):
+                    self.setUp()
+                    run = self.at_cap()
+                    self.engine.acts, self.engine.risk_for = frozenset(acts), risk
+                    stacked_on_a_conflict(self, run)
+                    tick.restack_all(self.engine)
+                    status = "running" if way == "low" else "parked"
+                    self.assertEqual(self.engine.store.load(run.repo, run.key).status, status)
 
     def test_a_run_an_open_question_names_is_left(self):
         run = self.at_cap()
