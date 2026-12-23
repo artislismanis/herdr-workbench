@@ -481,7 +481,7 @@ CHECK_VERBS = ("tee", "mv", "rm", "truncate", "dd", "cp", "rsync", "ln", "instal
 
 
 def _check_bash(name: str) -> list[str]:
-    """Few and loose, as a one-off call takes them on its command line: features/second_check.md."""
+    """Few and loose, as auto mode limits the size of the rules: features/second_check.md."""
     return [f"Bash(*>*{name}*)", *(f"Bash({verb} *{name}*)" for verb in CHECK_VERBS), *(f"Bash({verb}*{name}*)" for verb in ("sed -i*", "sed * -i*"))]
 
 
@@ -595,7 +595,7 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_fo
         *(f"Edit(/{file})" for file in files),
         # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
         *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json", f"{etags.FOLDER}/**", f"runs/*/{ticket_copy.FILE}")),
-        # Any command that names a saved answer or a copy of a ticket, however the path starts. Short, as the settings of a one-off call have a size limit.
+        # Any command that names a saved answer or a copy of a ticket, however the path starts. Short, as auto mode limits the size of the rules.
         *(f"Bash(*workshop/{name})" for name in (f"{etags.FOLDER}/*", etags.FOLDER, f"{etags.FOLDER} *", f"runs/*/{ticket_copy.FILE}*")),
         *(rule for folder in _widest(folders) for rule in _state_bash(folder, True, checks)),
         *(rule for file in _widest(files) for rule in _state_bash(file, False, checks)),
@@ -624,7 +624,7 @@ def _unmarked() -> dict[str, tuple[str, ...]]:
 
 
 def behind_suite(rules: Iterable[str]) -> list[str]:
-    """Deny rules, and a form behind `workshop suite` for each on `uv run` or `uvx`, two starts it accepts that run any program. One form for both, as settings on a command line have a size limit."""
+    """Deny rules, and a form behind `workshop suite` for each on `uv run` or `uvx`, two starts it accepts that run any program. One form for both, as auto mode limits the size of the rules."""
     rules = list(rules)
     return list(dict.fromkeys([*rules, *(f"Bash(*workshop suite *uv*{rule.partition('*')[2]}" for rule in rules if rule.startswith(("Bash(uv run *", "Bash(uvx *")))]))
 
@@ -2278,10 +2278,10 @@ class Tools:
     def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0, writes: bool = False, tags: dict[str, str] | None = None) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here. Tags tell a collector whose spend it is."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
-        settings = agent_settings(bases=False)  # on the command line below, where one argument holds 128 KiB
+        settings = agent_settings(bases=False)  # less the rules on bases: docs/reference/safety.md
         if any(t.startswith("mcp__") for t in tools):
             settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}, "hooks": settings["hooks"]}
-        # Through the environment, as settings given here go on the command line, where ps shows them.
+        # Through the environment, so no file holds the token.
         env = token_env(self.agent_token) if writes else self.env_for(True)  # a publisher writes, so it keeps the builder's
         env = clean_env(env)
         if tags:  # in the settings, as the env block of your own settings beats the process environment
@@ -2291,8 +2291,15 @@ class Tools:
         cap = ["--max-budget-usd", str(max_usd)] if max_usd else []
         # Your own settings can allow more than a call asks for, so a call that reads a checkout has no other tools at all.
         only = ["--tools", ",".join(tools)] if add_dirs and tools else []
+        # In a file, as Linux allows 128 KiB for one argument. A name of its own, as calls can overlap.
+        flag = state_root() / "agent-settings" / f"one-off-{uuid.uuid4().hex}.json"
         try:
-            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                write_private(flag, json.dumps(settings))
+                done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", str(flag), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
+            finally:
+                flag.unlink(missing_ok=True)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         try:

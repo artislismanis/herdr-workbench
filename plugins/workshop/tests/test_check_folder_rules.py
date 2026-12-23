@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from test_one_off_settings import reading  # noqa: E402
 from workshop import livecheck, tools  # noqa: E402
 from workshop.pipeline import blocks, state_root  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -144,10 +145,9 @@ class Folders(unittest.TestCase):
                 found[name] = json.loads((home / ".claude" / "settings.local.json").read_text())
             Tools().talk("p1", self.own, "hello")
         found["talk"] = json.loads((self.own / "talk-settings.json").read_text())
-        with mock.patch("workshop.tools.subprocess.run", return_value=mock.Mock(stdout='{"is_error": true}')) as called, self.assertRaises(ToolError):
-            Tools().claude("hello", "haiku", [])  # only the command line is read here
-        argv = called.call_args.args[0]
-        found["one-off"] = json.loads(argv[argv.index("--settings") + 1])
+        with reading(mock.Mock(stdout='{"is_error": true}')) as (_, one_off), self.assertRaises(ToolError):
+            Tools().claude("hello", "haiku", [])
+        found["one-off"] = one_off[-1]
         for name, settings in found.items():
             with self.subTest(name):
                 self.assert_kept_out(settings)

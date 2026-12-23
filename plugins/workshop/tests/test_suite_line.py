@@ -1,6 +1,5 @@
 import isolation  # noqa: F401
 import collections
-import json
 import os
 import shlex
 import shutil
@@ -180,12 +179,6 @@ class Line(unittest.TestCase):
             self.assertFalse(workshop_tools.refuses_acting("workshop suite -- uv run workshop approve 1"))
         self.assertEqual([rule for rule in deny if "workshop approve" in rule], [])
         self.assertIn("Bash(*workshop suite *uv*killall*)", deny)
-
-    def test_the_deny_list_of_a_single_call_fits_one_argument(self):
-        with mock.patch.dict(os.environ, {"HOME": "/home/someone"}):
-            for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "WORKSHOP_CONFIG"):
-                os.environ.pop(name, None)
-            self.assertLess(len(json.dumps(agent_settings(bases=False))), 128 * 1024)
 
     def test_a_wait_counts_for_its_worktree_even_where_it_was_killed(self):
         work, began = self.tmp / "work", time.time()

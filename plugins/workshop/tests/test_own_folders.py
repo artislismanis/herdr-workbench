@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_one_off_settings import reading  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
 from workshop.tools import Tools, agent_settings, launch_profile  # noqa: E402
 
@@ -216,12 +217,10 @@ class EveryLaunch(Folders):
         self.assert_guarded(*(json.loads((lead / ".claude" / name).read_text()) for name in ("settings.flag.json", "settings.local.json")), prepare=True)
 
     def test_a_single_call_with_or_without_a_connector(self):
-        done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
         for tools in (["Read"], ["mcp__slack__search"]):
-            with mock.patch("subprocess.run", return_value=done) as called:
+            with reading() as (_, found):
                 Tools().claude("hi", "haiku", tools)
-            argv = called.call_args.args[0]
-            settings = json.loads(argv[argv.index("--settings") + 1])
+            settings = found[-1]
             self.assert_guarded(settings)
             self.assertEqual("mcp__*" in settings["permissions"]["deny"], tools == ["Read"])  # or the connector it needs is cut off
             self.assertEqual("allowedMcpServers" in settings, tools == ["Read"])
