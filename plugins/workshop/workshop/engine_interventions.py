@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge, files_of, holding, sharing
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge, files_of, holding, no_rule, sharing
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -235,7 +235,7 @@ class Interventions:
                 self._park(run, str(stop))
                 self.save(run)
                 return run
-        if step["kind"] == "proof" or step["id"] == "qa" and run.on_a_pr and not run.reviewing:  # by step, or a later one's pass would wave these
+        if step["kind"] == "proof" or step["id"] == "qa" and (run.on_a_pr or run.base_tip) and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
         if step["kind"] == "proof":
             run.passed_lines, run.hidden_red = run.passed_lines + [line | {"note": note} for line in run.hidden_red], []
@@ -423,7 +423,7 @@ class Interventions:
         if run.merged_by or run.deployed:
             return []
         end = len(run.pipeline["steps"]) if self.delivered(run) else run.step
-        return [s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"]
+        return list(dict.fromkeys(s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"))
 
     def reject(self, run: Run, note: str, to: str = "") -> Run:
         if run.analysing and not to and note.strip().lower().startswith(PLACES_ANSWER):  # the one typed answer at the report's gate that isn't a no
@@ -444,7 +444,7 @@ class Interventions:
         self._new_guidance(run)
         run.status, run.reason = "running", ""
         try:
-            if rule := step.get("then", {}).get("FAILED" if step["kind"] == "ci" else "REJECTED"):
+            if rule := no_rule(run, step):
                 self._follow(run, step, rule, "REJECTED", "See the ticket.")
             else:
                 raise Park(f"Rejected at {step['id']}: {note}")

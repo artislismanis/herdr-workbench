@@ -472,7 +472,7 @@ class Steps:
             self._finding_tests(run, step)
             return
         if run.phase == "":
-            if qa and run.on_a_pr and not run.reviewing and self._block_weakened(run, step):
+            if qa and (run.on_a_pr or run.base_tip) and not run.reviewing and self._block_weakened(run, step):
                 return
             if not run.commands.get(step["id"]):
                 if qa and self._tests_due(run):
@@ -980,6 +980,10 @@ class Steps:
             spent.pop("setup_tokens", None)
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
         self._log_hidden_touched(run, step, since, until)
+        for call, tool, kind in self.tools.denied_calls(Path(run.worktree), since, until):
+            if call not in run.denied_seen:
+                run.denied_seen.append(call)
+                self.store.event(run, "denied", step=step["id"], tool=tool, kind=kind)
 
     def _log_hidden_touched(self, run: Run, step: dict[str, Any], since: float, until: float) -> None:
         """A flag for the person where this round's agent reached the hidden tests. Not for their writer, and not once proof has copied them in, as they're meant to be read there."""

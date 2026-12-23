@@ -21,7 +21,7 @@ from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .engine_base import BASES, MERGING
+from .engine_base import BASES, MERGING, no_rule
 from .pipeline import RISKS
 from .where import WHERE
 from .prs import FAILING
@@ -811,7 +811,7 @@ class Board:
         step = run.current or {}
         if run.status != "waiting" or step.get("kind") not in ("gate", "ci") or step.get("proposals"):
             return None
-        usual = step.get("then", {}).get("FAILED" if step["kind"] == "ci" else "REJECTED", {}).get("goto", "")
+        usual = no_rule(run, step).get("goto", "")
         others = [target for target in self.engine.targets(run) if target != usual] if usual else []
         if not others:
             return None
