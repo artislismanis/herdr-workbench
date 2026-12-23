@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge, files_of, holding, no_rule, sharing, spoken
+from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, delivers, drop_merge, files_of, holding, no_rule, sharing, spoken, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -416,6 +416,8 @@ class Interventions:
         run.status, run.reason = "running", ""
         self.store.event(run, "step", step=step["id"], state="done", verdict="APPROVED", **self._peak_context(run, step))
         run.step, run.phase = run.step + 1, ""
+        if delivers(run) and any(s["id"] == "tasks" for s in run.pipeline["steps"]) and unbuilt(self.store, run):
+            run.files_due = True  # it held nothing at the gate, so others can be building its files
         self.store.event(run, "approved")
         self.save(run)
         return self.advance(run)
@@ -751,6 +753,8 @@ class Interventions:
                 lines.append(f"Read: {facts['report']}")
         elif run.your_turn:
             lines.append(f"Your turn: it's waiting for you in herdr workspace {run.key}.")
+        elif run.on_hold:
+            lines.append(f"Held: {run.reason}")
         elif run.held:
             lines.append(f"Held: {run.held} The next tick after it clears carries on.")
         elif run.phase == "prompted":
