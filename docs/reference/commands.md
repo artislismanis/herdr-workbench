@@ -97,7 +97,7 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop resume`: Carries on a stopped run at the same step, with no note.
 
-`workshop retry`: Runs a stopped step again. A note, if you give one, guides it. Where a talk has your yes and the write to the ticket failed, a retry with no note finishes that write from the saved report. With a note, the talk goes on, and nothing is written until your next yes.
+`workshop retry`: Runs a stopped step again. A note, if you give one, guides it. Where a talk has your yes and the write to the ticket failed, a retry with no note finishes that write from the saved report. With a note, the talk goes on, and nothing is written until your next yes. A retry accepts [changed hooks](safety.md#safety) only where it [counts as yours](../../plugins/workshop/workshop/features/without_me.md#how-workshop-knows-a-command-is-yours).
 
 `workshop retry --to`: [Sends a stopped run back](../how-to/send-work-back.md#sending-work-back) to an earlier step, such as `acceptance-tests` from a `proof` stop.
 

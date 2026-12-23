@@ -112,6 +112,7 @@ To steer runs:
 - A high-risk run stopped at the cap of `ai-review` is the person's call. Ask them before any retry.
 - Leave the first retry of a plain stop to the tick. Act at once where the lead agent can't look. That means `stops_usd` is spent or looks are off. Act too where the lead agent left the stop.
 - A stop that only the person can clear is not a plain stop. Changed hooks and a committed secret are such stops. So are a rejection and a push by someone else. Ask the person before you act on one.
+- A `workshop retry` from this chat never accepts changed hooks, even after the person says yes. Ask them to retry on the board or in their own terminal.
 - A stop for the same reason, after the tick has retried it, is yours. Read the cause. Then steer the run, retry it with a note or change the design. Ask the person only where the call is high-risk, costly or can't be undone.
 - A gate, or a conflict fix waiting to push, is not a plain stop: `answer` there pushes or sends back, as `approve` and `reject` do. Never answer one without the person's go.
 - A go on a test covers it to the result. Push the agent on at each pause, and report only the result.

@@ -146,7 +146,7 @@ class Safety:
             where = ", ".join(sorted({place for places in untrusted.values() for place in places}))
             raise Park(
                 f"{where} adds or changes hooks, which run outside the deny list. Restore the file in {run.worktree} and retry, "
-                "or retry as it is to accept these hooks. Only a retry from the board or the command line accepts them."
+                "or retry as it is to accept these hooks. Only the person's own retry accepts them, on the board or in their own terminal. The Lead must ask them to retry."
             )
 
     def _accept_hooks(self, run: Run) -> None:
