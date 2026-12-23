@@ -11,7 +11,7 @@ from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
 from .review import proposed_places, verdicts
-from .shell import Unanswered
+from .shell import Unanswered, limited_by
 from .store import Run, run_fields
 
 
@@ -332,6 +332,7 @@ class Interventions:
 
     def _drop(self, run: Run, reason: str, person: bool) -> Run:
         run.queued_at, run.queued_prompt = 0.0, ""
+        self._end_github_wait(run)
         self._rearm(run)
         if person:
             self._intervened(run, "drop")
@@ -558,6 +559,7 @@ class Interventions:
             run.end_hold()
             run.deadline_from, run.agent_seen, run.stalled = 0.0, "", False
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
+        self._end_github_wait(run)
         run.sent_to(at)
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         if not go:  # features/note.md, "A note cut short can leave the run stopped"
@@ -679,19 +681,33 @@ class Interventions:
         self._move(run, "working")
         try:
             self._look_alikes(run)
-            head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
-            if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
-                self._push_ci(run, theirs=True)
-            else:
-                if head != self.tools.head(work):
-                    self._move_to(run, work, head)
-                else:
-                    run.started_at, run.watch_until = self.clock(), 0.0
-                run.phase = "pushed"
+            seen = self.tools.remote_tip(Path(run.worktree), run.branch)  # read first, as a refused call takes a while
+            self._take_head(run)
         except (Park, *STOPS) as stop:
-            self._park(run, str(stop))
+            if limit := limited_by(stop):
+                run.head_owed = seen
+                self._wait_for_github(run, limit)
+            else:
+                self._park(run, str(stop))
         self.save(run)
         return self.advance(run)
+
+    def _take_head(self, run: Run) -> None:
+        self._look_alikes(run)
+        head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
+        if seen := run.head_owed:  # the wait gave others time to push
+            for sha in (head, self.tools.remote_tip(work, run.branch)):
+                if not self._workshops_update(run, sha, lambda found: found == seen):
+                    raise Park(f"The PR's head is {sha[:7]}, which wasn't there when you answered, so {MOVED}. Nothing was pushed. Look before going on.")
+        if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
+            self._push_ci(run, theirs=True)
+        else:
+            if head != self.tools.head(work):
+                self._move_to(run, work, head)
+            else:
+                run.started_at, run.watch_until = self.clock(), 0.0
+            run.phase = "pushed"
+        run.head_owed = ""
 
     def talk(self, run: Run) -> str:
         """Opens Claude beside the stopped run, briefed on why it stopped, in a pane of its own: the run's agent pane is never borrowed. The run stays stopped, and you still answer it."""

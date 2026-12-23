@@ -18,7 +18,7 @@ from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROO
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
-from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
 from .sources import Source, Ticket
 from .store import Run
 from .tools import HUNG, PREFLIGHT_SECONDS, denied_label, launch_profile
@@ -350,7 +350,7 @@ class Steps:
     def _agent(self, run: Run, step: dict[str, Any]) -> None:
         from .features import note as guidance  # here, as `workshop update` loads no feature file
 
-        if run.phase == "finished":  # the agent is done and you said yes: only the write to the ticket is left
+        if run.phase in ("finished", "signed"):  # the agent is done and you said yes: only the write to the ticket is left
             self._agent_finished(run, step)
             return
         if run.phase == "":
@@ -1010,7 +1010,8 @@ class Steps:
         return lines
 
     def _agent_finished(self, run: Run, step: dict[str, Any]) -> None:
-        if run.phase != "finished":
+        signed = run.phase == "signed"
+        if not signed and run.phase != "finished":
             self._agent_done(run, step)
             if run.phase:  # it asked something, or was sent back for its brief
                 return
@@ -1050,19 +1051,24 @@ class Steps:
         elif step["id"] == OUTLINE:  # nothing reaches the ticket until the join
             run.phase = "finished"  # an outline fixed by hand resumes here, not with a fresh agent
             self._add_topics(run)
-        elif step.get("interactive") and "section" in step:  # your yes was in the talk, and it only writes one once you've given it
+        elif step.get("interactive") and "section" in step and not signed:  # your yes was in the talk, and it only writes one once you've given it
             run.phase = "finished"  # a failed write resumes here, not with a fresh agent
             self._sign_off(run, step)
+            signed = True
         run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
         # A step sent back for red CI has no verdicts of its own, so the report is read for it.
         if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI and verdicts(report.read_text(encoding="utf-8"))[-1:] == ["RERUN"]:
             run.rerun_red = self.tools.head(Path(run.worktree))
-        if step["id"] == "after-merge":
-            self._open_fix_pr(run, report)
-        for name, module in features.having("step_finished").items():
-            self._feature_hook(run, name, "step_finished", partial(module.step_finished, self, run, step))
-        self._record_attempt(run, step)
-        self._step_done(run, step, report, verdict)
+        try:
+            if step["id"] == "after-merge":
+                self._open_fix_pr(run, report)
+            for name, module in features.having("step_finished").items():
+                self._feature_hook(run, name, "step_finished", partial(module.step_finished, self, run, step))
+            self._record_attempt(run, step)
+            self._step_done(run, step, report, verdict)
+        except Limited:
+            run.phase = "signed" if signed else "finished"  # its agent has gone, so the wait resumes from its report
+            raise
 
     def _check_left(self, run: Run, step: dict[str, Any]) -> None:
         """Stops the run where a step changed a lockfile or left a process running. Before its agent is let go, as that can end what it started."""

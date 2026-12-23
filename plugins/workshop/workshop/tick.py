@@ -21,7 +21,7 @@ from .pipeline import PipelineError
 from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
-from .shell import ToolError, dns_failure, hosts
+from .shell import ToolError, dns_failure, hosts, limited_by
 from .sources import ReplySource, failures, for_key, make_source, needs_labels
 from .store import HERDR, SNAPSHOT, Run, read_state
 from .tools import owner_repo
@@ -600,6 +600,7 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
 
 def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, str, dict[str, Any]]] | None = None, looked: list[Look] | None = None, batch: Batch | None = None) -> None:
     """Move every run on, then start ready tickets while there's room. Polling costs no tokens, except the lead agent's look at a new question or stop. Given what the lead agent found outside the lock, the chat check ran there too."""
+    engine.github_meter().probes = True  # one read a tick: features/github_limit.md
     engine.acts = acts_of(cfg)
     set_room(engine, cfg)
     engine.retry_writes()
@@ -644,7 +645,7 @@ def in_turn(engine: Engine, cfg: dict[str, Any], skipped: dict[str, str]) -> tup
         try:
             keys = engine.in_order(name, source.ready())
         except STOPS as failed:
-            broken, skipped[f"{name}/queue"] = broken or failed, str(failed)
+            broken, skipped[f"{name}/queue"] = broken or (None if limited_by(failed) else failed), str(failed)  # a used-up limit fails no tick
             continue
         # A repo with several sources notes each that failed, and starts from the rest.
         skipped |= {f"{name}/{prefix}": why for prefix, why in failures(source).items()}

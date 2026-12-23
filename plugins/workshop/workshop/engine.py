@@ -5,6 +5,7 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -30,7 +31,7 @@ from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .publishers import LINKS, publish
 from .review import decisions, proposed_places
-from .shell import Offline, Unanswered
+from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
@@ -104,6 +105,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent, together=True)
         if old:
+            self._end_github_wait(old)  # the new run starts with none of it
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
             run.below_head = below_head
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
@@ -157,14 +159,25 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._post(run, "Started an analysis. The report comes here when it's done." if run.analysing else f"Started, on branch workshop/{slug(key)}" + (f", on top of the PR for {below}." if below else "."))
         return self.advance(run)
 
+    def github_meter(self) -> Any:
+        """The wait for GitHub's limit, on this store and clock. A run can be moved with no command line to set one up."""
+        from .features import github_limit  # here, as `workshop update` loads no feature file
+
+        return github_limit.attach(self.store.root, self.clock)
+
+    @calling("step")
     def advance(self, run: Run) -> Run:
         """Move a run as far as it can go now. Parked and finished runs stay put."""
+        self.github_meter()
         from .features import note as guidance  # here, as `workshop update` loads no feature file
 
         while run.status == "running":
-            if run.queued_at or run.wake_at > self.clock():
+            if run.queued_at or run.wake_at > self.clock() or run.github_until > self.clock() and github_held():
                 break
             run.wake_at = 0.0
+            if run.github_until:
+                run.github_until, run.held = 0.0, ""
+                self.store.event(run, "held", reason="")
             # A proof that stopped partway may have left the base's files, so they go back before anything reads them.
             if run.proof_laid and not run.phase.startswith("proof-") and run.worktree and Path(run.worktree).is_dir():
                 try:
@@ -181,7 +194,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                         continue
                     self._finish(run)
                 except (Park, *STOPS) as stop:
-                    self._park(run, str(stop))
+                    if limit := limited_by(stop):
+                        self._wait_for_github(run, limit)
+                    else:
+                        self._park(run, str(stop))
                     self.save(run)
                 break
             if run.underway != run.step:
@@ -241,7 +257,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self.store.event(run, "unanswered", step=step["id"], reason=str(stop))
                 break
             except Offline as stop:
-                if self._repeats_nothing(run, step):
+                if self._repeats_nothing(run, step) and not isinstance(stop, Limited):
                     self.store.event(run, "offline", step=step["id"], reason=str(stop))  # the next tick tries again
                 else:
                     self._stopped(run, step, f"{step['id']} failed: {stop}")
@@ -252,7 +268,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if (run.step, run.phase) != before or run.status != "running":
                 run.open_checked = -1  # a step that starts again asks again
             self.save(run)
-            if (run.step, run.phase) == before:
+            if (run.step, run.phase) == before or run.github_until:  # a wait set just now ends this pass
                 break
         return run
 
@@ -266,6 +282,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 return False
             return not (run.pr and self.tools.pr_state(run.pr)["state"] == "MERGED")  # a merged PR closes its own ticket, and that run has still to land
         except STOPS as failed:
+            if isinstance(failed, Limited):
+                run.open_checked = -1  # or the step would go on after the wait without this check
             self.store.event(run, "check_failed", reason=str(failed))
             return False
 
@@ -611,9 +629,23 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self.store.event(run, "published", place=place, publisher=name.strip(), link=link)
         return links, missed
 
+    def _wait_for_github(self, run: Run, limit: Limited) -> None:
+        """The run stays `running` in its phase, and holds its slot."""
+        run.github_until = max(limit.until, self.clock())
+        run.held = f"GitHub's hourly limit holds it, until {datetime.fromtimestamp(run.github_until):%H:%M} at the latest."
+        self.store.event(run, "held", reason=run.held)
+
+    def _end_github_wait(self, run: Run) -> None:
+        """Ends the whole wait, as each way off a step must: features/github_limit.md."""
+        if run.held or run.github_until:  # or `status` would give the wait over why it stopped
+            run.held, run.github_until = "", 0.0
+            self.store.event(run, "held", reason="")
+        run.head_owed, run.ci_owed = "", False
+
     def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
+        self._end_github_wait(run)
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)

@@ -152,6 +152,11 @@ class Run:
     budget_told: bool = False  # you've had this allowance's 80% notice
     budget_spent_told: bool = False  # you've had this allowance's 100% notice, where the budget only warns
     resumes_at: float = 0.0  # set while a step the usage limit cut off waits for the reset
+    signed: str = ""  # the sign-off last commented on the ticket, so it isn't commented twice
+    github_until: float = 0.0  # set while a step waits for GitHub's hourly limit: features/github_limit.md
+    unlinked: str = ""  # a part of a split whose issue exists and whose links aren't made yet
+    head_owed: str = ""  # the PR's head at an answer the limit held, until it's carried out
+    ci_owed: bool = False  # a push is out and its ci command waits for that limit
     cut_step: str = ""  # the step that has had its one retry after a cut-off
     adr_note: str = ""  # what the builder is told once workshop has committed the agreed glossary and ADRs, which it does once
     pane_mark: str = ""  # a fingerprint of the agent's pane and branch head, last read while herdr said it was working
