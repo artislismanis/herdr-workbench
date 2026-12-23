@@ -88,14 +88,14 @@ def decide(health: dict[str, Any], entry: dict[str, Any], facts: Facts, waiting:
     if facts.stacked and health["mergeable"] == "CONFLICTING":
         return "", ""
     # A conflict goes first, as CI may not run on a PR that has one.
-    issue = "conflict" if health["mergeable"] == "CONFLICTING" else "ci" if checks == "failed" else ""
+    issue = "conflict" if health["mergeable"] == "CONFLICTING" else "ci" if checks == "failed" and not facts.red_passed else ""
     if not issue:
         # A reply waits for a PR with neither, as a fix can change what the comments are about.
         for thread in waiting or {}:
             if entry.get("tries", {}).get(thread, 0) >= REPLIES:
                 return "held", thread
         return "reply" if waiting and not facts.replying else "", ""
-    if entry["tried"].get(issue) == health["head"] or issue == "ci" and facts.red_passed:
+    if entry["tried"].get(issue) == health["head"]:
         return "", ""
     if len(entry["pushes"].get(issue, [])) >= PUSHES:
         return "spent", issue

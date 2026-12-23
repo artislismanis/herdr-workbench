@@ -836,6 +836,13 @@ class Watching(unittest.TestCase):
         self.assertEqual(len(self.look()), 2)
         self.assertEqual(self.logged(), [("watching", "")])
 
+    def test_a_comment_gets_a_reply_beside_a_red_check_ci_passed(self):
+        self.tools.required = ["needed"]
+        self.save("7", left_red={self.tools.heads[0]: ["Failed, though main doesn't require it: test"]})
+        self.assertEqual(self.look(), [])
+        self.comment(1)
+        self.assertEqual(self.look(), [("reply", self.URL)])
+
     def test_a_dropped_fix_isnt_started_again_until_the_pr_moves(self):
         self.look()
         self.tools.heads = ["pushed"]  # by the fix, which then stopped for you
