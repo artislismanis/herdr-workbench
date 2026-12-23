@@ -11,9 +11,11 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
-from workshop import etags, shell, updates
+from workshop import etags, shell, updates, without_me
+from workshop.engine_base import Park
 from workshop.features.github_limit import Meter
 from workshop.shell import Limited, Offline, ToolError
 from workshop.sources import GitHubSource
@@ -121,6 +123,24 @@ class Etags(unittest.TestCase):
         self.assertEqual((shown(), decides()), ((["9"], ["SUCCESS"]), live))
         with mock.patch("workshop.updates.github_repo", return_value="o/r"), self.assertRaisesRegex(ToolError, "red check: test"):
             updates.guard_checks(Tools(), self.root, "abc")
+
+    def test_a_changed_risk_in_a_saved_answer_starts_and_merges_nothing(self):
+        risky = issue(2, labels=[{"name": "size-s"}, {"name": "risk-high"}])
+        self.answer(READY, [])
+        self.answer(f"{OPEN}1", [risky])
+        self.answer(ISSUE, risky)
+        run = SimpleNamespace(key="2", pr="u", cell="", on_a_pr=False, solo=False, independent=False)
+        none = lambda *_: ""
+        engine = SimpleNamespace(person=False, store=SimpleNamespace(all=lambda: [run], exists=none, sized=none, rated=none))
+        cfg = {"repos": {"one": {"path": str(self.source.repo), "source": "github", "without_me": {"queue": ["S-low"]}}}}
+        shown = lambda: self.source.backlog()[0].labels
+        self.assertEqual(shown(), ["size-s", "risk-high"])
+        for path in self.saved():
+            path.write_text(path.read_text().replace("risk-high", "risk-low"))
+        self.assertEqual(shown(), ["size-s", "risk-low"])
+        with self.assertRaisesRegex(Park, "it is S-high"):
+            without_me.start_check(engine, cfg, "one", "2")
+        self.assertEqual(without_me.pr_cell(engine, cfg, "one", "u"), ("2", "S-high"))  # what a merge goes by
 
     def listed(self):
         return [i.key for i in self.source.backlog()]
