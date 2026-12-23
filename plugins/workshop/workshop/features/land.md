@@ -17,7 +17,7 @@ The tick checks all of this before the PR leaves draft. It checks all of it agai
 
 A review stays good where the tick's waiting merge brings in the base cleanly. A base merged in before the tick starts needs a new review. So does a conflict fix.
 
-One PR merges at a time in each repo. The next waits until the checks on the base have passed. The event log records each merge as `landed_by_tick`.
+One PR merges at a time in each repo. The next waits until the checks on the base have passed. While a merge waits, `workshop status` says of a held PR that another goes first. A failed merge keeps its own reason. The event log records each merge as `landed_by_tick`.
 
 ### What waits and what is left to the Lead
 
@@ -27,6 +27,7 @@ The tick waits, tells nobody and tries again while:
 - The PR sits on a lower layer or has a `merge-after` order.
 - Another run on the PR has not finished.
 - A gate, a stop or a question from the Lead names the ticket or the PR.
+- Your last go on the PR ended unmerged, say by a cancel or a return to draft. A new commit doesn't lift this. A new go from you does.
 - GitHub is offline.
 
 Where the checks on a held PR have passed, `workshop status` says why in one `unlanded` line. A PR on a lower layer or with a `merge-after` order gets the line either way.

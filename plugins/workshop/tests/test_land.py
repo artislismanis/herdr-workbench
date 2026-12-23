@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine_base import DROPPED, INSTALL_DUE, MERGING  # noqa: E402
+from workshop.engine_base import DROPPED, INSTALL_DUE, LANDING_HELD, MERGING  # noqa: E402
 from workshop import merging  # noqa: E402
 from workshop.__main__ import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
@@ -308,6 +308,39 @@ class Lands(Case):
         self.tools.ci, self.tools.ci_head, self.tools.heads = GREEN, "a2", ["a2"]
         cancel(self.engine, self.cfg(), URL)
         self.assertEqual(self.tick(), [])
+
+    def go_that_waits(self):
+        self.tools.pr["reviewDecision"], self.engine.person = "APPROVED", True
+        self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", RUNNING))
+        merge(self.engine, self.cfg(), URL)
+        self.engine.person = False
+
+    def stays_off_until_a_new_go(self):
+        self.tools.pr["isDraft"], self.tools.ci, self.tools.heads, self.tools.ci_head = True, GREEN, ["a2"], "a2"
+        self.tools.mark_ready = lambda work, url: self.tools.pr.update(isDraft=False)
+        self.change(pushed="a2")
+        self.assertEqual((self.tick(), self.tools.pr["isDraft"]), ([], True))
+        self.assertIn("new go", self.engine.store.read(LANDING_HELD)[URL])
+        self.engine.person = True
+        merge(self.engine, self.cfg(), URL)
+        self.assertEqual(self.merged, [(URL, "a2")])
+
+    def test_your_go_ended_by_a_return_to_draft_keeps_the_tick_off(self):
+        self.go_that_waits()
+        self.tools.pr["isDraft"] = True
+        finish_merges(self.engine, self.cfg())
+        self.stays_off_until_a_new_go()
+
+    def test_your_go_ended_by_a_cancel_keeps_the_tick_off(self):
+        self.go_that_waits()
+        cancel(self.engine, self.cfg(), URL)
+        self.stays_off_until_a_new_go()
+
+    def test_status_drops_an_old_reason_while_another_merge_goes_first(self):
+        self.engine.store.write(LANDING_HELD, {URL: "its checks haven't passed"})
+        self.engine.store.write(MERGING, {TOP: {}})
+        self.tick()
+        self.assertEqual(self.engine.store.read(LANDING_HELD), {URL: "another merge in this repo goes first"})
 
     def test_a_failed_merge_is_told_once_until_the_head_moves(self):
         self.tools.merge = mock.Mock(side_effect=ToolError("GitHub said no"))

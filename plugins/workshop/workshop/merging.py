@@ -16,7 +16,7 @@ from . import basewatch, tools, updates
 from .backlog import github_repo
 from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, INSTALL_DUE, LANDED, LANDING, LANDING_HELD, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
+from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, GO_ENDED, INSTALL_DUE, LANDED, LANDING, LANDING_HELD, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, stop_tick, unfinished
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError
 from .store import Run, read_state
@@ -55,6 +55,8 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     url = url.rstrip("/")
     repo = repo_of(cfg, url)[0]
     forget_drop(engine, url)  # this is a new go
+    if engine.person and not tick and url in (ended := engine.store.read(GO_ENDED)):
+        engine.store.write(GO_ENDED, {other: why for other, why in ended.items() if other != url})
     head, checks = engine.tools.checks(url)
     held = engine.store.read(MERGING).get(url)
     if held and not tick and held.pop("tick", None):  # whoever else asks takes it over
@@ -218,6 +220,8 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
     name, reviewed = repo_of(cfg, url)[0], reviewed or head
     if not landing_on(cfg):
         return "leave", "`[lead] act` leaves out " + " and ".join(sorted({"land", "merge"} - acts_of(cfg)))
+    if ended := engine.store.read(GO_ENDED).get(url):
+        return "held", f"it waits for a new go from you. {ended}"
     if not (run := delivered(engine, name, url)):
         return "leave", "no finished run delivered it"
     pr = engine.tools.pr_state(url, fresh=True)
@@ -751,6 +755,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
 
 
 def pushed_over(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], head: str) -> None:
+    stop_tick(engine.store, url, pending, "Someone pushed to it while your go waited.")
     drop(engine, url)
     engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"Someone pushed to it while it waited for its checks: {url}")
     if pending["run"]:
@@ -769,6 +774,8 @@ def went_back(engine: Engine, pr: dict[str, Any], url: str, listed: str, fixing:
 
 
 def give_up(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], why: str) -> None:
+    if url in engine.store.read(MERGING):  # the tick also gives up where nothing waits
+        stop_tick(engine.store, url, pending, why)
     drop(engine, url)
     mark_tried(engine, cfg, url, pending)
     if url in engine.store.read(LANDING):  # the tick's own, which it leaves at this commit

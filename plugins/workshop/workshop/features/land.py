@@ -5,7 +5,7 @@ from typing import Any
 from .. import updates
 from ..doctor import Result
 from ..engine import STOPS, Engine
-from ..engine_base import INSTALL_DUE, LANDING, MERGING, ci_state, unfinished
+from ..engine_base import INSTALL_DUE, LANDING, LANDING_HELD, MERGING, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
 from ..merging import delivered, give_up, hold, landing_on, merge_stack, note_hold, note_landing, tick_merge
@@ -82,7 +82,12 @@ def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
     engine.tools.cool()
     tried = engine.store.read(LANDING)
     for name in cfg["repos"]:
-        if not allowed(cfg, name, "merge") or any(repo_of(cfg, url)[0] == name for url in engine.store.read(MERGING)):
+        if not allowed(cfg, name, "merge"):
+            continue
+        if waiting := [url for url in engine.store.read(MERGING) if repo_of(cfg, url)[0] == name]:
+            for url in engine.store.read(LANDING_HELD):  # an older reason may no longer be true
+                if url not in waiting and repo_of(cfg, url)[0] == name and not tried.get(url, {}).get("head"):
+                    note_hold(engine, url, "another merge in this repo goes first")
             continue
         runs = [r for r in engine.store.all() if r.repo == name and r.pr and delivered(engine, name, r.pr) == r]
         for run in [r for r in runs if r.below or r.merge_after]:  # said from the run alone, so it costs no call
