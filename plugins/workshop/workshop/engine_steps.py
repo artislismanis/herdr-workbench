@@ -1220,7 +1220,7 @@ class Steps:
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step), **({"together": True} if run.paired(step) else {}))
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             self._keep_earlier(onto)  # done once: a rework round passes this step again
-        if step.get("read_only") and run.seen and not moves_branch(step):  # only what the reviewer saw, taken when it was prompted
+        if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted
             if verdict == _kept_verdict(step):
                 run.passed[step["id"]] = [run.seen, run.read_head]
             else:
@@ -1228,8 +1228,7 @@ class Steps:
         run.seen = ""
         if run.checking:
             run.reviewed, run.checking = run.checking, ""  # only now: a step that stopped hasn't reviewed anything
-            if not moves_branch(step):
-                run.seen_by[step["id"]] = run.reviewed
+            run.seen_by[step["id"]] = run.reviewed
         self._note_plan(run, step)
         self._say_unverified(run, step)
         self._say_standards_changed(run, step)
