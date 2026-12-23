@@ -79,7 +79,7 @@ class Changed(unittest.TestCase):
     def test_each_kind_of_file_gives_the_parts_it_changed(self):
         with tempfile.TemporaryDirectory() as folder:
             repo(Path(folder), BEFORE, AFTER)
-            self.assertEqual(plan_check.changed(Path(folder), "main"), CHANGED)
+            self.assertEqual(plan_check.changed(Path(folder), "main"), [part + "+" * (part == "a.py#Store.added") for part in CHANGED])
 
 
     def test_imports_comments_and_blank_lines_outside_a_name_change_no_part(self):
@@ -123,7 +123,7 @@ class Changed(unittest.TestCase):
             with self.subTest(before=before, after=after):
                 self.assertEqual(self.changed("a.sh", before, after), ["a.sh"])
 
-    def test_a_new_field_or_row_is_marked_and_any_other_change_there_is_not(self):
+    def test_a_new_field_method_or_row_is_marked_and_any_other_change_there_is_not(self):
         code = "class Run:\n    a: int = 0\n    b = c = 1\n\n    def f(self):\n        return 1\n\n\nROWS = {\n    \"x\": 1,\n    \"y\": 2,\n}\n\n\ndef g():\n    class Local:\n        a = 1\n"
         for old, new, found in (
             ("    a: int = 0\n", "    a: int = 0\n    d: str = \"\"  # why\n    e = {\n        \"k\": 1,\n    }\n", ["a.py#Run.d+", "a.py#Run.e+"]),
@@ -135,7 +135,13 @@ class Changed(unittest.TestCase):
             ("    a: int = 0\n", "    a: int = 0\n    d = a = 1\n", ["a.py#Run"]),
             ("    a: int = 0\n", "    a: int = 0\n    d = 1; a = 2\n", ["a.py#Run"]),
             ("    a: int = 0\n", "    a: int = 0\n    # why\n    d: int = 0\n", ["a.py#Run", "a.py#Run.d+"]),
-            ("    def f(self):\n", "    def d(self):\n        return 2\n\n    def f(self):\n", ["a.py#Run.d"]),
+            ("    def f(self):\n", "    def d(self):\n        return 2\n\n    def f(self):\n", ["a.py#Run.d+"]),
+            ("    def f(self):\n", "    @cached\n    async def d(self):\n        def inner():\n            return 2\n\n        class Local:\n            def g(self):\n                pass\n\n        return inner\n\n    def f(self):\n", ["a.py#Run.d+"]),
+            ("    def f(self):\n", "    # why\n    def d(self):\n        return 2\n\n    def f(self):\n", ["a.py#Run", "a.py#Run.d+"]),
+            ("    def f(self):\n", "    def d(self):\n", ["a.py#Run.d+", "a.py#Run.f"]),
+            ("        return 1\n", "        def inner():\n            return 2\n\n        return inner\n", ["a.py#Run.f", "a.py#Run.f.inner"]),
+            ("    b = c = 1\n", "    def b(self):\n        return 2\n", ["a.py#Run", "a.py#Run.b"]),
+            ("def g():\n", "def h():\n    return 2\n\n\ndef g():\n", ["a.py#h"]),
             ("    \"y\": 2,\n", "    \"y\": 2,\n    \"z-1\": 3,\n", ["a.py#ROWS.z-1+"]),
             ("    \"y\": 2,\n", "    \"y\": 3,\n    \"z\": 3,\n", ["a.py#ROWS.y", "a.py#ROWS.z+"]),
             ("    \"y\": 2,\n", "", ["a.py#ROWS.y"]),

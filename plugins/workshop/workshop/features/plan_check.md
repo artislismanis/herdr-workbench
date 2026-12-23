@@ -22,7 +22,7 @@ Workshop names functions in a shell file only where it is plain, both before and
 - A function whose first line does not end in `{`, `()` or `}`.
 - A function whose last line does not end in `}`.
 
-A change to a class field counts as the class. A new field gives its own name, such as `Run.added`. A new row of a top-level dict does the same. [Neither holds a run](../../../../docs/reference/pipelines.md#pipelines) that names the class or dict. A comment line inside a class counts as the class, even above a new field. In a dict it counts as the dict.
+A change to a class field counts as the class. A new field or method gives its own name, such as `Run.added`. A function inside a new method counts as that method. A new row of a top-level dict gives its own name too. [None of these holds a run](../../../../docs/reference/pipelines.md#pipelines) that names the class or dict. A comment line inside a class counts as the class, even above a new field or method. In a dict it counts as the dict.
 
 Workshop always skips blank lines. Outside any name, it also skips these:
 

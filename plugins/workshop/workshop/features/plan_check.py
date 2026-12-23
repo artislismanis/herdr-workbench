@@ -110,8 +110,10 @@ def is_new(name: str, before: dict[str, set[str]]) -> bool:
 
 
 def python_spans(module: ast.AST, before: dict[str, set[str]]) -> tuple[list[Span], set[int]]:
-    """The spans of a module's names, and the lines its imports take. A class field or dict row that `before` lacks is marked `NEW`."""
-    spans = [(pack.first_line(node), node.end_lineno, name) for node, name, _ in pack.definitions(module)]
+    """The spans of a module's names, and the lines its imports take. A class field, method or dict row that `before` lacks is marked `NEW`. What is inside a new method counts as the method."""
+    defined = list(pack.definitions(module))
+    methods = [name for node, name, _ in defined if isinstance(node, FUNCTIONS) and is_new(name, before)]
+    spans = [(pack.first_line(node), node.end_lineno, next((m + NEW for m in methods if f"{name}.".startswith(f"{m}.")), name)) for node, name, _ in defined]
     imports: set[int] = set()
     for owner, node in outside_functions(module):
         if not owner:
@@ -166,7 +168,7 @@ def python_names(tree: pack.Tree, path: str) -> dict[str, set[str]]:
 def spans_of(tree: pack.Tree, path: str, before: dict[str, set[str]]) -> tuple[list[str], list[Span], set[int]] | None:
     """The lines of a `NAMED` file, the spans of its names and the lines that are in no name's way. None where it can't be read.
 
-    `before` is what its classes and dicts had in them, to tell a new field or row by.
+    `before` is what its classes and dicts had in them, to tell a new field, method or row by.
     """
     text = tree.read([path]).get(path)
     # git ends no line at a lone `\r`, so line numbers would drift

@@ -43,6 +43,17 @@ class BuiltParts(Case):
     def tasks_ends(self, planned):
         return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", f"FILES: {planned}\nVERDICT: READY\n")
 
+    def reason_beside(self, before, after, planned):
+        """Why a run with this plan waits beside a built run that turned `before` into `after`."""
+        self.other(after={"s.py": after}, before={"s.py": before})
+        run = self.start()
+        repo(Path(run.worktree), {"s.py": before}, {"s.py": before})
+        run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"FILES: {planned}\nVERDICT: READY\n")
+        self.engine.store.path("repo", "DE-1").unlink()
+        shutil.rmtree(Path(self.root) / "other")
+        (self.engine.store.root / "built_parts.json").unlink()
+        return run.reason
+
     def failures(self):
         return [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("built parts")]
 
@@ -78,14 +89,30 @@ class BuiltParts(Case):
             for edit in edits:
                 after = after.replace(*edit)
             with self.subTest(after=after, planned=planned):
-                self.other(after={"s.py": after}, before={"s.py": CODE})
-                run = self.start()
-                repo(Path(run.worktree), {"s.py": CODE}, {"s.py": CODE})
-                run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"FILES: {planned}\nVERDICT: READY\n")
-                self.engine.store.path("repo", "DE-1").unlink()
-                shutil.rmtree(Path(self.root) / "other")
-                (self.engine.store.root / "built_parts.json").unlink()
-                self.assertEqual(run.reason, part and f"Waits for DE-0, which has changed `{part}` too, until its PR merges.")
+                self.assertEqual(self.reason_beside(CODE, after, planned), part and f"Waits for DE-0, which has changed `{part}` too, until its PR merges.")
+
+    def test_a_built_new_method_holds_what_its_planned_mark_did_and_an_old_one_still_holds(self):
+        old = "    def old(self):\n        return 1\n"
+        code = CODE.replace(FIELD, f"{FIELD}\n{old}")
+        new = "\n    @cached\n    def new(self):\n        def inner():\n            return 2\n\n        return inner\n"
+        added, changed = (old, old + new), ("        return 1\n", "        return 3\n")
+        for edits, planned, part in (
+            ([added], "s.py#Run", ""),
+            ([added], "s.py#Run.old", ""),
+            ([added], "s.py#Run.mine()+", ""),
+            ([added], "s.py#Run.new()+", "s.py#Run.new"),
+            ([added], "s.py#Run.new+", "s.py#Run.new"),
+            ([added], "s.py", "s.py#Run.new"),
+            ([changed], "s.py#Run", "s.py#Run.old"),
+            ([changed], "s.py#Run.old()+", "s.py#Run.old"),
+            ([added, changed], "s.py#Run", "s.py#Run.old"),
+            ([(old, "")], "s.py#Run", "s.py#Run.old"),
+        ):
+            after = code
+            for edit in edits:
+                after = after.replace(*edit, 1)
+            with self.subTest(after=after, planned=planned):
+                self.assertEqual(self.reason_beside(code, after, planned), part and f"Waits for DE-0, which has changed `{part}` too, until its PR merges.")
 
     def test_a_run_that_has_not_left_implement_counts_by_its_plan(self):
         self.other(step=1)
