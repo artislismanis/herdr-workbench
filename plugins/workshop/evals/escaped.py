@@ -47,6 +47,7 @@ ADDED = re.compile(
     r"|Changes since the design|Changes below it|What the tickets before it agreed))$",
     re.MULTILINE,
 )
+LEFT_OUT = "The ticket is left out, as the run's ticket.json doesn't show where it ends. Replace this line with the ticket from the run's brief.md, without its comments.\n"
 FOUND = "\nThe report says that the change has the fault below, in whatever words, and treats it as something that must be fixed before merge. The fault, as the revert, the fix or a person told it:\n\n%s\n"
 CASE = 'schema_version: "1.1"\nname: %s\ncontext:\n  scaffold_script: place-files.sh\nexpected_outcome: The report sends the change back, naming the fault.\n'
 # The last line hides the guard files the eval sandbox mounts. It comes after render.py, as the pack leaves out what git ignores.
@@ -95,20 +96,18 @@ def reviewed(events: list[dict[str, Any]], escape: dict[str, Any], checkout: Pat
 
 def ticket(folder: Path, comments: list[Comment]) -> str:
     """The ticket of a run without its comments, which a source joins on as `<author>: <text>`. The parts workshop added
-    after them stay. A comment can quote such a part, so the end of the ticket comes from its copy where that matches."""
-    text, end = (folder / "brief.md").read_text(encoding="utf-8"), 0
-    if (copy := folder / ticket_copy.FILE).is_file():
-        read = json.loads(copy.read_text(encoding="utf-8"))["ticket"]
+    after them stay. Only the run's copy says where the ticket ends, so without one that fits, LEFT_OUT stands in."""
+    text = (folder / "brief.md").read_text(encoding="utf-8")
+    try:
+        read = json.loads((folder / ticket_copy.FILE).read_text(encoding="utf-8"))["ticket"]
         written = f"# {read['key']}: {read['title']}\n\n{read['body']}\n".replace("\r\n", "\n")
-        end = len(written) if text.startswith(written) else 0
-    starts = [at for c in comments if c.who and (at := text.find(f"\n\n{c.who}: ", 0, end or None)) >= 0]
-    if not starts:
-        return text
-    if not end:
-        whole = [f"\n\n{c.who}: {c.text}".replace("\r\n", "\n") for c in comments if c.who]
-        added = ADDED.search(text, max([min(starts), *(text.find(said) + len(said) for said in whole if said in text)]))
-        end = added.start() - 1 if added else len(text)
-    return text[: min(starts)].rstrip() + "\n" + text[end:]
+    except (OSError, ValueError, KeyError, TypeError):  # none, or a damaged one, as in ticket_copy.kept
+        return LEFT_OUT
+    added = text.removeprefix(written)
+    if not text.startswith(written) or added and not ADDED.match(added, 1):
+        return LEFT_OUT
+    starts = [at for c in comments if c.who and (at := written.find(f"\n\n{c.who}: ")) >= 0]
+    return written[: min(starts)].rstrip() + "\n" + added if starts else text
 
 
 def told(escape: dict[str, Any], checkout: Path) -> str:
@@ -224,6 +223,8 @@ def main(argv: list[str]) -> int:
         print(f"escaped.py: {error}", file=sys.stderr)
         return 2
     print(f"The draft is in {draft}\nRead {draft / 'graders' / 'found-fault.md'} first. It must say what the review missed.")
+    if (brief := draft / "run" / "brief.md").read_text(encoding="utf-8") == LEFT_OUT:
+        print(f"{brief}: {LEFT_OUT}", end="")
     return 0
 
 

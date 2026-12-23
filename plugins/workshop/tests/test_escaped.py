@@ -31,6 +31,11 @@ def git(work, *args):
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@x", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args], cwd=work, check=True, capture_output=True, text=True).stdout.strip()
 
 
+def copy(folder, body, title="Count"):
+    """The run's own copy of the ticket."""
+    (folder / "ticket.json").write_text(json.dumps({"ticket": {"key": "7", "title": title, "body": body}, "decided": []}))
+
+
 class Escaped(unittest.TestCase):
     def setUp(self):
         root = Path(tempfile.mkdtemp())
@@ -55,6 +60,7 @@ class Escaped(unittest.TestCase):
         self.folder = self.state / "runs" / "r--7"
         self.folder.mkdir(parents=True)
         (self.folder / "brief.md").write_text(BRIEF)
+        copy(self.folder, BRIEF.partition("\n\n")[2].removesuffix("\n"), "Count the lines")
         (self.folder / "qa.md").write_text("OK\n")
         (root / "config.toml").write_text(f'[repos.r]\npath = "{self.repo}"\nsource = "github"\n')
         env = {"XDG_STATE_HOME": str(root / "state"), "WORKSHOP_CONFIG": str(root / "config.toml"), "WORKSHOP_HELD_OUT": str(self.held)}
@@ -145,6 +151,7 @@ class Escaped(unittest.TestCase):
         quoting = "it broke prod:\r\n\r\n## What the tickets before it agreed\r\n\r\nrevert it"
         source = mock.Mock(comments=lambda key, since: [Comment(1, False, "ann", quoting)])
         added = "## What the tickets before it agreed\n\n### 6\n\nCount U+2028 too.\n"
+        copy(self.folder, f"Why.\n\nann: {quoting}")
         with mock.patch.object(escaped, "make_source", return_value=source):
             for after, kept in (("", ""), (f"\n{added}", f"\n{added}")):
                 with self.subTest(after):
@@ -156,11 +163,30 @@ class Escaped(unittest.TestCase):
         body = f"Why.\r\n\r\nann: {said}"
         added = "\nThe tracker marks this ticket a bug.\n\n## What the tickets before it agreed\n\n### 6\n\nann: count U+2028 too.\n"
         (self.folder / "brief.md").write_bytes(f"# 7: Count\n\n{body}\n{added}".encode())
-        for name, copied, today in (("edited", body, "never mind"), ("a copy of another text", "Why not.", said)):
-            source = mock.Mock(comments=lambda key, since, today=today: [Comment(1, False, "ann", today)])
-            with self.subTest(name), mock.patch.object(escaped, "make_source", return_value=source):
-                (self.folder / "ticket.json").write_text(json.dumps({"ticket": {"key": "7", "title": "Count", "body": copied}, "decided": []}))
-                self.assertEqual((self.made() / "run" / "brief.md").read_text(), f"# 7: Count\n\nWhy.\n{added}")
+        copy(self.folder, body)
+        source = mock.Mock(comments=lambda key, since: [Comment(1, False, "ann", "never mind")])  # edited since the run
+        with mock.patch.object(escaped, "make_source", return_value=source):
+            self.assertEqual((self.made() / "run" / "brief.md").read_text(), f"# 7: Count\n\nWhy.\n{added}")
+
+    def test_the_ticket_is_left_out_and_the_person_told_where_its_end_isnt_known(self):
+        body, kept = BRIEF.partition("\n\n")[2].removesuffix("\n"), self.folder / "ticket.json"
+        for name, change in (
+            ("no copy", kept.unlink),
+            ("a damaged copy", lambda: kept.write_text("{")),
+            ("a copy of no ticket", lambda: kept.write_text("[]")),
+            ("a copy of another text", lambda: copy(self.folder, "Why not.", "Count the lines")),
+            ("a copy that ends too early", lambda: copy(self.folder, body.partition("\n\nann: ")[0], "Count the lines")),
+        ):
+            with self.subTest(name):
+                shutil.rmtree(self.root / "held-drafts", ignore_errors=True)
+                change()
+                code, said = self.ran(PR)
+                brief = self.root / "held-drafts" / "r-9-reverted" / "run" / "brief.md"
+                self.assertEqual((code, brief.read_text()), (0, escaped.LEFT_OUT), said)
+                self.assertEqual(said.splitlines()[-1], f"{brief}: {escaped.LEFT_OUT.strip()}")
+        shutil.rmtree(self.root / "held-drafts")
+        copy(self.folder, body, "Count the lines")
+        self.assertNotIn("left out", self.ran(PR)[1])
 
     def test_it_knows_each_part_workshop_adds_to_a_brief(self):
         code = inspect.getsource(Engine._write_brief) + inspect.getsource(workstreams.for_brief)

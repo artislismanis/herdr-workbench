@@ -139,11 +139,12 @@ python3 -B plugins/workshop/evals/escaped.py                    # list what is l
 python3 -B plugins/workshop/evals/escaped.py <merged PR>        # the link of the PR that was at fault
 ```
 
-The draft holds the change the run handed over and the ticket without its comments. The expected finding is in `graders/found-fault.md`. It holds the message of the revert, or the title and text of the follow-up.
+The draft holds the change the run handed over. It also holds the ticket without its comments, in `run/brief.md`. The expected finding is in `graders/found-fault.md`. It holds the message of the revert, or the title and text of the follow-up.
 
 - `--fault "<sentence>"` puts your own words in `graders/found-fault.md` instead.
 - `--by` takes the commit of the revert or the link of the follow-up. Pass it where the list has more than one for the PR.
 - The tool needs the commits of the PR and the `brief.md` of its run. Where one is gone, it says which and writes nothing. It also stops where the ticket was run again after the merge, as that run replaces `brief.md`.
+- The tool leaves the ticket out where it can't tell where the ticket ends. That happens where the run has no `ticket.json`, or one that doesn't match `brief.md`. The tool then prints a line that says so. Replace that line in `run/brief.md` with the ticket, without its comments.
 
 ### Check a draft and add it to the set
 
