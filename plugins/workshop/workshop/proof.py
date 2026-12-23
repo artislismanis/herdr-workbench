@@ -33,7 +33,7 @@ DOC_LINE = re.compile(r"\*(\s|/|$)")  # not `*p = 1`, which is code
 def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[str]]] | None:
     """The rows under this heading's table with these columns: each line as written, and its cells. None where there's no such table.
 
-    As in Markdown, another table starts with a header and a rule below it, and ends at the first line that isn't a row. Any other row counts as this table's, so a stray one is judged and never lost.
+    As in Markdown, another table starts with a header and a rule below it, and ends at the first line that isn't a row. Any other row counts as this table's, so a stray one is judged and never lost. That goes for a row with a status too, even with a rule below it.
     """
     lines = [line.strip() for line in section(text, heading, blanks=True)]
     cells = [[cell.strip() for cell in CELL.split(line.removeprefix("|").removesuffix("|"))] if line.startswith("|") else [] for line in lines]
@@ -45,7 +45,7 @@ def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[s
             another = False
         elif [cell.strip("*").lower() for cell in row] == columns:
             rows, another = rows or [], False
-        elif not above and _rule(below):
+        elif not above and _rule(below) and not _has_status(row, columns.index("status")):
             another = True
         elif rows is not None and not another and not _rule(row):
             rows.append((line, row))
@@ -56,6 +56,12 @@ def table(text: str, heading: str, columns: list[str]) -> list[tuple[str, list[s
 def _rule(row: list[str]) -> bool:
     """Whether this is the line of dashes under a header."""
     return bool(row) and all(re.fullmatch(r":?-+:?", cell) for cell in row)
+
+
+def _has_status(row: list[str], at: int) -> bool:
+    """Whether the cell at `at` is empty or a status, where a header has a column name. `Pass` with `Fail` next to it is a header."""
+    said, after, *_ = [*(cell.strip("*` ").lower() for cell in row[at:]), None, None]
+    return said in ("", "fail") or (said in STATUSES and after not in STATUSES)
 
 
 def criteria(text: str) -> list[dict[str, str]] | None:

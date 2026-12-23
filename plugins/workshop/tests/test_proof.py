@@ -40,6 +40,8 @@ class Criteria(unittest.TestCase):
         self.assertIsNone(criteria("## Acceptance criteria\n\nAll done.\n"))
         self.assertIsNone(criteria("Nothing here."))
         self.assertEqual(criteria(report("")), [])
+        self.assertIn("no table", table_problems(None)[0])
+        self.assertIn("no rows", table_problems([])[0])
 
     FINDINGS = "| Finding | Tests |\n|---|---|\n| F1 | `test_one` |\n| F2 fail | fail |"
 
@@ -50,6 +52,7 @@ class Criteria(unittest.TestCase):
             "after a blank line": report(f"{ours}\n\n{self.FINDINGS}"),
             "under a subheading": report(f"{ours}\n\n### Findings\n{self.FINDINGS}"),
             "with as many columns": report(f"{ours}\n\n| Suite | Pass | Fail |\n|:--|--:|--:|\n| unit | 20 | 0 |"),
+            "with one column": report(f"{ours}\n\n| Suites |\n|---|\n| unit |"),
             "before it": report(ours).replace(HEAD, f"{self.FINDINGS}\n\n{HEAD}"),
         }.items():
             with self.subTest(name):
@@ -64,13 +67,21 @@ class Criteria(unittest.TestCase):
             "under the header again, after another table": f"{first}\n\n{self.FINDINGS}\n\n{HEAD}{failing}",
             "after another table": f"{first}\n\n{self.FINDINGS}\n\n{failing}",
             "under a rule between rows": f"{first}\n|---|---|---|\n{failing}",
+            "under a lone row and a rule": f"\n{first}\n|---|---|---|\n{failing}",
         }.items():
             with self.subTest(name):
                 found = criteria(report(rows))
                 self.assertEqual([row["line"] for row in found], [first, failing])
                 self.assertEqual(table_problems(found), ["B: the row says fail."])
-        self.assertIn("no table", table_problems(None)[0])
-        self.assertIn("no rows", table_problems([])[0])
+
+    def test_a_lone_row_with_a_status_and_a_rule_below_is_no_header(self):
+        for row, problem in {
+            "| B | **Fail** | `y` |": "B: the row says fail.",
+            "| B | fail |": "B: the row says fail.",
+            "| B | `pass` | |": "B: a pass needs evidence.",
+        }.items():
+            with self.subTest(row):
+                self.assertEqual(table_problems(criteria(report(f"| A | pass | `x` |\n\n{row}\n|---|---|---|"))), [problem])
 
     def test_a_fail_an_unknown_status_and_a_bare_pass_are_problems(self):
         problems = table_problems(criteria(report("| A | fail | `x` |\n| B | done | `y` |\n| C | pass | |\n| D | pass | n/a |")))
