@@ -27,6 +27,8 @@ The board is where you work. Open it with `prefix+shift+b`. When the installed w
 
 A repo can [test only what a change touches](../how-to/write-a-qa-command.md#testing-only-what-a-change-touches). The Test stage then runs the quick checks and the tests that cover the change. CI runs the full suite on the draft, and red CI goes back to the builder. The run stops where no check starts.
 
+Some red checks aren't [required by the base branch](pipelines.md#a-red-check-the-base-doesnt-require). Where only those fail, the work doesn't go back. Workshop reruns them where it can. The run then finishes, and the handover names each one still red.
+
 A PR that clashes with its base gets no CI from GitHub. The `ci` step [fixes the clash first](pipelines.md#a-clash-at-ci). An open PR waits for your go before the push. Where the fix needs your call, the run stops and names the files.
 
 Workshop also logs what an [automatic approval](cost-and-trust.md#shadow-verdict) would have decided at each gate and handover, which `workshop stats` sets beside what you did. You can switch on [auto-approve](cost-and-trust.md#auto-approve-eligibility) for an eligible source. Its `S-low` draft that passes then skips Self-review. Workshop marks it ready and sends you a notice. After delivery, a [scorer](cost-and-trust.md#scorers) you set up grades a sample of the work to show drift in `stats`, and nothing acts on that either.

@@ -366,6 +366,7 @@ def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Fac
         unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch) or engine.tools.head(work) != head),
         full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or load_held(cfg)),  # not max_waiting, as a fix shrinks that pile
         replying=any(r.replying and r.pr == run.pr and not r.landed and not r.replied for r in engine.store.all()),
+        red_passed=head in run.left_red,
     )
 
 def hold_thread(engine: Engine, run: Run, entry: dict[str, Any], thread: str, reason: str, why: str) -> dict[str, Any]:

@@ -23,6 +23,7 @@ class Facts:
     unfinished: bool = False  # tracked changes or unpushed commits in the checkout, such as your self-review's
     full: bool = False  # max_active is reached, or the throttle holds
     replying: bool = False  # a reply on the PR has drafts you haven't sent, or is still making them
+    red_passed: bool = False  # the delivery's `ci` step passed this head with red checks the base doesn't require
 
 
 def fresh(repo: str, key: str, now: float) -> dict[str, Any]:
@@ -94,7 +95,7 @@ def decide(health: dict[str, Any], entry: dict[str, Any], facts: Facts, waiting:
             if entry.get("tries", {}).get(thread, 0) >= REPLIES:
                 return "held", thread
         return "reply" if waiting and not facts.replying else "", ""
-    if entry["tried"].get(issue) == health["head"]:
+    if entry["tried"].get(issue) == health["head"] or issue == "ci" and facts.red_passed:
         return "", ""
     if len(entry["pushes"].get(issue, [])) >= PUSHES:
         return "spent", issue

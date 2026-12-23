@@ -33,7 +33,7 @@ While the PR is a draft only you see it, so the fix goes straight out. Once it's
 
 Workshop doesn't read the logs itself, so any CI works. To say how this repo's logs are read, such as with `az pipelines` or a skill of yours, put a `fix-ci.md` in a `prompts/` folder: see Your own pipelines and step files. A PR workshop delivered is fixed in its own checkout, and a PR whose branch is checked out in your repo stops until you switch that checkout away.
 
-A check you know to be flaky can have one rerun before anyone looks for a cause. List its name, exactly as `gh pr checks` shows it, in the repo's table, as `flaky_checks = ["e2e-nightly"]`. Where every failing check is listed, the `ci` step, in a ticket as here, waits for the other checks to finish, then reruns the failed jobs with `gh run rerun --failed`, once for each run, or retries each failed Azure Pipelines build with `az devops invoke`. A second failure goes on as usual, as does any other failing check beside them, or a rerun GitHub refuses. Only GitHub Actions and Azure Pipelines checks can be rerun, and other checks still running at the time limit end the wait. A CI fix, started with `a`, `workshop fix-ci` or the watch, still opens with its agent.
+A check you know to be flaky can have one rerun before anyone looks for a cause. List its name, exactly as `gh pr checks` shows it, in the repo's table, as `flaky_checks = ["e2e-nightly"]`. Where every failing check is listed, the `ci` step, in a ticket as here, waits for the other checks to finish, then reruns the failed jobs with `gh run rerun --failed`, once for each run, or retries each failed Azure Pipelines build with `az devops invoke`. A second failure goes on as usual, as does any other failing check beside them, or a rerun GitHub refuses. A ticket or a sweep has another rule for [checks the base doesn't require](../reference/pipelines.md#a-red-check-the-base-doesnt-require). Only GitHub Actions and Azure Pipelines checks can be rerun, and other checks still running at the time limit end the wait. A CI fix, started with `a`, `workshop fix-ci` or the watch, still opens with its agent.
 
 ## Keeping a PR green
 
@@ -62,6 +62,7 @@ A watch starts nothing while:
 - a reply's drafts are waiting for your go, which holds only another reply;
 - the checkout has uncommitted changes or unpushed commits, or isn't at the PR's head, such as after someone else's push, until you pull there;
 - that kind of fix was already tried on the PR's current head, or three pushes have gone on that issue;
+- the run finished on that commit with red checks the base doesn't require, which holds only a CI fix and a reply;
 - checks are pending, or GitHub hasn't yet said whether the PR conflicts;
 - `max_active` runs are going, or the usage limits or `max_load` hold new work. `max_waiting` doesn't hold it, as a fix shrinks your pile.
 
