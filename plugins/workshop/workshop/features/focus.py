@@ -14,7 +14,7 @@ from ..backlog import github_repo
 from ..basewatch import BASE_RED
 from ..boardview import change_of
 from ..engine import Engine
-from ..engine_base import STOPS, _sorts_findings, bare, ci_state, delivers, files_of, sharing
+from ..engine_base import STOPS, _sorts_findings, bare, ci_state, delivers, files_of, shared
 from ..launch import being_prepared, prepare_source, running
 from ..pipeline import whole
 from ..review import findings
@@ -232,14 +232,17 @@ def small_diff(look: Look) -> Iterator[str]:
         if not (run.on_hold and look.engine.store.exists(run.repo, run.waits_on)):
             continue
         other = look.engine.store.load(run.repo, run.waits_on)
-        for _, path in sharing(look.engine.store, [other], files_of(look.engine.store, run), set()):
-            since = f"origin/{other.base}"
-            if not other.worktree or not int(sh("git", "-C", other.worktree, "rev-list", "--count", f"{since}..HEAD")):
-                continue
-            stats = sh("git", "-C", other.worktree, "diff", "--numstat", f"{since}...HEAD", "--", bare(path).split("#")[0]).splitlines()
-            lines = sum(int(n) if n.isdigit() else look.limits["small_diff"] + 1 for row in stats for n in row.split("\t")[:2])
-            if lines <= look.limits["small_diff"]:
-                yield f"{ref(run)} is held for {path}, where {run.waits_on} has changed {lines} lines"
+        since = f"origin/{other.base}"
+        if not other.worktree or not int(sh("git", "-C", other.worktree, "rev-list", "--count", f"{since}..HEAD")):
+            continue
+        changed = sh("git", "-C", other.worktree, "diff", "--name-only", f"{since}...HEAD").splitlines()
+        # Not `sharing`, which saves what it reads, and only the tick holds the lock for that.
+        if not (path := shared(files_of(look.engine.store, run), files_of(look.engine.store, other) + changed)):
+            continue
+        stats = sh("git", "-C", other.worktree, "diff", "--numstat", f"{since}...HEAD", "--", bare(path).split("#")[0]).splitlines()
+        lines = sum(int(n) if n.isdigit() else look.limits["small_diff"] + 1 for row in stats for n in row.split("\t")[:2])
+        if lines <= look.limits["small_diff"]:
+            yield f"{ref(run)} is held for {path}, where {run.waits_on} has changed {lines} lines"
 
 
 def send_backs(look: Look) -> Iterator[str]:
