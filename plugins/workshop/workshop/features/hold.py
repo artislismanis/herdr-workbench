@@ -1,4 +1,4 @@
-"""Put a stopped run aside, so the tick leaves the stop to you: hold.md."""
+"""Put a stopped or finished run aside, so the tick leaves it to you: hold.md."""
 
 from collections.abc import Callable
 from typing import Any
@@ -25,8 +25,8 @@ def hold(engine: Engine, argv: list[str]) -> str:
     reason = " ".join(" ".join(argv[2:]).split())
     if not reason:
         raise ToolError("Say why, as `status` gives the reason.")
-    if run.status not in ("parked", "waiting"):
-        raise ToolError(f"{name} isn't stopped, so there's nothing to hold.")
+    if not engine.holdable(run):
+        raise ToolError(f"{name} isn't stopped and has no open PR of its own, so there's nothing to hold.")
     run.hold_reason = reason
     engine.save(run)
     return f"{name} is on hold: {reason}"

@@ -298,6 +298,8 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         return "held", cancelled
     if not (run := delivered(engine.store.all(), name, url)):
         return "leave", "no finished run delivered it"
+    if run.hold_reason:
+        return "held", f"{run.key} is on hold: {run.hold_reason}"
     pr = engine.tools.pr_state(url, fresh=True)
     if pr.get("state", "OPEN") != "OPEN":
         return "leave", "it is no longer open"
