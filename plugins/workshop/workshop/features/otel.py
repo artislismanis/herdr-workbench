@@ -32,6 +32,8 @@ BATCH = 200
 TOO_OLD = b"timestamp too old"  # what Loki says in a 400 for an event past `reject_old_samples_max_age`
 GRPC = "Claude Code's telemetry is set to gRPC, which workshop can't send, so no event goes out. Set the protocol to `http/protobuf`."
 OFF = "Telemetry isn't set up in the `env` block of your Claude settings, so there's nowhere to send to."
+DAMAGED = "`{}` is damaged, so no event goes out. Delete it to send again from the end of the log, and lose the events not sent yet. Don't run `workshop send-past` after that or put back an old copy, as both send events twice."
+SHORT = "`events.jsonl` is missing or shorter than what was sent, so new events aren't sent. Put the whole file back, or delete `{}` to send again from its end. Don't run `workshop send-past` after a delete, as it can send events twice."
 
 
 @dataclass(frozen=True)
@@ -252,11 +254,26 @@ def _alone(root: Path) -> Iterator[bool]:
             yield True
 
 
+def _shaped(state: Any) -> bool:
+    if not (isinstance(state, dict) and isinstance(state.get("id"), str) and isinstance(state.get("behind", {}), dict)):
+        return False
+    numbers = [state.get(name) for name in ("start", "live", "past")] + [state.get(name, 0) for name in ("rejected", "too_old")]
+    return all(type(one) is int and one >= 0 for one in numbers)
+
+
 def _state(root: Path) -> dict[str, Any]:
-    """An empty `otel.json` reads as none, and not through a Store, which makes its folder."""
+    """An empty `otel.json` reads as none, and not through a Store, which makes its folder. A damaged one raises."""
     path = root / STATE
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    return json.loads(text) if text.strip() else {}
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        if not text.strip():
+            return {}
+        state = json.loads(text)
+    except (ValueError, RecursionError) as bad:
+        raise ToolError(DAMAGED.format(path)) from bad
+    if not _shaped(state):
+        raise ToolError(DAMAGED.format(path))
+    return state
 
 
 def _started(engine: Engine, log: Path) -> dict[str, Any]:
@@ -276,7 +293,11 @@ def consult(engine: Engine, cfg: dict[str, Any]) -> None:
     with _alone(engine.store.root) as alone:
         if not alone:
             return
-        first = "start" not in _state(engine.store.root)
+        try:
+            first = "start" not in _state(engine.store.root)
+        except ToolError as damaged:  # the send alone stops, not the tick
+            print(f"Telemetry: {damaged}")
+            return
         state = _started(engine, log)
         if first:
             return
@@ -311,9 +332,16 @@ def send_past(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Call
 def doctor(cfg: dict[str, Any]) -> list[Result]:
     if (to := target()) is None:
         return []
-    state = _state(state_root())
+    root = state_root()
+    try:
+        state = _state(root)
+    except ToolError as damaged:
+        return [Result("events go to the telemetry store", True, note=GRPC if to.grpc else str(damaged))]
+    log = root / "events.jsonl"
     behind = state.get("behind", {})
     notes = []
+    if (log.stat().st_size if log.exists() else 0) < state.get("live", 0):
+        notes.append(SHORT.format(root / STATE).rstrip("."))
     if why := behind.get("live"):
         notes.append(f"the last send failed, as {why}")
     if why := behind.get("past"):

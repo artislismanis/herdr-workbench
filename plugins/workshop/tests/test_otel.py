@@ -277,7 +277,10 @@ class Outage(Telemetry):
         self.assertEqual(self.store.read(otel.STATE)["rejected"], 2)  # one for each long count, as each batch held one event
 
     def test_a_dead_store_costs_a_tick_no_more_than_the_limit(self):
+        reached = []
+
         def drip(taken):
+            reached.append(True)
             taken.sendall(b"HTTP/1.1 200 OK\r\n")
             with contextlib.suppress(OSError):  # the sender gives up first
                 for _ in range(40):
@@ -290,13 +293,67 @@ class Outage(Telemetry):
         hang = lambda *args, **kwargs: time.sleep(2) or []
         for name, url, lookup in (("refused", refused, None), ("silent", listening(self), None), ("drip", listening(self, drip), None), ("lookup", "http://store.invalid", hang)):
             with self.subTest(name), redirect_stdout(io.StringIO()), mock.patch.object(otel, "LIMIT", 0.3), mock.patch.object(socket, "getaddrinfo", lookup or socket.getaddrinfo):
-                self.set_up(url)
-                self.tick()
+                (self.store.root / otel.STATE).unlink(missing_ok=True)  # or this first tick sends, and takes the one connection
+                self.on(url)
+                reached.clear()
                 self.note("resumed")
                 before, started = self.lines(), time.monotonic()
                 otel.consult(self.engine, {})
                 self.assertLess(time.monotonic() - started, 1)
                 self.assertEqual(self.lines(), before)
+                self.assertEqual(len(reached), name == "drip")
+
+
+class Damaged(Telemetry):
+    DAMAGE = {
+        "bad JSON": b'{"start": 0,',
+        "bad bytes": b"\xff\xfe",
+        "too deep": b"[" * 100_000,
+        "a list": b"[1]",
+        "nothing in it": b"{}",
+        "no id": b'{"start": 0, "live": 0, "past": 0}',
+        "a place that is text": b'{"start": 0, "live": "0", "past": 0, "id": "a"}',
+        "a place under zero": b'{"start": 0, "live": -1, "past": 0, "id": "a"}',
+        "a count that is text": b'{"start": 0, "live": 0, "past": 0, "id": "a", "too_old": "1"}',
+        "behind as a list": b'{"start": 0, "live": 0, "past": 0, "id": "a", "behind": []}',
+    }
+
+    def test_a_damaged_file_stops_the_send_alone_and_is_left_as_it_is(self):
+        self.on()
+        self.note("resumed")
+        path = self.store.root / otel.STATE
+        for name, damage in self.DAMAGE.items():
+            with self.subTest(name):
+                path.write_bytes(damage)
+                self.assertIn("is damaged", self.tick())
+                (found,) = otel.doctor({})
+                self.assertTrue(found.ok)
+                for part in (str(path), "Delete it", "lose the events not sent yet", "send events twice"):
+                    self.assertIn(part, found.note)
+                with self.assertRaisesRegex(ToolError, "is damaged.*send events twice"):
+                    self.past()
+                self.assertEqual((path.read_bytes(), self.server.got), (damage, []))
+
+
+class ShortLog(Telemetry):
+    def test_doctor_says_when_the_log_is_cut_or_gone(self):
+        self.log("2026-12-22T10:00:00Z")
+        self.on()
+        self.log("2026-12-22T10:00:01Z")
+        self.tick()
+        self.assertEqual(otel.doctor({})[0].note, "")
+        log = self.store.root / "events.jsonl"
+        for name, change in (("cut", lambda: log.write_text("", encoding="utf-8")), ("gone", log.unlink)):
+            with self.subTest(name):
+                change()
+                (found,) = otel.doctor({})
+                self.assertEqual((found.ok, "new events aren't sent" in found.note), (True, True))
+
+    def test_doctor_makes_no_state_folder(self):
+        self.set_up()
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.folder / "none")}):
+            self.assertEqual(otel.doctor({})[0].note, "")
+        self.assertFalse((self.folder / "none").exists())
 
 
 class Lines(Telemetry):
