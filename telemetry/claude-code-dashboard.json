@@ -461,7 +461,141 @@
       "gridPos": {
         "x": 0,
         "y": 33,
-        "w": 12,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(10000, sum by (repo, ticket, cell) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | cell=~\".+-.+\" | ticket!=\"\" | unwrap cost_usd [$__range])))",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(50, sum by (cell) (count_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | cell=~\".+-.+\" | ticket!=\"\" [$__range])))",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "WITH t AS (SELECT cell, __value__ AS spend, ROW_NUMBER() OVER (PARTITION BY cell ORDER BY __value__) AS n, COUNT(*) OVER (PARTITION BY cell) AS c FROM A), s AS (SELECT cell, COUNT(*) AS tickets, SUM(spend) AS spend, AVG(spend) AS per_ticket, AVG(CASE WHEN n IN (FLOOR((c + 1) / 2.0), CEIL((c + 1) / 2.0)) THEN spend END) AS middle, MAX(spend) AS dearest FROM t GROUP BY cell) SELECT SUBSTRING_INDEX(s.cell, '-', 1) AS `Size`, SUBSTRING_INDEX(s.cell, '-', -1) AS `Risk`, s.tickets AS `Tickets`, s.spend AS `Spend`, s.per_ticket AS `Spend per ticket`, s.middle AS `Middle ticket`, s.dearest AS `Dearest ticket`, B.__value__ / s.tickets AS `Requests per ticket`, CASE WHEN s.tickets < 5 THEN 'fewer than 5 tickets' ELSE '' END AS `Note` FROM s JOIN B ON B.cell = s.cell ORDER BY `Spend per ticket` DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "minWidth": 100
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Spend"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Spend per ticket"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Middle ticket"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Dearest ticket"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests per ticket"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
+    },
+    {
+      "id": 14,
+      "title": "Spend outside a size and risk",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 7,
         "h": 8
       },
       "targets": [
@@ -471,7 +605,97 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(50, sum by (size, risk) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format size=`{{ if .cell }}{{ regexReplaceAll \"-.*\" .cell \"\" }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}`,risk=`{{ if .cell }}{{ default \"-\" (regexReplaceAll \"^[^-]*-?\" .cell \"\") }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [$__range])))",
+          "expr": "topk(50, sum by (kind) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | cell!~\".+-.+\" or ticket=\"\" | label_format kind=`{{ if .cell }}{{ .cell }}{{ else if eq .role \"lead\" }}lead{{ else if not (or .repo .ticket .step .role .cell .round) }}own session{{ else if not (or .role .cell .round) }}one-shot{{ else }}untagged{{ end }}` | unwrap cost_usd [$__range])))",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | unwrap cost_usd [$__range]))",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT A.kind AS `Kind`, A.__value__ AS `Spend`, A.__value__ / B.__value__ AS `Share of total` FROM A CROSS JOIN B ORDER BY `Spend` DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "minWidth": 100
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Spend"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Share of total"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percentunit"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
+    },
+    {
+      "id": 15,
+      "title": "Lead spend per merged ticket",
+      "type": "stat",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 7,
+        "y": 43,
+        "w": 5,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum(sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | role=\"lead\" | unwrap cost_usd [$__range])) / count(count by (repo, ticket) (count_over_time({service_name=\"workshop\"} | type=\"merged\" | host=~\"$host\" [$__range])))",
           "queryType": "instant",
           "legendFormat": ""
         }
@@ -480,33 +704,21 @@
         "defaults": {
           "unit": "currencyUSD",
           "color": {
-            "mode": "continuous-GrYlRd"
-          },
-          "custom": {
-            "cellOptions": {
-              "type": "color-background"
-            }
+            "mode": "fixed",
+            "fixedColor": "text"
           }
         },
         "overrides": []
       },
-      "options": {},
-      "transformations": [
-        {
-          "id": "labelsToFields",
-          "options": {
-            "mode": "columns"
-          }
-        },
-        {
-          "id": "groupingToMatrix",
-          "options": {
-            "columnField": "risk",
-            "rowField": "size",
-            "valueField": "Value #A"
-          }
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
         }
-      ]
+      }
     },
     {
       "id": 11,
@@ -518,7 +730,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 33,
+        "y": 43,
         "w": 12,
         "h": 8
       },
@@ -561,7 +773,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 51,
         "w": 12,
         "h": 8
       },
@@ -628,7 +840,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 41,
+        "y": 51,
         "w": 12,
         "h": 8
       },

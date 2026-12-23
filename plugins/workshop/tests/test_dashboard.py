@@ -1,7 +1,10 @@
 import isolation  # noqa: F401
 import json
+import math
 import re
+import sqlite3
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -19,6 +22,19 @@ def panels():
 
 def queries(panel):
     return [t.get("expr") or t.get("expression") for t in panel["targets"]]
+
+
+def run_sql(query, **frames):
+    """Runs a panel's SQL in SQLite, over one table for each query it reads."""
+    with closing(sqlite3.connect(":memory:")) as db:
+        db.create_function("SUBSTRING_INDEX", 3, lambda text, sep, n: sep.join(text.split(sep)[:n] if n > 0 else text.split(sep)[n:]))
+        db.create_function("FLOOR", 1, math.floor)
+        db.create_function("CEIL", 1, math.ceil)
+        for name, (columns, rows) in frames.items():
+            db.execute(f"CREATE TABLE {name} ({', '.join(columns)})")
+            db.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(columns))})", rows)
+        found = db.execute(query)
+        return [dict(zip([c[0] for c in found.description], row)) for row in found]
 
 
 def balanced(text):
@@ -83,18 +99,48 @@ class Dashboard(unittest.TestCase):
         for rnd, folded in (("0", False), ("3", False), ("4", True), ("9", True), ("12", True)):
             self.assertEqual(bool(re.search(fold.group(1), rnd)), folded, rnd)
 
-    def test_cell_is_split_into_size_and_risk(self):
-        panel = panels()[10]
-        expr = queries(panel)[0]
-        self.assertIn("sum by (size, risk)", expr)
-        self.assertIn("size=", expr)
-        self.assertIn("risk=", expr)
-        self.assertNotIn("by (cell)", expr)
-        matrix = [t for t in panel["transformations"] if t["id"] == "groupingToMatrix"][0]["options"]
-        self.assertEqual((matrix["rowField"], matrix["columnField"]), ("size", "risk"))
+    def test_size_and_risk_reads_one_series_a_ticket_and_the_requests_of_each_cell(self):
+        spend, requests, _ = queries(panels()[10])
+        self.assertIn("sum by (repo, ticket, cell) (sum_over_time(", spend)
+        self.assertIn("sum by (cell) (count_over_time(", requests)
+        for q in (spend, requests):
+            self.assertIn('| cell=~".+-.+" | ticket!=""', q)
+
+    def test_size_and_risk_works_out_what_a_ticket_costs(self):
+        spend = [("S-low", c) for c in (10.0, 1.0, 3.0, 2.0)] + [("S-medium", c) for c in (100.0, 10.0, 16.0, 12.0, 14.0)]
+        rows = run_sql(queries(panels()[10])[2], A=(("cell", "__value__"), spend), B=(("cell", "__value__"), [("S-low", 6.0), ("S-medium", 5.0)]))
+        self.assertEqual(
+            rows,
+            [
+                {"Size": "S", "Risk": "medium", "Tickets": 5, "Spend": 152, "Spend per ticket": 30.4, "Middle ticket": 14, "Dearest ticket": 100, "Requests per ticket": 1, "Note": ""},
+                {"Size": "S", "Risk": "low", "Tickets": 4, "Spend": 16, "Spend per ticket": 4, "Middle ticket": 2.5, "Dearest ticket": 10, "Requests per ticket": 1.5, "Note": "fewer than 5 tickets"},
+            ],
+        )
+
+    def test_spend_outside_a_size_and_risk_takes_every_other_request(self):
+        self.assertEqual((panels()[14]["title"], panels()[14]["type"]), ("Spend outside a size and risk", "table"))
+        gaps, total, share = queries(panels()[14])
+        self.assertIn("sum by (kind)", gaps)
+        self.assertIn('| cell!~".+-.+" or ticket="" |', gaps)
+        self.assertEqual(total, queries(panels()[1])[0])
+        rows = run_sql(share, A=(("kind", "__value__"), [("one-shot", 1.0), ("lead", 5.0)]), B=(("__value__",), [(20.0,)]))
+        self.assertEqual(rows, [{"Kind": "lead", "Spend": 5, "Share of total": 0.25}, {"Kind": "one-shot", "Spend": 1, "Share of total": 0.05}])
+
+    def test_lead_spend_is_over_distinct_merged_tickets(self):
+        panel = panels()[15]
+        self.assertEqual((panel["title"], panel["type"]), ("Lead spend per merged ticket", "stat"))
+        spend, tickets = queries(panel)[0].split(" / ")
+        self.assertIn('| role="lead" | unwrap cost_usd', spend)
+        self.assertTrue(tickets.startswith('count(count by (repo, ticket) (count_over_time({service_name="workshop"} | type="merged"'), tickets)
+
+    def test_more_tickets_than_loki_allows_is_an_error_and_not_a_cut_list(self):
+        limit = int(re.search(r"(?m)^  max_query_series: (\d+)", LOKI.read_text(encoding="utf-8"))[1])
+        cap = int(re.match(r"topk\((\d+),", queries(panels()[10])[0])[1])
+        self.assertGreater(limit, 500)
+        self.assertGreater(cap, limit)
 
     def test_every_spend_query_reads_cost_of_api_requests_from_loki(self):
-        for pid in (5, 6, 10, 11, 12, 13):
+        for pid in (5, 6, 10, 11, 12, 13, 14, 15):
             loki = queries(panels()[pid])[0]
             with self.subTest(panel=pid):
                 self.assertIn(SELECTOR, loki)
@@ -117,12 +163,13 @@ class Dashboard(unittest.TestCase):
 
 
 class GapNames(unittest.TestCase):
-    SPLITS = {6: ("repo",), 7: ("ticket", "step"), 8: ("step",), 9: ("repo", "ticket", "step"), 10: ("size", "risk"), 11: ("round",), 12: ("step",), 13: ("host",)}
+    SPLITS = {6: ("repo",), 7: ("ticket", "step"), 8: ("step",), 9: ("repo", "ticket", "step"), 11: ("round",), 12: ("step",), 13: ("host",), 14: ("kind",)}
 
     def templates(self):
+        total = queries(panels()[1])[0]
         for pid, labels in self.SPLITS.items():
             for q in queries(panels()[pid]):
-                if "api_request" not in q:
+                if "api_request" not in q or q == total:
                     continue
                 for label in labels:
                     found = re.search(rf"[ ,]{label}=`([^`]*)`", q)
@@ -175,7 +222,7 @@ class HostPicker(unittest.TestCase):
                 if "api_request" not in q:
                     continue
                 with self.subTest(panel=pid, query=q[:40]):
-                    self.assertEqual(q.count("api_request"), q.count('host=~"$host"'))
+                    self.assertEqual(q.count("{service_name="), q.count('host=~"$host"'))
                     self.assertTrue(balanced(q))
                     for part in q.split("api_request")[1:]:
                         if "unwrap" in part:
