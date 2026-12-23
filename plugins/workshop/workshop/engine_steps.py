@@ -1118,7 +1118,8 @@ class Steps:
                 self._open_fix_pr(run, report)
             for name, module in features.having("step_finished").items():
                 self._feature_hook(run, name, "step_finished", partial(module.step_finished, self, run, step))
-            self._record_attempt(run, step)
+            if verdict != "NEEDS_YOU":
+                self._record_attempt(run, step)
             self._step_done(run, step, report, verdict)
         except Limited:
             run.phase = "signed" if signed else "finished"  # its agent has gone, so the wait resumes from its report
