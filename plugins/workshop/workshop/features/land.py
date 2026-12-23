@@ -7,7 +7,7 @@ from ..engine import STOPS, Engine
 from ..engine_base import CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGING, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
-from ..merging import delivered, give_up, hold_green, hold_stack, in_its_stack, landing_on, local_hold, note_landing, tick_merge
+from ..merging import StackChanged, delivered, give_up, hold_green, hold_stack, in_its_stack, landing_on, local_hold, note_landing, read_layers, tick_merge
 from ..shell import Offline
 from ..tools import HeadMoved, Shadowed
 from ..without_me import allowed
@@ -28,18 +28,17 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
     for layer in layers if not entry else []:  # before any read of GitHub
         if why := local_hold(engine, cfg, layer)[1]:
             return left(layer, why)
-    pr = engine.tools.pr_state(url)
-    if pr["state"] != "OPEN":
+    seen = read_layers(engine, layers)
+    if seen[url].state != "OPEN":
         if not (entry and entry.get("sent")):  # finish_merges records that one
             note_landing(engine, url, None)
         return False
-    marks = {layer: landing.get(layer, {}).get("ready") for layer in layers if not (pr if layer == url else engine.tools.pr_state(layer))["isDraft"]}
+    marks = {layer: at.ready for layer, at in seen.items() if not at.draft}
     for layer, mark in marks.items():
         if not mark:
             return left(layer, "it has left draft with no mark from the tick, so it is left to the Lead")
-    found = {layer: engine.tools.checks(layer) for layer in layers}
-    heads = {layer: head for layer, (head, _) in found.items()}
-    checks = [check for _, its in found.values() for check in its]
+    heads = {layer: at.head for layer, at in seen.items()}
+    checks = [check for at in seen.values() for check in at.checks]
     for layer, mark in marks.items():
         if mark != heads[layer]:
             return left(layer, "it was pushed to since the tick marked it ready, so it is left to the Lead")
@@ -64,12 +63,13 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
             give_up(engine, cfg, url, {"run": ""}, "Checks failed once it was marked ready.")
             return False
     if all(landing.get(layer, {}).get("head") == head for layer, head in heads.items()):
-        notice = engine.store.read(DROPPED).get(url)  # none after such as a tick killed in its wait
-        why = f"its last merge failed at this commit: {notice['why']}" if notice else "the tick already tried this commit, so it is left to the Lead"
-        return left(url, why)
+        notices = engine.store.read(DROPPED)  # none after such as a tick killed in its wait
+        told = next((layer for layer in reversed(layers) if layer in notices), "")
+        why = f"its last merge failed at this commit: {notices[told]['why']}" if told else "the tick already tried this commit, so it is left to the Lead"
+        return left(told or url, why)
     kind, why = hold_stack(engine, cfg, heads)
     if kind:
-        hold_green(engine, found, why)
+        hold_green(engine, {layer: at.checks for layer, at in seen.items()}, why)
     if kind == "leave" and entry and not entry["head"] and marks:
         tried()
         give_up(engine, cfg, url, {"run": ""}, f"The tick marked it ready and now leaves it: {why}.")
@@ -83,7 +83,7 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
         note_landing(engine, url, "")  # first, so a read that fails below leaves it to be tried again
         now = engine.tools.pr_state(url, fresh=True)
         passing = isinstance(failed, (HeadMoved, Offline)) or now["state"] == "MERGED"
-        if passing or not isinstance(failed, Shadowed) and hold_stack(engine, cfg, {layer: engine.tools.checks(layer)[0] for layer in layers})[0] in ("wait", "held"):
+        if passing or not isinstance(failed, (Shadowed, StackChanged)) and hold_stack(engine, cfg, {layer: engine.tools.checks(layer)[0] for layer in layers})[0] in ("wait", "held"):
             note_landing(engine, url, None if now["isDraft"] else "")
         else:
             note_landing(engine, url, engine.tools.checks(url)[0])

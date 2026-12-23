@@ -12,6 +12,7 @@ from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, LANDING_HELD, MER
 from workshop.features import asks
 from workshop.merging import finish_merges, merge
 from workshop.shell import Offline, ToolError
+from workshop.tools import Shadowed
 
 NEXT = "https://github.com/o/r/pull/11"
 
@@ -185,7 +186,7 @@ class Stack(test_land.Lands):
                 else:
                     self.tools.stale_below = lambda url, change=change: change()  # read between the two looks of merge()
                 self.tick()
-                self.assertEqual((self.readied, self.later(), self.later()), ([URL, TOP], [], []))
+                self.assertEqual((self.readied, self.later(), self.later(), len(self.told())), ([URL, TOP], [], [], 1))
 
     def test_a_layer_a_person_marked_ready_leaves_it_whichever_it_is(self):
         for layer in (URL, TOP):
@@ -200,7 +201,8 @@ class Stack(test_land.Lands):
         self.tick()
         self.heads[URL] = "a2"
         self.change(pushed="a2")
-        self.assertEqual((self.later(), self.later(), self.told()), ([], [], []))
+        self.assertEqual((self.later(), self.later(), len(self.told())), ([], [], 1))
+        self.assertIn(f"{URL} holds its stack: it was pushed to since the tick read it", self.tools.bodies[0])
         self.assertIn("it was pushed to since the tick marked it ready", self.status()[0])
 
     def test_a_layer_added_while_it_waits_leaves_it_and_is_told(self):
@@ -208,7 +210,61 @@ class Stack(test_land.Lands):
         self.stack.append(NEXT)
         self.assertEqual((self.later(), self.later(), len(self.told())), ([], [], 1))
         self.assertIn("its stack changed", self.tools.bodies[0])
-        self.assertIn(f"{NEXT} holds its stack: no finished run", self.status()[0])
+        self.assertIn("its last merge failed at this commit: The tick won't merge it: its stack changed", self.status()[0])
+
+    def third(self):
+        """A finished run whose green draft NEXT sits on TOP."""
+        self.prs[NEXT]["baseRefName"] = "layer2"
+        self.other("DE-3", pr=NEXT, pushed="c1", branch="layer3")
+
+    def test_a_look_alike_of_a_name_only_a_lower_layer_uses_stops_a_stack_of_three(self):
+        def look_alikes(repo, *branches):
+            if "layer1" in branches:
+                raise Shadowed("a tag named `origin/layer1`")
+
+        for when in ("before a layer leaves draft", "while the merge waits"):
+            with self.subTest(when):
+                self.setUp()
+                self.change(branch="layer1")  # the base of TOP too, and no name that NEXT uses
+                self.other("DE-2", pr=TOP, pushed="b1", branch="layer2")
+                self.third()
+                self.stack.append(NEXT)
+                if when.startswith("while"):
+                    self.tick()
+                    self.checks[NEXT] = RUNNING  # so the look in the wait is the one that ends it
+                self.tools.look_alikes = look_alikes
+                self.tick()
+                self.assertEqual((self.later(), self.later(), len(self.told())), ([], [], 1))
+                self.assertIn("origin/layer1", self.tools.bodies[0])
+                self.assertEqual(self.readied, [URL, TOP, NEXT] if when.startswith("while") else [])
+
+    def test_a_layer_with_a_finished_run_added_while_it_waits_never_lands_with_it(self):
+        for at in (2, 1):  # on top of the stack, then in place of its top
+            with self.subTest(at=at):
+                self.setUp()
+                self.tick()
+                self.third()
+                self.stack[at:] = [NEXT]
+                self.assertEqual((self.later(), self.later(), self.later(), len(self.told())), ([], [], [], 1))
+                self.assertIn("its stack changed", self.tools.bodies[0])
+                self.assertEqual(self.readied, [URL, TOP])
+
+    def test_a_layer_a_person_marks_ready_during_the_first_look_leaves_it_and_is_told(self):
+        for layer in (URL, TOP):
+            with self.subTest(layer):
+                self.setUp()
+                looks = []
+
+                def timeline(url, layer=layer, looks=looks):  # the last read of hold(), the second time for the top one
+                    looks.append(url)
+                    if looks == [URL, TOP] * 2:
+                        self.prs[layer]["isDraft"] = False
+                    return []
+
+                self.tools.timeline = timeline
+                self.tick()
+                self.assertEqual((self.readied, self.later(), self.later(), len(self.told())), ([], [], [], 1))
+                self.assertIn(f"{layer} holds its stack: it has left draft with no mark", self.tools.bodies[0])
 
     def test_your_go_on_the_lower_layer_ends_the_merge_of_the_stack(self):
         self.tick()

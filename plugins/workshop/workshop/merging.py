@@ -10,7 +10,7 @@ import json
 import re
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import basewatch, tools
 from .checkouts import mark_merged
@@ -25,6 +25,20 @@ from .without_me import allowed, alone, merge_check, merge_refusal, not_ready, r
 
 class Updating(str):
     """What a merge says where it merged nothing yet, as it waits for checks: on a branch brought up to date, or started by leaving draft."""
+
+
+class StackChanged(ToolError):
+    """Ends a stack merge of the tick, whose stack is no longer the one it read. Every layer is marked as tried."""
+
+
+class Layer(NamedTuple):
+    """One PR as the tick read it. ready is the head the tick marked ready, if it did."""
+
+    head: str
+    checks: list[dict[str, str]]
+    state: str
+    draft: bool
+    ready: str | None
 
 
 def head_moved(engine: Engine, repo: str, url: str, approved: str, head: str) -> tools.HeadMoved:
@@ -131,14 +145,14 @@ def attempt(engine: Engine, cfg: dict[str, Any], url: str, sha: str, run: str, t
     if pending and (not (ready or level) and head == pending["from"] or ci_state(checks) != "failed" and not settled(engine, cfg, url, pending, checks)):
         doing = "waiting for the checks that leaving draft started" if ready else f"being brought up to date with {pending['branch']}"
         return Updating(f"{url} is {doing}. It merges once its checks pass.")
-    pr, usual = engine.tools.pr_state(url), cfg["repos"][repo].get("base", "main")
-    engine.tools.look_alikes(*read_by_name(engine, cfg, url, pr))
+    pr, usual, heads = engine.tools.pr_state(url), cfg["repos"][repo].get("base", "main"), (tick or {}) | {url: head}
+    for layer in heads:
+        engine.tools.look_alikes(*read_by_name(engine, cfg, layer, pr if layer == url else engine.tools.pr_state(layer)))
     if why := basewatch.refusal(engine, url, pr, head, usual, checks):
         raise ToolError(why)
-    heads = (tick or {}) | {url: head}
     if tick and (said := held_back(url, hold_stack(engine, cfg, heads, reviewed))):  # before any layer leaves draft or its branch is updated
         return said
-    drafts = [layer for layer in heads if (pr if layer == url else engine.tools.pr_state(layer))["isDraft"]]
+    drafts = [layer for layer, at in reread(engine, heads).items() if at.draft] if len(heads) > 1 else [url] if pr["isDraft"] else []
     for draft in drafts:  # here, as GitHub refuses a draft only at the merge itself, after any update and its checks
         try:
             engine.tools.mark_ready(None, draft)
@@ -214,8 +228,8 @@ def attempt(engine: Engine, cfg: dict[str, Any], url: str, sha: str, run: str, t
     target = basewatch.base_of(engine, url, gap["branch"], usual)  # before the merge, which can close its stack
     if tick and (said := held_back(url, hold_stack(engine, cfg, heads, reviewed))):  # again, as close to the merge as it gets
         return said
-    if moved := next((layer for layer in heads if layer != url and engine.tools.checks(layer)[0] != heads[layer]), ""):  # GitHub is given the head of the top one alone
-        return Updating(f"{url} waits: the head of {moved} moved.")
+    if len(heads) > 1:  # GitHub is given the head of the top one alone
+        reread(engine, heads)
     files = gap.get("files") if target == gap["branch"] else None  # a stack lands files this never read
     if tick:  # so it's still recorded where GitHub can't be read once the call is made
         for layer, at in heads.items():
@@ -314,9 +328,36 @@ def in_its_stack(layers: list[str], layer: str, why: str) -> str:
     return f"{layer} holds its stack: {why}" if len(layers) > 1 else why
 
 
-def hold_green(engine: Engine, seen: dict[str, tuple[str, list[dict[str, str]]]], why: str) -> None:
+def read_layers(engine: Engine, layers: Iterable[str]) -> dict[str, Layer]:
+    landing, found = engine.store.read(LANDING), {}
+    for layer in layers:
+        pr = engine.tools.pr_state(layer, fresh=True)
+        found[layer] = Layer(*engine.tools.checks(layer), pr["state"], pr["isDraft"], landing.get(layer, {}).get("ready"))
+    return found
+
+
+def reread(engine: Engine, heads: dict[str, str]) -> dict[str, Layer]:
+    """The stack read once more. Raises StackChanged where it isn't the one at heads, or a layer left draft with no mark from the tick."""
+    layers: list[str] = []
+    for layer in reversed(heads):  # the top one gives them all, unless the stack was taken apart
+        if layer not in layers:
+            layers += engine.tools.open_stack(layer) or [layer]
+    now, why = read_layers(engine, layers), "" if layers == list(heads) else "its stack changed"
+    for layer, at in now.items():
+        if not why and at.head != heads[layer]:
+            why = in_its_stack(layers, layer, "it was pushed to since the tick read it")
+        if not why and not at.draft and at.ready != at.head:
+            why = in_its_stack(layers, layer, "it has left draft with no mark from the tick")
+    if why:
+        for layer, at in now.items():
+            note_landing(engine, layer, at.head)
+        raise StackChanged(f"The tick won't merge it: {why}.")
+    return now
+
+
+def hold_green(engine: Engine, seen: dict[str, list[dict[str, str]]], why: str) -> None:
     """Has `workshop status` say why each layer whose checks passed is held. A reason of its own from this tick stays."""
-    for layer, (_, checks) in seen.items():
+    for layer, checks in seen.items():
         if ci_state(checks) == "passed":
             engine.holds.setdefault(layer, why)
 
@@ -818,32 +859,34 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
     try:
         pr = engine.tools.pr_state(url)
         state = pr["state"]
-        head, checks = engine.tools.checks(url)
-        seen = {url: (head, checks)} | {layer: engine.tools.checks(layer) for layer in stack if layer != url}
-        moved = bool(stack) and state == "OPEN" and {layer: at for layer, (at, _) in seen.items()} != stack
+        ours = pending.get("tick") and state == "OPEN" and not pr["isDraft"]
+        now = reread(engine, stack) if stack and ours else {}
+        head, checks = now[url][:2] if now else engine.tools.checks(url)
+        seen = {layer: at.checks for layer, at in now.items()} or {url: checks}
         updated = not stack and head != pending["from"] and carries(engine, cfg, url, pending, head)
         usual = cfg["repos"][repo_of(cfg, url)[0]].get("base", "main")
         still = pending.get("ready") or pending.get("level") and waited >= CI_SETTLE
         weigh = updated or still  # an update on its way may bring the red commit
-        done = weigh and all(settled(engine, cfg, layer, pending, found) for layer, (_, found) in seen.items())
-        every = [c if layer == url else c | {"name": f"{c['name']} on {layer}"} for layer, (_, found) in seen.items() for c in found]
+        done = weigh and all(settled(engine, cfg, layer, pending, found) for layer, found in seen.items())
+        every = [c if layer == url else c | {"name": f"{c['name']} on {layer}"} for layer, found in seen.items() for c in found]
         if done and unfinished(every) and basewatch.refusal(engine, url, pr, head, usual, checks):
             done = False  # over a red base, a check still going may be the one that lifts it
         red = basewatch.refusal(engine, url, pr, head, usual, checks if done else None) if weigh else ""
-        ours = pending.get("tick") and state == "OPEN" and not pr["isDraft"]
         kind, why = hold_stack(engine, cfg, stack or {url: head}, reviewed) if ours else ("", "")
-        named = read_by_name(engine, cfg, url, pr) if state == "OPEN" else ()  # its GitHub reads wait out a fault as these do
+        named = [read_by_name(engine, cfg, layer, pr if layer == url else engine.tools.pr_state(layer)) for layer in seen] if state == "OPEN" else []  # its GitHub reads wait out a fault as these do
+    except StackChanged:  # told at once, as no later read mends it
+        raise
     except STOPS as failed:
         if waited >= CI_MINUTES * 60:
             raise
         engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "check_failed", reason=f"finishing the merge of {url}: {failed}")
         return
-    if named:  # outside the try above, as a name found there must end the go at once
-        engine.tools.look_alikes(*named)
+    for used in named:  # outside the try above, as a name found there must end the go at once
+        engine.tools.look_alikes(*used)
     listed, tick = pending["run"], pending.get("tick")
     name = repo_of(cfg, url)[0]
-    if tick and state == "OPEN" and not pr["isDraft"]:
-        if went_back(engine, pr, url, listed, "") or moved or head != pending["from"] and not updated:  # a new head gets a new try
+    if ours:
+        if went_back(engine, pr, url, listed, "") or head != pending["from"] and not updated:  # a new head gets a new try
             drop(engine, url)
             note_landing(engine, url, "")
             return
@@ -906,7 +949,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         except STOPS as failed:
             if engine.store.read(LANDING).get(url, {}).get("sent"):  # unknown whether it merged, so settle_sent asks again
                 return
-            if isinstance(failed, (Offline, tools.Shadowed)) or hold_stack(engine, cfg, stack or {url: head}, reviewed)[0] not in ("wait", "held"):
+            if isinstance(failed, (Offline, StackChanged, tools.Shadowed)) or hold_stack(engine, cfg, stack or {url: head}, reviewed)[0] not in ("wait", "held"):
                 raise
     elif not isinstance(merge(engine, cfg, url, head), Updating) and pending.get("fixed"):
         engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "lead_acted", act="merge", pr=url)

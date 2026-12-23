@@ -25,20 +25,27 @@ One PR merges at a time in each repo. The next waits until the checks on the bas
 
 ### A stack on GitHub
 
-The tick merges a whole stack at once, or none of it. That is each open PR from the lowest to the top one. The tick holds each layer to the rules on this page. It checks each layer before the first one leaves draft. It checks them again right before the merge.
+The tick merges a whole stack at once, or none of it. That is each open PR from the lowest to the top one. The tick holds each layer to the rules on this page. It also stops where your clone has a tag or local branch named [`origin/<branch>`](../../../../docs/reference/safety.md) for a layer.
 
 A later tick makes the merge, once the checks of each layer have passed. `workshop status` names the layer that holds the stack. You are told of a failed merge once for the whole stack. A new head on a layer that is a draft gives a new try.
 
 The tick leaves the whole stack to the Lead where a layer is on [the list for the Lead](#what-waits-and-what-is-left-to-the-lead). One such layer is one you marked ready, or one with no finished run. The tick does the same where:
 
-- Someone pushed to a layer after the tick marked it ready.
+- Someone pushed to a ready layer while no merge waited.
 - A layer is behind its base. The tick updates no branch in a stack.
 - Someone closed a layer without a merge, below one that is open.
-- The stack changed, or someone took it apart, while its merge waited. You are told of this once.
+
+The tick checks the whole stack before the first layer leaves draft. It does so on each tick while the merge waits. It does so once more right before the merge. It gives up the whole stack and tells you once where:
+
+- Someone changed which PRs are in the stack, or their order.
+- Someone pushed to a layer.
+- A layer left draft and the tick didn't mark it ready.
+
+The tick then leaves the stack alone until a draft layer gets a new head.
 
 A cancel on any layer ends the waiting merge of the whole stack. So does your go, where it names the head of that layer or no commit.
 
-The tick reads the head of each layer right before the merge. It gives GitHub the head of the top PR alone. GitHub doesn't document what a push to a lower layer does in the last second. Such a push can land unread.
+The tick gives GitHub the head of the top PR alone. GitHub doesn't document what a push to a lower layer does in the last second. Such a push can land unread.
 
 ### What waits and what is left to the Lead
 
