@@ -9,7 +9,7 @@ status: draft
 
 Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree. Each round's report, notes and replies are kept as `<name>-<n>`. On the board a file sits under the step that wrote it, the latest round shows, and `+n older` opens the earlier rounds in place. Only what the run started from and what people added sit with the ticket. Agents reach the folder through `--add-dir`. Each agent step is typed one line pointing at `prompt-<step>-<n>.md`, the full prompt for that round, a new file each round so an agent that keeps its session never mistakes it for one it has done. They stay off the board.
 
-`ticket.json` is the copy of the ticket that steps work from. It also holds what the tickets before it agreed. An edit to the ticket reaches the steps once workshop replaces the copy. A plain retry keeps it. An [independent review](workflow.md) reads the copy of the run it reviews. So does a second check. Where there is no sound copy, workshop asks the source once and saves the answer. The copy stays off the board.
+`ticket.json` is the copy of the ticket that steps work from. It also holds what the tickets before it agreed. An edit to the ticket reaches the steps once workshop replaces the copy. A plain retry keeps it. An [independent review](workflow.md) reads the copy of the run it reviews. So does a second check. Where there is no sound copy, workshop asks the source once and saves the answer. The copy stays off the board. [Deny rules](safety.md) keep agents from writing to it, but a script can get past them.
 
 These replace the copy with the live ticket:
 

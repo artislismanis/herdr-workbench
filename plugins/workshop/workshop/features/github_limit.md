@@ -41,16 +41,26 @@ A caller can have used more points than it shows. Only the queries for the lists
 
 ## A repeated read is free where nothing changed
 
-Workshop reads the items below over REST. It asks GitHub each time. The call sends the `ETag` of the last answer. Where nothing changed, GitHub says `304` and takes no point. Workshop then uses the answer it saved.
+Workshop asks GitHub each time it reads these over REST. The call sends the `ETag` of the last answer. Where nothing changed, GitHub says `304` and takes no point. Workshop then uses the answer it saved.
 
-- The lists of open and ready tickets
-- The state and labels of a ticket
-- Your login, for the check on a queued ticket
-- The checks of a commit, apart from those read for a PR
+- The list of open tickets, for the board, a sweep and follow-ups
+- A first look for ready tickets
+- The checks of each base branch, for `workshop focus`
 
 Only a `304` brings back a saved answer. A refusal, a lost connection or any other error stops the read as usual.
 
 The saved answers are in `~/.local/state/workshop/etags/`, a file for each read. You alone can open them, and each holds the `ETag` and the fields workshop uses. Workshop drops an answer after a day with no read of it. You can delete the folder. The next reads then take points again.
+
+## A read that decides asks GitHub in full
+
+An agent can edit a saved answer, as [the deny rules](../../../../docs/reference/safety.md) don't stop a script. A `304` would then turn a red check green. No merge, update or start rests on a saved answer. These reads ask in full, and each call takes a point:
+
+- The checks of a commit, apart from those for `workshop focus`
+- The ready tickets, where the first look found any
+- The state and labels of a ticket
+- Your login
+
+A changed answer to the first look can hide a ready ticket, so it doesn't start. Delete the folder to clear that.
 
 ## A poll of the PR lists has a cap
 

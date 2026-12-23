@@ -187,14 +187,14 @@ STATUSES = {"statuses": [dict.fromkeys(("context", "state", "target_url"))]}
 WORKFLOW_RUNS = {"workflow_runs": [dict.fromkeys(("id", "path"))]}
 
 
-def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]:
+def _commit_checks(repo: str, sha: str, stored: bool = False) -> tuple[list[dict[str, str]], set[str]]:
     """A commit's checks, and the names that only Dependabot update jobs left out of them go by.
 
     GitHub's combined status reads pending for a commit with only check runs, so check runs and statuses are both read.
     """
-    runs = etags.read(f"repos/{repo}/commits/{sha}/check-runs?per_page=100", CHECK_RUNS)["check_runs"]
-    statuses = etags.read(f"repos/{repo}/commits/{sha}/status?per_page=100", STATUSES)["statuses"]
-    updates = _dependabot_checks(repo, runs)
+    runs = etags.read(f"repos/{repo}/commits/{sha}/check-runs?per_page=100", CHECK_RUNS, stored=stored)["check_runs"]
+    statuses = etags.read(f"repos/{repo}/commits/{sha}/status?per_page=100", STATUSES, stored=stored)["statuses"]
+    updates = _dependabot_checks(repo, runs, stored)
     ignored = [c for c in updates if (c["conclusion"] or "").upper() in BASE_RED]
     kept = [{"name": c["name"], "state": (c["conclusion"] or c["status"]).upper(), "link": c.get("details_url") or ""} for c in runs if c not in ignored]
     others = [{"name": s["context"], "state": s["state"].upper(), "link": s.get("target_url") or ""} for s in statuses]
@@ -202,13 +202,13 @@ def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]
     return kept + others, {c["name"] for c in ignored} - repos_own
 
 
-def _dependabot_checks(repo: str, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _dependabot_checks(repo: str, checks: list[dict[str, Any]], stored: bool) -> list[dict[str, Any]]:
     """The check runs of Dependabot update jobs, read only where a check failed. A check whose run can't be read isn't one, so it still counts."""
     failed = [(c, match[1]) for c in checks if (c["conclusion"] or "").upper() in BASE_RED and (match := RUN_ID.search(c.get("details_url") or ""))]
     if not failed:
         return []
     try:  # by the full commit id, as the list is empty for a branch name
-        found = etags.read(f"repos/{repo}/actions/runs?head_sha={failed[0][0].get('head_sha')}&per_page=100", WORKFLOW_RUNS)["workflow_runs"]
+        found = etags.read(f"repos/{repo}/actions/runs?head_sha={failed[0][0].get('head_sha')}&per_page=100", WORKFLOW_RUNS, stored=stored)["workflow_runs"]
     except (ToolError, ValueError) as unread:
         print(f"reading the runs behind the failed checks of {repo}: {unread}", file=sys.stderr)
         return []
@@ -451,7 +451,7 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False) -> lis
 
     A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it. `whole_state` denies the state folder, for a session with no run folder.
     """
-    from . import suite  # here, as it imports this file
+    from . import suite, ticket_copy  # here, as they import this file
 
     outer = os.environ.get(livecheck.OUTER_CONFIG), os.environ.get(livecheck.OUTER_STATE)
     homes = [(config_path(), state_root())] + ([(Path(outer[0]), Path(outer[1]))] if all(outer) else [])
@@ -484,7 +484,9 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False) -> lis
         *(f"Edit(/{folder}/**)" for folder in folders),
         *(f"Edit(/{file})" for file in files),
         # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
-        *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json")),
+        *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json", f"{etags.FOLDER}/**", f"runs/*/{ticket_copy.FILE}")),
+        # Any command that names a saved answer or a copy of a ticket, however the path starts. Short, as the settings of a one-off call have a size limit.
+        *(f"Bash(*workshop/{name})" for name in (f"{etags.FOLDER}/*", etags.FOLDER, f"{etags.FOLDER} *", f"runs/*/{ticket_copy.FILE}*")),
         *(rule for folder in folders for spelled in _spellings(folder) for rule in _bash_writes(spelled, True)),
         *(rule for file in files for spelled in _spellings(file) for rule in _bash_writes(spelled, False)),
         *(f"Bash({verb} *{spelled}{end})" for state in [*states, *moves] for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
@@ -1506,9 +1508,9 @@ class Tools:
         found = run_json("gh", "pr", "view", url, "--json", "statusCheckRollup")["statusCheckRollup"] or []
         return max((stamp(at) for c in found if (at := c.get("completedAt") or c.get("startedAt"))), default=0.0)
 
-    def commit_checks(self, repo: str, sha: str) -> list[dict[str, str]]:
-        """A commit's checks, check runs and commit statuses alike, without its failed Dependabot update jobs."""
-        return _commit_checks(repo, sha)[0]
+    def commit_checks(self, repo: str, sha: str, *, stored: bool = False) -> list[dict[str, str]]:
+        """A commit's checks, check runs and commit statuses alike, without its failed Dependabot update jobs. `stored` is for a caller that only shows them, as in `etags.read`."""
+        return _commit_checks(repo, sha, stored)[0]
 
     def ignored_checks(self, repo: str, sha: str) -> set[str]:
         """The names that only the checks commit_checks leaves out go by."""

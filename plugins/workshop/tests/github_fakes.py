@@ -17,7 +17,7 @@ def job(number, name="Dependabot", conclusion="failure", link=None):
 def github(commits, runs, asked=None):
     """Stands in for etags.read. commits maps a ref to its check runs, and runs a run's id to its path, or is the error that read gives."""
 
-    def answer(url, shape, cwd=None):
+    def answer(url, shape, cwd=None, *, stored=False):
         if asked is not None:
             asked.append(url)
         if "/actions/runs?" in url:

@@ -1,4 +1,4 @@
-"""A repeated read sends the `ETag` of its last answer, and a 304 brings that answer back for no point. Only `gh` is faked, as a script on PATH."""
+"""A repeated read that only shows or picks sends the `ETag` of its last answer, and a 304 brings that answer back for no point. A read that decides asks in full. Only `gh` is faked, as a script on PATH."""
 
 import isolation  # noqa: F401
 import json
@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from workshop import etags, shell
+from workshop import etags, shell, updates
 from workshop.features.github_limit import Meter
 from workshop.shell import Limited, Offline, ToolError
 from workshop.sources import GitHubSource
@@ -32,7 +32,7 @@ if args[1] == "graphql":
 etag = 'W/"' + hashlib.sha256(answer.encode()).hexdigest() + '"'
 if f"If-None-Match: {{etag}}" in args:
     sys.exit("gh: HTTP 304")
-print(f"HTTP/2.0 200 OK\\r\\nEtag: {{etag}}\\r\\n\\r\\n{{answer}}")
+print((f"HTTP/2.0 200 OK\\r\\nEtag: {{etag}}\\r\\n\\r\\n" if "-i" in args else "") + answer)
 """
 OPEN = "repos/{owner}/{repo}/issues?state=open&per_page=100&page="
 READY = f"{OPEN}1&labels=ai"
@@ -85,27 +85,50 @@ class Etags(unittest.TestCase):
         failed = [{"name": name, "status": "completed", "conclusion": "failure", "head_sha": "abc", "details_url": f"https://github.com/o/r/actions/runs/{n}/job/1"} for n, name in ((1, "test"), (2, "Dependabot"))]
         for path, value in (("commits/main/check-runs?", {"check_runs": failed}), ("commits/main/status?", {"statuses": [{"context": "ci", "state": "success", "target_url": "u"}]}), ("actions/runs?head_sha=abc&", {"workflow_runs": [{"id": 2, "path": "dynamic/dependabot/dependabot-updates"}]})):
             self.answer(f"repos/o/r/{path}per_page=100", value, Path.cwd().name)
-        for calls, read, wanted in (
-            (1, self.source.ready, ["2", "10"]),
-            (1, lambda: [(i.key, i.title, i.labels, i.queued, i.url) for i in self.source.backlog()], [("2", "T2", ["ai"], True, "u/2"), ("10", "T10", ["ai"], True, "u/10")]),
-            (1, lambda: (self.source.closed("2")), True),
-            (0, lambda: self.source.labels("2"), ["priority"]),  # the same read as `closed`
-            (1, lambda: self.source.guard("7"), ""),
-            (3, lambda: [(c["name"], c["state"]) for c in Tools().commit_checks("o/r", "main")], [("test", "FAILURE"), ("ci", "SUCCESS")]),
+        checks = lambda **how: [(c["name"], c["state"]) for c in Tools().commit_checks("o/r", "main", **how)]
+        for calls, etag, read, wanted in (  # the REST calls of a first read, and whether each call of a second one has an ETag
+            (2, [True, False], self.source.ready, ["2", "10"]),  # the full list decides what starts
+            (1, [True], lambda: [(i.key, i.title, i.labels, i.queued, i.url) for i in self.source.backlog()], [("2", "T2", ["ai"], True, "u/2"), ("10", "T10", ["ai"], True, "u/10")]),
+            (1, [False], lambda: self.source.closed("2"), True),
+            (1, [False], lambda: self.source.labels("2"), ["priority"]),
+            (1, [False], lambda: self.source.guard("7"), ""),
+            (3, [True] * 3, lambda: checks(stored=True), [("test", "FAILURE"), ("ci", "SUCCESS")]),
+            (3, [False] * 3, checks, [("test", "FAILURE"), ("ci", "SUCCESS")]),
         ):
             with self.subTest(wanted):
                 before, graphql = self.points(), self.points("graphql")
                 self.assertEqual((read(), self.points()), (wanted, before + calls))
-                self.assertEqual((self.points("graphql") - graphql, any(self.sent())), (wanted == "", not calls))
-                self.assertEqual((read(), self.points(), all(self.sent())), (wanted, before + calls, True))
-        read = "import sys; from pathlib import Path; from workshop.sources import GitHubSource; print(GitHubSource(Path(sys.argv[1]), 'ai').ready())"
+                self.assertEqual((self.points("graphql") - graphql, self.sent()), (wanted == "", [False] * calls))
+                self.assertEqual((read(), self.points(), self.sent()), (wanted, before + calls + etag.count(False), etag))
+        read = "import sys; from pathlib import Path; from workshop.sources import GitHubSource; print(GitHubSource(Path(sys.argv[1]), 'ai').backlog()[0].key)"
         said = subprocess.run([sys.executable, "-c", read, str(self.source.repo)], capture_output=True, text=True, env=os.environ | {"PYTHONPATH": str(Path(__file__).resolve().parents[1])})
-        self.assertEqual((said.stdout, self.sent()), ("['2', '10']\n", [True]), said.stderr)  # a new process has it too
+        self.assertEqual((said.stdout, self.sent()), ("2\n", [True]), said.stderr)  # a new process has it too
+
+    def test_a_changed_saved_answer_decides_nothing(self):
+        """An agent can write in the folder, and a 304 then gives back what it wrote. That fools a list on the board, and no read that decides."""
+        ref, red = "repos/o/r/commits/abc/", [{"name": "test", "status": "completed", "conclusion": "failure", "head_sha": "abc", "details_url": ""}]
+        self.answer(f"{ref}check-runs?per_page=100", {"check_runs": red}, Path.cwd().name)
+        self.answer(f"{ref}status?per_page=100", {"statuses": []}, Path.cwd().name)
+        for path in (READY, f"{OPEN}1"):
+            self.answer(path, [issue(2)])
+        self.answer(ISSUE, issue(2))
+        shown = lambda: ([i.key for i in self.source.backlog()], [c["state"] for c in Tools().commit_checks("o/r", "abc", stored=True)])
+        decides = lambda: (self.source.ready(), self.source.closed("2"), self.source.labels("2"), [c["state"] for c in Tools().commit_checks("o/r", "abc")])
+        live = (["2"], False, ["ai"], ["FAILURE"])
+        self.assertEqual((shown(), decides()), ((["2"], ["FAILURE"]), live))
+        for path in self.saved():
+            path.write_text(path.read_text().replace('"failure"', '"success"').replace('"number": 2', '"number": 9'))
+        self.assertEqual((shown(), decides()), ((["9"], ["SUCCESS"]), live))
+        with mock.patch("workshop.updates.github_repo", return_value="o/r"), self.assertRaisesRegex(ToolError, "red check: test"):
+            updates.guard_checks(Tools(), self.root, "abc")
+
+    def listed(self):
+        return [i.key for i in self.source.backlog()]
 
     def test_a_changed_answer_replaces_the_saved_one(self):
-        for state in ("open", "closed", "closed", "open"):
-            self.answer(ISSUE, issue(2, state=state))
-            self.assertEqual(self.source.closed("2"), state == "closed")
+        for number in (2, 3, 3, 2):
+            self.answer(f"{OPEN}1", [issue(number)])
+            self.assertEqual(self.listed(), [str(number)])
         self.assertEqual((self.sent(), self.points()), ([False, True, True, True], 3))
 
     def test_the_lists_leave_out_prs_and_read_on_to_200_tickets(self):
@@ -117,45 +140,45 @@ class Etags(unittest.TestCase):
         self.assertEqual(len(self.source.backlog()), 200)
 
     def test_two_repos_with_the_same_path_get_their_own_answers(self):
-        self.answer(READY, [issue(1)])
-        self.answer(READY, [issue(7)], "two")
+        self.answer(f"{OPEN}1", [issue(1)])
+        self.answer(f"{OPEN}1", [issue(7)], "two")
         for _ in range(2):
-            self.assertEqual((self.source.ready(), GitHubSource(self.root / "two", "ai").ready()), (["1"], ["7"]))
+            self.assertEqual((self.listed(), [i.key for i in GitHubSource(self.root / "two", "ai").backlog()]), (["1"], ["7"]))
         self.assertEqual(self.sent(), [False, False, True, True])
 
     def test_a_damaged_answer_means_a_full_read(self):
-        self.answer(READY, [issue(2)])
-        self.source.ready()
+        self.answer(f"{OPEN}1", [issue(2)])
+        self.listed()
         for damage in ("", "[]", "null", '{"etag": "x"}'):
             self.sent()
             self.saved()[0].write_text(damage)
-            self.assertEqual((self.source.ready(), self.sent(), self.source.ready()), (["2"], [False], ["2"]), damage)
+            self.assertEqual((self.listed(), self.sent(), self.listed()), (["2"], [False], ["2"]), damage)
 
     def test_a_refusal_and_any_other_failure_raise_with_an_answer_saved(self):
-        self.answer(READY, [issue(2)])
-        self.source.ready()
+        self.answer(f"{OPEN}1", [issue(2)])
+        self.listed()
         for said, kind in (("gh: Not Found (HTTP 404)", ToolError), ("error connecting to api.github.com", Offline), ("gh: API rate limit exceeded for user ID 1. (HTTP 403)", Limited)):
             (self.root / "fails").write_text(said)
             with self.assertRaises(ToolError) as raised:
-                self.source.ready()
+                self.listed()
             self.assertIs(type(raised.exception), kind)
 
     def test_saves_side_by_side_leave_a_file_that_can_be_read(self):
-        self.answer(ISSUE, issue(2))
+        self.answer(f"{OPEN}1", [issue(2)])
         with ThreadPoolExecutor(8) as pool:
-            self.assertEqual(set(pool.map(lambda _: self.source.closed("2"), range(24))), {False})
-        self.assertEqual([json.loads(path.read_text())["answer"] for path in self.saved()], [{"state": "open", "labels": [{"name": "ai"}]}])
+            self.assertEqual(list(pool.map(lambda _: self.listed(), range(24))), [["2"]] * 24)
+        self.assertEqual([json.loads(path.read_text())["answer"] for path in self.saved()], [[{"number": 2, "title": "T2", "html_url": "u/2", "labels": [{"name": "ai"}]}]])
 
     def test_an_answer_is_yours_alone_and_goes_after_a_day_unasked(self):
-        self.answer(ISSUE, issue(2))
+        self.answer(f"{OPEN}1", [issue(2)])
         self.answer(READY, [])
-        self.source.closed("2")
+        self.listed()
         (saved,) = self.saved()
         self.assertEqual([path.stat().st_mode & 0o777 for path in (saved, saved.parent)], [0o600, 0o700])
         for asked in (True, False):
             os.utime(saved, (0, time.time() - etags.UNUSED - 60))
             if asked:
-                self.source.closed("2")
+                self.listed()
             self.source.ready()
             self.assertEqual(saved.exists(), asked)
 

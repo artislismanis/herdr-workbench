@@ -262,13 +262,15 @@ class GitHubSource:
         self.guarded: dict[str, list[str]] = {}  # each ticket's labels, as guard read them
 
     def ready(self) -> list[str]:
-        return sorted((str(i["number"]) for i in self._open(f"&labels={urllib.parse.quote(self.label, safe='')}")), key=int)
+        """A saved answer only says whether to look. What starts comes from a full read."""
+        only = f"&labels={urllib.parse.quote(self.label, safe='')}"
+        return sorted((str(i["number"]) for i in self._open(only)), key=int) if self._open(only, stored=True) else []
 
-    def _open(self, only: str = "") -> list[dict[str, Any]]:
+    def _open(self, only: str = "", *, stored: bool = False) -> list[dict[str, Any]]:
         """The open issues, the newest 200 at most. GitHub lists PRs among them, so a page of 100 can hold fewer."""
         found: dict[int, dict[str, Any]] = {}  # by number, as a new issue between two reads moves one onto the next page
         for page in itertools.count(1):
-            listed = etags.read(f"repos/{{owner}}/{{repo}}/issues?state=open&per_page=100&page={page}{only}", ISSUES, self.repo)
+            listed = etags.read(f"repos/{{owner}}/{{repo}}/issues?state=open&per_page=100&page={page}{only}", ISSUES, self.repo, stored=stored)
             found |= {i["number"]: i for i in listed if "pull_request" not in i}
             if len(listed) < 100 or len(found) >= 200:
                 break
@@ -281,7 +283,7 @@ class GitHubSource:
         return self._issue(key)["state"] == "closed"
 
     def backlog(self) -> list[Item]:
-        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open()]
+        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open(stored=True)]
         return [Item(i.key, i.title, i.labels, self.label in i.labels, i.url) for i in items if f"{self.label}-claimed" not in i.labels]
 
     def body(self, key: str) -> str:
