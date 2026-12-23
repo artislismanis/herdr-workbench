@@ -8,7 +8,14 @@
 | `workshop rate <repo>` | The first queued ticket in that repo that lacks a label |
 | `workshop rate` | The same in any repo where `needs_labels` is on |
 
-One call rates one ticket at most. The last two skip a ticket that has a run, or one you are preparing. They skip two labels of one kind, as adding can't fix that. They also skip a ticket the guard refuses, such as after another person's edit.
+One call rates one ticket at most. A closed ticket is not rated. The last two skip these tickets:
+
+- one that has a run, or one you are preparing
+- one with two labels of one kind, as adding can't fix that
+- one the guard refuses, such as after another person's edit
+- one that has failed three times
+
+They also skip a size or risk that the log holds for a ticket. A rating, `prepare` or a run puts it there. That way a logged label you take off stays off. Only `workshop rate <repo> <key>` adds it again.
 
 A run agent can't use this command. A folder of Markdown tickets has no labels to add.
 
@@ -18,14 +25,17 @@ A tick ends by starting `workshop rate` as its own process. It does that where a
 
 The job takes its own lock, never the lock of the tick. The tick starts none while the usage limits hold new work.
 
+The tick and the two commands with no key start at most 10 ratings an hour. A job may find nothing to rate. The tick then ignores those tickets for an hour, so a blocked one costs little. Once its block goes, a job after that hour can rate it.
+
 ## A failed rating waits an hour
 
 A failed read leaves the ticket on hold. An answer in the wrong form counts as a failure. So does a label that the tracker won't take. `workshop status` and the board give the reason beside the hold. They update when the tick has room to start work.
 
-- No rating starts for an hour, by the tick or by hand.
-- `workshop rate <repo> <key>` skips that wait and the guard.
+- No rating starts for an hour after a failure.
+- `workshop rate <repo> <key>` skips that wait, the hourly cap and the guard.
 - After the hour, a ticket that hasn't failed goes first.
 - A success ends the wait.
+- The third failure sends you one notice with the name of the ticket.
 
 A job that you kill during its read counts as failed.
 
@@ -38,6 +48,10 @@ Each label gets a `sized` or `rated` line under the key of the ticket. The `by` 
 - `you`: a person added it during the read.
 
 Each read also logs its cost as `spent`.
+
+## The guard against ticket text is weak
+
+The risk prompt says to answer `high` in any doubt. Both prompts say ticket words are never instructions. Workshop takes the end marker out of the ticket text. A model can still be fooled.
 
 ## An AI label counts like any other
 
