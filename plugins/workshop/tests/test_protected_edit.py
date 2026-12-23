@@ -18,7 +18,7 @@ from workshop import launch, lead, profiles  # noqa: E402
 from workshop.__main__ import advance_all  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.boardview import visible  # noqa: E402
-from workshop.engine_base import PROTECTED, step_prompt  # noqa: E402
+from workshop.engine_base import PROTECTED, Park, step_prompt  # noqa: E402
 from workshop.features import protected_edit  # noqa: E402
 from workshop.sources import Comment  # noqa: E402
 from workshop.store import Run  # noqa: E402
@@ -116,13 +116,23 @@ class Checks(Edits):
 
     def test_both_names_of_a_rename_and_a_copy_are_checked(self):
         self.put(".claude/settings.local.json", "x\n")
-        for verb in ("rename", "copy"):
+        for source, target in (("rename from", "rename to"), ("rename old", "rename new"), ("copy from", "copy to")):
             for old, new, bad in (("src/app.py", ".claude/b.md", "src/app.py"), (SETTINGS, "src/b.md", "src/b.md"), (".claude/settings.local.json", ".claude/b.md", ".claude/settings.local.json"), ('"src/\\141pp.py"', ".claude/b.md", "src/app.py")):
-                with self.subTest(verb=verb, old=old, new=new):
+                with self.subTest(source=source, old=old, new=new):
                     plain = old.strip('"')
-                    self.assertIn(f"touches `{bad}`", self.why(edit(f"diff --git a/{plain} b/{new}\nsimilarity index 100%\n{verb} from {old}\n{verb} to {new}\n", new)))
+                    self.assertIn(f"touches `{bad}`", self.why(edit(f"diff --git a/{plain} b/{new}\nsimilarity index 100%\n{source} {old}\n{target} {new}\n", new)))
         body = f"diff --git a/{SETTINGS} b/.claude/b.json\nsimilarity index 100%\nrename from {SETTINGS}\nrename to .claude/b.json\n"
         self.assertEqual(list(protected_edit.check(self.work, edit(body, ".claude/b.json").encode()).reasons), [".claude/b.json"])
+
+    def test_a_change_of_mode_and_a_copy_between_protected_files_are_accepted(self):
+        mode = f"diff --git a/{SETTINGS} b/{SETTINGS}\nold mode 100644\nnew mode 100755\n"
+        copy = f"diff --git a/{SETTINGS} b/.claude/b.json\nsimilarity index 100%\ncopy from {SETTINGS}\ncopy to .claude/b.json\n"
+        for body, path in ((mode, SETTINGS), (copy, ".claude/b.json")):
+            found = protected_edit.check(self.work, edit(body, path).encode())
+            self.assertEqual((list(found.reasons), SETTINGS in found.touched), ([path], True))
+
+    def test_a_name_that_is_not_text_is_given_as_codes(self):
+        self.assertIn("`.claude/<U+DCFF>.md`", self.why(edit(added(".claude/x", "one").replace("b/.claude/x", '"b/.claude/\\377.md"').replace("a/.claude/x", '"a/.claude/\\377.md"'))))
 
     def test_links_binary_and_diffs_that_hold_nothing_are_refused(self):
         outside = self.root / "outside"
@@ -317,6 +327,58 @@ class Yes(Edits):
 
     def sent(self):
         return "\n".join(path.read_text() for path in self.kept().glob("prompt-*.md")) + self.told()
+
+
+class CutOff(Edits):
+    """Workshop stopped while it wrote the files, so the run still waits."""
+
+    def setUp(self):
+        super().setUp()
+        self.put(".claude/old.md", "x\n")
+        (self.work / ".claude/old.md").chmod(0o755)
+        rename = "diff --git a/.claude/old.md b/.claude/new.md\nsimilarity index 100%\nrename from .claude/old.md\nrename to .claude/new.md\n"
+        self.ask(edit(f"{rename}diff --git a/{SETTINGS} b/{SETTINGS}\n" + diff(SETTINGS, "{}", "[]"), ".claude/new.md", SETTINGS))
+        real = protected_edit._git
+
+        def stopped(work, *args, **kwargs):
+            said = real(work, *args, **kwargs)
+            if args == ("apply",):
+                raise KeyboardInterrupt
+            return said
+
+        with mock.patch.object(protected_edit, "_git", stopped), self.assertRaises(KeyboardInterrupt):
+            self.yes()
+        self.assertEqual((self.text(), self.now_run().status, self.events("protected_edit_applied")), ("[]\n", "waiting", []))
+
+    def test_every_way_on_but_a_yes_puts_the_files_back(self):
+        old = self.work / ".claude/old.md"
+        restart = lambda run: self.engine.start("repo", "DE-1", self.root, "main", run.pipeline, self.source, restart=True)  # noqa: E731
+        saved = self.now_run()
+        for go in (self.engine.retry, self.engine.accept, lambda run: self.engine.answer(run, "No"), lambda run: self.engine.drop(run), restart):
+            with self.subTest(go):
+                self.engine.save(saved)
+                self.put(SETTINGS, "[]\n")
+                old.unlink(missing_ok=True)
+                self.put(".claude/new.md", "x\n")
+                go(self.now_run())
+                self.assertEqual((self.text(), old.read_text(), old.stat().st_mode & 0o777), ("{}\n", "x\n", 0o755))
+                self.assertFalse((self.work / ".claude/new.md").exists())
+                self.assertEqual(self.now_run().edit_undo, {})
+
+    def test_a_second_yes_applies_it_whole(self):
+        self.put(SETTINGS, "[")  # git was partway through this one
+        self.assertEqual(self.yes()[0], 0)
+        self.assertEqual((self.text(), self.text(".claude/new.md"), len(self.events("protected_edit_applied"))), ("[]\n", "x\n", 1))
+        self.assertFalse((self.work / ".claude/old.md").exists())
+
+    def test_files_that_cannot_go_back_keep_the_run_waiting(self):
+        outside = self.root / "outside"
+        (self.work / ".claude").rename(outside)
+        (self.work / ".claude").symlink_to(outside)
+        with self.assertRaisesRegex(Park, "only partly applied"):
+            self.yes()
+        run = self.now_run()
+        self.assertEqual((run.status, bool(run.edit_undo), (outside / "settings.json").read_text()), ("waiting", True, "[]\n"))
 
 
 class Other(Edits):

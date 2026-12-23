@@ -25,7 +25,19 @@ Your yes is for the diff you saw. At the stop, workshop keeps a hash of `protect
 
 Workshop also checks the fit again before it applies the diff. A diff that fails goes back to the agent with the reason.
 
-Your git config can't change the diff. Workshop applies it with settings such as `apply.whitespace` turned off.
+### Workshop puts the files back after a failed write
+
+Git writes one file at a time, and a write can fail or stop partway. Workshop keeps the old files in its record of the run before it writes.
+
+- Where a write fails, workshop puts them back and the agent gets the reason.
+- If workshop stops partway, the run still waits for you. Type `apply` again to apply the whole diff. A note, `retry`, `pass` or a drop puts the old files back.
+- Where a file can't go back, the run waits. The error has the path. Clear the cause, then answer again.
+
+### Your git config can't change the diff
+
+Workshop turns off settings such as `apply.whitespace` when it applies the diff.
+
+Workshop asks git for the names of the files twice. The second time, the diff is reversed. That gives the old name of a rename or a copy.
 
 ### The format of the diff
 

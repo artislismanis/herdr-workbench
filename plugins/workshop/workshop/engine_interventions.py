@@ -136,7 +136,7 @@ class Interventions:
         self._take_out_hidden(old)  # before the folder holding its copies moves
         files = self.store.files(run)
         self._ask_file(run).unlink(missing_ok=True)
-        self._keep_earlier(self._edit_file(run))
+        self._leave_edit(old)
         for step in run.pipeline["steps"]:
             report = self._report(run, step)
             self._keep_earlier(report)

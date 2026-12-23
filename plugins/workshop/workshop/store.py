@@ -52,6 +52,7 @@ class Run:
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
     edit_digest: str = ""  # the SHA-256 of the diff to a protected file that waits for your yes
     edit_told: str = ""  # what became of the last such diff, which each prompt says until the step's agent is done
+    edit_undo: dict[str, list[Any]] = field(default_factory=dict)  # by path, while your yes is being written: the old mode and contents, or nothing for a new file
     edit_rounds: int = 2  # how often a step's bad diff goes back to its agent, from the rounds of its profile cell
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
