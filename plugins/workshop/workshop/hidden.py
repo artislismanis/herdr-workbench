@@ -111,7 +111,7 @@ def begin(folder: Path) -> None:
 
 
 def finish(folder: Path, tasks: str) -> None:
-    if folder.is_dir():
+    if (folder / UNFINISHED).exists() and entries(folder) is not None:
         (folder / PLAN).write_text(tasks, encoding="utf-8")
         (folder / UNFINISHED).unlink(missing_ok=True)
 
