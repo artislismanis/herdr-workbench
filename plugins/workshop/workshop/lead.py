@@ -15,7 +15,7 @@ from .engine_base import MOVED, RETRY_AFTER, UNMERGED
 from .review import finding_blocks, findings
 from .shell import ToolError
 from .store import Run, write_json
-from .tools import UsageLimit
+from .tools import SHADOWS, UsageLimit
 
 LEAD = "lead.json"  # the question the lead agent looked at, and what it said
 MODEL = "claude-opus-5-5"
@@ -31,7 +31,7 @@ RECENT, PART = 50, 600  # the answers a proposing look reads, and the characters
 CAP = "ai-review still says CHANGES_NEEDED after "  # the one stop at a round cap it takes, with `fix` in `[lead] act`
 CAP_RETRIES = 2  # a run, as each retry hands out a fresh set of rounds
 # Stops only a person can clear, and loops that ran out of rounds: a retry would hand those a fresh set.
-PERSON = ("Rejected at", "trust prompt", "is waiting for an answer in its pane", MOVED, UNMERGED, "is checked out in", "changed tracked files", "still says", "failed twice on one premise", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "A conflict needs your call", REVIEW_CALL, "isn't merged into this branch", "watch: three pushes", "which run outside the deny list", "looks like a secret", "preflight failed", "preflight didn't finish", "preflight process died", CHANGED)
+PERSON = ("Rejected at", "trust prompt", "is waiting for an answer in its pane", MOVED, UNMERGED, "is checked out in", "changed tracked files", "still says", "failed twice on one premise", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "A conflict needs your call", REVIEW_CALL, "isn't merged into this branch", "watch: three pushes", "which run outside the deny list", "looks like a secret", "preflight failed", "preflight didn't finish", "preflight process died", CHANGED, SHADOWS)
 
 ASK = """You are the lead engineer on a team. An agent building a change stopped to ask a person a question. Answer it only if the person's standing decisions, or the repo's own AGENTS.md or CLAUDE.md, already settle it. Otherwise leave it for the person, with the answer you'd suggest.
 

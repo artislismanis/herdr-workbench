@@ -11,7 +11,7 @@ from .quarantine import label_for, latest, outcomes, standing, streak
 from .shell import write_private
 from .sources import owner
 from .store import Run
-from .tools import SHARED_SETTINGS
+from .tools import SHARED_SETTINGS, Shadowed
 
 
 class Safety:
@@ -91,6 +91,16 @@ class Safety:
                 return  # you took it off, which already started the count again
             source.untag(run.key, label_for(label))
         self.store.event(run, "released", reason="The run finished." if outcome == "success" else "You dropped the run.")
+
+    def _look_alikes(self, run: Run) -> None:
+        """Raises Shadowed where git would misread a short name this run uses."""
+        self.tools.look_alikes(Path(run.repo_path), run.base, self._root_base(run), run.branch)
+
+    def _park_look_alikes(self, run: Run) -> None:
+        try:
+            self._look_alikes(run)
+        except Shadowed as found:
+            raise Park(str(found)) from found  # the bare reason, which the lead and learn read from its start
 
     def _check_secrets(self, run: Run, step: dict[str, Any]) -> None:
         """An agent's own commits get past what workshop leaves out of its own, so they're looked at as the step ends."""

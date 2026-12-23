@@ -652,6 +652,7 @@ class Interventions:
         self.store.event(run, "answered")
         self._move(run, "working")
         try:
+            self._look_alikes(run)
             head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
             if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
                 self._push_ci(run, theirs=True)

@@ -565,6 +565,13 @@ class Planning:
         return self.tools.fork_point(work, base)
 
     def _prepare(self, run: Run) -> None:
+        if not run.command_pid:  # a command under way is left to end, and the next step looks
+            try:
+                self._park_look_alikes(run)
+            except Park:
+                if run.phase == "prompted":
+                    run.phase = ""  # or a resume would take the report written while the name was there
+                raise
         # Each part records what it made, so a resume skips what already exists.
         if run.worktree and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run)):
             self._regrow(run)
@@ -575,6 +582,7 @@ class Planning:
             else:
                 run.branch = f"workshop/{slug(run.key)}" + (AFTER_BRANCH if run.merged_by else "")  # the PR's branch has merged
                 path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
+            self._park_look_alikes(run)  # the branch is known now, and ahead of the save so a retry comes back here
             run.worktree = str(path)
             if self.tools.local_settings(path) is None:  # a new checkout, even where an earlier one had this path
                 self._forget_settings(run.worktree)
