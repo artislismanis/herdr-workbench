@@ -132,29 +132,36 @@ To add one:
 
 ### Make a case from a revert or follow-up
 
-Workshop logs it when a commit reverts a merged PR within 14 days. It logs a later PR that fixes one too. `escaped.py` turns either into a draft case for `ai-review`:
+Workshop watches each merged PR for 14 days. It logs a commit that reverts the PR. It also logs a follow-up: a later PR that mentions the PR or its ticket, with a word such as "fix" in the title. `escaped.py` turns either into a draft case for `ai-review`:
 
 ```bash
 python3 -B plugins/workshop/evals/escaped.py                    # list what is logged
-python3 -B plugins/workshop/evals/escaped.py <PR link>          # write a draft
+python3 -B plugins/workshop/evals/escaped.py <merged PR>        # the link of the PR that was at fault
 ```
 
-The draft holds the change the run handed over and the ticket without its comments. The fault comes from the message of the revert, or from the text of the fixing PR. `--fault` puts your own sentence there. Where a PR has two entries, `--by` picks one. Where the log, the repo or the run folder lacks a part, it says which and writes nothing.
+The draft holds the change the run handed over and the ticket without its comments. The expected finding is in `graders/found-fault.md`. It holds the message of the revert, or the title and text of the follow-up.
+
+- `--fault "<sentence>"` puts your own words in `graders/found-fault.md` instead.
+- `--by` takes the commit of the revert or the link of the follow-up. Pass it where the list has more than one for the PR.
+- The tool needs the commits of the PR and the `brief.md` of its run. Where one is gone, it says which and writes nothing.
 
 ### Check a draft and add it to the set
 
-The draft is in `held-out-drafts`, beside the held-out folder. Most follow-ups are new work with "fix" in the title, so read the fix first. Keep the draft where each of these is true:
+The tool prints where the draft is. Read the revert or the follow-up first. A follow-up can be new work and no fault at all. Delete the draft unless all of these are true:
 
 - The fault is in `change.patch`, not in older code or in a later change.
 - The ticket and the code are enough to find it.
-- `graders/found-fault.md` says what is wrong. The text of a fix often says how to mend it instead, so edit it. Rate the fault in `known.json` too, by `severity.md`.
-- The files in `run/` don't give the fault away.
+- The files in `run/` don't give it away.
 
-Delete a draft that fails one. Move a good one to `held-out/ai-review/`, then follow steps 4 and 5 of [Held-out cases](#held-out-cases). Its text stays out of this repo, which is public.
+Then edit two files. `graders/found-fault.md` must say what is wrong. The text of a follow-up often says how to mend it instead. `known.json` starts at `moderate`, so set the right level by `severity.md`.
+
+Move the draft to `ai-review/` in the held-out folder and follow steps 4 and 5 of [Held-out cases](#held-out-cases).
 
 ### Rerun the set after a change to the review
 
-Run `promote.py --step ai-review` after a change to the review prompt or `standards.md`, and read the row `All cases`. For a new model, run it once with `--model <old>` and once with `--model <new>`. Compare the `Candidate` columns, as both sides of one run use the same model. Nothing starts this for you, as it costs real usage.
+After a change to the review prompt or `standards.md`, run `promote.py --step ai-review` and read the row `All cases`.
+
+Both sides of one run use the same model. For a new model, run it once with `--model <old>` and once with `--model <new>`. Then compare the two `Candidate` columns.
 
 ## The walk cases
 
