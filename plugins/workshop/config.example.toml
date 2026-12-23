@@ -318,6 +318,9 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # without_me = { queue = ["S-low", "M-low"], merge = ["S-low", "M-low"], admin = ["S-low"] }   # by size and risk, what talks and the lead queue and what
 #                             # workshop merges with no go from you, and which of those skip the review by someone else. Default: nothing.
 #                             # merge needs merge in [lead] act too
+# second_check = ["medium", "high"]
+#                             # default: off. Takes medium and high. A fresh agent checks each PR a build run opens
+#                             # at these risks, and the tick lands it only on safe. workshop/features/second_check.md
 # decisions = true            # default: false. Design talks propose a glossary and ADRs, committed in the PR and read by
 #                             # tasks and ai-review. Not workflow.md's standing decisions. docs/reference/glossary-and-adrs.md, Glossary and ADRs
 # watch = true                # default: off. Each tick fixes conflicts and failing CI on PRs workshop delivered,

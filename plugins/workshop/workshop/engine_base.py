@@ -142,6 +142,9 @@ def closing(step: dict[str, Any]) -> str:
     return "proposals.md" if step.get("proposes") else "" if step.get("interactive") else "decision.md" if step.get("read_only") else "asking.md"
 
 
+TICKET_CLOSED = "The ticket was closed."  # why a run ended with nobody asking for it
+UNMERGED = "it has commits that aren't merged"  # on a branch that kept them once its worktree went: features/leftovers.md
+LEFTOVERS = "Clear up your own leftovers in the same look, and don't ask."  # lead-chat.md and claude/rules/workbench.md say it too, and a test holds them to it
 REFUSED_EDIT = "refused-edit.md"  # the last one that wasn't applied
 EDIT_FILE = "protected-edit.md"  # an agent's diff to a protected file: see features/protected_edit.md
 PROTECTED = (
@@ -157,6 +160,8 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
     text = method
     if "rubric" in step:
         text += f"\n\n{contract_text('rubric.md').strip()}"
+    if {"PASS", "APPROVE"} & set(step.get("verdict", [])):  # it checks work
+        text += f"\n\n{LEFTOVERS} That covers a test copy you made, even with a merge in it that has no commit."
     if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
         text += f"\n\n{contract_text('visible.md').strip()}"
     extra = closing(step)  # what the others write becomes the PR
@@ -173,6 +178,35 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
     for mark, value in fills.items():
         text = text.replace(mark, value)
     return text + after
+
+
+SECOND_CHECK = "second-check.md"  # in the delivery's run folder: features/second_check.md
+SECOND_VERDICTS = "second-checks.json"  # by verdict_key: url, head, verdict, findings and acted, and checking while a check has given none. By commit_key: a not safe. features/second_check.md
+
+
+def pr_key(url: str) -> str:
+    """Owner, repo and number of a PR link, so each spelling of it gives one key. Nothing for other text."""
+    found = re.search(r"([^/]+/[^/]+)/pull/0*([0-9]+)/?$", url)
+    return f"{found[1].lower()}#{found[2]}" if found else ""
+
+
+def commit_key(sha: str) -> str:
+    """Where a commit's not safe is kept, whichever PR it's under."""
+    return f"commit:{sha}"
+
+
+def verdict_key(run: Run) -> str:
+    """Where the verdict on a delivery is kept: under its PR, or under the run until that opens."""
+    return pr_key(run.pr) or f"{run.repo}/{run.key}"
+
+
+def second_verdicts(store: Store) -> dict[str, dict[str, str]]:
+    """Each record with its text values alone, so one edited by hand holds a merge and never fails a tick."""
+    return {key: {name: value for name, value in said.items() if isinstance(value, str)} if isinstance(said, dict) else {} for key, said in store.read(SECOND_VERDICTS).items()}
+
+
+def last_verdict(store: Store, run: Run) -> dict[str, str]:
+    return second_verdicts(store).get(verdict_key(run), {})
 
 
 # The review prompts that judge a diff, so each gets a pack of it.

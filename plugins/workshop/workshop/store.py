@@ -146,6 +146,10 @@ class Run:
     wants_review: bool = False  # a delivery whose cell asks for an independent review
     reviewed_by: str = ""  # the key of that review run, once it has started, so a delivery gets one
     independent: bool = False  # an independent review of a delivery's draft PR, which reads the ticket and the diff alone
+    risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`
+    check_of: str = ""  # a second check: the key of the run whose commit it reads
+    check_due: bool = False  # a merge found its PR needs a second check, which its start didn't show
+    check_tried: str = ""  # the commit its last second check started on, so each gets one
     offered: bool = False  # its clean verdict was put to you as a merge offer
     handed: bool = False  # its blocking finding went to a reply run
     review_findings: str = ""  # on a reply run, the whole text of each finding of the review it answers, as that review's own report is written over
@@ -183,6 +187,9 @@ class Run:
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
     scanned: str = ""  # what the scanners found this round, held here as an agent can write in the run folder
     rerun_red: str = ""  # the head whose failed Actions checks the ci step is to rerun, as an agent asked
+    reran: dict[str, list[str]] = field(default_factory=dict)  # by head, the checks workshop's rules have rerun on it
+    refused: dict[str, dict[str, str]] = field(default_factory=dict)  # by head, each check whose rerun was refused, and why
+    left_red: dict[str, list[str]] = field(default_factory=dict)  # by the head `ci` passed on with failed checks, a line for each
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task

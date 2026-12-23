@@ -91,6 +91,10 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     if sha and not names(sha, head) and not (pending and names(sha, pending["approved"])):
         raise head_moved(engine, repo, url, sha, head)
     admin = skips_review(engine, cfg, repo, url, pending)
+    from .features import second_check
+
+    if alone(engine, pending) and (why := second_check.refusal(engine, cfg, repo, url, head)):
+        raise ToolError(why)
     if engine.person and pending and pending.get("lead"):  # the go is now yours
         wait_for(engine, url, pending | {"lead": False})
     ready = bool(pending and pending.get("ready"))
@@ -289,7 +293,15 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         return "leave", "it changes CI, conflicts or its files can't be read in full"
     if engine._release_steps(run, pr)[0]:
         return "leave", "it has release steps"
-    if why := review_hold(engine, name, url, cells[-1], reviewed, head, run.pushed):
+    from .features import second_check
+
+    if checked := second_check.covers_cell(cfg, name, cells[-1]):
+        if not run.check_due:  # the labels can give a risk the run didn't start with, and then nothing else would check it
+            run.check_due = True
+            engine.save(run)
+        if why := second_check.holds(engine, run, reviewed):
+            return "held", why
+    if why := review_hold(engine, name, url, cells[-1], reviewed, head, run.pushed, checked):
         return "leave", why
     seen, checks = engine.tools.checks(url)
     if seen != head:

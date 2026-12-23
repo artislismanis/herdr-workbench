@@ -12,6 +12,7 @@ from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, OUTLINE, PROP
 from .outcomes import merged_prs
 from .pipeline import RISKS, SIZES, blocks, workflow_source
 from .review import decisions
+from .shell import ToolError
 from .sources import MultiSource, Source, filing
 from .store import SNAPSHOT, Run
 from .tools import slug
@@ -569,6 +570,22 @@ class Planning:
         self.store.event(run, "skipped", proposal=run.sent + 1)
         return self._decided(run, "skip")
 
+    def _clear_branch(self, old: Run, base: str, below: str) -> None:
+        """A run that ended can leave its branch with no worktree: features/leftovers.md. One with no commits of its own goes, so the start makes it afresh on the base."""
+        repo = Path(old.repo_path)
+        if old.landed != "dropped" or old.worktree or old.on_a_pr or not old.branch or not self.tools.has_branch(repo, old.branch):
+            return
+        self.tools.look_alikes(repo, old.base)  # a tag counts 0 commits here
+        at = self.tools.head(repo, f"refs/heads/{old.branch}")
+        if not self.tools.own_commits(repo, old.below_head or f"origin/{old.base}", at):
+            try:
+                self.tools.delete_branch(repo, old.branch, at)
+            except ToolError as failed:
+                raise Park(f"{old.branch} holds no work, and workshop can't make it afresh: {failed}") from failed
+        elif below != old.below:  # it holds the commits of the PR it sat on too
+            onto = f"{base} for {below}" if below else f"{base}, with no PR below it"
+            raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {onto}. Rename the branch to keep them, or delete it. Then start the ticket again.")
+
     def _onto_new_base(self, old: Run, base: str, below: str) -> str:
         """Where a restarted branch sits on the PR below it. A restart that brings a new PR below moves the branch onto it, but only while the branch holds no commits of its own."""
         if below == old.below or not old.worktree or not Path(old.worktree).is_dir():
@@ -593,7 +610,10 @@ class Planning:
         if run.worktree and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run)):
             self._regrow(run)
         if not run.worktree:
-            if run.on_a_pr:
+            if run.check_of:  # a checkout of its own at one commit, so nothing the builder writes reaches it
+                path = self.store.files(run) / "checkout"
+                self.tools.checkout_at(Path(run.repo_path), path, run.start, run.base, self.store.load(run.repo, run.check_of).branch)
+            elif run.on_a_pr:
                 path, run.branch = self._pr_checkout(run)
                 run.start = ""  # a checkout made again holds whatever the PR has now
             else:
@@ -621,7 +641,7 @@ class Planning:
         if not run.pane:
             # A fix in the delivery's checkout opens the delivery's workspace, and herdr would relabel it after the fix.
             owner = next((r.key for r in self.store.all() if r.repo == run.repo and r.key != run.key and r.worktree == run.worktree), run.key)
-            run.pane = self.tools.linked(Path(run.repo_path), Path(run.worktree), owner)
+            run.pane = self.tools.workspace(Path(run.worktree), run.key) if run.check_of else self.tools.linked(Path(run.repo_path), Path(run.worktree), owner)
             if self._shares_checkout(run):  # that's the delivery's workspace, and its pane holds the delivery's agent
                 run.pane = self.tools.split(run.pane, Path(run.worktree))
         if not run.agent:
