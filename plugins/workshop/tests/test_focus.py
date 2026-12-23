@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_lead_never_builds import section  # noqa: E402
 from workshop import features, tools  # noqa: E402
+from github_fakes import CODEQL, DEPENDABOT, OWN, github, job  # noqa: E402
 from test_own_folders import refused  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.features import focus  # noqa: E402
@@ -283,6 +284,21 @@ class Checks(World):
         self.run_("3", status="parked", begun=ago(60))
         self.assertIn('workshop pass r/1 "<note>"', self.said("held"))
         self.assertIn("workshop retry r/3", self.said("stopped"))
+
+
+class RedBase(World):
+    """red_base over the real read of a branch's checks."""
+
+    def red(self, *checks):
+        self.engine.tools.commit_checks = partial(tools.Tools.commit_checks, None)
+        with github({"main": list(checks)}, {1: DEPENDABOT, 2: OWN, 3: CODEQL}):
+            return self.said("red_base")
+
+    def test_a_failed_dependabot_job_alone_gives_no_line(self):
+        self.assertEqual(self.red(job(1)), "")
+
+    def test_a_failed_check_of_the_repo_or_codeql_is_named_without_it(self):
+        self.assertEqual(self.red(job(1), job(2, "test"), job(3, "Analyze")), "r: `main` is red: Analyze, test")
 
 
 class Command(World):

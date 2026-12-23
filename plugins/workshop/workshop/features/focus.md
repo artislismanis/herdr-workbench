@@ -19,7 +19,7 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 | Check | It prints when | What to do |
 | --- | --- | --- |
 | `top` | The top item has not moved for longer than `top_item`, has no live run or has landed. With none set, a run is going or waiting, or a ticket is queued | Unblock it, start it or set the next |
-| `red_base` | A base branch has a failed check | Fix it before any merge |
+| `red_base` | A base branch has a failed check. A failed update job of Dependabot doesn't count | Fix it before any merge |
 | `stopped` | A run has been stopped for longer than `stopped`, and isn't snoozed, settled or waiting on data | `workshop retry` with a note |
 | `quiet` | An agent and its helpers have logged nothing for longer than `quiet`. Its run isn't waiting for a usage limit | Read its pane |
 | `double` | Two running runs are on one pull request | Stop one |

@@ -4,11 +4,10 @@ from functools import cache
 from typing import Any
 
 from .engine import STOPS, Engine
-from .engine_base import BASES, CI_MINUTES, CI_SETTLE, FAILED_CHECKS, unfinished
-from .tools import owner_repo
+from .engine_base import BASES, CI_MINUTES, CI_SETTLE, unfinished
+from .tools import BASE_RED, owner_repo
 
 LAG = 600  # seconds a merge's files still count, as GitHub's compare can be late to show them
-BASE_RED = tuple(s for s in FAILED_CHECKS if s != "CANCELLED")  # a newer push cancels a run on the base
 RAN = ("SUCCESS", "NEUTRAL")  # docs/how-to/deploy.md, "Checks against the base": a skipped check lifts no stop
 
 
@@ -62,7 +61,13 @@ def look_at(engine: Engine, records: dict[str, Any], url: str, entry: dict[str, 
     entry["commit"] = entry["commit"] or merge_commit(engine, url)
     checks = engine.tools.commit_checks(slug, entry["commit"]) if entry["commit"] else []
     own = [c for c in checks if c["name"] not in entry.get("lifted", [])]
-    red = sorted({*entry["red"], *(c["name"] for c in own if c["state"] in BASE_RED)})
+    stopped = entry["red"]
+    if gone := set(stopped) - {c["name"] for c in own if c["state"] in (*RAN, *BASE_RED)}:
+        # A stop can name a job that's left out of the checks. Absence alone lifts nothing, so ask which were.
+        ignored = gone & engine.tools.ignored_checks(slug, entry["commit"])
+        stopped = [name for name in stopped if name not in ignored]
+    red = sorted({*stopped, *(c["name"] for c in own if c["state"] in BASE_RED)})
+    entry["red"] = stopped
     if red:
         if lifts(own, red):
             entry["red"], entry["done"] = [], over

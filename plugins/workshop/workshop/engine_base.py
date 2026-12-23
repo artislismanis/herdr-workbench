@@ -14,6 +14,7 @@ from .proof import criteria
 from .review import section
 from .shell import ToolError
 from .store import Run, Store, read_state
+from .tools import FAILED_CHECKS
 
 
 STEP_TIMEOUT = 45 * 60
@@ -308,7 +309,6 @@ PROD_CHECK = 30 * 60  # seconds between looks for a preprod merge in prod, as ea
 CI_MINUTES = 60
 COPILOT_MINUTES = 20
 CI_NONE = 600  # seconds with no checks at all before a delivery counts the repo as having no CI
-FAILED_CHECKS = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
 PASSED_CHECKS = ("SUCCESS", "NEUTRAL", "SKIPPED")
 CI_LIVE = "ci-live.json"  # the checks as last seen, each with when it got to its state, for the board
 SIDE_FILES = {"proof": ("evidence.md",), "pr-text": (PR_TEXT,), "ci": ("ci.md", CI_LIVE), "copilot": ("copilot-replies-posted.json",)}  # written by or for that step, beside its report
