@@ -28,9 +28,10 @@ LOG = [
     step("ci", verdict="FAILED"), step("ci", verdict="PASS"), step("ci", verdict="FAILED"),
     *built("main", "2", "https://github.com/o/r/pull/8"),
     # The second check, a restart and the fix are each logged under another key or claim.
-    ev("independent_verdict", "rev-7", 11, blocking=["F1", "F2"]),
-    ev("independent_verdict", "rev-7", 11, blocking=["F1"]),
-    ev("independent_verdict", "rev-8", 11, blocking=[]),
+    ev("independent_verdict", "rev-7", 11, blocking=["F1", "F2"], head="a"),
+    ev("independent_verdict", "rev-7", 11, blocking=["F1"], head="a"),
+    ev("independent_verdict", "rev-7", 11, blocking=["F1"], head="b"),
+    ev("independent_verdict", "rev-8", 11, blocking=[], head="c"),
     ev("claimed", day=12),
     ev("followed_up", day=12, pr=PR, fix="https://github.com/o/r/pull/9"),
     ev("followed_up", "2", 12, pr=PR, fix="https://github.com/o/r/pull/9"),
@@ -42,13 +43,13 @@ class LaterBugs(unittest.TestCase):
         return {row["arm"]: tuple(row[name] for name in trial.LATER) for row in trial.rows(LOG, since)}
 
     def test_each_later_bug_counts_once_for_the_arm_that_built_the_pr(self):
-        self.assertEqual(self.counts(), {"trial": (1, 2, 2, 1), "main": (1, 0, 0, 0)})
+        self.assertEqual(self.counts(), {"trial": (1, 3, 2, 1), "main": (1, 0, 0, 0)})
 
     def test_a_bug_found_in_the_period_counts_for_a_run_from_before_it(self):
-        self.assertEqual(self.counts("2026-12-11"), {"trial": (1, 2, 0, 1), "main": (1, 0, 0, 0)})
+        self.assertEqual(self.counts("2026-12-11"), {"trial": (1, 3, 0, 1), "main": (1, 0, 0, 0)})
 
     def test_they_print_beside_the_rounds(self):
-        self.assertIn("later bugs: 2 from the second check of 1 PRs, 2 CI failures, 1 follow-up fixes", trial.render(trial.rows(LOG)))
+        self.assertIn("later bugs: 3 from the second check of 1 PRs, 2 CI failures, 1 follow-up fixes", trial.render(trial.rows(LOG)))
 
 
 if __name__ == "__main__":

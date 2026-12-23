@@ -87,7 +87,7 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `arms[].stops` | questions, parks and round caps that waited for you |
 | `arms[].failed_starts` | times a run left the trial for `main`, after failed starts or a refused model |
 | `arms[].second_checks` | PRs of the arm that an independent review read |
-| `arms[].second_check_bugs` | its blocking findings on those PRs |
+| `arms[].second_check_bugs` | its `blocking` and `needs you` findings on those PRs |
 | `arms[].ci_failures` | times the `ci` step of a run in the arm ended `FAILED` |
 | `arms[].follow_up_fixes` | later fixes merged for PRs of the arm |
 | `arms[].cost_usd` | what the runs cost in all |

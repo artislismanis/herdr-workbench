@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import difflib
 import os
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -11,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import profiles, scoring  # noqa: E402
 from workshop.doctor import models  # noqa: E402
-from workshop.engine_base import pr_text  # noqa: E402
+from workshop.engine_base import Park, pr_text  # noqa: E402
 from workshop.pipeline import PipelineError, contract_text, expand, prompt_text, prompts_of, validate  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 from fakes import Case  # noqa: E402
@@ -149,6 +150,52 @@ class Running(Case):
                     self.assertNotIn("a vague name", text)
                 else:
                     self.assertNotIn("Known gaps", text)
+
+
+    def sent_for(self, run, step):
+        return (self.engine.store.files(run) / f"prompt-{step}-1.md").read_text(encoding="utf-8").replace(str(self.engine.store.files(run)), "")
+
+    def test_a_note_closed_after_the_review_passed_is_left_out(self):
+        pipeline = reviewed(steps=("implement", "ai-review", "security"), then={"CHANGES_NEEDED": {"goto": "implement", "max": 2}})
+        security = next(s for s in pipeline["steps"] if s["id"] == "security")
+        security["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 2}}
+        run = self.to_review("trial", pipeline)
+        run = self.review(run, ("F1", "note", "a slow loop"))
+        self.assertEqual((run.current["id"], self.engine._gaps(run)), ("security", ["- a slow loop"]))
+        run = self.finish_agent(run, run.step_agent, "security", "## Findings\n\n### F1 blocking: a leak\n\nfile.py:1\n\nVERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        run = self.review(run, ("F2", "note", "a vague name"))
+        self.assertEqual(self.engine._gaps(run), ["- a slow loop", "- a vague name"])
+        run = self.finish_agent(run, run.step_agent, "security", "## Findings\n\n### F2 blocking: a leak\n\nfile.py:2\n\nVERDICT: CHANGES_NEEDED\n")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n## Addressed\n\n- F1 fixed: a\n\nVERDICT: PASS\n")
+        self.assertEqual(self.engine._gaps(run), ["- a vague name"])
+
+    def test_a_retry_on_the_trial_arm_keeps_the_light_prompt(self):
+        run = self.to_review("trial")
+        with drawing("main"):
+            run = self.engine.retry(self.park_gone(run))
+        self.assertEqual(run.current["id"], "ai-review")
+        self.assertIn(LIGHT, self.sent(run, 1))
+
+    def test_a_ticket_raised_to_a_high_cell_by_its_floor_draws_no_arm(self):
+        cell = profiles.raise_to(profiles.cell_for("S", "low"), "M-high")
+        self.assertEqual(self.to_review("trial", cell=cell).arms, {})
+
+    def test_the_main_arm_is_sent_what_no_trial_is_sent(self):
+        texts = []
+        plain = validate(expand({"steps": ["implement", "ai-review", "pr-text"], "step": {"ai-review": {"model": "opus"}}}, "mine"))
+        for pipeline in (plain, reviewed(steps=("implement", "ai-review", "pr-text"))):
+            self.setUp()
+            run = self.to_review("main", pipeline)
+            run = self.review(run, ("F1", "note", "a slow loop"))
+            texts.append([re.sub(r"pack-\w+-\w+", "pack", self.sent_for(run, step)) for step in ("ai-review", "pr-text")])
+        self.assertEqual(texts[0], texts[1])
+
+    def test_a_made_up_prompt_name_stops_the_start_before_the_ticket_is_claimed(self):
+        with self.assertRaisesRegex(Park, "made-up.md"):
+            self.engine.start("repo", "DE-1", self.root, "main", reviewed({**TRIAL, "prompt": "made-up.md"}), self.source)
+        self.assertNotIn("claimed", [e["type"] for e in self.engine.store.history()])
 
 
 class PrText(unittest.TestCase):

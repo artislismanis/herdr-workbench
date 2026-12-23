@@ -68,7 +68,8 @@ def take(ledger: Ledger, step: str, round_: int, model: str, tree: str, found: l
             _settle(entry, "dropped", drop["reason"], round_, tree)
     for name, (how, reason) in closed.items():
         entry = ledger.get(key(step, name))
-        if entry and entry["outcome"] not in SETTLED:
+        noted = entry and (entry["kind"], entry["outcome"]) == ("note", "accepted")  # by a pass, so a later round can still close it
+        if entry and (noted or entry["outcome"] not in SETTLED):
             _settle(entry, "dropped" if how == "withdrawn" else how, reason, round_, tree)
 
 

@@ -79,13 +79,13 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                 sums["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and not NOT_ASKING.match(e["reason"]) for e in some)
                 sums["spent"] += [e for e in some if e["type"] == "spent"]
     numbered = {(repo, "rev-" + pr.rsplit("/", 1)[-1]): (repo, pr) for repo, pr in built}
-    checked: defaultdict[tuple[str, str], set[str]] = defaultdict(set)  # by PR, the second check's blocking findings
+    checked: defaultdict[tuple[str, str], set[tuple[str, str]]] = defaultdict(set)  # by PR, the second check's blocking findings
     fixes: set[tuple[str, str, str]] = set()
     for e in events:
         if e["at"][:10] < since:
             continue
         if e["type"] == "independent_verdict" and (pr := numbered.get((e["repo"], e["key"]))):
-            checked[pr].update(e["blocking"])
+            checked[pr].update((e["head"], id) for id in e["blocking"])  # each head has a fresh reviewer, who starts again at F1
         elif e["type"] == "followed_up" and (e["repo"], e["pr"]) in built:
             fixes.add((e["repo"], e["pr"], e["fix"]))
     for pr, bugs in checked.items():
