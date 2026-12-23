@@ -262,7 +262,7 @@ class Interventions:
             self._writer_done(run, "")  # or the set `proof` runs stays unfinished, and the next rewrite deletes it
         if step["kind"] == "proof":
             again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
-            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again] + [{"key": red["key"], "line": red["line"], "note": note} for red in run.hidden_red]
+            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": note} for red in run.hidden_red]
             run.hidden_red = []
             try:
                 self._take_out_hidden(run)
