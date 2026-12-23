@@ -21,7 +21,7 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 - `prompt` is the prompt file of the `trial` arm. `again` is its file for later rounds. If the step has its own `again`, the trial needs `prompt` and `again`.
 - `share` is a percentage above 0 and below 100.
 - `runs` is how many runs can pass unread before a warning. It defaults to 50.
-- High-risk runs take no part. A run in a cell such as `M-high` never draws an arm. A repo with its own `pipeline` has no cell, so its runs all draw.
+- A high-risk run takes no part in the trial or its figures. A run in a cell such as `M-high` never draws an arm. A repo with its own `pipeline` has no cell, so its runs all draw.
 - Each run draws an arm as the step first starts, and keeps it. `start --restart` is a new run, so it draws again.
 - A trial with no `model` can't fail a start, so the run never moves to `main`.
 - A failed start of a trial model gets one more try in a new agent. Any error earns that second try, save a silent herdr. If that fails too, the run takes the `main` arm for that step.
