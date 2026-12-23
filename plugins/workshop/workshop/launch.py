@@ -127,7 +127,7 @@ def follow_up(engine: Engine, cfg: dict[str, Any], run: Run, path: str) -> str:
     source = engine.outlet(run, PrepareSource(make_source(run.repo, cfg["repos"][run.repo], cfg.get("jira", {})), cfg.get("backlog", {})))
     rating = source.rating(size_named(fields.get("size", "")), fields.pop("risk", "").lower())
     fields["labels"] = list(dict.fromkeys([*fields.get("labels", []), *rating]))
-    if needs_labels(cfg["repos"][run.repo], run.key) and (why := source.unrated(fields["labels"])):
+    if needs_labels(cfg["repos"][run.repo], run.ticket) and (why := source.unrated(fields["labels"])):
         raise KeyError(f"{path} {why} Add a `size:` line, a choice of the estimate or else S, M or L, and a `risk:` line of low, medium or high. Where the estimate has no such size, name the size label on the `labels:` line.")
     key = source.hand_on_new(run.key, "", title, "\n".join(lines).strip(), **fields)
     engine.store.event(run, "follow_up_filed", ticket=key)

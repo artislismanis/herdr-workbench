@@ -14,6 +14,8 @@ from workshop.engine_base import Outlet
 from workshop.sources import GitHubSource, JiraSource, PrepareSource, SweepSource, bad_sources, needs_labels
 from workshop.store import Run
 
+READS = {name: getattr(GitHubSource, name) for name in ("guard", "labels", "body")}  # before a setUp stubs them
+
 
 class Held(unittest.TestCase):
     setUp = test_multi_source.Several.setUp
@@ -31,6 +33,19 @@ class Held(unittest.TestCase):
         self.assertEqual(list(runs), ["8"])
         self.assertIn("no single risk label", skipped["r/7"])
         self.github["claim"].assert_called_once_with("8")
+
+    def test_a_tick_reads_no_issue_of_a_held_ticket(self):
+        self.repo = {"path": str(self.root), "sources": [{"provider": "github"}]}
+        self.cfg["repos"]["r"] = self.repo
+        issue = {"createdAt": "2026-01-01T00:00:00Z", "author": {"__typename": "User", "login": "me"}, "lastEditedAt": None, "editor": None} | {part: {"nodes": []} for part in ("comments", "timelineItems", "blockedBy")}
+        issue["labels"] = {"nodes": [{"name": "size-s"}]}
+        answers = {"repo": {"owner": {"login": "o"}, "name": "r"}, "api": {"data": {"repository": {"issue": issue}}}, "issue": {"body": "", "labels": issue["labels"]["nodes"]}}
+        for name, read in READS.items():
+            mock.patch.object(GitHubSource, name, read).start()
+        with mock.patch("workshop.sources.run_json", side_effect=lambda *argv, **_: answers[argv[1]]) as asked, mock.patch("workshop.sources.run", return_value="me"):
+            runs, skipped = self.start_ready()
+        self.assertEqual([call.args[1:3] for call in asked.call_args_list if call.args[1] == "issue"], [])
+        self.assertEqual((runs, skipped), ({}, {"r/gh:7": "gh:7 needs one size label and one risk label, and has no single risk label."}))
 
     def test_override_does_not_skip_it(self):
         self.unlabelled_first()
@@ -76,6 +91,16 @@ class Filed(unittest.TestCase):
                 launch.follow_up(mock.Mock(**{"outlet.side_effect": lambda run, source: source}), {"repos": {"r": {"source": "github"}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
         [create] = [argv for argv in made if argv[1:3] == ("issue", "create")]
         self.assertEqual([create[i + 1] for i, word in enumerate(create) if word == "--label"], ["size-s", "risk-low"])
+
+    def test_a_follow_up_from_prepare_is_judged_by_the_source_of_its_ticket(self):
+        repo = {"sources": [{"provider": "github"}, {"provider": "jira"}]}
+        with tempfile.TemporaryDirectory() as folder, mock.patch("workshop.launch.make_source") as made:
+            made.return_value.hand_on_new.return_value = "jira:DE-2"
+            note = Path(folder) / "follow-up.md"
+            note.write_text("# Tidy up\n\nIt is untidy.\n", encoding="utf-8")
+            engine = mock.Mock(**{"outlet.side_effect": lambda run, source: source})
+            run = Run("r", "prep-jira:DE-1", folder, "main", {"steps": []}, preparing=True)
+            self.assertEqual(launch.follow_up(engine, {"repos": {"r": repo}}, run, str(note)), "jira:DE-2")
 
     def test_a_sweep_ticket_has_both_labels(self):
         tickets = mock.Mock()

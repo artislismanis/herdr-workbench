@@ -13,14 +13,14 @@ from .chat import CHAT
 from .checkouts import sync_checkouts
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
-from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
+from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
 from .merging import finish_merges, forget_updates
 from .pipeline import PipelineError
 from .remind import notice, remind
 from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
-from .sources import ReplySource, failures, for_key, make_source
+from .sources import ReplySource, failures, for_key, make_source, needs_labels
 from .store import HERDR, SNAPSHOT, Run
 from .tools import owner_repo
 
@@ -657,6 +657,12 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                         checked[pipeline] = why_unstarted(pipeline, failed)
                 if checked[pipeline]:
                     skipped[ticket] = checked[pipeline]
+                    continue
+                labels = getattr(source, "guarded", {}).get(key)  # spares a held ticket a read on every tick
+                if labels is not None and needs_labels(settings, key) and (why := prepare_source(cfg, name).unrated(labels)):
+                    skipped[ticket] = failing[ticket] = f"{key} {why}"
+                    if said.get(ticket) != failing[ticket]:
+                        print(f"{name}: {key} didn't start, {failing[ticket]}")
                     continue
                 try:  # here and not around begin, so one ticket's floor never stops the rest
                     floor = floor_of(engine, cfg, name, key)
