@@ -5,10 +5,10 @@ from typing import Any
 from .. import updates
 from ..doctor import Result
 from ..engine import STOPS, Engine
-from ..engine_base import INSTALL_DUE, LANDING, LANDING_HELD, MERGING, ci_state, unfinished
+from ..engine_base import CANCELLED, DROPPED, INSTALL_DUE, LANDING, LANDING_HELD, MERGING, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
-from ..merging import LAST_FAILED, delivered, give_up, hold, landing_on, merge_stack, note_hold, note_landing, tick_merge
+from ..merging import delivered, give_up, hold, landing_on, merge_stack, note_landing, tick_merge
 from ..shell import Offline, ToolError
 from ..tools import HeadMoved
 from ..without_me import allowed
@@ -21,10 +21,8 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
     entry, pr = engine.store.read(LANDING).get(url), engine.tools.pr_state(url)
     if pr["state"] != "OPEN":
         note_landing(engine, url, None)
-        note_hold(engine, url, "")
         return False
     if not (pr["isDraft"] or entry):  # a person marked it ready
-        note_hold(engine, url, "")
         return False
     head, checks = engine.tools.checks(url)
     number, urls = engine.tools.stack_layers(url) if engine.tools.in_stack(url) else (0, [url])
@@ -36,17 +34,20 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
         if any(unfinished(found) for _, found in seen.values()):
             return True
         if number and any(ci_state(found) == "failed" for _, found in seen.values()):  # marked ready, so nothing else tells
-            give_up(engine, cfg, url, {"run": ""}, "Checks failed on the stack once it was marked ready.")
             note_landing(engine, url, heads)
+            give_up(engine, cfg, url, {"run": ""}, "Checks failed on the stack once it was marked ready.")
             return False
     if entry and entry["head"] == heads:
+        if notice := engine.store.read(DROPPED).get(url):
+            engine.holds[url] = f"its last merge failed at this commit: {notice['why']}"
         return False
     found = [hold(engine, cfg, layer, seen[layer][0], stacked=bool(number)) for layer in urls]
     green = all(ci_state(found_checks) == "passed" for _, found_checks in seen.values())
-    note_hold(engine, url, next((why for kind, why in found if kind), "") if green else "")
+    if green and (held := next((why for kind, why in found if kind), "")):
+        engine.holds[url] = held
     if entry and not (entry["head"] or pr["isDraft"]) and (left := next((why for kind, why in found if kind == "leave"), "")):
-        give_up(engine, cfg, url, {"run": ""}, f"The tick marked it ready and now leaves it: {left}.")
         note_landing(engine, url, heads)
+        give_up(engine, cfg, url, {"run": ""}, f"The tick marked it ready and now leaves it: {left}.")
         return False
     if any(kind in ("wait", "held", "leave") for kind, _ in found):
         return False  # a refusal goes on, so the merge tells it
@@ -63,8 +64,8 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
         if isinstance(failed, (HeadMoved, Offline)) or hold(engine, cfg, url, engine.tools.checks(url)[0], stacked=bool(number))[0] in ("wait", "held"):
             note_landing(engine, url, None if now["isDraft"] else "")
         else:
-            give_up(engine, cfg, url, {"run": ""}, " ".join(str(failed).split()))
             note_landing(engine, url, heads if number else engine.tools.checks(url)[0])
+            give_up(engine, cfg, url, {"run": ""}, " ".join(str(failed).split()))
     return True
 
 
@@ -76,22 +77,23 @@ def doctor(cfg: dict[str, Any]) -> list[Result]:
 
 
 def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
+    """Writes afresh why this tick holds each PR, so `workshop status` says no old reason."""
+    if landing_on(cfg):
+        start_merges(engine, cfg)
+    engine.store.write(LANDING_HELD, engine.holds)
+    engine.holds = {}
+
+
+def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
     """At most one new merge in each repo. GitHub is read only for runs that pass on local state."""
-    if not landing_on(cfg):
-        return
     engine.tools.cool()
-    tried = engine.store.read(LANDING)
+    tried, cancelled = engine.store.read(LANDING), engine.store.read(CANCELLED)
     for name in cfg["repos"]:
-        if not allowed(cfg, name, "merge"):
-            continue
-        if waiting := [url for url in engine.store.read(MERGING) if repo_of(cfg, url)[0] == name]:
-            for url, why in engine.store.read(LANDING_HELD).items():  # an older reason may no longer be true
-                if url not in waiting and repo_of(cfg, url)[0] == name and not why.startswith(LAST_FAILED):
-                    note_hold(engine, url, "another merge in this repo goes first")
+        if not allowed(cfg, name, "merge") or any(repo_of(cfg, url)[0] == name for url in engine.store.read(MERGING)):
             continue
         runs = [r for r in engine.store.all() if r.repo == name and r.pr and delivered(engine, name, r.pr) == r]
-        for run in [r for r in runs if r.below or r.merge_after]:  # said from the run alone, so it costs no call
-            note_hold(engine, run.pr, f"it sits on {run.below}" if run.below else f"it merges only after: {run.merge_after}")
+        for run in [r for r in runs if r.below or r.merge_after or r.pr in cancelled]:  # said from local state, so it costs no call
+            engine.holds[run.pr] = cancelled.get(run.pr) or (f"it sits on {run.below}" if run.below else f"it merges only after: {run.merge_after}")
             runs.remove(run)
         for run in sorted(runs, key=lambda r: r.pr not in tried):  # one already set out on goes first
             try:

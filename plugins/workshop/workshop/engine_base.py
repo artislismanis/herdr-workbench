@@ -84,7 +84,6 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
     entry = store.read(MERGING).get(url)
     if entry is None:
         return None
-    stop_tick(store, url, entry, why)
     store.write(MERGING, {other: held for other, held in store.read(MERGING).items() if other != url})
     if entry["run"]:
         try:
@@ -97,15 +96,9 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
     return entry
 
 
-def stop_tick(store: Any, url: str, entry: dict[str, Any], why: str) -> None:
-    """Keeps the tick off a PR where your go ended unmerged, until you go again."""
-    if not entry.get("lead"):
-        store.write(GO_ENDED, store.read(GO_ENDED) | {url: why})
-
-
-GO_ENDED = "go-ended.json"  # by PR URL: why your last go ended. A new commit doesn't lift it. features/land.md
+CANCELLED = "cancelled.json"  # by PR URL: why the tick holds a PR whose merge you cancelled, until a new go. features/land.md
 LANDING = "landing.json"  # by PR URL, each the tick set out to merge: the head it tried, empty to try again. features/land.md
-LANDING_HELD = "landing-held.json"  # by PR URL: why the tick holds it, which `workshop status` says
+LANDING_HELD = "landing-held.json"  # by PR URL: why the last tick held it, which `workshop status` says
 INSTALL_DUE = "install-due.json"  # whether the tick owes an install, and the commit of main one failed at
 LANDED = "landed.json"  # by PR URL: the head workshop merged it at, as the PR snapshot lags behind
 

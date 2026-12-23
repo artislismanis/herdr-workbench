@@ -16,15 +16,13 @@ from . import basewatch, tools, updates
 from .backlog import github_repo
 from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, GO_ENDED, INSTALL_DUE, LANDED, LANDING, LANDING_HELD, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, stop_tick, unfinished
+from .engine_base import CANCELLED, CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, INSTALL_DUE, LANDED, LANDING, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError
 from .store import Run, read_state
 from .tools import owner_repo, sets_checks
 from .without_me import allowed, alone, merge_check, merge_refusal, not_ready, review_hold, skips_review
 
-
-LAST_FAILED = "its last merge failed at this commit"
 
 
 class Updating(str):
@@ -221,8 +219,8 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
     name, reviewed = repo_of(cfg, url)[0], reviewed or head
     if not landing_on(cfg):
         return "leave", "`[lead] act` leaves out " + " and ".join(sorted({"land", "merge"} - acts_of(cfg)))
-    if ended := engine.store.read(GO_ENDED).get(url):
-        return "held", f"it waits for a new go from you. {ended}"
+    if cancelled := engine.store.read(CANCELLED).get(url):
+        return "held", cancelled
     if not (run := delivered(engine, name, url)):
         return "leave", "no finished run delivered it"
     pr = engine.tools.pr_state(url, fresh=True)
@@ -265,15 +263,13 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         return "wait", red
     admin = not stacked and set(cells) <= set(allowed(cfg, name, "admin"))  # `gh stack merge` can't skip a missing review
     why = not_ready(engine, url, admin, drafts=True) or engine.tools.open_threads(url) and "it has an open thread"
-    return ("refuse", str(why)) if why else ("", "")  # last, as a wait is told to nobody
-
-
-def note_hold(engine: Engine, url: str, why: str) -> None:
-    """Why the tick holds a PR, for `workshop status`. An empty why forgets it."""
-    found = engine.store.read(LANDING_HELD)
-    if found.get(url, "") != why:
-        rest = {other: said for other, said in found.items() if other != url}
-        engine.store.write(LANDING_HELD, rest | ({url: why} if why else {}))
+    if why:  # after every wait, as a wait is told to nobody
+        return "refuse", str(why)
+    try:  # last, so it's read only for a PR that passes all else
+        events = engine.tools.timeline(url)
+    except STOPS as failed:
+        return "wait", f"GitHub's events for it can't be read: {failed}"
+    return ("leave", "it was put back to draft") if any(e.get("event") == "convert_to_draft" for e in events) else ("", "")
 
 
 def note_landing(engine: Engine, url: str, head: str | None) -> None:
@@ -297,7 +293,6 @@ def landed_by_tick(engine: Engine, repo: str, url: str, target: str) -> None:
     key = next((r.key for r in engine.store.all() if r.repo == repo and r.pr == url and not (r.on_a_pr or r.independent)), key_of(engine, url))
     engine.store.note(repo, key, "landed_by_tick", pr=url)
     note_landing(engine, url, None)
-    note_hold(engine, url, "")
     if target == "main" and owner_repo(url) == github_repo(updates.CHECKOUT):
         engine.store.write(INSTALL_DUE, engine.store.read(INSTALL_DUE) | {"due": True})
 
@@ -516,8 +511,8 @@ def go_of(engine: Engine, pending: dict[str, Any] | None) -> dict[str, bool]:
 
 
 def wait_for(engine: Engine, url: str, entry: dict[str, Any]) -> None:
-    if not entry.get("lead") and url in (ended := engine.store.read(GO_ENDED)):  # only here, as a refused go lifts nothing
-        engine.store.write(GO_ENDED, {other: why for other, why in ended.items() if other != url})
+    if not entry.get("lead") and url in (cancelled := engine.store.read(CANCELLED)):  # only here, as a refused go lifts nothing
+        engine.store.write(CANCELLED, {other: why for other, why in cancelled.items() if other != url})
     engine.store.write(MERGING, engine.store.read(MERGING) | {url: entry})
 
 
@@ -533,7 +528,7 @@ def cancel(engine: Engine, cfg: dict[str, Any], url: str) -> str:
     if not (entry := end_go(engine.store, url, why)):
         raise ToolError(f"{url} has no merge waiting.")
     forget_drop(engine, url)
-    mark_tried(engine, cfg, url, entry)
+    engine.store.write(CANCELLED, engine.store.read(CANCELLED) | {url: "it waits for a new go from you, as you cancelled its merge"})
     engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "merge_held", pr=url, why=why)
     if entry["run"]:
         tell_run(engine, cfg, url, entry["run"], why)
@@ -746,7 +741,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
     elif tick:
         reviewed = pending.get("fixed") or pending["approved"]
         if kind:
-            note_hold(engine, url, why)
+            engine.holds[url] = why
             return  # before merge() updates the branch or gives up on a red base
         try:
             tick_merge(engine, cfg, url, head, reviewed)
@@ -776,12 +771,8 @@ def went_back(engine: Engine, pr: dict[str, Any], url: str, listed: str, fixing:
 
 
 def give_up(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], why: str) -> None:
-    if url in engine.store.read(MERGING):  # the tick also gives up where nothing waits
-        stop_tick(engine.store, url, pending, why)
     drop(engine, url)
     mark_tried(engine, cfg, url, pending)
-    if url in engine.store.read(LANDING):  # the tick's own, which it leaves at this commit
-        note_hold(engine, url, f"{LAST_FAILED}: {why}")
     engine.store.write(DROPPED, engine.store.read(DROPPED) | {url: {"why": why, "run": pending["run"], "told": True}})
     engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "merge_held", pr=url, why=why)
     engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"{why} {url}")
