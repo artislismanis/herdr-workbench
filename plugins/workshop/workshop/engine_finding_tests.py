@@ -32,9 +32,11 @@ class FindingTests:
     def _asked_tests(self, run: Run) -> str:
         if not self._wants_tests(run):
             return ""
+        return "\n\n" + contract_text("finding-test.md").strip().replace("{test}", self._shown_test(run))
+
+    def _shown_test(self, run: Run) -> str:
         command = run.commands["test"]
-        shown = command if isinstance(command, str) else " && ".join(command)
-        return "\n\n" + contract_text("finding-test.md").strip().replace("{test}", shown)
+        return command if isinstance(command, str) else " && ".join(command)
 
     def _held_tests(self, run: Run) -> dict[str, Any]:
         """By finding id. Workshop writes this file, so a broken one raises rather than passing as none."""
@@ -100,7 +102,9 @@ class FindingTests:
     def _told_tests(self, run: Run) -> str:
         folder = self.store.files(run) / COPIES
         listed = [f"- {fid}: put `{folder / fid / path}` at `{path}`, and make `TEST={entry['test']}` pass." for fid, entry in self._held_tests(run).items() for path in entry.get("files", {})]
-        return "\n\n" + contract_text("fix-finding-tests.md").strip().replace("{list}", "\n".join(listed)) if listed else ""
+        if not listed:
+            return ""
+        return "\n\n" + contract_text("fix-finding-tests.md").strip().replace("{test}", self._shown_test(run)).replace("{list}", "\n".join(listed))
 
     def _tests_due(self, run: Run) -> bool:
         return self._wants_tests(run) and (self.store.files(run) / RECORD).exists()
