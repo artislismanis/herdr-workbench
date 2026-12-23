@@ -33,7 +33,7 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 
 ### Send back only the faults that matter
 
-`ai-review-light.md` and `ai-re-review-light.md` send work back only for a finding that says [why it blocks](blocking_lines.md). Workshop turns a finding without those lines into a `note`.
+With `ai-review-light.md` and `ai-re-review-light.md`, a `blocking` finding must show [why it blocks](blocking_lines.md). Workshop turns one that doesn't into a `note`.
 
 Other faults are a `note` too, unless they are `needs you` or `pre-existing`. The PR text lists the open notes of each review on a trial prompt under `## Known gaps`. A note about a suspected security fault stays out of the PR text. So does every open note of a `security` step on a trial prompt. The text gives only the number of such notes.
 
@@ -53,7 +53,7 @@ If you have that file, add the `trial` line under `[step.ai-review]`. Add that h
 
 The `trial` arm reads the light files. An `ai-review.md` of your own reaches only the `main` arm.
 
-After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The second check is the independent review, or [the one workshop starts](second_check.md). It must also find no more serious faults for each PR. That check blocks by [the same rule](blocking_lines.md) on both arms. It never reads the PR text, so it can count a fault that the light review filed as a `note`. Read its `independent-review.md` reports to judge how serious each fault is.
+After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The second check is the independent review, or [the one workshop starts](second_check.md). It must also find no more serious faults for each PR. The check that workshop starts blocks by [the same rule](blocking_lines.md) on both arms. The independent review still calls every reproduced fault `blocking`, so expect its count to run high on the `trial` arm. Neither reads the PR text. Read its `independent-review.md` reports to judge how serious each fault is.
 
 ### Read the result
 

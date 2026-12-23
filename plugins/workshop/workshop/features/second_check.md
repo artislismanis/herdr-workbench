@@ -26,7 +26,9 @@ Commit: <full sha>
 
 The verdict is `safe` or `not safe`. The check stops and writes nothing if its report has no clear verdict. A report needs one verdict line outside code. Its `## Findings` section holds findings alone. A `safe` also needs `## Not tested`, and no finding that blocks or `needs you`.
 
-A finding blocks only where it says [why it blocks](blocking_lines.md). Workshop turns the others into notes. They go under `## Turned into notes` in this file, and the report of the checker stays as it was. A `NOT_SAFE` with nothing but notes counts as `safe`. One with no finding at all stays `not safe`.
+A finding blocks only where it says [why it blocks](blocking_lines.md). Workshop turns the others into notes, under `## Turned into notes` in `second-check.md`. The report of the checker does not change.
+
+A `NOT_SAFE` with nothing but notes counts as `safe`. One with no finding at all stays `not safe`.
 
 Workshop also records each checked PR in `second-checks.json`, in its state folder. It writes to the record as a check starts, and keeps any old verdict. A new verdict goes in with its commit and faults. The key is the owner, repo and number of the PR. Before the PR opens, the key is the repo and ticket.
 
@@ -34,11 +36,11 @@ A restarted run has no PR link. Its next check looks one up. Workshop drops the 
 
 Workshop also keeps each `not safe` by commit. A new PR number can't get that commit past the Lead. The `not safe` stays until a later check of that commit says `safe`.
 
-The record also holds each finding workshop turned into a note. Workshop adds them to the PR text under `## Known gaps`, once each. It leaves the rest of the text alone.
+The record also holds each finding workshop turned into a note. Workshop adds them to the PR text under `## Known gaps`, once each. It only counts the security ones there. It leaves the rest of the text alone.
 
 - A PR that isn't open yet gets them as it opens.
-- A rewritten text gets them again. A note you take out stays out until then.
-- A note the checker files itself stays in its report.
+- When workshop writes the PR text again, it adds them again. A note you take out stays out until then.
+- A finding the checker filed as a `note` stays in its report alone.
 - Where the edit fails, the verdict still counts. The next tick tries again.
 
 A broken `second-checks.json` stops every new check. One that holds `[]` or `null` is broken too. Where the check is on, no PR merges without a person. Workshop tells you once and leaves the file for you to fix.
