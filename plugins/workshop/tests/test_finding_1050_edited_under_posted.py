@@ -19,7 +19,7 @@ class EditedUnder(Hidden):
 
     def assert_withheld(self, run):
         self.assertEqual(run.status, "parked")
-        self.assertNotIn("test_lock", "\n".join([run.reason, *self.source.reports]))
+        self.assertNotIn("test_lock", "\n".join(self.source.reports))
         self.assertIn("tests/test_lock.py (blob 1a2b3c)", self.file("hidden-tests/stop-reason.md"))
 
     def test_an_edited_path_is_not_named_on_the_ticket(self):

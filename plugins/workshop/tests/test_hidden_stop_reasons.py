@@ -1,4 +1,4 @@
-"""A stop's reason is posted on the ticket, which the builder reads, so it names no hidden test."""
+"""Stops and questions are posted on the ticket, which the builder reads, so those comments name no hidden test."""
 
 import isolation  # noqa: F401
 import shutil
@@ -16,23 +16,29 @@ SECRETS = ("tests/test_", "test_lock", "test_stays", "test_locks", "hidden-tests
 
 
 class Withheld:
-    def assert_withheld(self, run, *full):
-        self.assertEqual(run.status, "parked")
-        posted = "\n".join([run.reason, *self.source.reports, *(str(e.get("reason", "")) for e in self.engine.store.events(run) if e["type"] == "parked")])
+    def assert_off_the_ticket(self):
+        posted = "\n".join(self.source.reports)
         for secret in SECRETS:
             self.assertNotIn(secret, posted)
-        self.assertIn(run.reason, "\n".join(self.source.reports))
-        self.assertIn("`hidden-tests/stop-reason.md`", run.reason)
+        self.assertIn("`hidden-tests/stop-reason.md`", self.source.reports[-1])
+
+    def assert_withheld(self, run, *full):
+        self.assertEqual(run.status, "parked")
+        self.assert_off_the_ticket()
         kept = (self.kept() / "hidden-tests" / "stop-reason.md").read_text(encoding="utf-8")
         for part in full:
             self.assertIn(part, kept)
 
 
 class Writer(Withheld, Hidden):
-    def stopped(self, entries, report="VERDICT: READY\n"):
+    def writing(self, entries):
         run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": STEPS}, "x")), self.source)
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", TASKS)
         self.write_tests(entries)
+        return run
+
+    def stopped(self, entries, report="VERDICT: READY\n"):
+        run = self.writing(entries)
         for _ in range(2):  # told once, then stopped
             run = self.finish_agent(run, run.step_agent, "acceptance-tests", report)
         return run
@@ -48,6 +54,17 @@ class Writer(Withheld, Hidden):
     def test_a_bad_entry_is_not_printed_on_the_ticket(self):
         run = self.stopped([{"line": 9, "files": ["tests/test_lock.py"], "test": "tests/test_lock.py::test_locks"}, *ENTRIES])
         self.assert_withheld(run, "tests/test_lock.py::test_locks")
+
+    def test_a_question_does_not_name_a_hidden_test_on_the_ticket(self):
+        run = self.writing(ENTRIES)
+        asked = "Ask: Keep tests/test_lock.py::test_locks?"
+        (self.engine.store.files(run) / "ask.md").write_text(f"{asked}\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual(run.status, "waiting")
+        self.assertIn(asked, run.reason)
+        self.assert_off_the_ticket()
+        self.assertIn("Keep tests/test_lock.py::test_locks?", self.file("hidden-tests/stop-reason.md"))
 
 
 class Proof(Withheld, Hidden):
@@ -85,7 +102,6 @@ class Proof(Withheld, Hidden):
         with mock.patch.object(self.tools, "proof_snapshot", return_value="other"), mock.patch.object(self.tools, "touched", return_value=["tests/test_lock.py"]):
             run = self.ran(run, "hidden-0", 0)
         self.assert_withheld(run, "changed files, which would land in the PR: tests/test_lock.py.")
-        self.assertIn("changed files, which would land in the PR", run.reason)
 
     def test_a_failed_copy_does_not_name_its_path_on_the_ticket(self):
         run = self.to_implement()

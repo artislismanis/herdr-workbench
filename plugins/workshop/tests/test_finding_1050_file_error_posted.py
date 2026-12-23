@@ -17,7 +17,7 @@ from workshop.shell import ToolError  # noqa: E402
 class FileError(Hidden):
     def assert_withheld(self, run):
         self.assertEqual(run.status, "parked")
-        self.assertNotIn("test_lock", "\n".join([run.reason, *self.source.reports]))
+        self.assertNotIn("test_lock", "\n".join(self.source.reports))
         self.assertIn("Permission denied", self.file("hidden-tests/stop-reason.md"))
 
     def test_at_the_writer(self):

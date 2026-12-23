@@ -18,7 +18,7 @@ TREE = "tree"  # the test files, each at the path it takes in the worktree
 EARLIER = "earlier"  # the finished sets before the newest, numbered from 1, inside `FOLDER` so its deny rules cover them
 UNFINISHED = "unfinished"  # there while a writer's set isn't done
 PLAN = "plan.md"  # the plan a finished set was written from
-STOP_REASON = "stop-reason.md"  # each stop's reason that was kept off the ticket, in full
+STOP_REASON = "stop-reason.md"  # each stop or question that was kept off the ticket, in full
 BEFORE = f"{FOLDER}/before-build"  # the repo before the branch's work, for a writer after a build. It may try tests there, so the deny rules must cover it
 # A file tool's rules don't bind the shell, and each part of a compound command is matched alone, so a full path would miss a relative one after `cd`.
 BASH_RULE = f"Bash(*{FOLDER}*)"
@@ -221,13 +221,13 @@ def _names(folder: Path, entries: list[dict[str, Any]]) -> set[str]:
 
 
 def withhold(folder: Path, reason: str, entries: list[dict[str, Any]]) -> str:
-    """A stop's reason as the ticket may have it, as the builder reads that. One that names a hidden test is added to a file the builder is refused."""
+    """A stop or question as the ticket may have it, as the builder reads that. One that names a hidden test is added to a file the builder is refused."""
     if not any(name in reason for name in _names(folder, entries)):
         return reason
     folder.mkdir(parents=True, exist_ok=True)
     with (folder / STOP_REASON).open("a", encoding="utf-8") as kept:
         kept.write(f"{reason}\n\n")
-    return f"The reason names a hidden test, so it isn't here. It's in `{FOLDER}/{STOP_REASON}` in the run's folder."
+    return f"Workshop needs you. What it says names a hidden test, so it isn't here. It's in `{FOLDER}/{STOP_REASON}` in the run's folder."
 
 
 def in_the_way(work: Path, paths: list[str], laid: list[str]) -> list[str]:

@@ -588,9 +588,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
-        # The one place a stop's reason is posted from, so no stop has to know about hidden tests.
-        if (said := hidden.withhold(self.store.files(run) / hidden.FOLDER, reason, run.hidden_entries)) != reason:
-            reason = f"{said} A run {CHANGED}." if CHANGED in reason else said  # which keeps the lead agent off it
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)
@@ -622,7 +619,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _tell(self, run: Run, text: str) -> None:
         self._notify(run, "needs you", text)
-        self._post(run, text)
+        # Only here, so no stop or question has to know about hidden tests. `run.reason` stays whole, as other code reads it.
+        self._post(run, hidden.withhold(self.store.files(run) / hidden.FOLDER, text, run.hidden_entries))
 
     def _post(self, run: Run, text: str) -> None:
         self._send(run, "comment", self.mark + text)

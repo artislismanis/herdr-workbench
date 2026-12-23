@@ -11,7 +11,7 @@ Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`,
 
 A review pack is `pack-<before>-<after>.txt`, named for the two git trees it compares. Steps that judge the same diff share it. It holds 40,000 characters at most, so one `Read` takes it whole, and it lists what that cap cut. It is read from git, so an ignored file such as `.env` stays out and no code runs. Hidden tests stay out too. Building it has a limit of 10 seconds. Workshop builds it again where the file differs from what it wrote. It stays off the board.
 
-A reason for a stop sometimes holds the path or id of a hidden test. The builder reads the ticket. For such a reason, workshop posts a fixed short line there. Workshop also adds the full reason to `hidden-tests/stop-reason.md`, which the builder is refused. It posts other reasons as they are.
+Sometimes a stop or a question holds the path or id of a hidden test. The builder reads the ticket. There, workshop posts a fixed short line in place of that text. Workshop also adds the full text to `hidden-tests/stop-reason.md`, which the builder is refused. It posts other stops and questions as they are.
 
 A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR description and `ticket` posts it as a ticket comment.
 
