@@ -4,6 +4,7 @@ It is read from git objects, so nothing in the change runs and an ignored file s
 """
 
 import ast
+import functools
 import gc
 import re
 import subprocess
@@ -207,6 +208,7 @@ def shown(f: Function, lines: list[str], at: int = 0, qualname: str = "") -> str
     return f"### {f.path}:{f.start} {qualname or f.qualname}\n\n{body}\n"
 
 
+@functools.lru_cache(maxsize=10_000)  # asked again for each line a search finds
 def rank(path: str) -> int:
     """Source first, then tests, evals and docs, as whatever comes last is cut first."""
     return int(bool(TEST_PATH.search(path) or SIDE_PATH.search(path)) or PurePosixPath(path).suffix.lower() in PROSE)
@@ -427,7 +429,7 @@ def callers(new: Tree, names: dict[str, None], scripts: dict[str, None], near: s
             if suffix in PROSE and PurePosixPath(path).name != "CMakeLists.txt":
                 continue
             test = bool(TEST_PATH.search(path))
-            word = next((w for w in basenames if basenames[w] != path and re.search(rf"(?<![\w.-]){re.escape(w)}(?![\w-])", line)), "")
+            word = next((w for w in basenames if basenames[w] != path and w in line and re.search(rf"(?<![\w.-]){re.escape(w)}(?![\w-])", line)), "")
             if suffix not in (".py", *DATA):
                 own = defined(line)
                 word = word or next((m[1] for m in wanted.finditer(line) if m[1] != own), "") if wanted else word
@@ -560,6 +562,8 @@ def build(work: Path, before: str, after: str, skip: Sequence[str] = (), cap: in
     except OutOfTime as late:
         reason = str(late)
     finally:
+        old.parsed.clear()  # freed here, or the collector walks each tree once it is back on
+        new.parsed.clear()
         if collecting:
             gc.enable()
     sections = {"The diff": [Block("diff of", chunk.partition("\n")[0].rpartition(" b/")[2], chunk) for chunk in chunks], **sections}
