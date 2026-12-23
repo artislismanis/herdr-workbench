@@ -301,6 +301,7 @@ class ReviewKinds(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.tools.writes_notes = True
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         review = next(s for s in load("ticket")["steps"] if s["id"] == "ai-review")
         self.pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, review]}
@@ -923,6 +924,7 @@ class RoundCap(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.tools.writes_notes = True
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         by = {s["id"]: s for s in profiles.build("M-medium", profiles.shipped()["M-medium"])["steps"]}
         pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"]]}
@@ -1578,6 +1580,8 @@ class Review(Case):
         self.assertEqual(len(self.tools.reviews), 1)
 
 class Rework(Case):
+    writes_notes = True
+
     def test_changes_needed_goes_back_with_the_fix_prompt_and_a_new_verifier(self):
         run = self.to_verify()
         run = self.finish_agent(run, "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")

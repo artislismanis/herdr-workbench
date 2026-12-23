@@ -187,6 +187,11 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # ci = "x"                    # CI failing
 # copilot = "robot_face"      # unresolved Copilot comments
 
+# ── Design note ──────────────────────────────────────────────────────────────────────────────────
+# The send-backs by one step before the builder writes a design note: workshop/features/design_note.md
+# [design_note]
+# rounds = 2
+
 # ── Pacing against Claude's limits ───────────────────────────────────────────────────────────────
 # In percent of the limit. In your hours part of the 5h window is kept for you, and so is a reserve of
 # any window that reaches into them. Outside both, work is held only if the 5h window, rising as it has
@@ -284,7 +289,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # quarantine_after = 3        # failed runs of a ticket in a row before it's labelled <label>-quarantined and won't start. 0 is off. docs/how-to/send-work-back.md, A ticket that keeps failing
 # max_open_prs = 0            # 0 is off. At this many delivery PRs open and unmerged, the timer starts no new ticket here
 # overlap_waits_for = "pr"  # default: "pr". A queued ticket that plans to change a file a started one plans to change
-#                             # waits until that one's PR opens, or with "merge" until it merges
+#                             # waits until that one's PR opens, or with "merge" until it merges. A run with no code at a gate after tasks holds none
 # qa_minutes = 90             # default: the qa step's minutes, else 45. Past it qa is stopped and runs once more,
 #                             # then the run waits for you. A qa that changed files waits at once
 # flaky_checks = ["e2e-nightly"]

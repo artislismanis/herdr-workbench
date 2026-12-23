@@ -29,6 +29,8 @@ def built(rows=PASSING, regression=""):
 
 
 class Table(Case):
+    writes_notes = True
+
     def to_proof(self, report=None):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof"), self.source)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
@@ -178,6 +180,8 @@ class Table(Case):
 
 
 class Weakened(Case):
+    writes_notes = True
+
     def to_proof(self, *kept, bug="no"):
         run = self.engine.start("repo", "DE-1", self.root, "main", to_draft("proof", *kept), self.source, commands={"test": 'pytest "$TEST"'})
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"Bug: {bug}\nVERDICT: READY\n")

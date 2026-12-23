@@ -148,6 +148,10 @@ class Run:
     soft_spent: float = 0.0  # seconds its agent has worked on the step, which the soft limit counts
     soft_seen: float = 0.0  # when the last look found its agent working on the step, or 0
     soft_told: bool = False  # its agent has been told it passed the soft limit
+    send_backs: dict[str, int] = field(default_factory=dict)  # by sending step, its send-backs in this attempt, which a retry keeps
+    note: dict[str, Any] = field(default_factory=dict)  # the design note the builder owes: features/design_note.md
+    noted: dict[str, Any] = field(default_factory=dict)  # the latest design note written, for `explain`
+    old_reports: list[int] = field(default_factory=list)  # the write times of files set aside at a restart
     premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
     diagnosis: dict[str, str] = field(default_factory=dict)  # by fixing step, its one forced diagnostic: asked, then passed
     premise_base: list[str] = field(default_factory=list)  # the [head, tree] a diagnostic started on, which it mustn't change
@@ -165,6 +169,7 @@ class Run:
     files_due: bool = False  # its tasks step ended with no talk list, and it has yet to pass its check of shared files
     waits_on: str = ""  # the run a file hold waits for, read through `on_hold`
     held_since: float = 0.0  # when this file hold began, kept while the run it waits on changes
+    files_passed: list[str] = field(default_factory=list)  # the runs a `pass` let this plan go ahead of
     waived: list[str] = field(default_factory=list)  # the runs a `pass` let this one go ahead of
     underway: int = -1  # the step that has started, which a priority run never stops
     no_visible_part: bool = False  # the task list says `Visible in the app: no`, so the evidence step may show nothing

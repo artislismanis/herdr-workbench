@@ -23,6 +23,7 @@ FIXABLE = {"retry": True, "why": "Both name a fix."}
 class Capped(Case):
     """A real run stopped at the round cap of the shipped `ai-review`."""
 
+    writes_notes = True
     claude = test_lead.Lead.claude
 
     def setUp(self):
