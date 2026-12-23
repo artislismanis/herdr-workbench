@@ -1,20 +1,27 @@
 ## Landing from the tick
 
-The tick merges the draft of a finished run, so it doesn't wait for you or the Lead. It needs `merge` in `[lead] act` and the size and risk in [`without_me.merge`](without_me.md). Without `merge`, the tick merges nothing and asks GitHub nothing for this.
+The tick merges the draft of a finished run, so it doesn't wait for you or the Lead. It needs `merge` in `[lead] act` and the size and risk in [`without_me.merge`](without_me.md). Without `merge`, the tick lands nothing and asks GitHub nothing for this. Your own waiting merges still finish.
 
 Each merge goes through [the rules for a merge without you](without_me.md). The tick also needs these:
 
 - Each check on the PR and on the tip of the base has passed, and none the base requires is missing.
 - At medium or high risk, an AI review passed on that exact commit. That is `ai-review` in a run on the PR, or an independent review.
-- No independent review of that commit says `CHANGES_NEEDED`, and none that the run asks for is still going.
+- No independent review of that commit says `CHANGES_NEEDED`.
+- Any independent review the run asks for has ended.
+- No PR it lands has an open thread.
 
-A clean merge of the base into the branch keeps the review. A conflict fix is new code, so it needs a new one.
+A review stays good where the tick's waiting merge brings in the base cleanly. A base merged in before the tick starts needs a new review. So does a conflict fix.
 
 One PR merges at a time in each repo. The next waits until the checks on the base have passed. The event log records each merge as `landed_by_tick`.
 
 ### What waits and what is left to the Lead
 
-A running check, a red base, a lower layer, a `merge-after` order or GitHub offline is a wait. The tick tries again and tells nobody.
+The tick waits, tells nobody and tries again while:
+
+- A check on the PR or the base has not passed.
+- The PR sits on a lower layer or has a `merge-after` order.
+- A run is at work on the PR.
+- GitHub is offline.
 
 These are left to the Lead, also without a notice:
 
@@ -37,4 +44,4 @@ A stack workshop built with `stack = true` is no GitHub stack, so it lands from 
 
 ### The install after a merge
 
-A merge into `main` of the repo workshop is installed from is installed by a later tick. It waits for the checks on `main`. It runs while agents work, and it is the last thing that tick does. It keeps each other guard of `workshop update`, its doctor and its way back. A failed install is told once and not tried again at the same commit.
+Where the tick merges into `main` of the repo workshop is installed from, a later tick installs it. It waits for the checks on `main`. It runs while agents work, and it is the last thing that tick does. All the other checks of `workshop update` still apply. It runs the doctor and goes back if that fails. A failed install is told once and not tried again at the same commit.
