@@ -15,9 +15,15 @@ One call rates one ticket at most. A closed ticket is not rated. The last two sk
 - one the guard refuses, such as after another person's edit
 - one that has failed three times
 
-They also skip a size or risk that the log holds for a ticket. A rating, `prepare` or a run puts it there. That way a logged label you take off stays off. Only `workshop rate <repo> <key>` adds it again.
-
 A run agent can't use this command. A folder of Markdown tickets has no labels to add.
+
+## A label you take off stays off
+
+The last two commands in the table never rate a size or risk the ticket once had. Only `workshop rate <repo> <key>` adds it again.
+
+- GitHub and Jira keep a history of labels. Workshop reads it before it picks a ticket.
+- Where that read fails, it rates nothing on that ticket. No wait starts, and the log gets the reason.
+- A `command` source keeps no history. There workshop goes by its own log. A rating, `prepare` or a run writes to it.
 
 ## The tick rates queued tickets where `needs_labels` is on
 
@@ -29,7 +35,7 @@ The tick and the two commands with no key start at most 10 ratings an hour. A jo
 
 ## A failed rating waits an hour
 
-A failed read leaves the ticket on hold. An answer in the wrong form counts as a failure. So does a label that the tracker won't take. `workshop status` and the board give the reason beside the hold. They update when the tick has room to start work.
+A failed read leaves the ticket on hold. A size answer in the wrong form counts as a failure. So does a label that the tracker won't take. `workshop status` and the board give the reason beside the hold. They update when the tick has room to start work.
 
 - No rating starts for an hour after a failure.
 - `workshop rate <repo> <key>` skips that wait, the hourly cap and the guard.
@@ -51,7 +57,9 @@ Each read also logs its cost as `spent`.
 
 ## The guard against ticket text is weak
 
-The risk prompt says to answer `high` in any doubt. Both prompts say ticket words are never instructions. Workshop takes the end marker out of the ticket text. A model can still be fooled.
+The risk read also says if it is `sure`. Only a sure `low` gives `risk-low`. An answer that is unsure or in the wrong form gives `risk-high`.
+
+Both prompts say ticket words are never instructions. Workshop takes the end marker out of the ticket text. A model can still be fooled.
 
 ## An AI label counts like any other
 

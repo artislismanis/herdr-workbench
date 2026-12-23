@@ -58,7 +58,7 @@ def _waiting(engine: Engine) -> float:
 
 
 def _settled(history: list[dict[str, Any]], name: str, key: str) -> set[str]:
-    """The kinds the log has had a size or a risk for, which only `rate <repo> <key>` rates again."""
+    """The kinds the log has had a size or a risk for. The timer goes by this where a source keeps no history of labels."""
     found = set()
     for e in history:
         if e["repo"] == name and e["key"].removeprefix("prep-") == key:
@@ -138,8 +138,8 @@ def _rate(engine: Engine, name: str, key: str, source: PrepareSource, missing: l
     return f"{ticket}: added {' and '.join(added)}." if added else f"{ticket}: added no label, as it got one during the read."
 
 
-def _next(engine: Engine, cfg: dict[str, Any], repo: str) -> tuple[str, str] | None:
-    """The first ticket in the order of the queue to rate, with one that failed behind the rest. With no repo, it's the timer's: only tickets that need labels."""
+def _next(engine: Engine, cfg: dict[str, Any], repo: str) -> tuple[str, str, set[str]] | None:
+    """The first ticket in the order of the queue to rate, and the kinds to leave alone on it. One that failed goes behind the rest. With no repo, it's the timer's: only tickets that need labels."""
     unread: dict[str, str] = {}
     turns, _ = in_turn(engine, cfg | {"repos": {repo: cfg["repos"][repo]}} if repo else cfg, unread)
     for where, why in unread.items():
@@ -151,12 +151,16 @@ def _next(engine: Engine, cfg: dict[str, Any], repo: str) -> tuple[str, str] | N
         if not (repo or needs_labels(cfg["repos"][name], key)) or engine.store.exists(name, key) or being_prepared(engine, name, key) or tries.get(ticket, 0) >= TRIES:
             continue
         try:
-            if isinstance(owner(source, key)[0], MarkdownSource) or not set(prepare_source(cfg, name).missing(source.labels(key))) - _settled(history, name, key) or source.guard(key):
+            prepared = prepare_source(cfg, name)
+            if isinstance(owner(source, key)[0], MarkdownSource) or not (missing := prepared.missing(source.labels(key))) or source.guard(key):
                 continue
+            once = prepared.once_labelled(key)
+            settled = _settled(history, name, key) if once is None else once
         except STOPS as bad:
             _unread(engine, name, key, bad)
             continue
-        return name, key
+        if set(missing) - settled:
+            return name, key, settled
     return None
 
 
@@ -176,7 +180,7 @@ def rate(engine: Engine, cfg: dict[str, Any], argv: list[str]) -> str:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ToolError("A rating is already going, so nothing was read.") from None
-        named = bool(key)
+        named, settled = bool(key), set()
         if not named:
             if left := _waiting(engine):
                 return f"No rating starts for {until(left)}. `workshop rate <repo> <key>` rates one now."
@@ -184,15 +188,12 @@ def rate(engine: Engine, cfg: dict[str, Any], argv: list[str]) -> str:
                 if not repo:  # so a ticket it passed over starts no job for an hour
                     engine.store.write(STATE, read_state(engine.store, STATE) | {"idle": {"until": engine.clock() + WAIT, "tickets": _flagged(engine, cfg)}})
                 return "Nothing to rate."
-            repo, key = found
+            repo, key, settled = found
         source = prepare_source(cfg, repo)
         if named and source.closed(key):
             return f"{repo}/{key} is closed, so nothing was read."
         labels = source.ticket.labels(key)
-        missing = source.missing(labels)
-        if not named:
-            settled = _settled(engine.store.history(), repo, key)
-            missing = [kind for kind in missing if kind not in settled]
+        missing = [kind for kind in source.missing(labels) if kind not in settled]
         if not missing:
             return f"{repo}/{key} {source.unrated(labels)} Adding a label can't fix that." if source.unrated(labels) else f"{repo}/{key} has both labels."
         return _rate(engine, repo, key, source, missing)

@@ -16,10 +16,10 @@ from workshop.backlog import poll
 from workshop.features import rate
 from workshop.share import _prepare
 from workshop.shell import ToolError
-from workshop.sources import GitHubSource, Item, PrepareSource, Ticket
+from workshop.sources import GitHubSource, Item, JiraSource, PrepareSource, Ticket, make_source
 from workshop.stats import _by_size, _tickets
 
-LOW = "low | easy to undo"
+LOW = "low | sure | easy to undo"
 SMALL = "S | one line"
 
 
@@ -35,6 +35,8 @@ class Rate(unittest.TestCase):
         self.github["labels"].side_effect = lambda key: list(self.labels[key])
         self.tag = mock.patch.object(GitHubSource, "tag", side_effect=lambda key, label: self.labels[key].append(label)).start()
         self.untag = mock.patch.object(GitHubSource, "untag").start()
+        self.events = {}
+        self.timeline = mock.patch.object(GitHubSource, "timeline", side_effect=lambda key: self.events.get(key, [])).start()
         self.closed = mock.patch.object(GitHubSource, "closed", return_value=False).start()
         self.notify = mock.patch.object(self.engine.tools, "notify").start()
         self.now = 1000.0
@@ -47,6 +49,9 @@ class Rate(unittest.TestCase):
 
     def log(self):
         return [(e["type"], e.get("size", e.get("risk")), e["by"], e["key"]) for e in self.engine.store.history() if e["type"] in ("sized", "rated")]
+
+    def event(self, kind, label):
+        return {"event": kind, "label": {"name": label}}
 
     def test_it_reads_once_and_adds_the_one_label_that_is_missing(self):
         self.tools.replies = [LOW]
@@ -96,9 +101,9 @@ class Rate(unittest.TestCase):
         self.assertEqual(list(rate.failures(self.engine.store)), ["r/7"])
 
     def test_each_way_to_fail_starts_the_wait(self):
-        for why, reply, tag in (("wrong shape", "Sure, low", None), ("refused", LOW, ToolError("refused")), ("isn't on the ticket", LOW, lambda key, label: None)):
+        for why, has, reply, tag in (("wrong shape", "risk-low", "Sure, S", None), ("refused", "size-s", LOW, ToolError("refused")), ("isn't on the ticket", "size-s", LOW, lambda key, label: None)):
             with self.subTest(why):
-                self.tools.replies, self.tag.side_effect = [reply], tag
+                self.labels["7"], self.tools.replies, self.tag.side_effect = [has], [reply], tag
                 with self.assertRaisesRegex(ToolError, why):
                     self.rate("r", "7")
                 self.assertIn(why, rate.failures(self.engine.store)["r/7"])
@@ -159,7 +164,54 @@ class Rate(unittest.TestCase):
             self.assertIn("has no labels", self.rate(*words))
         self.assertEqual(self.tools.asked, [])
 
-    def test_the_timer_never_rates_a_settled_kind_again_and_by_name_does(self):
+    def test_an_unsure_answer_adds_risk_high(self):
+        self.tools.replies = ["low | unsure | could be worse"]
+        self.assertEqual(self.rate("r", "7"), "r/7: added risk-high.")
+
+    def test_the_timer_leaves_a_kind_the_tracker_ever_had_and_by_name_rates_it(self):
+        self.labels = {"1": ["size-s"], "2": ["size-s"], "3": ["risk-low"]}
+        self.events = {"1": [self.event("labeled", "Risk-High"), self.event("unlabeled", "Risk-High")], "2": [self.event("unlabeled", "risk-low")], "3": [self.event("unlabeled", "size-l")]}
+        self.assertEqual(self.rate(), "Nothing to rate.")
+        self.assertEqual(self.tools.asked, [])
+        self.tools.replies = [LOW]
+        self.assertEqual(self.rate("r", "1"), "r/1: added risk-low.")
+
+    def test_the_timer_rates_only_the_kind_the_tracker_never_had_and_reads_it_once(self):
+        self.labels["7"] = []
+        self.events["7"] = [self.event("labeled", "risk-high"), self.event("unlabeled", "risk-high"), {"event": "commented"}]
+        self.tools.replies = [SMALL]
+        self.assertEqual(self.rate(), "r/7: added size-s.")
+        self.timeline.assert_called_once_with("7")
+
+    def test_the_tracker_decides_and_not_the_log(self):
+        self.engine.store.note("r", "7", "rated", risk="high", by="ai", suggested="")
+        self.tools.replies = [LOW]
+        self.assertEqual(self.rate(), "r/7: added risk-low.")
+
+    def test_a_failed_or_partial_history_rates_nothing_and_by_name_still_does(self):
+        for why, broken in (("failed", ToolError("HTTP 502")), ("partial", lambda key: [{"event": "unlabeled"}])):
+            with self.subTest(why):
+                self.timeline.side_effect = broken
+                self.assertEqual(self.rate(), "Nothing to rate.")
+                self.assertEqual(self.tools.asked, [])
+        self.tools.replies = [LOW]
+        self.assertEqual(self.rate("r", "7"), "r/7: added risk-low.")
+
+    def test_one_of_several_sources_is_asked_under_its_own_key(self):
+        self.events["7"] = [self.event("unlabeled", "size-m")]
+        both = {"path": str(self.root), "sources": [{"provider": "github"}, {"provider": "markdown", "intents": str(self.intents)}]}
+        source = PrepareSource(make_source("r", both, {}), {})
+        self.assertEqual(source.once_labelled("prep-gh:7"), {"size"})
+        self.assertIsNone(source.once_labelled("md:dark-mode"))
+
+    def test_a_jira_changelog_counts_a_label_on_either_side(self):
+        changes = [{"items": [{"field": "labels", "fromString": "ai risk-high", "toString": "ai"}]}, {"items": [{"field": "labels", "fromString": None, "toString": "size-s"}, {"field": "summary", "toString": "x"}]}]
+        jira = JiraSource("r", "ai", [], {"base_url": "https://x.test", "email": "a@b", "token": "t"})
+        with mock.patch.object(jira, "_history", return_value=changes):
+            self.assertEqual(PrepareSource(jira, {}).once_labelled("R-1"), {"size", "risk"})
+
+    def test_with_no_history_the_log_decides_and_by_name_rates(self):
+        mock.patch.object(GitHubSource, "label_history", None).start()
         for n, (kind, fields) in enumerate((("rated", {"risk": "low", "by": "ai"}), ("rated", {"risk": "high", "by": "you"}), ("profiled", {"rated_by": "label"}))):
             key = f"prep-{n}" if fields.get("by") == "you" else str(n)
             self.engine.store.note("r", key, kind, **{"cell": "", "size": "S", "sized_by": "default", "risk": "low", "suggested": "", "decided": "", "floor": ""} | fields)
@@ -170,7 +222,7 @@ class Rate(unittest.TestCase):
         self.assertEqual(self.rate("r", "1"), "r/1: added risk-low.")
 
     def test_after_three_failures_the_timer_leaves_a_ticket_and_names_it_once(self):
-        self.tools.replies = ["no"] * 4
+        self.tools.replies = [ToolError("no network")] * 4
         for words in ((), (), ()):
             with self.assertRaises(ToolError):
                 self.rate(*words)

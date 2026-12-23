@@ -381,6 +381,10 @@ class GitHubSource:
         pages = run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{key}/timeline", "--paginate", "--slurp", cwd=self.repo)
         return [event for page in pages for event in page]
 
+    def label_history(self, key: str) -> list[str]:
+        """Every label ever put on the issue or taken off it."""
+        return [event["label"]["name"] for event in self.timeline(key) if event.get("event") in ("labeled", "unlabeled")]
+
     def queued_at(self, key: str) -> float | None:
         """When the ticket last got your label, as labelling by hand is also a way into the queue."""
         issue, _ = self._history(key)
@@ -743,6 +747,10 @@ class JiraSource:
             start += len(page["values"])
             if page.get("isLast", True) or not page["values"]:
                 return entries
+
+    def label_history(self, key: str) -> list[str]:
+        """Every label the changelog has on either side of a change."""
+        return [name for entry in self._history(key) for item in entry["items"] if item["field"] == "labels" for side in ("fromString", "toString") for name in (item.get(side) or "").split()]
 
     def queued_at(self, key: str) -> float | None:
         """When the ticket last got your label, as labelling by hand is also a way into the queue."""
@@ -1288,6 +1296,13 @@ class PrepareSource:
         """The kinds with no label. None where a kind has two, as adding a label can't fix that."""
         held = self.held(labels)
         return [] if any(len(found) > 1 for found in held.values()) else [kind for kind, found in held.items() if not found]
+
+    def once_labelled(self, key: str) -> set[str] | None:
+        """Size, risk or both, where such a label was ever put on or taken off. None with no history of labels."""
+        source, bare = owner(self.ticket, self._key(key))
+        if not (read := getattr(source, "label_history", None)):
+            return None
+        return {kind for kind, found in self.held(read(bare)).items() if found}
 
     def _one(self, key: str, kind: str) -> str:
         held = self.held(self.ticket.labels(self._key(key)))[kind]
