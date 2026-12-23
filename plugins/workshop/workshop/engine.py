@@ -11,7 +11,7 @@ from typing import Any
 from . import causes, features, where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, outside_plan, pr_text, template_headings
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, outside_plan, pr_text, spoken, template_headings
 from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
@@ -576,17 +576,17 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._end_wait(run)
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         run.said_outside = self._outward(run)
-        self.store.event(run, "parked", reason=run.said_outside or reason, yours=yours)
-        self._tell(run, f"Workshop stopped: {run.said_outside or reason}")
+        self.store.event(run, "parked", reason=spoken(run.said_outside) or reason, yours=yours)  # a rule can hold the command it denied
+        self._tell(run, f"Workshop stopped: {spoken(run.said_outside) or reason}")
         self._block(run)
         self._maybe_quarantine(run)
 
     def _wait(self, run: Run, reason: str) -> None:
         run.status, run.reason, run.deadline_from = "waiting", reason, 0.0
         run.said_outside = self._outward(run)
-        self.store.event(run, "waiting", reason=run.said_outside or reason)
+        self.store.event(run, "waiting", reason=spoken(run.said_outside) or reason)
         asks = [item["Ask"] for item in decisions(reason)[1] if "Ask" in item]  # the brief is for the card, and the ticket keeps the record
-        self._tell(run, run.said_outside or ("Workshop needs a decision: " + " ".join(asks) if asks else f"Workshop is waiting: {reason}"))
+        self._tell(run, spoken(run.said_outside) or ("Workshop needs a decision: " + " ".join(asks) if asks else f"Workshop is waiting: {reason}"))
 
     def ask_again(self, run: Run, brief: str) -> None:
         """A question workshop puts itself, such as after a refused merge. It waits as an agent's does, and the agent isn't resumed."""

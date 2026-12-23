@@ -933,7 +933,7 @@ class Steps:
             run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again after the answer
             self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}" + (refused_note(denied, run.worktree) if denied else ""))
             if denied:
-                self.store.event(run, "refused", step=step["id"], commands=denied)
+                self.store.event(run, "refused", step=step["id"], commands=[spoken(label) for label in denied])
             self._block(run)
             return
         if self._check_premise(run, step):

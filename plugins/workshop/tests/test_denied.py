@@ -14,7 +14,7 @@ sys.path.insert(0, str(PLUGIN))
 
 from workshop import findings, lead, remind, sources, transcripts  # noqa: E402
 from workshop import tools as tools_module  # noqa: E402
-from workshop.engine_base import ON_BOARD, scrubbed  # noqa: E402
+from workshop.engine_base import ON_BOARD, SAID, scrubbed, spoken  # noqa: E402
 from workshop.features import denied  # noqa: E402
 from workshop.pipeline import MARK, blocks, contract_text, expand, load, prompt_text, shipped  # noqa: E402
 from workshop.stats import stats, stats_data  # noqa: E402
@@ -219,7 +219,10 @@ class KeptIn(Logged):
         for command, text, left in (
             (f"cat <<EOF > x\n{body}\nEOF", body, body),
             ('grep -E "qa|implement|proof" x', "I will implement it", "I will implement it"),
-            ("git push --force", f"git push --force\n- {rule}", f"<denied command>\n- {rule}"),
+            ("git push --force", f"git push --force\n- {spoken(rule)}", f"<denied command>\n- {rule}"),
+            ("git push --force", "denied by `Bash(git push --force)`", "denied by `Bash(<denied command>)`"),
+            ("curl -u a:b x*", "denied by `Bash(curl -u a:b x*)`", "denied by `Bash(<denied command>)`"),
+            ("", f"{spoken(rule)}", rule),
             ("cat <<EOF > x\nbody\nEOF\ncurl https://hidden.invalid/after", "curl https://hidden.invalid/after", "<denied command>"),
         ):
             with self.subTest(command=command):
@@ -327,7 +330,7 @@ class Outlets(Case):
                 # a send back from your review logs no note
                 for out in ("\n".join(self.source.sent), *([] if "review" in name else [log])):
                     self.assertIn(words, out)
-                    self.assertNotIn("\\ue00", out)
+                    self.assertFalse(set(SAID) & set(out))
                 if "finding" in name:
                     self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "finding"], [words])
 
@@ -338,6 +341,37 @@ class Outlets(Case):
         self.engine.retry(run, f"Run {COMMAND}", person=False)
         log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(PLAIN, "\n".join(self.source.sent) + log)
+
+    def test_a_rule_that_is_the_command_it_denied_still_shows(self):
+        rule = "Bash(git push --force)"
+        self.tools.denied_text, self.tools.denials = {"a": "git push --force"}, [("a", "Bash", "bash_rule")]
+        run = self.start()
+        with mock.patch.object(self.engine, "_deny_rules", return_value=[rule]):
+            self.engine._park(run, "stopped")
+            self.engine._wait(run, "asks")
+        run.status, run.denied_step = "running", {run.current["id"]: [denied_label("Bash", "bash_rule", "git push --force", [rule])]}
+        (self.engine.store.files(run) / "ask.md").write_text("Ask: what now?", encoding="utf-8")
+        for _ in range(2):  # a card that breaks the limits goes back once
+            if run.status != "waiting":
+                self.tools.statuses["ws-fd420d-de-1"] = "idle"
+                run = self.engine.advance(run)
+        reasons = [str(e.get("reason", e.get("commands"))) for e in self.engine.store.history() if e["type"] in ("parked", "waiting", "refused")]
+        self.assertEqual(len(reasons), 4)
+        for out in (*self.source.sent[-3:], *reasons):
+            self.assertIn(rule, out)
+
+    def test_a_mark_goes_where_nothing_was_denied(self):
+        run = self.start()
+        self.engine._post(run, spoken("my words"))
+        self.assertFalse(set(SAID) & set(self.source.sent[-1]))
+
+    def test_the_notes_of_a_tidied_run_are_cleaned(self):
+        run = self.start()
+        self.tools.denied_commands = lambda work: {"a": COMMAND} if str(work) != "." else {}
+        (self.engine.store.files(run) / "notes.json").write_text(json.dumps([{"file": "a.py", "line": 2, "note": COMMAND}]), encoding="utf-8")
+        run.status, run.tidied_from, run.worktree = "parked", run.worktree, ""
+        self.engine.review(run)
+        self.assertNotIn(PLAIN, str(self.tools.review_notes))
 
     def test_the_denial_of_this_step_is_never_dropped_by_the_cap(self):
         run = self.start()

@@ -482,7 +482,7 @@ class Park(Exception):
 REFUSED = "The settings refused the agent"
 ON_BOARD = "The run needs you. Read the rest on the board."  # all a stop sends once a call is denied, with the labels
 DENIED_TEXT = "<denied command>"
-SAID = "\ue000", "\ue001"  # round the words of a person, which lose tokens alone. Every outlet takes the marks off
+SAID = "\ue000", "\ue001"  # round the words of a person or a label of workshop, which lose tokens alone. Every outlet takes the marks off
 MARKS = re.compile(f"[{''.join(SAID)}]")
 HEREDOC = re.compile(r"""((?<!<)<<-?[ \t]*(["']?)(\w+)\2[^\n]*)\n.*?^\t*\3$""", re.DOTALL | re.MULTILINE)  # its body is often a whole document, which text may rightly repeat
 
@@ -499,12 +499,12 @@ def hidden_notes(events: list[dict[str, Any]]) -> list[str]:
 
 
 def spoken(text: str) -> str:
-    """The words of a person, marked so `scrubbed` cuts no denied command from them."""
+    """The words of a person, or a label workshop built, marked so `scrubbed` cuts no denied command from them."""
     return f"{SAID[0]}{MARKS.sub('', text)}{SAID[1]}" if text else ""
 
 
 def scrubbed(text: str, commands: dict[str, str]) -> str:
-    """Text on its way out, less each denied command, its lines and parts, and each value the token scanner flags in it. The label of a rule stays, as do the words of a person. With no denied call, only the marks of `spoken` go."""
+    """Text on its way out, less each denied command, its lines and parts, and each value the token scanner flags in it. What `spoken` marked stays. With no denied call, only the marks of `spoken` go."""
     if not commands:
         return MARKS.sub("", text)
     from .features.hide_tokens import HIDDEN, hide  # here, as `workshop update` loads no feature file
@@ -521,8 +521,7 @@ def scrubbed(text: str, commands: dict[str, str]) -> str:
             end = command.index(piece, at) if piece else len(command)
             spans.add(command[at:end])
             at = end + len(piece)
-    # A rule can hold the very words of the command it denied. One with no * reads as a quoted call, so it is cut.
-    pieces = re.split(rf"({SAID[0]}[^{''.join(SAID)}]*{SAID[1]}|denied by `\w+\([^`\n]*\*[^`\n]*\)`)", text)
+    pieces = re.split(rf"({SAID[0]}[^{''.join(SAID)}]*{SAID[1]})", text)
     for span in sorted({span.strip() for span in spans}, key=len, reverse=True):
         if len(span) >= 8:  # shorter, such as `fi` or `EOF`, would cut up ordinary words
             pieces[::2] = [piece.replace(span, DENIED_TEXT) for piece in pieces[::2]]
