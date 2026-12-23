@@ -7,7 +7,7 @@ The tick can install a new `main` of workshop, which saves pulling by hand. Add 
 act = ["install"]
 ```
 
-Each `workshop tick` does this last. It fetches `main` and looks for commits the installed clone lacks. Git alone decides that, so the tick does nothing for commits you pulled by hand.
+Each `workshop tick` from the installed copy does this last. It fetches `main` and looks for commits the installed clone lacks. Git alone decides that, so the tick does nothing for commits you pulled by hand.
 
 It then runs the same steps as [`workshop update`](../../../../docs/reference/commands.md#this-machine). Unlike that command, it goes ahead while agents work. It installs even where the tick could not read a repo.
 

@@ -135,7 +135,7 @@ def halt() -> None:
 def _run_bounded(argv: tuple[str, ...], cwd: Path | str | None, stdin: str | None, env: dict[str, str] | None, timeout: float) -> subprocess.CompletedProcess[str]:
     """subprocess.run with a limit that also kills what the command started, as a timeout alone kills only the command."""
     # Output goes to files, as a pipe would be held open by whatever the command leaves running, which would keep us waiting past the limit.
-    with tempfile.TemporaryFile("w+", encoding="utf-8") as out, tempfile.TemporaryFile("w+", encoding="utf-8") as err, tempfile.TemporaryFile("w+", encoding="utf-8") as given:
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out, tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err, tempfile.TemporaryFile("w+", encoding="utf-8") as given:
         given.write(stdin or "")
         given.seek(0)
         process = subprocess.Popen(argv, cwd=cwd, stdin=given, stdout=out, stderr=err, env=env, start_new_session=True)

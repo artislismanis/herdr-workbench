@@ -13,7 +13,7 @@ STATE = "workshop-install-failed.json"  # the commit the tick leaves alone
 
 
 def tick_last(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
-    if "install" not in acts_of(cfg):
+    if "install" not in acts_of(cfg) or not updates.installed_copy(updates.CHECKOUT, updates.LINK):
         return
     try:
         updates.fetch(updates.CHECKOUT)  # before the lock, as a slow remote holds nothing else up
@@ -33,7 +33,7 @@ def install(engine: Engine) -> None:
 
     try:
         # Never call `mark` sooner, or a commit that only had to wait gets skipped: install.md
-        said = updates.update(engine.store, engine.tools, updates.CHECKOUT, updates.LINK, by_tick=mark)
+        said = updates.update(engine.store, engine.tools, updates.CHECKOUT, updates.LINK, by_tick=mark, tip=new)
     except updates.Waiting as waiting:
         print(f"install: {waiting}")
     except ToolError as failed:

@@ -83,10 +83,13 @@ def git(checkout: Path, *argv: str) -> str:
     return run("git", "-C", str(checkout), *argv).strip()
 
 
+def installed_copy(checkout: Path, link: Path) -> bool:
+    return link.resolve() == (checkout / "plugins/workshop/bin/workshop").resolve()
+
+
 def guard_clone(checkout: Path, link: Path) -> None:
     """Refuses unless the checkout is the installed copy, on `main` with nothing of its own."""
-    entry = checkout / "plugins/workshop/bin/workshop"
-    if link.resolve() != entry.resolve():
+    if not installed_copy(checkout, link):
         raise ToolError(f"{checkout} isn't the installed workshop, which is {link.resolve()}. Run workshop update from the installed copy.")
     branch = git(checkout, "branch", "--show-current")
     if not branch:
@@ -145,15 +148,15 @@ def installed_commit(store: Store, checkout: Path, head: str) -> str:
     return head if attempt([str(checkout / "install.sh"), "--check"], checkout, INSTALL_SECONDS) is None else ""
 
 
-def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = LINK, clock: Callable[[], float] = time.time, by_tick: Callable[[], None] | None = None) -> str:
+def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = LINK, clock: Callable[[], float] = time.time, by_tick: Callable[[], None] | None = None, tip: str = "") -> str:
     """Moves the installed clone to the tip of `main`, and installs it. Needs the lock held: no tick may start an agent meanwhile. Before the merge the record keeps the commit to go back to and the one being tried, so a cut-off install leaves both.
 
-    `by_tick` is set for the tick's own install, which skips the fetch and lets agents work on. `update` calls it just before the clone moves.
+    `by_tick` is set for the tick's own install, which skips the fetch and lets agents work on. `update` calls it just before the clone moves. `tip` holds the commit to try, as another fetch can move `origin/main`.
     """
     guard_clone(checkout, link)
     if not by_tick:
         fetch(checkout)
-    head, new = git(checkout, "rev-parse", "HEAD"), git(checkout, "rev-parse", "origin/main")
+    head, new = git(checkout, "rev-parse", "HEAD"), tip or git(checkout, "rev-parse", "origin/main")
     installed = installed_commit(store, checkout, head)
     if installed == new and head == new:
         return f"Nothing to update: the installed workshop is at main, {new[:7]}."
