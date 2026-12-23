@@ -1564,7 +1564,7 @@ class SharedFiles(unittest.TestCase):
         self.started("7", tasks=["src/a.py"])
         self.started("8", tasks=["src/a.py"])
         self.queued("1", "src/a.py")
-        self.assertIn("Waits for 8,", self.tick()[1]["r/1"])
+        self.assertIn("Waits for 8, which has the `priority` label", self.tick()[1]["r/1"])
 
     def test_tickets_that_share_no_path_start_together(self):
         self.ready = ["1", "2", "3"]
