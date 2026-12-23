@@ -160,15 +160,17 @@ The task list also has a `FILES:` line: the files the build plans to change, or 
 
 Where a Python, Markdown or shell file exists, an entry names the part to change, as `path#name`. A second part repeats the path, as in `src/a.py#one src/a.py#Store.event`. In any other file, a name holds the whole file. In Python, a name is a function, a class, `Class.method` or a top-level name. `EVENTS.board_ask` is one entry of a top-level dict. In a shell file, a name is a function. Shell files end in `.sh`, `.bash`, `.zsh` or `.bats`. A script with no ending is held whole. In Markdown, a name is the anchor GitHub gives the heading. A name in Python or shell holds all under it, split at the dots. So `Store` holds `Store.event` but not `Storeroom`. A heading covers only the text up to the next heading. A bare path means the whole file, and a folder all its files. Workshop holds the whole file where an unmarked name is not in it. So `one()` or a heading in another case holds it all. So does a top-level function you have not written yet. The word after a `path#name` entry must be a path on its own. That means no `:`, and a `/` or a Python, Markdown or shell ending. Else Workshop holds that whole file. A remark in brackets there does the same. Workshop reads shell names only from [plain shell files](../../plugins/workshop/workshop/features/plan_check.md).
 
-The name of a new class field ends in `+`, such as `store.py#Run.added+`. A new row of a top-level dict takes the same mark, as in `events.py#EVENTS.added+`. Without the mark, a new field or row holds the whole file. On a name that can't be a new field or row, the mark changes nothing. Git merges new fields and rows where they sit apart. Two at one spot still clash.
+The name of a new class field ends in `+`, such as `store.py#Run.added+`. A new row of a top-level dict takes the same mark, as in `events.py#EVENTS.added+`. So does a new method, as in `tools.py#Tools.read_stack()+`. You can leave out its `()`. Without the mark, each of these holds the whole file. On any other name, Workshop ignores the mark and any `()` before it. Git merges additions where they sit apart. Two at one spot still clash.
 
 A run that names the class or dict doesn't wait for a run that only adds to it. It does wait where the other run:
 
 - Changes or removes a field of that class.
+- Changes or removes a method the class had before.
+- Has built a new method that [counts as its class](../../plugins/workshop/workshop/features/plan_check.md). One case is where it changed an old member too.
 - Changes or removes a row that the plan names, alone or through its dict.
-- Adds a field or row of the same name.
+- Adds a field, method or row of the same name.
 
-A run that names the whole file or its folder waits for an addition too. Naming a field that exists holds the whole file, so name the class to change one. Name the class for a new method too. With a `+`, Workshop takes the method for a field and drops the wait until it is built.
+A run that names the whole file or its folder waits for an addition too. Naming a field that exists holds the whole file, so name the class to change one.
 
 Workshop reads the line as the `tasks` step ends, and a later round replaces it. A queued ticket whose plan shares a part with a started delivery waits, as `overlap_waits_for` in [commands](commands.md#json-output) says. A run with no talk list can wait at `tasks` too. The wait starts once the plan is `READY`, and a remark in brackets is no path. A design talk's list outranks the `FILES:` line. At a gate after `tasks`, a run with no code holds nothing. A bad line gives no list and logs `check_failed`, and the run goes on.
 
