@@ -33,7 +33,7 @@ LEAST_WIDTH = 40
 RECHECK = "recheck"  # in place of a digest, by a person who wasn't shown the diff: checks it again and applies nothing
 TWO_ASKS = "You also left `ask.md`. Ask one thing at a time."
 YESES = ("yes", APPLY)
-WIDE = re.compile("[\u1100-\U0010ffff]")  # may take two columns. Terminals disagree on which do, so a row allows two for each: see protected_edit.md
+WIDE = re.compile("[\u00a1-\U0010ffff]")  # may take two columns. Terminals disagree on which do, so a row allows two for each: see protected_edit.md
 TAB = "<U+0009>"
 REASON = re.compile(r"[-*] `([^`]+)`:\s*(\S.*)")
 
