@@ -994,15 +994,15 @@ class Tools:
         run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), tracking_refspec(branch), cwd=work)
         run("git", "reset", "--keep", to or tracking_ref(branch), cwd=work)
 
-    def own_commits(self, work: Path, since: str) -> int:
-        return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
+    def own_commits(self, work: Path, since: str, tip: str = "HEAD") -> int:
+        return int(run("git", "rev-list", "--count", f"{since}..{tip}", cwd=work))
 
     def reset_onto(self, work: Path, base: str) -> None:
         run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), cwd=work)
         run("git", "reset", "--keep", tracking_ref(base), cwd=work)
 
-    def head(self, work: Path) -> str:
-        return run("git", "rev-parse", "HEAD", cwd=work, timeout=pack.SECONDS).strip()
+    def head(self, work: Path, ref: str = "HEAD") -> str:
+        return run("git", "rev-parse", ref, cwd=work, timeout=pack.SECONDS).strip()
 
     def contains(self, work: Path, commit: str) -> bool:
         return subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=work, capture_output=True).returncode == 0
@@ -1015,6 +1015,26 @@ class Tools:
             # The PR's own ref, as its branch is usually deleted on merge.
             run("git", "fetch", "-q", "origin", f"refs/pull/{url.rstrip('/').rsplit('/', 1)[-1]}/head", cwd=work)
         return subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", pr_head], cwd=work, capture_output=True).returncode == 0
+
+    def lone_commit(self, work: Path, url: str = "", pr_head: str = "") -> str:
+        """A commit this worktree has been on that would go with it, or "". One is safe on a local branch, on origin, in the PR, or in the log of the branch checked out, which outlasts the worktree."""
+        been = self._been_on(work, "HEAD")
+        if not been:
+            raise ToolError("git kept no log of its HEAD, so a commit it moved away from can't be seen")
+        branch = self.current_branch(work)
+        safe = self._been_on(work, f"refs/heads/{branch}") if branch else []
+
+        def lone() -> str:
+            return run("git", "rev-list", "--max-count=1", *been, "--not", "--branches", "--remotes=origin", *safe, cwd=work).strip()
+
+        if (found := lone()) and pr_head:
+            self.on_pr(work, url, pr_head)  # fetches the head where it isn't here
+            safe.append(pr_head)
+            return lone()
+        return found
+
+    def _been_on(self, work: Path, ref: str) -> list[str]:
+        return list(dict.fromkeys(run("git", "log", "--walk-reflogs", "--format=%H", ref, "--", cwd=work).split()))
 
     def fork_point(self, work: Path, base: str) -> str:
         return run("git", "merge-base", f"origin/{base}", "HEAD", cwd=work).strip()
@@ -1500,9 +1520,19 @@ class Tools:
                     return True
         return False
 
-    def remove_worktree(self, repo: Path, work: Path) -> None:
+    def remove_worktree(self, repo: Path, work: Path, keep_branch: bool = False) -> None:
         # No --force: wt refuses a dirty worktree and keeps an unmerged branch, the same as the key.
-        run("wt", "remove", "--foreground", "--yes", "-C", str(repo), str(work))
+        run("wt", "remove", "--foreground", "--yes", "-C", str(repo), *(["--no-delete-branch"] if keep_branch else []), str(work))
+
+    def processes_in(self, work: Path, panes: Sequence[str] = ()) -> list[str]:
+        """What runs in a folder, less the shell of each pane and the Claude agent in front of it. What those started counts."""
+        spared: set[int] = set()
+        for pane in panes:
+            if self.pane_exists(pane):
+                found = run_json("herdr", "pane", "process-info", "--pane", pane)["result"]["process_info"]
+                front = found["foreground_process_group_id"]
+                spared |= {found["shell_pid"], *(p["pid"] for p in found["foreground_processes"] if p["pid"] == front and p["name"] == "claude")}
+        return system.working_in(work, spared)
 
     def back_to_board(self, pane: str) -> None:
         """Closing the workspace you're in would drop you on whichever is next. Anywhere else, you stay put."""
@@ -1519,6 +1549,16 @@ class Tools:
         except ToolError as failed:
             if "workspace_not_found" not in str(failed):  # gone already is closed
                 raise
+
+    def panes_beside(self, panes: Sequence[str]) -> bool:
+        """Whether their workspace holds any other pane. One that's gone holds none."""
+        try:
+            found = run_json("herdr", "pane", "list", "--workspace", panes[0].split(":")[0])["result"]["panes"]
+        except ToolError as failed:
+            if "workspace_not_found" in str(failed):
+                return False
+            raise
+        return any(pane["pane_id"] not in panes for pane in found)
 
     def pane_alive(self, pane: str) -> bool:
         return herdr_run(["herdr", "pane", "get", pane], capture_output=True).returncode == 0
@@ -2337,7 +2377,7 @@ class Tools:
 
     def made_here(self, work: Path, commit: str) -> bool:
         """Whether this worktree's HEAD has been on the commit, as it has for any an agent made and pushed here."""
-        return commit in run("git", "log", "--walk-reflogs", "--format=%H", "HEAD", "--", cwd=work).split()
+        return commit in self._been_on(work, "HEAD")
 
     def tip(self, work: Path, branch: str) -> str:
         run("git", "fetch", "--no-tags", "origin", tracking_refspec(branch), cwd=work)

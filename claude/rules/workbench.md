@@ -57,8 +57,11 @@ An exception to my general rule on destructive actions: leftovers that a Claude 
 - test servers on localhost
 - files under `~/.cache/claude-tmp`
 - git worktrees under `~/.herdr/worktrees` whose PR is merged and whose tree is clean
+- test copies you made yourself, by force where edits or a test merge with no commit are in them
 
-Name each one exactly, by id, name or full path, and only where the transcript shows which agent made it. Still ask before wildcards, prune commands, Docker volumes, forced worktree removal, uncommitted or unpushed work, and anything a person made.
+Clear up your own leftovers in the same look, and don't ask.
+
+Name each one exactly, by id, name or full path, and only where the transcript shows which agent made it. Still ask before wildcards, prune commands, Docker volumes and any other forced worktree removal. Ask too about uncommitted or unpushed work outside your own test copies, commits found nowhere else and anything a person made.
 
 ## Documents
 

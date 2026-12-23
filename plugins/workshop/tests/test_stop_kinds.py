@@ -92,7 +92,7 @@ class StopKinds(unittest.TestCase):
     def test_the_reasons_of_each_group_get_their_kind(self):
         groups = {
             "round cap": ["build sent 3 bad diffs for protected files. The last one: It holds no diff."],
-            "setup": [STUCK.format(why="its record of that diff has changed"), "Set git user.name and user.email first: the agents and workshop commit with them.", "/w has gone, and b with it, so its commits are lost."],
+            "setup": [STUCK.format(why="its record of that diff has changed"), "Set git user.name and user.email first: the agents and workshop commit with them.", "/w has gone, and b with it, so its commits are lost.", "workshop/7 holds no work, and workshop can't make it afresh: it's checked out in /c"],
             "commit refused": ["origin/main isn't merged into this branch, so nothing was committed or pushed."],
             "push refused": ["Someone else pushed to b, so workshop won't replace it. Look before going on."],
             "report": ["build finished without writing build.md.", "qa gave no valid verdict.", "ai-review has no readable `## Findings` section, so its verdict isn't acted on."],

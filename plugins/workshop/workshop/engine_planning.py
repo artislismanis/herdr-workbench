@@ -12,6 +12,7 @@ from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, OUTLINE, PROP
 from .outcomes import merged_prs
 from .pipeline import RISKS, SIZES, blocks, workflow_source
 from .review import decisions
+from .shell import ToolError
 from .sources import MultiSource, Source, filing
 from .store import SNAPSHOT, Run
 from .tools import slug
@@ -568,6 +569,22 @@ class Planning:
             self.store.event(run, "correction", correction=one["key"], state="rejected", guard=found["guard"])
         self.store.event(run, "skipped", proposal=run.sent + 1)
         return self._decided(run, "skip")
+
+    def _clear_branch(self, old: Run, base: str, below: str) -> None:
+        """A run that ended can leave its branch with no worktree: features/leftovers.md. One with no commits of its own goes, so the start makes it afresh on the base."""
+        repo = Path(old.repo_path)
+        if old.landed != "dropped" or old.worktree or old.on_a_pr or not old.branch or not self.tools.has_branch(repo, old.branch):
+            return
+        self.tools.look_alikes(repo, old.base)  # a tag counts 0 commits here
+        at = self.tools.head(repo, f"refs/heads/{old.branch}")
+        if not self.tools.own_commits(repo, old.below_head or f"origin/{old.base}", at):
+            try:
+                self.tools.delete_branch(repo, old.branch, at)
+            except ToolError as failed:
+                raise Park(f"{old.branch} holds no work, and workshop can't make it afresh: {failed}") from failed
+        elif below != old.below:  # it holds the commits of the PR it sat on too
+            onto = f"{base} for {below}" if below else f"{base}, with no PR below it"
+            raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {onto}. Rename the branch to keep them, or delete it. Then start the ticket again.")
 
     def _onto_new_base(self, old: Run, base: str, below: str) -> str:
         """Where a restarted branch sits on the PR below it. A restart that brings a new PR below moves the branch onto it, but only while the branch holds no commits of its own."""

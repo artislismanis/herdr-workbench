@@ -29,6 +29,12 @@ A helper reads a short path from the folder it starts in. Deny rules protect you
 - A `cd` sticks only inside your working folders, such as `~/.herdr/worktrees`. A main checkout or a `/tmp` folder is outside them.
 - Where you can't set the start folder, give the helper full paths.
 
+## Leftovers
+
+- Clear up your own leftovers in the same look, and don't ask. That covers a test merge of yours with no commit.
+- Ask before you remove work a person made or a commit found nowhere else.
+- Put these rules in the task of each helper that checks work.
+
 ## Drive delivery
 
 Drive delivery at pace. The most valuable change goes first. A change that makes delivery faster or harder to break goes first of all.
