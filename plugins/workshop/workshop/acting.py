@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import tools
+from . import tools, transcripts
 from .launch import config
 from .livecheck import OUTER_STATE
 from .pipeline import state_root
@@ -33,7 +33,7 @@ def refusal(argv: list[str]) -> str:
     states = list(dict.fromkeys([*([Path(os.environ[OUTER_STATE])] if os.environ.get(OUTER_STATE) else []), state_root()]))
 
     def in_run(cwd: str) -> bool:
-        trees = [run.worktree for state in states for run in Store(state).all() if run.worktree]  # a blank one would resolve to the current folder
+        trees = [run.worktree for state in states for run in Store(state).all() if run.worktree and not run.landed]  # a blank one would resolve to the current folder
         return any(Path(cwd).resolve().is_relative_to(Path(tree).resolve()) for tree in trees)
 
     for session, cwd in sessions:
@@ -64,9 +64,10 @@ def _sessions() -> list[tuple[str, str]]:
             if (record := _session_file(folder / f"{pid}.json")) is not None:
                 if record.get("procStart") in (None, started):  # else the file of an earlier process with this pid
                     found.append((_id(record.get("sessionId")), str(record.get("cwd") or "")))
-    if session := _id(os.environ.get("CLAUDE_CODE_SESSION_ID")):
-        records = (_session_file(path) for folder in dict.fromkeys([mine, usual]) for path in folder.glob("*.json"))
-        found.append((session, next((str(r.get("cwd") or "") for r in records if r and r.get("sessionId") == session), "")))
+    if (session := _id(os.environ.get("CLAUDE_CODE_SESSION_ID"))) and session not in (one for one, _ in found):
+        records = ((path.stem, _session_file(path)) for folder in dict.fromkeys([mine, usual]) for path in folder.glob("*.json"))
+        live = [str(r.get("cwd") or "") for pid, r in records if r and r.get("sessionId") == session and r.get("procStart") and pid.isdigit() and r["procStart"] == transcripts.started(int(pid))]
+        found += [(session, cwd) for cwd in live or [""]]  # a dead session's file says nothing of where this one sits
     return found
 
 

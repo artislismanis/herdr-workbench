@@ -13,7 +13,7 @@ from pathlib import Path
 PLUGIN = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PLUGIN))
 
-from workshop import features  # noqa: E402
+from workshop import features, transcripts  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import ACTING  # noqa: E402
 
@@ -160,6 +160,13 @@ class NoRecord(Stand):
         mine.mkdir()
         self.assert_not_refused(self.agent(CAUSE, cwd=mine))
 
+    def test_a_run_that_merged_leaves_its_folder_and_one_at_work_keeps_its_own(self):
+        mine = self.work.parent / "mine"
+        mine.mkdir()
+        self.store.save(Run(repo="r", key="K-2", repo_path=str(self.home), pipeline={"name": "ticket", "steps": []}, worktree=str(mine), branch="workshop/K-2", base="main", landed="merged"))
+        self.assert_not_refused(self.agent(CAUSE, cwd=mine))
+        self.assert_refused(self.agent(CAUSE))
+
     def test_a_run_file_that_cant_be_read_is_refused_under_the_worktrees_alone(self):
         self.store.path("r", "K-2").write_text("{")
         self.assert_refused(self.agent(CAUSE))
@@ -168,6 +175,30 @@ class NoRecord(Stand):
     def test_a_cd_into_a_run_worktree_refuses_no_other_session(self):
         done = self.agent(f"cd {self.work} && {CAUSE}", cwd=self.home)
         self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_dead_sessions_file_gives_no_folder_in_either_order(self):
+        folder = self.home / ".claude" / "sessions"
+        folder.mkdir(parents=True)
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        live = subprocess.Popen(["sleep", "300"])
+        self.addCleanup(live.wait)
+        self.addCleanup(live.kill)
+        for pid, started, cwd in ((dead.pid, "1", self.work), (live.pid, transcripts.started(live.pid), self.home)):
+            (folder / f"{pid}.json").write_text(json.dumps({"sessionId": SESSION, "cwd": str(cwd), "procStart": started}))
+        ask = self.home / "ask.py"
+        ask.write_text(f"""import sys
+from pathlib import Path
+sys.path.insert(0, {str(PLUGIN)!r})
+from workshop import acting
+glob = Path.glob
+Path.glob = lambda path, pattern: sorted(glob(path, pattern), key=lambda one: (one.stem == "{dead.pid}") != (sys.argv[1] == "first"))
+print(acting.refusal(["approve", "K-1"]))
+""")
+        for order in ("first", "last"):
+            with self.subTest(dead=order):
+                done = self.person(f"{sys.executable} {ask} {order}", CLAUDE_CODE_SESSION_ID=SESSION)
+                self.assertEqual((done.returncode, done.stdout.strip()), (0, ""), done.stderr)
 
     def test_a_record_that_cant_be_read_is_refused(self):
         record = self.record()
