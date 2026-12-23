@@ -22,7 +22,7 @@ from .guard import Change, check
 from .pipeline import RISKS, SECTIONS, SIZES, STAGES, state_root
 from .quarantine import label_for, refusal
 from .shell import ToolError, run, run_json
-from .tools import Tools
+from .tools import WRITERS, Tools
 from .store import stamp
 
 
@@ -329,11 +329,14 @@ class GitHubSource:
     def labels(self, key: str) -> list[str]:
         return [n["name"] for n in run_json("gh", "issue", "view", key, "--json", "labels", cwd=self.repo)["labels"]]
 
-    def get(self, key: str) -> Ticket:
+    def get(self, key: str, writers_only: bool = False) -> Ticket:
         i = run_json("gh", "issue", "view", key, "--json", "title,body,url,comments,labels", cwd=self.repo)
-        comments = [f"{c['author']['login']}: {c['body']}" for c in i["comments"]]
+        comments = [f"{c['author']['login']}: {c['body']}" for c in i["comments"] if not writers_only or c["authorAssociation"] in WRITERS]
         body = "\n\n".join([i["body"], *comments])
         return Ticket(key, i["title"], body, i["url"], bug=any(n["name"].lower() == "bug" for n in i.get("labels", [])), description=i["body"])
+
+    def opened_by_writer(self, key: str) -> bool:
+        return run_json("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{key}", cwd=self.repo)["author_association"] in WRITERS
 
     def claim(self, key: str) -> None:
         # The claimed label is what stops the next tick picking it up again.
@@ -1253,6 +1256,16 @@ class PrepareSource:
 
     def closed(self, key: str) -> bool:
         return self.ticket.closed(self._key(key))
+
+    def vetted(self, key: str) -> Ticket:
+        """The ticket as a rating reads it. On GitHub, only comments by people with a part in the repo are in it."""
+        source, bare = owner(self.ticket, self._key(key))
+        return source.get(bare, writers_only=True) if isinstance(source, GitHubSource) else source.get(bare)
+
+    def from_outside(self, key: str) -> bool:
+        """Whether someone with no part in the repo opened it, which only GitHub says."""
+        source, bare = owner(self.ticket, self._key(key))
+        return isinstance(source, GitHubSource) and not source.opened_by_writer(bare)
 
     def stages(self, key: str) -> list[str]:
         """How far the ticket has been signed off, in the plain names pipelines use."""

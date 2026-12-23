@@ -102,7 +102,7 @@ def _rate(engine: Engine, name: str, key: str, source: PrepareSource, missing: l
         for kind, found in held().items():
             if len(found) == 1 and kind not in logged:
                 settled(kind, found[0], "label")
-        read = source.ticket.get(key)
+        read = source.vetted(key)
         for kind in missing:
             answer = engine.tools.claude(READERS[kind].prompt(read), sizing.MODEL, [], tags={"repo": name, "ticket": key, "step": kind})
             engine.store.note(name, key, "spent", step=kind, check=True, **{k: v for k, v in answer.items() if k != "result"})
@@ -156,6 +156,8 @@ def _next(engine: Engine, cfg: dict[str, Any], repo: str) -> tuple[str, str, set
                 continue
             once = prepared.once_labelled(key)
             settled = _settled(history, name, key) if once is None else once
+            if "risk" in set(missing) - settled and prepared.from_outside(key):
+                settled = settled | {"risk"}  # an outsider's words never rate risk on the timer: rate.md
         except STOPS as bad:
             _unread(engine, name, key, bad)
             continue

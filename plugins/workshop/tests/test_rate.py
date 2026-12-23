@@ -22,6 +22,7 @@ from workshop.stats import _by_size, _tickets
 
 LOW = "low | sure | easy to undo"
 SMALL = "S | one line"
+GET = GitHubSource.get  # the real read, taken before a fake is put over it
 
 
 class Rate(unittest.TestCase):
@@ -32,6 +33,16 @@ class Rate(unittest.TestCase):
         self.repo = {"path": str(self.root), "source": "github"}
         self.cfg["repos"]["r"] = self.repo
         self.labels = {"7": ["size-s"]}
+        authors, comments = self.authors, self.comments = {}, {}
+
+        def gh(*argv, **how):
+            if argv[1] == "api":
+                return {"author_association": authors.get(argv[2].rsplit("/", 1)[-1], "OWNER")}
+            assert argv[1:3] == ("issue", "view"), argv
+            return {"title": "Seven", "body": "Body", "url": "", "comments": comments.get(argv[3], [])}
+
+        mock.patch("workshop.sources.run_json", side_effect=gh).start()
+        self.github["get"].side_effect = lambda key, **how: GET(GitHubSource(self.root, "ai"), key, **how)
         self.github["ready"].side_effect = lambda: list(self.labels)
         self.github["labels"].side_effect = lambda key: list(self.labels[key])
         self.tag = mock.patch.object(GitHubSource, "tag", side_effect=lambda key, label: self.labels[key].append(label)).start()
@@ -59,7 +70,7 @@ class Rate(unittest.TestCase):
         self.assertEqual(self.rate("r", "7"), "r/7: added risk-low.")
         self.assertEqual(self.labels["7"], ["size-s", "risk-low"])
         self.assertEqual(len(self.tools.asked), 1)
-        self.github["get"].assert_called_once_with("7")
+        self.github["get"].assert_called_once_with("7", writers_only=True)
         self.untag.assert_not_called()
         self.assertEqual(self.log(), [("sized", "S", "label", "7"), ("rated", "low", "ai", "7")])
         [spent] = [e for e in self.engine.store.history() if e["type"] == "spent"]
@@ -132,7 +143,7 @@ class Rate(unittest.TestCase):
         with mock.patch.object(self.engine.store, "exists", side_effect=lambda name, key: key == "3"), mock.patch.object(rate, "being_prepared", side_effect=lambda engine, name, key: key == "4"):
             self.assertEqual(self.rate("r"), "r/6: added size-s and risk-low.")
         self.assertEqual(len(self.tools.asked), 2)
-        self.github["get"].assert_called_once_with("6")
+        self.github["get"].assert_called_once_with("6", writers_only=True)
         self.assertIn("has both labels", self.rate("r", "1"))
         self.assertIn("can't fix that", self.rate("r", "2"))
 
