@@ -22,7 +22,9 @@ Workshop names functions in a shell file only where it is plain, both before and
 - A function whose first line does not end in `{`, `()` or `}`.
 - A function whose last line does not end in `}`.
 
-A change to a class field counts as the class. Workshop always skips blank lines. Outside any name, it also skips these:
+A change to a class field counts as the class. A new field gives its own name, such as `Run.added`. A new row of a top-level dict does the same. [Neither holds a run](../../../../docs/reference/pipelines.md#pipelines) that names the class or dict. A comment line inside a class counts as the class, even above a new field. In a dict it counts as the dict.
+
+Workshop always skips blank lines. Outside any name, it also skips these:
 
 - Imports in Python, and a `source` or `.` command alone on its line in shell.
 - Lines that hold only a `#` comment, in Python and shell. A `#!` first line is not one.
@@ -46,4 +48,4 @@ Any other line outside a name gives the bare path. These give the bare path too:
 
 `wrong_list` counts those where a plan missed a change in a shared file. In the rest, neither plan did when its PR opened.
 
-The count has gaps. A conflict you fix by hand logs nothing. Changes pushed after the PR opens are not checked. A run whose plan check failed is left out.
+The count has gaps. A conflict you fix by hand logs nothing. Changes pushed after the PR opens are not checked. Where one plan adds to a class or dict the other names, no clash is counted. A run whose plan check failed is left out.

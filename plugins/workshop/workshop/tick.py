@@ -24,7 +24,7 @@ from .scoring import score
 from .shell import ToolError, dns_failure, hosts, limited_by
 from .sources import ReplySource, failures, for_key, make_source, needs_labels
 from .store import HERDR, SNAPSHOT, Run, read_state
-from .tools import owner_repo
+from .tools import FAILED_CHECKS, owner_repo
 
 
 APPROVALS_AFTER = 60  # seconds after a push before comparing, as GitHub takes a moment to dismiss an approval
@@ -354,8 +354,9 @@ def look_again(engine: Engine, before: float, looked: list[Look]) -> None:
     if looked and state.get("looked") == looked[0].at:  # not where another has looked since
         engine.store.write(outcomes.STATE, state | {"looked": before})
 
-def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Facts:
-    work, active = Path(run.worktree), running(engine)
+def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, health: dict[str, Any]) -> Facts:
+    head, work, active = health["head"], Path(run.worktree), running(engine)
+    red = {c["name"] for c in health["checks"] if c["state"] in (*FAILED_CHECKS, "SKIPPED")}  # as at `ci`
     return Facts(
         on=True,
         days=cfg["repos"][run.repo].get("watch_days", WATCH_DAYS),
@@ -368,6 +369,7 @@ def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, head: str) -> Fac
         unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch) or engine.tools.head(work) != head),
         full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or load_held(cfg)),  # not max_waiting, as a fix shrinks that pile
         replying=any(r.replying and r.pr == run.pr and not r.landed and not r.replied for r in engine.store.all()),
+        red_passed=head in run.left_red and not red & set(engine._required(run)),
     )
 
 def hold_thread(engine: Engine, run: Run, entry: dict[str, Any], thread: str, reason: str, why: str) -> dict[str, Any]:
@@ -416,7 +418,7 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
             health = engine.tools.health(run.pr)
             entry = cleared(entry, health)
             engine.keep_watched(run.pr, entry)
-            facts = watch_facts(engine, cfg, run, health["head"])
+            facts = watch_facts(engine, cfg, run, health)
         except STOPS as failed:
             engine.store.event(run, "check_failed", reason=str(failed))
             continue

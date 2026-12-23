@@ -76,8 +76,31 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     Your go is also the go to leave draft, so a draft is marked ready before anything else is asked of it.
     Where that starts checks, this says Updating too.
     tick is given for a merge the tick starts, and is hold() on a head: features/land.md.
+    Where your go leaves draft and then merges nothing, the PR goes back to draft.
     """
-    url = url.rstrip("/")
+    url, readied = url.rstrip("/"), []
+    try:
+        said = attempt(engine, cfg, url, sha, run, tries, tick, readied)
+    except STOPS as refused:
+        if readied and (still := back_to_draft(engine, url)):
+            raise ToolError(f"{refused}{still}") from refused
+        raise
+    if readied and isinstance(said, Updating) and (entry := engine.store.read(MERGING).get(url)):
+        wait_for(engine, url, entry | {"drafted": True})  # one that gives up later puts it back too
+    return said
+
+
+def back_to_draft(engine: Engine, url: str) -> str:
+    """Nothing, or why GitHub wouldn't take the PR back to draft."""
+    try:
+        engine.tools.mark_draft(None, url)
+    except STOPS as failed:
+        return f" It couldn't be put back to draft: {failed}"
+    return ""
+
+
+def attempt(engine: Engine, cfg: dict[str, Any], url: str, sha: str, run: str, tries: int, tick: Callable[[str], tuple[str, str]] | None, readied: list[str]) -> str:
+    """One merge(), which adds the PR to readied where your go took it out of draft."""
     if not tick:
         end_ticks(engine, {url: sha or None})
     repo = repo_of(cfg, url)[0]
@@ -116,6 +139,8 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             raise type(failed)(f"{url} is a draft and couldn't be marked ready, so it isn't merged: {failed}") from failed
         if tick:
             mark_landing(engine, url, ready=head)
+        else:
+            readied.append(url)
     if alone(engine, pending):
         if why := not_ready(engine, url, admin):
             raise ToolError(f"{url} isn't merged: {why}. `admin` in repos.{repo}.without_me skips a missing review alone, for the cells it lists.")
@@ -194,7 +219,8 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
             if tries <= 1 or "Base branch was modified" not in str(refused):
                 raise
             engine.wait(READY_POLL)
-            return merge(engine, cfg, url, head, run, tries - 1, tick)
+            return attempt(engine, cfg, url, head, run, tries - 1, tick, readied)
+    readied.clear()  # merged, so a later failure leaves it as it is
     record_merge(engine, repo, url, head, target, files)
     if tick:  # only here, as a merge another made during the wait is not the tick's
         landed_by_tick(engine, repo, url)
@@ -552,7 +578,7 @@ def fix_first(engine: Engine, cfg: dict[str, Any], url: str, head: str, checks: 
 
 def go_of(engine: Engine, pending: dict[str, Any] | None) -> dict[str, bool]:
     """Marks a saved merge no person gave a go for, so the tick holds it to what the repo allows again before it merges."""
-    return {"lead": True} if alone(engine, pending) else {}
+    return ({"lead": True} if alone(engine, pending) else {}) | ({"drafted": True} if (pending or {}).get("drafted") else {})
 
 
 def wait_for(engine: Engine, url: str, entry: dict[str, Any]) -> None:
@@ -649,6 +675,8 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
                 waiting.append(url)
                 continue
             stopped[url] = " ".join(str(failure).split())
+            if pending and pending.get("drafted"):
+                stopped[url] += back_to_draft(engine, url)
         if pending:
             drop(engine, url)
     done = list(dict.fromkeys(done))
@@ -844,6 +872,8 @@ def went_back(engine: Engine, pr: dict[str, Any], url: str, listed: str, fixing:
 def give_up(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], why: str) -> None:
     drop(engine, url)
     mark_tried(engine, cfg, url, pending)
+    if pending.get("drafted"):
+        why += back_to_draft(engine, url)
     engine.store.write(DROPPED, engine.store.read(DROPPED) | {url: {"why": why, "run": pending["run"], "told": True}})
     engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "merge_held", pr=url, why=why)
     engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"{why} {url}")

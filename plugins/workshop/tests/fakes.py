@@ -37,6 +37,9 @@ class FakeSource:
     def get(self, key):
         return Ticket(key, "Title", "Body")
 
+    def labels(self, key):
+        return []
+
     def claim(self, key):
         self.claimed.append(key)
 
@@ -280,6 +283,9 @@ class FakeTools:
     def rerun_checks(self, work, links):
         self.reruns.append(links)
 
+    def run_head(self, pr, link):
+        return self.heads[0]
+
     def ask_copilot(self, work, pr):
         self.copilot_asked += 1
         return self.copilot_on
@@ -351,6 +357,9 @@ class FakeTools:
         return self.timeline_events
 
     def lone_commit(self, work, url="", pr_head=""):
+        return ""
+
+    def submodule_repo(self, work):
         return ""
 
     def processes_in(self, work, panes=()):

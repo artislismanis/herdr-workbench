@@ -1,7 +1,10 @@
-"""The hourly look at worktrees whose ticket is closed: features/leftovers.md. Real git, with stand-ins for herdr and tickets."""
+"""The hourly look at what agents left behind: features/leftovers.md. Real git, with stand-ins for herdr, tickets and transcripts."""
 
 import isolation  # noqa: F401
+import contextlib
 import functools
+import io
+import json
 import os
 import shutil
 import subprocess
@@ -15,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_engine_dropping as dropping  # noqa: E402
 from test_engine_dropping import PR, git  # noqa: E402
-from workshop import system, tick  # noqa: E402
+from workshop import launch, system, tick, transcripts  # noqa: E402
 from workshop.engine_base import Park, _sorts_findings  # noqa: E402
 from workshop.features import leftovers  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
@@ -42,7 +45,7 @@ class RealGit(dropping.RealGit):
         return self.work
 
 
-class ClosedTickets(dropping.OnRealGit):
+class World(dropping.OnRealGit):
     TOOLS = RealGit
     locals().update(dict.fromkeys((name for name in dir(dropping.OnRealGit) if name.startswith("test_"))))  # its tests run in their own file
 
@@ -52,6 +55,9 @@ class ClosedTickets(dropping.OnRealGit):
         self.now, self.source.is_closed = 10_000.0, True
         self.engine.clock = lambda: self.now
         self.cfg = {"repos": {"r": {"path": str(self.repo), "source": "github"}}}
+        for patch in (mock.patch.dict(os.environ, {"HOME": str(self.root), "CLAUDE_CONFIG_DIR": str(self.root / "claude"), "CLAUDE_CODE_SESSION_ID": "s1"}), mock.patch.object(leftovers, "make_source", return_value=self.source)):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def look(self):
         """One tick's part in it, an hour on."""
@@ -68,6 +74,8 @@ class ClosedTickets(dropping.OnRealGit):
         self.addCleanup(held.kill)
         return held
 
+
+class ClosedTickets(World):
     def run_7(self, **fields):
         return self.stopped(repo_path=str(self.repo), **fields)
 
@@ -372,6 +380,213 @@ class ClosedTickets(dropping.OnRealGit):
         with mock.patch("workshop.system.os.readlink", side_effect=PermissionError):
             self.assertEqual(system.working_in(self.work, set(), proc), ["41 ssh-agent, whose folder can't be read"])
             self.assertEqual(system.working_in(self.work, {41}, proc), [])
+
+
+class TestCopies(World):
+    """The copies of a session `s1`, on ticket r/7 unless a test says otherwise."""
+
+    def copy(self, commit="main", folder=None, key="7"):
+        with contextlib.chdir(folder or self.root):
+            return leftovers.make(self.cfg, ["test-copy", f"r/{key}", commit, "merge checker"])
+
+    def session(self, copy, running=False, helper="", ends=(), last="10:00:00", inline=False):
+        """The transcript of the call that made this copy, by the session or a helper in it, and the record of the session."""
+        def at(time):
+            return f"2026-12-23T{time}Z"
+
+        call = {"type": "assistant", "timestamp": at("09:00:00"), "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "C=$(workshop test-copy r/7 main me)"}}]}}
+        result = {"type": "user", "timestamp": at(last), "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": f"Made the test copy {copy}"}]}}
+        told = [{"type": "user", "timestamp": at(end), "toolUseResult": {"status": "completed", "agentId": helper}} if inline else {"type": "queue-operation", "operation": "enqueue", "timestamp": at(end), "content": f"<task-notification>\n<task-id>{helper}</task-id>"} for end in ends]
+        home = self.root / "claude" / "projects" / "p"
+        for path, lines in ((home / "s1.jsonl", told if helper else [call, result]), (home / "s1" / "subagents" / f"agent-{helper}.jsonl", [call, result] if helper else [])):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(map(json.dumps, lines)))
+        record = self.root / "claude" / "sessions" / "1.json"
+        record.parent.mkdir(exist_ok=True)
+        record.write_text(json.dumps({"pid": os.getpid() if running else 2**30, "procStart": transcripts.started(os.getpid()), "sessionId": "s1", "cwd": "/"}))
+
+    def assert_stays(self, copy, why):
+        self.look()
+        self.assertTrue(copy.is_dir())
+        self.assertIn(why, leftovers.kept(self.engine.store).get(str(copy), ""))
+
+    def assert_goes(self, copy):
+        self.look()
+        self.assertEqual((copy.exists(), leftovers.note_of(copy).exists()), (False, False))
+        self.assertEqual(self.went("copy_removed")[-1], str(copy))
+        self.assertNotIn(str(copy), git(self.repo, "worktree", "list"))
+        self.assertNotIn(str(copy), leftovers.kept(self.engine.store))
+
+    def test_the_command_makes_it_at_the_callers_commit_and_names_its_agent(self):
+        head = self.commit("a")
+        copy = self.copy("HEAD", self.work)
+        self.assertEqual((copy.parent, git(copy, "rev-parse", "HEAD"), git(copy, "branch", "--show-current")), (self.root / ".herdr/worktrees/test-copies", head, ""))
+        self.assertEqual(json.loads(leftovers.note_of(copy).read_text()), {"agent": "merge checker", "session": "s1", "repo": "r", "ticket": "7"})
+        with self.assertRaises(ToolError):
+            self.copy("no-such-commit")
+        self.assertEqual(len(list(copy.parent.iterdir())), 2)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}), self.assertRaisesRegex(ToolError, "Only a Claude session"):
+            self.copy()
+
+    def test_the_command_says_the_folder_on_both_streams(self):
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            leftovers.copy_command(self.engine, self.cfg, ["test-copy", "r/7", "main", "me"], None)
+        self.assertTrue(Path(out.getvalue().strip()).is_dir())
+        self.assertIn(out.getvalue().strip(), err.getvalue())
+
+    def test_it_goes_with_a_merge_that_has_no_commit_once_agent_and_ticket_are_done(self):
+        self.commit("a")
+        copy = self.copy()
+        git(copy, "merge", "-q", "--no-commit", "--no-ff", "workshop/7")
+        (copy / "scratch.txt").write_text("left")
+        self.session(copy, running=True)
+        self.assert_stays(copy, "merge checker is still at work")
+        self.session(copy)
+        self.source.is_closed = False
+        self.assert_stays(copy, "r/7 is still open")
+        self.assertIn(f"kept     {copy} r/7 is still open", self.status())
+        self.stopped(status="done", landed="merged", merged_by="ann", worktree="")
+        mounts = self.root / "mountinfo"
+        mounts.write_text(f"30 1 8:1 / / rw - ext4 /dev/a rw\n31 30 8:1 /x {copy}/my\\040data rw - ext4 /dev/a rw\n")
+        with mock.patch.object(leftovers, "MOUNTS", mounts):
+            self.assert_stays(copy, f"something is mounted in it, at {copy}/my data")
+        self.assert_goes(copy)
+
+    def test_an_edit_or_a_new_file_with_no_merge_keeps_it_and_an_ignored_one_doesnt(self):
+        (self.repo / ".git" / "info" / "exclude").write_text("cache\n")
+        copy = self.copy(self.commit("a"))
+        self.session(copy)
+        (copy / "cache").write_text("x")
+        for name, staged in (("a", False), ("a", True), ("new.txt", False), ("new.txt", True)):
+            (copy / name).write_text("mine")
+            git(copy, "add", *([name] if staged else []))
+            self.assert_stays(copy, f"it has work with no commit and no test merge: {name}")
+            git(copy, "reset", "-q", "--hard")
+        with mock.patch.object(self.tools, "processes_in", side_effect=lambda work: (copy / "new.txt").write_text("mine") and []):
+            self.assert_stays(copy, "no test merge: new.txt")  # made during the checks
+        (copy / "new.txt").unlink()
+        self.assert_goes(copy)
+
+    def test_a_submodule_repo_with_no_folder_left_keeps_it(self):
+        copy = self.copy()
+        self.session(copy)
+        git(copy, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(self.root / "origin.git"), "sub")
+        git(copy, "rm", "-q", "-f", "sub", ".gitmodules")
+        self.assert_stays(copy, "it has a submodule repo of its own")
+
+    def test_one_for_a_run_on_a_pr_goes_once_that_pr_is_closed(self):
+        self.stopped(key="rev-9", status="done", worktree="", pr=PR, independent=True)
+        copy = self.copy(key="rev-9")
+        self.session(copy)
+        self.engine.source_for = launch.source_for(self.cfg)
+        for state in ("OPEN", "CLOSED"):
+            with mock.patch("workshop.sources.run_json", return_value={"state": state}) as asked:
+                (self.assert_goes(copy) if state == "CLOSED" else self.assert_stays(copy, "r/rev-9 is still open"))
+            self.assertEqual(asked.call_args.args[:4], ("gh", "pr", "view", "9"))
+
+    def test_a_helpers_goes_once_it_has_ended_while_its_session_runs(self):
+        for inline in (False, True):
+            copy = self.copy()
+            for ends in ((), ("09:30:00",)):  # never, and before it was sent more work
+                self.session(copy, running=True, helper="abc", ends=ends, inline=inline)
+                self.assert_stays(copy, "merge checker is still at work")
+            self.session(copy, running=True, helper="abc", ends=("09:30:00", "10:00:01"), inline=inline)
+            self.source.is_closed = False
+            self.assert_stays(copy, "r/7 is still open")
+            self.source.is_closed = True
+            self.assert_goes(copy)
+
+    def test_it_stays_where_nobody_can_tell_whether_its_agent_has_ended(self):
+        copy = self.copy()
+        self.assert_stays(copy, "can't tell whether merge checker has ended")  # no folder of session records
+        self.session(f"elsewhere, beside {copy}", running=True, helper="abc", ends=("10:00:01",))
+        self.assert_stays(copy, "can't tell whether merge checker has ended")
+        self.session(copy)
+        shutil.rmtree(self.root / "claude" / "projects")
+        self.assert_stays(copy, "can't tell whether merge checker has ended")  # ended, with no transcript left
+
+    def test_the_head_of_a_squashed_pr_goes_though_no_branch_has_it(self):
+        head = self.commit("a")
+        git(self.work, "push", "-q", "origin", f"{head}:refs/pull/9/head")
+        copy = self.copy(head)
+        git(self.repo, "worktree", "remove", str(self.work))
+        git(self.repo, "branch", "-D", "workshop/7")
+        self.session(copy)
+        self.assert_stays(copy, f"it has {head[:12]}, a commit found nowhere else")
+        self.stopped(status="done", landed="merged", merged_by="ann", worktree="", pr=PR)
+        self.tools.pr = {"state": "MERGED", "headRefOid": head}
+        self.assert_goes(copy)
+
+    def test_a_commit_found_nowhere_else_keeps_it_at_head_or_in_the_reflog_alone(self):
+        for moved in (False, True):
+            with self.subTest(moved=moved):
+                copy = self.copy()
+                self.session(copy)
+                git(copy, "commit", "-q", "--allow-empty", "-m", copy.name)
+                lone = git(copy, "rev-parse", "HEAD")
+                if moved:
+                    git(copy, "checkout", "-q", "main~0")
+                why = f"it has {lone[:12]}, a commit found nowhere else"
+                self.assert_stays(copy, why)
+                self.assertIn(f"kept     {copy} {why}", self.status())
+                self.assertEqual(json.loads(self.status(as_json=True))["copies"], {str(copy): why})
+                git(self.repo, "branch", f"safe-{moved}", lone)
+                self.assert_goes(copy)
+
+    def test_a_folder_a_person_made_or_an_unread_file_stays(self):
+        copy = self.copy()
+        self.session(copy)
+        note = leftovers.note_of(copy).read_text()
+        for text, why in ((None, "a person made it"), ("{", "can't be read"), ("{}", "doesn't say which agent"), (json.dumps(json.loads(note) | {"repo": "other"}), "isn't a worktree of the repo")):
+            with self.subTest(why):
+                leftovers.note_of(copy).unlink(missing_ok=True) if text is None else leftovers.note_of(copy).write_text(text)
+                self.assert_stays(copy, why)
+        git(self.repo, "worktree", "remove", str(copy))
+        self.assertEqual(leftovers.kept(self.engine.store), {})
+        git(self.root, "clone", "-q", "origin.git", str(copy))
+        leftovers.note_of(copy).write_text(note)
+        self.assert_stays(copy, "isn't a worktree of the repo")
+        shutil.rmtree(copy)
+        copy.symlink_to(self.work)
+        self.assert_stays(copy, "isn't a worktree of the repo")
+
+    def test_a_process_below_it_or_a_repo_inside_it_keeps_it(self):
+        copy = self.copy()
+        self.session(copy)
+        held = self.process_in(copy / "sub")
+        self.assert_stays(copy, "a process still runs in it")
+        held.kill()
+        held.wait()
+        git(copy, "init", "-q", "sub/inner")
+        self.assert_stays(copy, f"it has another repo in it, at {copy / 'sub/inner'}")
+        shutil.rmtree(copy / "sub")
+        self.assert_goes(copy)
+
+    def test_a_failed_check_keeps_it_and_the_others_are_still_looked_at(self):
+        copies = sorted(self.copy() for _ in range(2))
+        self.session(copies[0])
+        with mock.patch.object(self.tools, "lone_commit", side_effect=[ToolError("no answer"), ""]):
+            self.look()
+        self.assertEqual((leftovers.kept(self.engine.store), copies[1].exists()), ({str(copies[0]): "no answer"}, False))
+        self.assert_goes(copies[0])
+
+    def test_a_ticket_is_read_once_a_look_and_one_that_fails_is_said(self):
+        copies = [self.copy() for _ in range(2)]
+        self.session(copies[0])
+        with mock.patch.object(self.source, "closed", side_effect=ToolError("no answer")) as asked:
+            self.look()
+        self.assertEqual((asked.call_count, leftovers.kept(self.engine.store)), (1, dict.fromkeys(map(str, copies), "r/7 could not be read")))
+
+    def test_the_file_of_a_copy_its_agent_removed_goes_and_a_persons_file_stays(self):
+        copy = self.copy()
+        mine = copy.with_name("mine.json")
+        mine.write_text("{}")
+        git(self.repo, "worktree", "remove", "--force", str(copy))
+        for past, left in ((0, True), (leftovers.EVERY + 1, False)):
+            self.now = mine.stat().st_mtime + past - leftovers.EVERY
+            self.engine.store.write(leftovers.STATE, {})
+            self.look()
+            self.assertEqual((leftovers.note_of(copy).exists(), mine.exists()), (left, True))
 
 
 if __name__ == "__main__":

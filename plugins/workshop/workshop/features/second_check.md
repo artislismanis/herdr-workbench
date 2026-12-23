@@ -63,6 +63,7 @@ An independent review stops on a changed report too. A change after its verdict 
 - The tick merges the PR where the file says `safe` for the reviewed commit. Else it waits, and `workshop status` says why.
 - The record can stop the Lead. The Lead can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check runs, has stopped or did not start. The same goes for a record with no valid verdict. It goes for a `safe` of an older commit too, unless a waiting merge only brought in the base. A PR stacked above one of these is held too. Each refusal says why.
 - A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. To merge it yourself, press `M` or run `workshop merge` in your own terminal. After a `not safe` or a stopped check, `workshop status` gives this advice.
+- The card of `M` says what `second-checks.json` holds against that PR alone.
 - A `safe` counts as the AI review of that commit, as an independent review does. Every other rule of [landing](land.md) holds.
 - The PR gets no independent review, and so no merge offer. `workshop focus` and the trial figures count the check as an independent review.
 

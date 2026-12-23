@@ -58,23 +58,37 @@ To check a machine, run `claude -p --model haiku "Reply with ok"`. Within a minu
 
 ## Tags
 
+A run from a PR is a review, a reply, a CI fix or a conflict fix. Its ticket is the one of the run that opened the PR. Else it is what GitHub says the PR closes. In a repo with Jira tickets, workshop finds one only for a PR it opened.
+
 `OTEL_RESOURCE_ATTRIBUTES` tags every request of a session. The `host` label above is one. Workshop adds these to each agent it starts, after any tags you set. Each one-shot call it makes carries `repo`, `ticket` and `step`:
 
 - `repo` and `ticket`: the repo and the ticket key.
-- `cell`: the size cell of the run, such as `S-low`. It is `none` for a run with no cell.
+- `cell`: the size cell of the run, such as `S-low`. A run from a PR takes the size and risk of its ticket, for this tag alone. It is `none` or `no ticket` where there is none to give.
 - `round`: how often the work went back, from `0`. A step that sends work back adds one. So does a rejection with `--to` and a rework from self-review. A person stepping in does not reset it. An agent that stays on across steps keeps the `round` it started with.
 - `role`: `run` for an agent of a run. The Lead tab and each workstream lead get `lead`.
 - `step`: the step the agent runs. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`.
 
 The `host` variable at the top of the dashboard is multi-select, and All is the default. Pick one or more machines and every panel shows only those. All counts requests with no `host` too, and a picked machine does not. The list fills from `host` as an index label in Loki, set in `telemetry/loki-config.yaml`. A host sends nothing under that label until new data arrives after a redeploy, so an old request has none.
 
-Each panel answers one question. A session without the tags shows as `untagged`.
+A gap is a request that lacks a tag. Where a panel splits by that tag, it names the gap:
 
-- **Spend by host** (`host`): which machine costs most. One stacked bar a day. A request with no `host` shows as `untagged`.
+- `lead`: the Lead tab, a workstream lead or a helper agent of either.
+- `own session`: a session with no workshop tags, such as one you open in your own checkout.
+- `one-shot`: a single call workshop made, with no size, risk or round.
+- `no host`: a request with no `host` tag, on **Spend by host** only.
+- `no ticket`: a run from a PR with no ticket, for size and risk only.
+- `none`: a run with no size or risk. Its ticket lacks one, or workshop failed to read it. Old runs from a PR keep it.
+- `untagged`: a workshop agent that lacks the tag the panel splits by.
+
+Old data shows under these names too, apart from `no ticket`.
+
+Each panel answers one question.
+
+- **Spend by host** (`host`): which machine costs most. One stacked bar a day. A request with no `host` shows as `lead`, `own session` or `no host`.
 - **Spend by model** (`model`): which model costs most. One stacked bar a day.
 - **Spend by repo** (`repo`): where the money goes. The top five repos over the range, and the rest as `other`.
 - **Spend by step** (`step`): which step costs most. The top five steps, and the rest as `other`.
-- **Spend by size and risk** (`size` and `risk`, split from `cell`): which sizes and risks of ticket cost most. A table of spend, one row for each size and one column for each risk. `none` and a blank `cell` each get a row.
+- **Spend by size and risk** (`size` and `risk`, split from `cell`): which sizes and risks of ticket cost most. A table of spend, one row for each size and one column for each risk. Each gap name but `no host` gets a row.
 - **Spend by round** (`round`): how much rework costs. Rounds 4 and above sum into `4+`.
 - **Spend by ticket and step** (`ticket` and `step`): which tickets cost most. A table of the top 20 tickets, one row for each ticket and one column for each step.
 - **Cache writes by step: 5-minute vs 1-hour**: how each step writes the cache. A table of the top ten steps.

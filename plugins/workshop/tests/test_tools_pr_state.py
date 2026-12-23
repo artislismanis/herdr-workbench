@@ -102,6 +102,14 @@ class Rerun(unittest.TestCase):
             mock.call("az", "devops", "invoke", "--org", "https://dev.azure.com/org", "--area", "build", "--resource", "builds", "--route-parameters", "project=proj", "buildId=9", "--http-method", "PATCH", "--query-parameters", "retry=true", "--api-version", "7.1", "-o", "none", cwd=Path("/w")),
         ])
 
+    def test_the_commit_of_a_run_is_read_only_in_the_repo_of_the_pr(self):
+        pr = "https://github.com/o/r/pull/7"
+        with mock.patch("workshop.tools.run_json", return_value={"headSha": "abc"}) as called:
+            self.assertEqual(Tools().run_head(pr, self.RUN + "5/job/6"), "abc")
+            for link in ("https://ci.example/actions/runs/5", "https://github.com/o/other/actions/runs/5", "https://ci.example/?u=" + self.RUN + "5"):
+                self.assertEqual(Tools().run_head(pr, link), "")
+        called.assert_called_once_with("gh", "run", "view", "5", "--repo", "github.com/o/r", "--json", "headSha")
+
     def test_a_check_from_elsewhere_reruns_nothing(self):
         for link in ("https://ci.test/1", ""):
             with mock.patch("workshop.tools.run") as called, self.assertRaises(ToolError):

@@ -141,6 +141,7 @@ class Run:
     revised: bool = False  # the agent has acted on your guidance
     applied: list[int] = field(default_factory=list)  # proposals done, should a failure stop it halfway
     cell: str = ""  # the profile cell it was sized into, for telemetry tags
+    tag_cell: str = ""  # on a run from a PR, the size and risk of its ticket. Only its telemetry tags read it
     rounds: int = 0  # times the work went back, which a person stepping in does not clear
     cell_usd: float = 0.0  # the budget its profile cell gives it, where the repo and config set none
     wants_review: bool = False  # a delivery whose cell asks for an independent review
@@ -188,6 +189,9 @@ class Run:
     watch_until: float = 0.0  # CI is watched at least until then, once a rule gave it longer
     scanned: str = ""  # what the scanners found this round, held here as an agent can write in the run folder
     rerun_red: str = ""  # the head whose failed Actions checks the ci step is to rerun, as an agent asked
+    reran: dict[str, list[str]] = field(default_factory=dict)  # by head, the checks workshop's rules have rerun on it
+    refused: dict[str, dict[str, str]] = field(default_factory=dict)  # by head, each check whose rerun was refused, and why
+    left_red: dict[str, list[str]] = field(default_factory=dict)  # by the head `ci` passed on with failed checks, a line for each
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task

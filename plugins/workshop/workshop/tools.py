@@ -1569,6 +1569,13 @@ class Tools:
         for org, project, build in dict.fromkeys(match.groups() for match in azure if match):
             run("az", "devops", "invoke", "--org", f"https://dev.azure.com/{org}", "--area", "build", "--resource", "builds", "--route-parameters", f"project={project}", f"buildId={build}", "--http-method", "PATCH", "--query-parameters", "retry=true", "--api-version", "7.1", "-o", "none", cwd=work)
 
+    def run_head(self, pr: str, link: str) -> str:
+        """The commit of the Actions run behind this link, or none where it isn't a run in the PR's repo."""
+        repo = pr.rsplit("/pull/", 1)[0]
+        if not (found := re.match(rf"{re.escape(repo)}/actions/runs/(\d+)(?:/|$)", link)):
+            return ""
+        return run_json("gh", "run", "view", found[1], "--repo", repo.split("://")[-1], "--json", "headSha")["headSha"]
+
     def reached(self, repo: Path, pr: str, commit: str, branches: list[str]) -> bool:
         """Whether a merged PR is on any of these branches. Promotions can squash, so if its commit isn't there, its changes can be."""
         if (hit := self._warmed("reached", repo, pr, commit, branches)) is not None:
@@ -1974,6 +1981,10 @@ class Tools:
         for line in run("git", "ls-files", "-v", cwd=work).splitlines():
             if line[0].islower() or line[0] == "S":
                 return f"git status skips edits to {line[2:]}, which is marked assume-unchanged or skip-worktree"
+        return self.submodule_repo(work)
+
+    def submodule_repo(self, work: Path) -> str:
+        """Why a worktree with a submodule repo of its own must stay, or nothing."""
         modules = work / run("git", "rev-parse", "--git-path", "modules", cwd=work).strip()
         if modules.is_dir() and any(modules.iterdir()):
             return f"it has a submodule repo of its own, which would go with it, in {modules}"
@@ -2355,13 +2366,13 @@ class Tools:
         return _numstat(work, f"origin/{base}...HEAD")
 
     def changed_parts(self, work: Path, base: str, ref: str = "HEAD") -> list[str]:
-        """Each part of a file the branch changes, as `path#name` or a bare path."""
+        """Each part of a file the branch changes, as `path#name` or a bare path. A new class field or dict row ends in `NEW`."""
         from .features.plan_check import changed  # a feature file imports the engine, which imports this
 
         return changed(work, base, ref)
 
     def planned_parts(self, work: Path, planned: list[str]) -> list[str]:
-        """The planned list, with the bare path where a part is not in its file."""
+        """The planned list, with a new class field or dict row marked `NEW`, and the bare path for any other part not in its file."""
         from .features.plan_check import planned_parts
 
         return planned_parts(work, planned)
@@ -2541,7 +2552,7 @@ class Tools:
         """work may be None where pr is a URL, which names its repo."""
         run("gh", "pr", "ready", pr, cwd=work)
 
-    def mark_draft(self, work: Path, pr: str) -> None:
+    def mark_draft(self, work: Path | None, pr: str) -> None:
         run("gh", "pr", "ready", pr, "--undo", cwd=work)
 
     def edit_pr(self, work: Path, pr: str, title: str, body: str) -> None:

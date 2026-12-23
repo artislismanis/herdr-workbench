@@ -110,6 +110,13 @@ class Waiting(unittest.TestCase):
         self.assertEqual(decide(health(checks=RED), entry(tried={"ci": "a"}), ON, waits), ("", ""))
         self.assertEqual(decide(health(), entry(), replace(ON, full=True), waits), ("", ""))
 
+    def test_a_red_check_ci_passed_holds_no_reply(self):
+        facts, waits = replace(ON, red_passed=True), {"pr": [1]}
+        self.assertEqual(decide(health(checks=RED), entry(), facts, waits), ("reply", ""))
+        self.assertEqual(decide(health(checks=RED), entry(), facts), ("", ""))
+        self.assertEqual(decide(health("CONFLICTING", RED), entry(), facts, waits), ("conflict", ""))
+        self.assertEqual(decide(health(checks=RED), entry(tries={"10": 3}), facts, {"10": [11]}), ("held", "10"))
+
     def test_a_thread_that_has_had_three_replies_is_held(self):
         self.assertEqual(decide(health(), entry(tries={"10": 2}), ON, {"10": [11]}), ("reply", ""))
         self.assertEqual(decide(health(), entry(tries={"10": 3}), ON, {"pr": [1], "10": [11]}), ("held", "10"))
