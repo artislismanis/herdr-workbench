@@ -446,7 +446,33 @@ class TestCopies(World):
         self.assert_stays(copy, "r/7 is still open")
         self.assertIn(f"kept     {copy} r/7 is still open", self.status())
         self.stopped(status="done", landed="merged", merged_by="ann", worktree="")
+        mounts = self.root / "mountinfo"
+        mounts.write_text(f"30 1 8:1 / / rw - ext4 /dev/a rw\n31 30 8:1 /x {copy}/my\\040data rw - ext4 /dev/a rw\n")
+        with mock.patch.object(leftovers, "MOUNTS", mounts):
+            self.assert_stays(copy, f"something is mounted in it, at {copy}/my data")
         self.assert_goes(copy)
+
+    def test_an_edit_or_a_new_file_with_no_merge_keeps_it_and_an_ignored_one_doesnt(self):
+        (self.repo / ".git" / "info" / "exclude").write_text("cache\n")
+        copy = self.copy(self.commit("a"))
+        self.session(copy)
+        (copy / "cache").write_text("x")
+        for name, staged in (("a", False), ("a", True), ("new.txt", False), ("new.txt", True)):
+            (copy / name).write_text("mine")
+            git(copy, "add", *([name] if staged else []))
+            self.assert_stays(copy, f"it has work with no commit and no test merge: {name}")
+            git(copy, "reset", "-q", "--hard")
+        with mock.patch.object(self.tools, "processes_in", side_effect=lambda work: (copy / "new.txt").write_text("mine") and []):
+            self.assert_stays(copy, "no test merge: new.txt")  # made during the checks
+        (copy / "new.txt").unlink()
+        self.assert_goes(copy)
+
+    def test_a_submodule_repo_with_no_folder_left_keeps_it(self):
+        copy = self.copy()
+        self.session(copy)
+        git(copy, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(self.root / "origin.git"), "sub")
+        git(copy, "rm", "-q", "-f", "sub", ".gitmodules")
+        self.assert_stays(copy, "it has a submodule repo of its own")
 
     def test_one_for_a_run_on_a_pr_goes_once_that_pr_is_closed(self):
         self.stopped(key="rev-9", status="done", worktree="", pr=PR, independent=True)
@@ -473,8 +499,11 @@ class TestCopies(World):
     def test_it_stays_where_nobody_can_tell_whether_its_agent_has_ended(self):
         copy = self.copy()
         self.assert_stays(copy, "can't tell whether merge checker has ended")  # no folder of session records
-        self.session("elsewhere", running=True, helper="abc", ends=("10:00:01",))
+        self.session(f"elsewhere, beside {copy}", running=True, helper="abc", ends=("10:00:01",))
         self.assert_stays(copy, "can't tell whether merge checker has ended")
+        self.session(copy)
+        shutil.rmtree(self.root / "claude" / "projects")
+        self.assert_stays(copy, "can't tell whether merge checker has ended")  # ended, with no transcript left
 
     def test_the_head_of_a_squashed_pr_goes_though_no_branch_has_it(self):
         head = self.commit("a")
@@ -516,6 +545,9 @@ class TestCopies(World):
         self.assertEqual(leftovers.kept(self.engine.store), {})
         git(self.root, "clone", "-q", "origin.git", str(copy))
         leftovers.note_of(copy).write_text(note)
+        self.assert_stays(copy, "isn't a worktree of the repo")
+        shutil.rmtree(copy)
+        copy.symlink_to(self.work)
         self.assert_stays(copy, "isn't a worktree of the repo")
 
     def test_a_process_below_it_or_a_repo_inside_it_keeps_it(self):

@@ -195,29 +195,27 @@ def task_ended(entry: dict[str, Any]) -> str:
 
 def maker_ended(session: str, command: str, shown: str) -> bool | None:
     """Whether the agent whose Bash call of `command` printed `shown` has ended: the session, or a helper inside it, which has the same session id. None where that can't be told. A helper sent more work writes on after its notice, so only a notice after its last line counts."""
-    if not (claude_config() / "sessions").is_dir():
+    paths = [path for shape in (f"*/{session}.jsonl", f"*/{session}/subagents/**/*.jsonl") for path in (claude_config() / "projects").glob(shape)]
+    if not paths or not (claude_config() / "sessions").is_dir():
         return None
     if all(one["sessionId"] != session for one in running()):
         return True
     makers: dict[str, float] = {}  # each one's last line
     ends: dict[str, float] = {}
-    for shape in (f"*/{session}.jsonl", f"*/{session}/subagents/**/*.jsonl"):
-        for path in (claude_config() / "projects").glob(shape):
-            calls, last, made = set(), 0.0, False
-            for entry in entries(path):
-                at = when(entry) or 0.0
-                last = max(last, at)
-                for name in filter(None, (task_ended(entry), _finished(entry))):
-                    ends[name] = max(at, ends.get(name, 0.0))
-                for block in blocks(entry):
-                    if block.get("type") == "tool_use" and block.get("name") == "Bash" and command in str(fields(block.get("input")).get("command", "")):
-                        calls.add(block.get("id"))
-                    made = made or block.get("type") == "tool_result" and block.get("tool_use_id") in calls and shown in _result_text(block.get("content"))
-            if made:
-                makers[path.stem.removeprefix("agent-")] = last
-    if not makers:
-        return None
-    return all(name != session and ends.get(name, -1.0) >= last for name, last in makers.items())
+    for path in paths:
+        calls, last, made = set(), 0.0, False
+        for entry in entries(path):
+            at = when(entry) or 0.0
+            last = max(last, at)
+            for name in filter(None, (task_ended(entry), _finished(entry))):
+                ends[name] = max(at, ends.get(name, 0.0))
+            for block in blocks(entry):
+                if block.get("type") == "tool_use" and block.get("name") == "Bash" and command in str(fields(block.get("input")).get("command", "")):
+                    calls.add(block.get("id"))
+                made = made or block.get("type") == "tool_result" and block.get("tool_use_id") in calls and shown in _result_text(block.get("content"))
+        if made:
+            makers[path.stem.removeprefix("agent-")] = last
+    return all(name != session and ends.get(name, -1.0) >= last for name, last in makers.items()) if makers else None
 
 
 def _finished(entry: dict[str, Any]) -> str:

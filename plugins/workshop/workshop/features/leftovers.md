@@ -48,24 +48,40 @@ workshop test-copy <repo>/<key> <commit> <your name>
 
 The command makes a worktree at that commit and prints the folder. The worktree is on no branch. Only a Claude session can run the command. The copy goes in `~/.herdr/worktrees/test-copies`. A JSON file beside it has the name of the agent, its session, the repo and the ticket.
 
-The tick removes the copy and its file once the agent has ended. The ticket must be closed too, or its work merged. For a run on a pull request, that means the pull request. Edits you did not commit are lost with the copy, and so is a merge with no commit.
+The tick removes the copy and its file once the agent has ended. The ticket must be closed too, or its work merged. For a run on a pull request, that means the pull request. A test merge with no commit goes with the copy. Save what you want to keep outside the copy.
 
-The tick clears no other folder. A copy you add by hand in a scratchpad stays.
+The tick clears no copy you add by hand, such as one in a scratchpad.
 
 ## What keeps a test copy
 
 The `kept` line comes after the next hourly look, and drops once the folder has gone. Any of these keeps a folder:
 
 - The agent is at work, or workshop can't tell whether it has ended.
-- The ticket is open, or workshop can't read it.
+- The work hasn't merged, and the ticket is open or workshop can't read it.
 - The file beside it is missing, can't be read, lacks a field or names another repo. With no file, workshop takes it that a person made the folder.
-- It has a commit found nowhere else, or another repo inside, such as a submodule.
-- A process runs in it, or one of the checks fails.
+- It has a commit found nowhere else, another repo inside, or edits or new files with no test merge.
+- A process runs in it, something is mounted there or a check fails.
 
 A commit counts even if `HEAD` has moved off it. Commits in the pull request of the ticket are safe. If a branch is rebased after you make a copy of it, the old commits count as found nowhere else. Remove such a copy yourself with `git worktree remove --force <folder>`.
 
+Workshop looks at the files last, right before it removes the copy.
+
+## Losses that no check stops
+
+These go with a test copy:
+
+- Files that git ignores, such as an `.env` you changed.
+- Every file in a copy with a test merge, edits from before the merge too.
+- A bare repo, which has no `.git` folder. It goes where git ignores it, or with a test merge.
+- Edits to a file marked `assume-unchanged` or `skip-worktree`, as git skips those.
+- A file or a commit made while the last checks run.
+
 ## How workshop knows an agent has ended
 
-A session has ended once its process has gone. A helper shares the session of the agent that started it, so workshop looks for the transcript where `test-copy` printed the folder. The helper has ended once a notice of its end comes after the last line there.
+A session has ended once its process has gone. A helper shares the session of the agent that started it, so workshop looks for the transcript where `test-copy` said it made the folder. The helper has ended once its answer, or a notice of its end or stop, comes after the last line there.
 
 Where a script keeps both output streams of `test-copy` to itself, workshop can't find the helper. That copy stays while the session runs.
+
+With no transcript of the session at all, the copy stays. Claude Code deletes old transcripts, and the ticket can outlast them. Remove such a copy yourself.
+
+The name an agent gives goes into the `kept` line with its control characters, such as escape codes.

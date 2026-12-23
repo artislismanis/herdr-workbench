@@ -39,8 +39,9 @@ class Rules(unittest.TestCase):
 
     def test_the_lead_passes_the_command_too(self):
         line = next(line for line in LEAD.splitlines() if "how to make a test copy" in line)
-        for part in (f"workshop {leftovers.COMMAND} <repo>/<key> <commit> <name>", "git merge --no-commit"):
+        for part in (f"workshop {leftovers.COMMAND} <repo>/<key> <commit> <name>", "git merge --no-commit", "Edits and new files with no such merge keep it too.", "saves what it wants to keep outside the copy"):
             self.assertIn(part, line)
+        self.assertIn("Edits and new files with no such merge keep it too. Save what you want to keep outside the copy.", TEST_COPY)
 
     def test_workbench_asks_about_a_persons_work_and_lone_commits_but_not_your_own_copies(self):
         rule = next(line for line in WORKBENCH.splitlines() if "Still ask before" in line)

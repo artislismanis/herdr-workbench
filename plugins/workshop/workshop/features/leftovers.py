@@ -22,8 +22,10 @@ from . import Command
 STATE = "leftovers.json"  # when the last look was, and why each test copy stayed
 EVERY = 3600
 COMMAND = "test-copy"
+MADE = "Made the test copy"
 USAGE = f"{COMMAND} <repo>/<key> <commit> <your name>"
 NOTE = ("agent", "session", "repo", "ticket")
+MOUNTS = Path("/proc/self/mountinfo")
 
 
 def folder() -> Path:
@@ -66,7 +68,7 @@ def make(cfg: dict[str, Any], argv: list[str]) -> Path:
 def copy_command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> None:
     copy = make(cfg, argv)
     print(copy)
-    print(f"Made the test copy {copy}", file=sys.stderr)  # seen in the transcript even where the shell keeps stdout
+    print(f"{MADE} {copy}", file=sys.stderr)  # seen in the transcript even where the shell keeps stdout
 
 
 def consult(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -126,6 +128,17 @@ def _read_note(copy: Path) -> dict[str, str]:
     return note
 
 
+def _check_files(copy: Path) -> None:
+    """Raises where a forced removal would reach into a mount, or take edits or new files with no test merge to explain them."""
+    for line in MOUNTS.read_text(encoding="utf-8", errors="replace").splitlines():
+        place = re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), line.split(" ")[4])
+        if Path(place).is_relative_to(copy.resolve()):
+            raise ToolError(f"something is mounted in it, at {place}")
+    merging = (copy / shell("git", "rev-parse", "--git-path", "MERGE_HEAD", cwd=copy).strip()).is_file()
+    if not merging and (left := shell("git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", cwd=copy).splitlines()):
+        raise ToolError(f"it has work with no commit and no test merge: {left[0][3:]}")
+
+
 def _clear(engine: Engine, cfg: dict[str, Any], copy: Path, runs: dict[tuple[str, str], Run], closed: Callable[[str, str], bool | None]) -> None:
     """Removes a test copy whose agent and ticket are done. Raises with why it stays."""
     note = _read_note(copy)
@@ -135,20 +148,21 @@ def _clear(engine: Engine, cfg: dict[str, Any], copy: Path, runs: dict[tuple[str
     ticket = runs.get((repo, key))
     if not (ticket and (ticket.merged_by or ticket.landed == "merged")) and not (over := closed(repo, key)):
         raise ToolError(f"{repo}/{key} {'is still open' if over is False else 'could not be read'}")
-    ended = maker_ended(note["session"], COMMAND, str(copy))
+    ended = maker_ended(note["session"], COMMAND, f"{MADE} {copy}")
     if not ended:
         raise ToolError(f"workshop can't tell whether {note['agent']} has ended" if ended is None else f"{note['agent']} is still at work")
     url, tools = ticket.pr if ticket else "", engine.tools
-    if (lone := tools.lone_commit(copy)) and url:
-        lone = tools.lone_commit(copy, url, tools.pr_state(url, fresh=True)["headRefOid"])
-    if lone:
-        raise ToolError(f"it has {lone[:12]}, a commit found nowhere else")
+    if held := tools.processes_in(copy):
+        raise ToolError(f"a process still runs in it: {held[0]}")
     if why := tools.submodule_repo(copy):
         raise ToolError(why)
     if inner := next(copy.glob("*/**/.git"), None):  # git ignores what it holds, and a forced removal takes it
         raise ToolError(f"it has another repo in it, at {inner.parent}")
-    if held := tools.processes_in(copy):
-        raise ToolError(f"a process still runs in it: {held[0]}")
+    if (lone := tools.lone_commit(copy)) and url:
+        lone = tools.lone_commit(copy, url, tools.pr_state(url, fresh=True)["headRefOid"])
+    if lone:
+        raise ToolError(f"it has {lone[:12]}, a commit found nowhere else")
+    _check_files(copy)  # last, so an edit made during the other checks counts: leftovers.md, "What keeps a test copy"
     shell("git", "worktree", "remove", "--force", str(copy), cwd=main)
     note_of(copy).unlink(missing_ok=True)
     engine.store.note(repo, key, "copy_removed", path=str(copy), agent=note["agent"])
