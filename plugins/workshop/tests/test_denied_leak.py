@@ -32,7 +32,7 @@ class Leak(Case):
         run = self.engine.advance(run)
         self.assertEqual(run.status, "waiting")
         log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
-        self.assertNotIn(FAKE, "".join([run.reason, *self.source.sent, log]))
+        self.assertNotIn(FAKE, "".join([run.reason, *self.source.sent, *self.tools.bodies, log]))
 
 
 if __name__ == "__main__":

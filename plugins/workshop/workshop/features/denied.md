@@ -27,12 +27,12 @@ These aren't denials and aren't counted:
 
 ### What leaves the machine
 
-A denied command can hold a token. So workshop keeps its text off tickets, PRs, published reports, notices and the event log.
+A denied command can hold a token. Workshop keeps its text off tickets, PRs, published reports, notices and the event log.
 
-- A question after a denial names the program and the rule, as in `curl`, denied by `Bash(curl *)`. The program is named only where the rule names it too. Otherwise the line gives the kind of rule. Your home folder shows as `~`.
+- A question after a denial names the program and the rule, as in `curl`, denied by `Bash(curl *)`. The program is named only where the rule names it too. If no Bash rule matches, the line gives the kind of rule. Your home folder shows as `~`.
 - The `refused` event holds the same lines. The `hidden_touched` event names a denied Bash call as `Bash` alone.
-- A question with no `Ask:` line isn't quoted. The ticket and the notice say that it's on the board.
-- Text an agent wrote loses each denied command, its lines and anything that looks like a token. Only commands of eight characters or more are matched. The body of a heredoc loses only what looks like a token.
+- After a denial, a question with no `Ask:` line isn't quoted. The ticket and the notice say that it's on the board.
+- After a denial, workshop cleans text an agent wrote. It cuts each denied command, each line of it and anything like a token. Only commands of eight characters or more are matched. The body of a heredoc loses only what looks like a token.
 - A stop never quotes the pane.
 
 A short password on its own in a sentence isn't caught. Neither is a command the agent rewords. Commit messages and committed files aren't cleaned.

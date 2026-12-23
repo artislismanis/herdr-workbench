@@ -79,7 +79,7 @@ Where a pipeline has the [`evidence` step](pipelines.md#pipelines) and it couldn
 
 The board shows the reason and the report, so you shouldn't need to open the workspace to decide.
 
-Two things stay in the pane of the agent, which you open with `g`. One is the full text of a [denied command](../../plugins/workshop/workshop/features/denied.md#what-leaves-the-machine). The other is what the pane showed at a stop.
+To read a [denied command](../../plugins/workshop/workshop/features/denied.md#what-leaves-the-machine) or what an agent showed at a stop, press `g`.
 
 ## Answering
 

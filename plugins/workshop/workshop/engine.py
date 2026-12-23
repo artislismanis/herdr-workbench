@@ -464,7 +464,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self.store.event(run, "swept")
             self.save(run)
             if run.left_alone:
-                self.tools.notify(f"Workshop: {run.key} left {len(run.left_alone)} alone", " ".join(run.left_alone))
+                self.tools.notify(f"Workshop: {run.key} left {len(run.left_alone)} alone", self._scrub(run, " ".join(run.left_alone)))
             self._tidy(run)
             return
         if run.analysing:

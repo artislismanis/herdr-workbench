@@ -484,7 +484,8 @@ def denied_label(tool: str, kind: str, command: str, rules: list[str]) -> str:
                 name = next(iter(bare.split()), "").rsplit("/", 1)[-1]
                 named = re.fullmatch(r"[\w.+-]+", name) and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", pattern)
                 shown = rule.replace(f"/{Path.home()}", "~").replace(str(Path.home()), "~")
-                return f"{f'`{name}`' if named else 'a program that can’t be told'}, denied by `{shown}`"
+                who = f"`{name}`" if named else "a program that can't be told"
+                return f"{who}, denied by `{shown}`"
     return f"a Bash command, denied by {DENIED_BY[kind]}"
 
 

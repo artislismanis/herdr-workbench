@@ -798,7 +798,7 @@ class FollowUp(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             note = Path(folder) / "follow-up.md"
             note.write_text("# Fix the postcode descriptions\n\nThey name the wrong sources.\n", encoding="utf-8")
-            jira, engine = mock.Mock(label="ai"), mock.Mock()
+            jira, engine = mock.Mock(label="ai"), mock.Mock(**{"_scrub.side_effect": lambda run, text: text})
             jira.hand_on_new.return_value = "DE-9"
             run = Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[])
             with cli_patch("make_source", return_value=jira):
@@ -816,7 +816,7 @@ class FollowUp(unittest.TestCase):
             jira = mock.Mock(label="ai")
             jira.hand_on_new.return_value = "DE-9"
             with cli_patch("make_source", return_value=jira):
-                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+                cli.follow_up(mock.Mock(**{"_scrub.side_effect": lambda run, text: text}), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         self.assertEqual(jira.hand_on_new.call_args.args[3], "One tag turns on every guard.")
         self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt", "size-s"]})
 
@@ -826,7 +826,7 @@ class FollowUp(unittest.TestCase):
             note.write_text("\n", encoding="utf-8")
             jira = mock.Mock()
             with cli_patch("make_source", return_value=jira), self.assertRaises(KeyError):
-                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+                cli.follow_up(mock.Mock(**{"_scrub.side_effect": lambda run, text: text}), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         jira.hand_on_new.assert_not_called()
 
 class BeginByProfile(unittest.TestCase):

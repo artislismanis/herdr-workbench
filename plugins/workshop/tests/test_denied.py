@@ -15,7 +15,7 @@ sys.path.insert(0, str(PLUGIN))
 from workshop import lead, remind, transcripts  # noqa: E402
 from workshop.engine_base import ON_BOARD, scrubbed  # noqa: E402
 from workshop.features import denied  # noqa: E402
-from workshop.pipeline import MARK, blocks, contract_text, expand, load, prompt_text, shipped  # noqa: E402
+from workshop.pipeline import MARK, validate, blocks, contract_text, expand, load, prompt_text, shipped  # noqa: E402
 from workshop.stats import stats, stats_data  # noqa: E402
 from workshop.store import run_from  # noqa: E402
 from workshop.tools import DENIED_BY, Tools, denied_label  # noqa: E402
@@ -138,7 +138,7 @@ class Label(unittest.TestCase):
         self.assertEqual(told(COMMAND), "`curl`, denied by `Bash(curl *)`")
         self.assertEqual(told("git push origin x"), "`git`, denied by `Bash(git push:*)`")
         self.assertEqual(told(f"cat {Path.home()}/key"), "`cat`, denied by `Bash(cat ~/k*)`")
-        self.assertEqual(told('echo "a;SECRET-hunter2 x"'), "a program that can’t be told, denied by `Bash(*SECRET*)`")
+        self.assertEqual(told('echo "a;SECRET-hunter2 x"'), "a program that can't be told, denied by `Bash(*SECRET*)`")
         for command in (f"API_TOKEN={PLAIN}", f"wget {FAKE}"):
             self.assertEqual(told(command), "a Bash command, denied by a deny rule on a Bash command")
         for kind in transcripts.DENIALS:
@@ -219,8 +219,34 @@ class KeptIn(Logged):
         self.assertIn("<denied command>", body)
 
     def test_the_prompts_of_the_lead_say_never_to_get_round_a_denial(self):
-        self.assertIn("Never tell an agent to get round a denial", lead.ASK)
-        self.assertIn("never tells the step to get round a denial", lead.STOPPED)
+        run = self.asks(self.start(), "Is it right?")
+        run = lead.look(self.engine, run, {})
+        self.assertIn("Never tell an agent to get round a denial", self.tools.asked[-1]["prompt"])
+        run.status, run.reason = "parked", "tasks failed: a test hung"
+        lead.look_stopped(self.engine, run, {})
+        self.assertIn("never tells the step to get round a denial", self.tools.asked[-1]["prompt"])
+
+    def test_a_real_stop_names_the_program_and_the_rule_and_leaves_the_pane_open(self):
+        run = self.start()
+        flag = self.engine._flag(run.step_agent or run.agent)
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(json.dumps({"permissions": {"deny": ["Bash(curl *)"]}}), encoding="utf-8")
+        write(self.folder / "s.jsonl", bash("a", COMMAND, self.now))
+        closed = list(self.tools.closed)
+        run = self.asks(run, "Ask: May I?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n")
+        label = "`curl`, denied by `Bash(curl *)`"
+        self.assertIn(f"- {label}\n", run.reason)
+        self.assertEqual([e["commands"] for e in self.engine.store.history() if e["type"] == "refused"], [[label]])
+        self.assertEqual(self.tools.closed, closed)
+
+    def test_the_title_and_body_of_pr_text_are_cleaned(self):
+        run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": ["implement", "pr-text", "open-pr"]}, "x")), self.source)
+        write(self.folder / "s.jsonl", bash("a", COMMAND, self.now))
+        run = self.finish_agent(run, run.step_agent, "implement")
+        (self.engine.store.files(run) / "pr.md").write_text(f"DE-1: {FAKE}\n\nRan `{COMMAND}`.\n\n## How to revert\n\nRevert.\n", encoding="utf-8")
+        self.finish_agent(run, run.step_agent, "pr-text", "VERDICT: READY\n")
+        for secret in (FAKE, PLAIN, "hidden.invalid"):
+            self.assertNotIn(secret, "".join(self.tools.created_with))
 
     def test_a_command_kept_by_an_earlier_version_is_dropped(self):
         self.assertNotIn(PLAIN, repr(run_from(json.dumps(asdict(self.start()) | {"refused_early": [COMMAND]}))))

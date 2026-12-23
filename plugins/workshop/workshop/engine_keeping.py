@@ -413,7 +413,7 @@ class Keeping:
         left = []
         for thread in self.tools.copilot(work, run.pr, 0)[1]:
             if reply := answers.get(thread["id"]):
-                self.tools.answer_thread(work, run.pr, thread["comment"], thread["id"], self.mark + reply)
+                self.tools.answer_thread(work, run.pr, thread["comment"], thread["id"], self.mark + self._scrub(run, reply))
             else:
                 left.append(f"`{thread['path']}:{thread['line']}`")
         if left:

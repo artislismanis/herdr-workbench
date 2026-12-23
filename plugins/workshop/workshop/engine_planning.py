@@ -85,7 +85,7 @@ class Planning:
     def _sign_off(self, run: Run, step: dict[str, Any]) -> None:
         """Your go: only now does what you agreed reach the ticket. A failed write stops here, so nothing is lost."""
         report = self._report(run, run.pipeline["steps"][run.index_of(step.get("report", step["id"]))])
-        text = re.sub(r"^## Decision\n.*?(?=^#|^VERDICT|\Z)", "", report.read_text(encoding="utf-8"), flags=re.MULTILINE | re.DOTALL)  # it's for you, not the ticket
+        text = re.sub(r"^## Decision\n.*?(?=^#|^VERDICT|\Z)", "", self._scrub(run, report.read_text(encoding="utf-8")), flags=re.MULTILINE | re.DOTALL)  # it's for you, not the ticket
         text = re.sub(r"^(VERDICT|QUEUE): \w+\s*$", "", text, flags=re.MULTILINE)
         source = self.source_for(run)
         parts = [part(line) for line in re.findall(r"^PR: (.+?)\s*$", text, re.MULTILINE)]
@@ -110,7 +110,7 @@ class Planning:
             text = text.rstrip() + "\n\n### Handed on\n\n" + "".join(f"- {key}: {what}\n" for key, what in self._hand_on(run, source, handed))
         if len(parts) > 1 and 1 in owned:
             text = text.rstrip() + f"\n\n### Files for PR 1\n\nThe plan for this ticket's own PR, not a limit: {_listed(owned[1])}.\n"
-        source.publish(run.key, step["section"], self._scrub(run, text), step["label"])
+        source.publish(run.key, step["section"], text, step["label"])
         source.signed(run.key, f"{self.mark}Signed off the {step['section'].lower()}.")
         self.store.event(run, "signed_off", step=step["id"], section=step["section"])
         if records:
@@ -372,8 +372,9 @@ class Planning:
                     f"- The guard ({found['guard']}): {found['check']}\n\nCorrection: {one['key']}, seen on {len(one['prs'])} PRs"
                 )
             seen = learn.cited(self.store, run, found)
-            ticket = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""), found.get("size", ""), found.get("risk", ""))
-            self.store.event(run, "created", ticket=ticket, title=found["title"])
+            title = self._scrub(run, found["title"])
+            ticket = source.create(title, self._scrub(run, body) + (f"\n\nSeen in: {seen}" if seen else ""), found.get("size", ""), found.get("risk", ""))
+            self.store.event(run, "created", ticket=ticket, title=title)
             if one:
                 self.store.event(run, "correction", correction=one["key"], state="approved", ticket=ticket, guard=found["guard"])
         elif found["action"] == "skip":
