@@ -90,7 +90,7 @@ class Steps:
             self.save(run)
         if said := run.model_refused.pop(step["id"], ""):
             self._leave_trial(run, step, said)
-        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step["trial"]:  # a prompt can't stop a start
+        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}):  # a prompt can't stop a start
             for _ in range(2):
                 try:
                     return self._new_agent(run, step)
@@ -200,7 +200,7 @@ class Steps:
         ids = {s["id"] for s in ours}
         # What can come to the agent: its steps' prompts, and the prompts of rules that send work back to them.
         names = [s[k] for s in ours for k in ("prompt", "again") if k in s] + [r["prompt"] for s in steps for r in s.get("then", {}).values() if "prompt" in r and r.get("goto") in ids]
-        names += [s["trial"][k] for s in ours if run.arms.get(s["id"], {}).get("arm") == "trial" for k in ("prompt", "again") if k in s["trial"]]
+        names += [s["trial"][k] for s in ours if run.arms.get(s["id"], {}).get("arm") == "trial" for k in ("prompt", "again") if k in s.get("trial", {})]
         names += ["sweep-revise.md"] * any(s.get("proposes") for s in ours) + ["self-review.md"] * (not step.get("fresh"))
         repo = Path(run.repo_path) if run.repo_path else None
         work = Path(run.worktree)
@@ -814,16 +814,19 @@ class Steps:
 
     def _trial_prompt(self, run: Run, step: dict[str, Any], prompt: str) -> str:
         """The prompt whose text the agent gets: the trial's in place of the step's own, on the trial arm."""
-        trial = step.get("trial", {})
-        if run.arms.get(step["id"], {}).get("arm") != "trial" or "prompt" not in trial or prompt not in (step["prompt"], step.get("again")):
+        if not self._on_trial_prompt(run, step) or prompt not in (step["prompt"], step.get("again")):
             return prompt
         later = self._last_seen(run, step) and self._round(run, step)
+        trial = step["trial"]
         return trial.get("again", trial["prompt"]) if later else trial["prompt"]
+
+    def _on_trial_prompt(self, run: Run, step: dict[str, Any]) -> bool:
+        return run.arms.get(step.get("id"), {}).get("arm") == "trial" and "prompt" in step.get("trial", {})
 
     def _gaps(self, run: Run) -> list[str]:
         """The notes a review on a trial prompt left open, a line each, for the PR text to list."""
         review = next((s for s in run.pipeline["steps"] if s["id"] == "ai-review"), {})
-        if run.arms.get("ai-review", {}).get("arm") != "trial" or "prompt" not in review.get("trial", {}):
+        if not self._on_trial_prompt(run, review):
             return []
         found = ledger.load(self.store.files(run) / ledger.FILE).values()
         # `accepted` stays in: a pass accepts every open note.
@@ -918,7 +921,7 @@ class Steps:
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
         self._log_spent(run, step)
         run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
-        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step["trial"] and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
+        if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}) and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
             run.model_refused[step["id"]] = said  # read when the step next starts
         # The agent going quiet only triggers the check. The report decides.
         ask = self._ask_file(run)

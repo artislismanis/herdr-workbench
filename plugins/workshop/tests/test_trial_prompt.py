@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from workshop import profiles, scoring  # noqa: E402
 from workshop.doctor import models  # noqa: E402
-from workshop.engine_base import Park, pr_text  # noqa: E402
+from workshop.engine_base import RETHINK, RETHINK_OPEN, Park, pr_text  # noqa: E402
 from workshop.pipeline import PipelineError, contract_text, expand, prompt_text, prompts_of, validate  # noqa: E402
 from workshop.tools import ToolError  # noqa: E402
 from fakes import Case  # noqa: E402
@@ -196,6 +196,69 @@ class Running(Case):
         with self.assertRaisesRegex(Park, "made-up.md"):
             self.engine.start("repo", "DE-1", self.root, "main", reviewed({**TRIAL, "prompt": "made-up.md"}), self.source)
         self.assertNotIn("claimed", [e["type"] for e in self.engine.store.history()])
+
+
+class OwnPrompt(Running):
+    """A trial prompt of your own, which workshop's rules say nothing about."""
+
+    def setUp(self):
+        super().setUp()
+        mine = self.root / "mine"
+        mine.mkdir()
+        (mine / "skilled.md").write_text("/my-skill\nBuild it my way.\n", encoding="utf-8")
+        env = mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(mine)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.pipeline = validate(expand({"steps": ["implement", "ai-review"], "step": {"implement": {"trial": {"prompt": "skilled.md", "share": 50}}}}, "mine"))
+
+    def build(self, arm="trial"):
+        with drawing(arm):
+            return self.engine.start("repo", "DE-1", self.root, "main", self.pipeline, self.source)
+
+    def implement_sent(self, run):
+        return max(self.engine.store.files(run).glob("prompt-implement-*.md"), key=lambda p: p.stat().st_mtime_ns).read_text(encoding="utf-8")
+
+    def test_it_is_sent_with_the_contract_and_rules(self):
+        text = self.implement_sent(self.build())
+        self.assertIn("Build it my way.", text)
+        self.assertIn(contract_text("contract.md").strip().splitlines()[0], text)
+
+    def test_the_agent_keeps_the_skills_it_opens_with(self):
+        for arm, keeps in (("trial", True), ("main", False)):
+            with self.subTest(arm=arm), mock.patch("workshop.engine_steps.prose_skill", return_value="no-such-skill"), mock.patch("workshop.engine_steps.keeps_skills", return_value=False):
+                self.setUp()
+                run = self.build(arm)
+                step = {k: v for k, v in run.current.items() if k != "skills"}
+                self.assertEqual(self.engine._keeps_skills(run, step | {"fresh": True}), keeps)
+
+    def test_a_rethink_gets_it_too(self):
+        run = self.park_gone(self.build())
+        (self.engine.store.files(run) / RETHINK_OPEN).write_text("None is left open.", encoding="utf-8")
+        run.next_prompt = RETHINK
+        self.engine.save(run)
+        self.engine.retry(run)
+        self.assertIn("Build it my way.", self.implement_sent(run))
+
+
+class ModelRefused(Running):
+    def test_it_doesnt_move_a_prompt_alone_to_the_main_arm(self):
+        run = self.to_review("trial")
+        self.tools.refused_model = "no access to this model"
+        self.tools.statuses[run.step_agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual(run.model_refused, {})
+
+
+class AdrRule(Running):
+    def test_an_adr_contradiction_still_blocks_where_the_prompt_is_the_strict_one(self):
+        for arm, trial in (("main", TRIAL), ("trial", {"model": "sonnet", "share": 50})):
+            with self.subTest(arm=arm, trial=trial):
+                self.setUp()
+                self.engine.keeps_adrs = lambda run: True
+                self.tools.files_at = {("origin/main", "docs/adr/0001-keep.md"): "# Keep it\n\nPaths: `app.py`\n"}
+                self.tools.touched_files = ["app.py"]
+                run = self.to_review(arm, reviewed(trial))
+                self.assertIn("contradicts one of these ADRs is a `blocking` finding", self.sent(run, 1))
 
 
 class PrText(unittest.TestCase):

@@ -66,7 +66,7 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                 elif e["type"] in ("step", "spent", "parked", "waiting") and e["at"][:10] >= since:
                     mine.setdefault((step, *arms[step]), []).append(e)
             drawn = [(step, *arm) for step, arm in arms.items()]
-            built.update({(e["repo"], e["pr"]): drawn for e in attempt if drawn and e["type"] == "step" and e.get("pr")})
+            built.update({(e["repo"], e["pr"]): drawn for e in attempt if e["type"] == "step" and e.get("pr")})
             if failed := sum(e["type"] == "step" and e["step"] == "ci" and e.get("verdict") == "FAILED" and e["at"][:10] >= since for e in attempt):
                 for key in drawn:
                     row(*key)["ci_failures"] += failed
