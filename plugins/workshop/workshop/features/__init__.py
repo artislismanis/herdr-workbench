@@ -26,7 +26,7 @@ def modules() -> list[ModuleType]:
     for name in sorted(info.name for info in pkgutil.iter_modules(__path__)):
         try:
             found.append(importlib.import_module(f"{__name__}.{name}"))
-        except (Exception, SystemExit) as bad:
+        except BaseException as bad:  # docs/reference/safety.md: anything else would turn the guard off
             raise ToolError(f"features/{name}.py won't import: {type(bad).__name__}: {bad}") from bad
     return found
 
@@ -43,7 +43,19 @@ def bad_settings(cfg: Mapping[str, Any]) -> str:
 
 
 def doctor_results(cfg: dict[str, Any]) -> list[Any]:
-    return [result for module in having("doctor").values() for result in module.doctor(cfg)]
+    from ..doctor import Result  # doctor.py imports this file
+
+    found: list[Any] = []
+    for name, module in having("doctor").items():
+        try:
+            found.extend(module.doctor(cfg))
+        except Exception as failed:
+            found.append(Result(f"feature {name}", False, failure(name, "doctor", failed)))
+    return found
+
+
+def failure(name: str, hook: str, failed: Exception) -> str:
+    return f"features/{name}.py {hook} failed: {type(failed).__name__}: {failed}"
 
 
 def gather(table: str, old: Mapping[str, Any], old_file: str) -> dict[str, Any]:

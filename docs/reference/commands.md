@@ -27,6 +27,8 @@ A file in `features/` can hold any of these names:
 - `pr_opened(engine, run, work)`: work as a run opens its PR. Workshop calls it again for a new PR.
 - `stats_lines(events)` and `stats_figures(events)`: lines for `workshop stats`, and a dict to add to its `--json`.
 
+An error in `consult`, `settle`, `tick_ended` or `pr_opened` costs that feature alone. Workshop prints it and logs `check_failed`. On a tick, a repeat of an error is not logged. Workshop logs again when the message differs, or when it comes back after the hook has worked. An error in `doctor` is a failed result, and the rest still print. A file that won't import still stops `workshop` commands with its name.
+
 ### Starting work
 
 `workshop tick`: Moves every run on, then starts ready tickets while there's room. Those labelled [`priority`](tickets.md#putting-a-ticket-first) go first. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level).

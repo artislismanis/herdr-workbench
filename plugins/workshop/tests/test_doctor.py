@@ -149,7 +149,7 @@ class Launch(unittest.TestCase):
         self.assertIn("blocked", found.detail)
 
     def test_fails_without_the_deny_list_on_the_process_or_in_the_file(self):
-        for gone in ("Bash(git reset --hard*)", "Bash(git push * HEAD:main)"):
+        for gone in ("Bash(git reset --hard*)", "Bash(git push *:main)"):
             short = {"permissions": {"deny": [r for r in trimmed()["permissions"]["deny"] if r != gone]}, "autoMemoryEnabled": False}
             for found, where in ((self.launch(process={}), "its process"), (self.launch(local=short), "settings.local.json")):
                 self.assertFalse(found.ok)
@@ -379,7 +379,7 @@ class AgentSettings(unittest.TestCase):
 
     def test_a_launched_agent_carries_the_deny_list_and_keeps_your_own(self):
         work, flag, kept = self.argv(base="trunk")
-        git = ("push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push -d*", "push * -d*", "push * :**", "commit --no-verify*", "commit * --no-verify*", "commit -n*", "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*", "checkout -- *", "restore *", "stash drop*", "stash clear*", "push * trunk", "push * HEAD:trunk")
+        git = ("push --force*", "push -f*", "push * --force*", "push * -f*", "push --mirror*", "push --delete*", "push * --delete*", "push -d*", "push * -d*", "push * :**", "commit --no-verify*", "commit * --no-verify*", "commit -n*", "reset --hard*", "clean -f*", "clean -*f*", "branch -D*", "branch * -D*", "tag -d*", "update-ref -d*", "reflog expire*", "gc --prune*", "checkout -- *", "restore *", "stash drop*", "stash clear*", "push * trunk", "push *:trunk")
         rules = [f"Bash(git {options}{command})" for command in git for options in ("", "-C * ", "-c * ")]
         rules += [f"Bash(gh {command} *)" for command in ("pr merge", "pr review", "pr comment", "pr close", "issue comment", "issue close", "issue delete", "repo delete", "release delete", "api graphql")]
         for rule in (*rules, "Bash(gh api -X*)", "Bash(gh api * -f*)", f"Edit(/{work}/.claude/settings*.json)", "mcp__*"):
@@ -422,7 +422,7 @@ class AgentSettings(unittest.TestCase):
         for wrapper in ("/*/git *", "sh -c *git *", "bash -c *git *", "bash -lc *git *", "zsh -c *git *"):
             for command in ("push* --force*", "push* -f*", "push* -d*", "push* --delete*", "push* :**", "commit* --no-verify*", "commit -n*", "reset --hard*", "branch* -D*", "restore *"):
                 self.assertIn(f"Bash({wrapper}{command})", deny)
-        for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push* HEAD:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push* HEAD:main'*)"):
+        for rule in ("Bash(/*/git *push* main)", "Bash(/*/git *push*:main)", 'Bash(sh -c *git *push* main"*)', "Bash(zsh -c *git *push*:main'*)"):
             self.assertIn(rule, deny)
         # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare or an acting command, so only theirs do. Any wording of reset-auto is refused, and a kill by name or pattern, or of a group, is whatever shell wraps it.
         anywhere = {*own_folder_rules(Path("/w")), *KILLS, *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")), *(r for r in acting_rules() if r.startswith(("Bash(*=* *", "Bash(*/")))}

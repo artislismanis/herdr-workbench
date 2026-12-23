@@ -395,8 +395,13 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.pr = self.tools.create_pr(work, run.branch, run.base, title, body)
         if run.pr != run.counted_pr:  # a round of rework keeps its PR, a closed one is replaced by a new one
             self._count_outside_plan(run, work)
-            for module in features.having("pr_opened").values():
-                module.pr_opened(self, run, work)
+            for name, module in features.having("pr_opened").items():
+                try:
+                    module.pr_opened(self, run, work)
+                except Exception as failed:
+                    why = features.failure(name, "pr_opened", failed)
+                    print(why)
+                    self.store.event(run, "check_failed", reason=why)
             run.counted_pr = run.pr
         self.store.event(run, "step", step=run.current["id"], state="done", pr=run.pr)
         run.step, run.phase = run.step + 1, ""
