@@ -36,7 +36,7 @@ AFTER = {
     "new.py": "def made():\n    pass\n",
 }
 CHANGED = [
-    "a.py#EVENTS.two", "a.py#Store", "a.py#Store.added", "a.py#Store.event", "a.py#gone",
+    "a.py#EVENTS.two", "a.py#Store", "a.py#Store.event", "a.py#gone",
     "blob.bin", "conf.toml", "data.yaml", "docs.md#answering", "docs.md#answering-1", "loose.py", "new.py", "old.py", "run.sh#greet",
 ]
 
@@ -123,7 +123,7 @@ class Changed(unittest.TestCase):
             with self.subTest(before=before, after=after):
                 self.assertEqual(self.changed("a.sh", before, after), ["a.sh"])
 
-    def test_a_new_field_or_row_is_marked_and_any_other_change_there_is_not(self):
+    def test_a_new_field_method_or_row_is_marked_and_any_other_change_there_is_not(self):
         code = "class Run:\n    a: int = 0\n    b = c = 1\n\n    def f(self):\n        return 1\n\n\nROWS = {\n    \"x\": 1,\n    \"y\": 2,\n}\n\n\ndef g():\n    class Local:\n        a = 1\n"
         for old, new, found in (
             ("    a: int = 0\n", "    a: int = 0\n    d: str = \"\"  # why\n    e = {\n        \"k\": 1,\n    }\n", ["a.py#Run.d+", "a.py#Run.e+"]),
@@ -135,7 +135,13 @@ class Changed(unittest.TestCase):
             ("    a: int = 0\n", "    a: int = 0\n    d = a = 1\n", ["a.py#Run"]),
             ("    a: int = 0\n", "    a: int = 0\n    d = 1; a = 2\n", ["a.py#Run"]),
             ("    a: int = 0\n", "    a: int = 0\n    # why\n    d: int = 0\n", ["a.py#Run", "a.py#Run.d+"]),
-            ("    def f(self):\n", "    def d(self):\n        return 2\n\n    def f(self):\n", ["a.py#Run.d"]),
+            ("    def f(self):\n", "    def d(self):\n        return 2\n\n    def f(self):\n", ["a.py#Run.d+"]),
+            ("    def f(self):\n", "    @cached\n    async def d(self):\n        def inner():\n            return 2\n\n        class Local:\n            def g(self):\n                pass\n\n        return inner\n\n    def f(self):\n", ["a.py#Run.d+"]),
+            ("    def f(self):\n", "    # why\n    def d(self):\n        return 2\n\n    def f(self):\n", ["a.py#Run", "a.py#Run.d+"]),
+            ("    def f(self):\n", "    def d(self):\n", ["a.py#Run", "a.py#Run.f"]),
+            ("        return 1\n", "        def inner():\n            return 2\n\n        return inner\n", ["a.py#Run.f", "a.py#Run.f.inner"]),
+            ("    b = c = 1\n", "    def b(self):\n        return 2\n", ["a.py#Run", "a.py#Run.b"]),
+            ("def g():\n", "def h():\n    return 2\n\n\ndef g():\n", ["a.py#h"]),
             ("    \"y\": 2,\n", "    \"y\": 2,\n    \"z-1\": 3,\n", ["a.py#ROWS.z-1+"]),
             ("    \"y\": 2,\n", "    \"y\": 3,\n    \"z\": 3,\n", ["a.py#ROWS.y", "a.py#ROWS.z+"]),
             ("    \"y\": 2,\n", "", ["a.py#ROWS.y"]),
@@ -143,6 +149,23 @@ class Changed(unittest.TestCase):
         ):
             with self.subTest(old=old, new=new):
                 self.assertEqual(self.changed("a.py", code, code.replace(old, new)), found)
+
+    def test_a_new_method_counts_as_its_class_unless_the_rest_of_a_top_level_class_is_the_same(self):
+        old, new = "    def old(self):\n        a()\n", "\n    def new(self):\n        b()\n"
+        run, both = f"class Run:\n{old}", ["a.py#Run", "a.py#Run.old"]
+        nested = "class Run:\n    class Old:\n        def old(self):\n            a()\n"
+        for before, after, found in (
+            (run, run + new, ["a.py#Run.new+"]),
+            (run, f"{run}{new}\n    size = 1\n{new.replace('new', 'more')}", ["a.py#Run.more+", "a.py#Run.new+", "a.py#Run.size+"]),
+            (run, run.replace("a()", "c()") + new, both),
+            (run, run.replace("    def", "    @cached\n    def") + new, both),
+            (f"@cached\n{run}", run + new, ["a.py#Run"]),
+            (f"{run}\n    def last(self):\n        c()\n", f"class Run:\n    def last(self):\n        c()\n\n{old}{new}", ["a.py#Run", "a.py#Run.last"]),
+            (nested, f"{nested}\n        def new(self):\n            b()\n", ["a.py#Run.Old"]),
+            ("if x:\n    class Run:\n        def old(self):\n            a()\n", "if x:\n    class Run:\n        def old(self):\n            a()\n\n        def new(self):\n            b()\n", ["a.py#Run"]),
+        ):
+            with self.subTest(after=after):
+                self.assertEqual(self.changed("a.py", before, after), found)
 
     def test_a_new_class_or_dict_is_named_whole(self):
         self.assertEqual(self.changed("a.py", "x = 1\n", "x = 1\n\n\nclass Run:\n    a = 1\n\n\nROWS = {\n    \"x\": 1,\n}\n"), ["a.py#ROWS", "a.py#ROWS.x", "a.py#Run"])

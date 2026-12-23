@@ -16,7 +16,7 @@ from . import Command, leftovers
 
 
 def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> None:
-    runs = engine.store.all()
+    runs = [run for run in engine.store.all() if not run.cleared]
     held = engine.throttle.hold_new(len(running(engine))) or your_pile(engine, cfg) or load_held(cfg)
     file = state_root() / "skipped.json"
     found = json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}

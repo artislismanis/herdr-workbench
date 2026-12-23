@@ -18,6 +18,7 @@ from workshop import launch, lead, learn, profiles, transcripts  # noqa: E402
 from workshop.card import parse  # noqa: E402
 from workshop.engine_base import MERGE_HEADS, MERGES  # noqa: E402
 from workshop.engine_reviews import blocking_ids  # noqa: E402
+from workshop.features import hold, note  # noqa: E402
 from workshop.merging import merge_listed  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.pipeline import prompt_text  # noqa: E402
@@ -86,6 +87,28 @@ class Review(Case):
         self.assertEqual((review.key, review.pr, self.engine.store.load("repo", "DE-1").reviewed_by), ("rev-9", URL, "rev-9"))
         self.assertEqual(run.key, "DE-1")
         self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"] == "independent_review"], ["independent_review"])
+
+    def test_a_held_run_gets_its_review_after_hold_off(self):
+        run = self.draft()
+        run.status, run.hold_reason = "done", "Put aside"
+        self.engine.save(run)
+        self.tick()
+        self.assertEqual(self.reviews(), [])
+        hold.hold(self.engine, ["hold", "off", "DE-1"])
+        self.tick()
+        self.assertEqual(len(self.reviews()), 1)
+
+    def test_a_stopped_review_records_no_verdict_and_a_dropped_one_stays_dropped(self):
+        self.draft()
+        self.tick()
+        (review,) = self.reviews()
+        note.note(self.engine, ["note", review.key, "Not now.", "--stop"])
+        (review,) = self.reviews()
+        self.assertEqual((review.status, review.step_agent, review.landed), ("parked", "", ""))
+        self.assertIn("starts the review again", review.reason)
+        self.engine.drop(review)
+        self.tick()
+        self.assertEqual([r.landed for r in self.reviews()], ["dropped"])
 
     def test_a_cell_with_the_setting_off_gets_no_review_run(self):
         self.draft(wants=False)

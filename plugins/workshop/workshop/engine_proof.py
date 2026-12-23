@@ -39,7 +39,18 @@ class Proof:
     """
 
     def _proof(self, run: Run, step: dict[str, Any]) -> None:
-        self._guarded(run, lambda: self._proof_ran(run, step) if run.phase else self._start_proof(run, step))
+        try:
+            self._guarded(run, lambda: self._proof_ran(run, step) if run.phase else self._start_proof(run, step))
+        except (Park, *STOPS) as stop:
+            if not (failed := self._failed_so_far(run)) or self._report(run, step).exists():  # a finished proof's report names them
+                raise
+            reason = str(stop) if isinstance(stop, Park) else self._prompt_failed(run, step, stop)
+            raise Park(f"{reason}\n\n{failed}") from stop
+
+    def _failed_so_far(self, run: Run) -> str:
+        """The done lines a pass at this stop would waive, on one line, as the stop's card shows only the first few. Empty where there are none."""
+        named = "; ".join(red.get("name", red["line"]) for red in run.hidden_red)
+        return f"Each of these done lines failed its hidden test, and a pass here waives it: {named}." if named else ""
 
     def _guarded(self, run: Run, act: Callable[[], None]) -> None:
         """Runs a step that lays files and runs tests, putting the change's files back before any stop."""
@@ -176,7 +187,7 @@ class Proof:
     def _note_red(self, run: Run, entry: dict[str, Any]) -> None:
         """Kept as each test ends, so a proof that stops partway still has it for your pass."""
         if not self._passed(run, entry):
-            run.hidden_red.append({"key": self._line_key(run, entry), "line": self._done_text(run, entry["line"]) or f"Done line {entry['line']}"})
+            run.hidden_red.append({"key": self._line_key(run, entry), "line": self._done_text(run, entry["line"]) or f"Done line {entry['line']}", "name": self._done_line(run, entry["line"])})
 
     def _unwaved(self, run: Run, found: list[tuple[str, str]]) -> list[str]:
         """The problems among these weakenings, less the lines you passed. The lines are kept, as a pass lets them by."""

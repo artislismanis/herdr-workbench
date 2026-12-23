@@ -17,6 +17,7 @@ SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 SIZING = "sizes.json"  # the size suggested for each ticket you asked to prepare, until it's used
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
 HERDR = "herdr.json"  # why herdr gave no answer in the last tick that asked, empty when it did
+LABELS = "priority.json"  # what each ticket last answered, and when it was asked, until its run lands
 NAMES = {"running": "working", "waiting": "decide", "parked": "fix"}  # what you do about it, which is what the screen says
 
 
@@ -33,7 +34,8 @@ class Run:
     status: str = "running"  # running, waiting (for a person, as planned), parked (stopped), done
     reason: str = ""
     held: str = ""  # why the throttle is keeping the next step back
-    hold_reason: str = ""  # why `workshop hold` keeps the tick off this stop
+    hold_reason: str = ""  # why `workshop hold` keeps the tick off this run
+    cleared: bool = False  # `workshop drop` took this finished talk off `status`, and its files stay
     merge_after: str = ""  # an order you set: its PR merges only once this is true
     worktree: str = ""
     branch: str = ""
@@ -469,6 +471,8 @@ class Store:
 
     def save(self, run: Run) -> None:
         write_json(self.path(run.repo, run.key), asdict(run))
+        if (run.landed or run.merged_by) and (known := self.read(LABELS)).pop(f"{run.repo}/{run.key}", None):
+            self.write(LABELS, known)
 
     def write(self, name: str, data: dict[str, Any]) -> None:
         write_json(self.root / name, data)

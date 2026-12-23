@@ -82,6 +82,9 @@ class AfterAPart(unittest.TestCase):
     def test_the_mark_of_a_new_field_stays_on_a_well_formed_part_alone(self):
         self.assertEqual(listed(["`s.py#Run.a+`, s.py#+ s.py#Run.b++ s.go#Run.c+ d+/e+"]), ["s.py#Run.a+", "s.py", "s.py", "s.go", "d+/e+"])
 
+    def test_brackets_before_the_mark_are_dropped_and_any_others_hold_the_file(self):
+        self.assertEqual(listed(["`s.py#Run.f()+`, s.py#Run.f() s.py#Run.f(x)+ s.py#Run.f()() s.py#()+ s.go#Run.f()+"]), ["s.py#Run.f+", *["s.py"] * 4, "s.go"])
+
     def test_a_quoted_key_with_no_folder_keeps_its_file(self):
         for name in ("a.py", "a.go"):
             with self.subTest(name=name):
@@ -148,6 +151,17 @@ class CheckedNames(Case):
             ("s.py#one", "s.py#Run.b", "s.py#one"),
             ("s.py#EVENTS.x+", "s.py#EVENTS", "s.py#EVENTS.x"),
             ("s.py#Run.f+", "s.py#Run", "s.py#Run.f"),
+            ("s.py#Run.g()+", "s.py#Run.f", ""),
+            ("s.py#Run.g()+", "s.py#Run.h()+", ""),
+            ("s.py#Run.g()+", "s.py#Run", ""),
+            ("s.py#Run", "s.py#Run.g()+", "s.py#Run"),
+            ("s.py#Run.g()+", "s.py#Run.g()+", "s.py#Run.g"),
+            ("s.py#Run.g()+", "s.py#Run.g+", "s.py#Run.g"),
+            ("s.py#Run.g+", "s.py#Run.g()+", "s.py#Run.g"),
+            ("s.py#Run.f()+", "s.py#Run", "s.py#Run.f"),
+            ("s.py#Run.f()+", "s.py#Run.f", "s.py#Run.f"),
+            ("s.py#Run.g()", "s.py#Run.f", "s.py#Run.f"),
+            ("s.py#two()+", "s.py#one", "s.py#one"),
             ("s.py#Run.a+", "s.py#one", "s.py#one"),
             ("s.py#one.b+", "s.py#Run", "s.py#Run"),
             ("s.py#Gone.b+", "s.py#Run", "s.py#Run"),

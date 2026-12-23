@@ -17,9 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import tools  # noqa: E402
 from workshop.engine_base import LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
 from workshop.launch import begin  # noqa: E402
-from workshop.features import focus, land, second_check, trial  # noqa: E402
+from workshop.features import focus, land, note, second_check, trial  # noqa: E402
+from workshop.features import hold as hold_run  # noqa: E402
 from workshop.merging import hold, merge, merge_listed  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.sources import CheckSource  # noqa: E402
 from workshop.tick import start_reviews, warm_watched  # noqa: E402
 from fakes import Case, to_draft  # noqa: E402
 
@@ -1006,6 +1008,104 @@ class TurnedIntoNotes(Checks):
         self.tick()
         self.assertEqual(self.body(), before)  # it was there, so it isn't listed twice
         self.assertIn("\n- a race on the file\n", second_check.with_notes(self.engine, self.run_(), "New text.\n"))
+
+
+class Stopped(Checks):
+    def stop(self, key="check-DE-1"):
+        note.note(self.engine, ["note", key, "Not now.", "--stop"])
+        return self.engine.store.load("repo", key)
+
+    def test_a_plain_note_to_a_check_is_refused(self):
+        self.delivery()
+        self.tick()
+        with self.assertRaisesRegex(ToolError, "no build step"):
+            note.note(self.engine, ["note", "check-DE-1", "Look again."])
+
+    def test_a_stopped_check_ends_its_agent_records_no_verdict_and_holds_the_merge(self):
+        self.delivery()
+        self.tick()
+        (check,) = self.checks()
+        outward = len(self.source.reports), len(self.source.moves)
+        real = self.engine.source_for
+        self.engine.source_for = lambda run: CheckSource(self.root, lambda: None) if run.check_of else real(run)  # as a launch gives it
+        stopped = self.stop()
+        self.assertEqual((stopped.status, stopped.step_agent), ("parked", ""))
+        self.assertIn(check.step_pane or check.pane, self.tools.closed)
+        self.assertIn("workshop retry repo/check-DE-1", stopped.reason)
+        self.assertIn("workshop drop repo/check-DE-1", stopped.reason)
+        self.assertNotIn("workshop answer", stopped.reason)
+        self.assertNotIn("verdict", self.verdicts()["o/r#9"])
+        self.assertEqual((len(self.source.reports), len(self.source.moves), self.engine._pending()), (*outward, []))
+        self.tick()
+        self.assertEqual([r.status for r in self.checks()], ["parked"])
+        self.assertEqual(self.held()[0], "held")
+        with self.assertRaisesRegex(ToolError, "isn't running"):
+            self.stop()
+
+    def test_a_dropped_check_starts_no_new_one_on_its_commit_but_a_new_commit_does(self):
+        self.delivery()
+        self.tick()
+        self.engine.drop(self.stop())
+        self.tick()
+        self.tick()
+        self.assertEqual([r.landed for r in self.checks()], ["dropped"])
+        self.assertEqual(self.held()[0], "held")
+        self.tools.heads = ["two"]
+        self.github("two")
+        run = self.run_()
+        run.pushed = "two"
+        self.engine.save(run)
+        self.tick()
+        self.assertEqual([(r.start, r.status) for r in self.checks()], [("two", "running")])
+
+    def test_a_retry_of_a_stopped_check_starts_a_new_one(self):
+        self.delivery()
+        self.tick()
+        self.stop()
+        self.engine.retry(self.engine.store.load("repo", "check-DE-1"))
+        self.tick()
+        self.assertEqual([r.status for r in self.checks()], ["running"])
+
+
+class HeldDelivery(Checks):
+    def hold_(self, *argv):
+        return hold_run.hold(self.engine, ["hold", *argv])
+
+    def test_a_finished_run_stays_held_over_saves_and_gets_no_check_until_hold_off(self):
+        self.delivery(status="done")
+        self.hold_("DE-1", "Put aside")
+        self.engine.save(self.run_())
+        self.tick()
+        self.assertEqual((self.run_().hold_reason, self.checks()), ("Put aside", []))
+        self.hold_("off", "DE-1")
+        self.tick()
+        self.assertEqual(len(self.checks()), 1)
+
+    def test_a_not_safe_waits_for_hold_off_to_send_it_back(self):
+        self.delivery(status="done")
+        self.tick()
+        self.hold_("DE-1", "Put aside")
+        self.github()
+        self.report(NOT_SAFE)
+        self.tick()
+        self.assertEqual((self.run_().status, self.run_().hold_reason), ("done", "Put aside"))
+        self.hold_("off", "DE-1")
+        self.tick()
+        self.assertEqual((self.run_().status, self.run_().current["id"]), ("running", "implement"))
+
+    def test_the_tick_does_not_merge_a_held_run(self):
+        self.checked(status="done")
+        self.assertEqual(self.held(), ("", ""))
+        self.hold_("DE-1", "Put aside")
+        self.assertEqual(self.held(), ("held", "DE-1 is on hold: Put aside"))
+
+    def test_a_merged_run_cannot_be_held(self):
+        for fields in ({"landed": "merged"}, {"merged_by": "you"}, {"pr": ""}):
+            with self.subTest(fields):
+                self.setUp()
+                self.delivery(status="done", **fields)
+                with self.assertRaisesRegex(ToolError, "isn't stopped"):
+                    self.hold_("DE-1", "Put aside")
 
 
 class Checkout(unittest.TestCase):

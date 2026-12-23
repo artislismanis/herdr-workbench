@@ -4,6 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -11,6 +12,7 @@ from workshop import hidden  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.pipeline import expand, validate  # noqa: E402
 from fakes import Case  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Ticket  # noqa: E402
 from test_engine_proof import REVIEW, TEST, built, left_as_it_is  # noqa: E402
 
@@ -337,7 +339,59 @@ class PassedByHand(Hidden):
         self.tools.proof_trees = ["changed"]
         run = self.ran(run, "hidden-1", 1)
         self.assertEqual(run.status, "parked")
+        self.assertIn("changed files, which would land in the PR", run.reason)
+        self.assertIn("Done line 1, 'A locked account is refused.'", run.reason)
+        self.assertNotIn("It stays locked.", run.reason)
+        self.assertNotIn(ENTRIES[0]["test"], run.reason)
         self.assertEqual([line["line"] for line in self.engine.accept(run).passed_lines], ["A locked account is refused."])
+
+    def test_a_stop_names_the_failed_lines_where_the_clean_up_fails_too(self):
+        run = self.ran(self.to_proof(), "hidden-0", 1)
+        self.tools.proof_trees = ["changed"]
+        with patch.object(self.tools, "unlay", side_effect=ToolError("no room")):
+            run = self.ran(run, "hidden-1", 1)
+        self.assertIn("putting them back failed: no room", run.reason)
+        self.assertIn("Done line 1, 'A locked account is refused.'", run.reason)
+
+    def test_a_stop_on_a_tool_error_names_the_failed_lines(self):
+        run = self.ran(self.to_proof(), "hidden-0", 1)
+        with patch.object(self.tools, "proof_snapshot", side_effect=ToolError("git write-tree failed")):
+            run = self.ran(run, "hidden-1", 0)
+        self.assertEqual(run.status, "parked")
+        self.assertTrue(run.reason.startswith("proof failed: git write-tree failed"), run.reason)
+        self.assertIn("Done line 1, 'A locked account is refused.'", run.reason)
+
+    def test_a_stop_with_no_failed_line_to_waive_names_none(self):
+        self.tools.proof_trees = ["head-tree", "changed"]
+        run = self.ran(self.to_proof(), "hidden-0", 1)
+        self.assertEqual(run.status, "parked")
+        self.assertNotIn("Done line", run.reason)
+
+    def test_a_stop_leaves_out_a_line_passed_before(self):
+        run = self.ran(self.build(self.again(self.stopped_red())), "hidden-0", 1)
+        self.tools.proof_trees = ["changed"]
+        run = self.ran(run, "hidden-1", 1)
+        self.assertEqual(run.status, "parked")
+        self.assertNotIn("Done line", run.reason)
+
+    def test_a_second_pass_on_a_line_replaces_the_first(self):
+        run = self.stopped_red(note="The old note.")
+        (self.kept() / "hidden-tests" / "tree" / "tests" / "test_lock.py").write_text("def test_it():\n    assert False\n", encoding="utf-8")
+        run = self.again(run)
+        for _ in range(3):
+            run = self.round(run)
+        run = self.engine.accept(run, "The new note.")
+        self.assertEqual(self.engine.facts(run)["passed_lines"], [{"line": "A locked account is refused.", "note": "The new note."}])
+        self.assertEqual(self.round(self.again(run)).current["id"], "ai-review")
+
+    def test_two_lines_with_the_same_text_passed_at_once_both_stay_passed(self):
+        run = self.to_implement()
+        (self.kept() / "tasks.md").write_text(TASKS.replace("It stays locked.", "A locked account is refused."), encoding="utf-8")
+        for _ in range(3):
+            run = self.round(run, second=1)
+        run = self.engine.accept(run)
+        self.assertEqual(len(run.passed_lines), 2)
+        self.assertEqual(self.round(self.again(run), second=1).current["id"], "ai-review")
 
     def test_a_pass_ignores_an_earlier_rounds_failures(self):
         run = self.round(self.to_implement())
@@ -359,6 +413,11 @@ class PassedByHand(Hidden):
                 run = self.stopped_red(note=note)
                 self.assertEqual(self.engine.facts(run)["passed_lines"], [{"line": "A locked account is refused.", "note": note}])
                 self.assertIn(f"Passed by hand: A locked account is refused. Note: {said}", self.engine.explain(run))
+
+    def test_explain_shows_a_note_of_several_lines_on_one(self):
+        run = self.stopped_red(note="The test is stale.\n\nSee the thread.\r\nBye.")
+        self.assertIn("Passed by hand: A locked account is refused. Note: The test is stale. See the thread. Bye.", self.engine.explain(run).splitlines())
+        self.assertEqual(run.passed_lines[0]["note"], "The test is stale.\n\nSee the thread.\r\nBye.")
 
     def test_a_run_saved_before_passed_lines_loads_with_none(self):
         run = self.to_proof()
