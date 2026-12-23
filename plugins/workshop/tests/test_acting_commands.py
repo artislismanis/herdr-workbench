@@ -21,9 +21,9 @@ from workshop.tools import agent_settings, keep_on_resume, launch_profile  # noq
 
 SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "operate-workshop" / "SKILL.md"
 # Commands that read, or that workshop's timer and the board run, or that only open something. None acts for the person.
-NOT_ACTING = {"tick", "advance", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "refresh", "board", "open-board", "lead", "session-token", "acting-guard", "reset-auto", "help", "events"}
+NOT_ACTING = {"tick", "advance", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "refresh", "board", "open-board", "session-token", "acting-guard", "reset-auto", "help", "events"}
 WORDINGS = (("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'), ("cd /w && ", ""))
-EXAMPLE = {"cause": "r/5 flaky", "finish": "", "schedule": "", "update": "", "decisions": "go 1", "digest": "no 2", "reconcile": "apply 3", "workstream": "on r/5", "follow-ups": "file 1", "focus": "--top r/5"}
+EXAMPLE = {"cause": "r/5 flaky", "finish": "", "schedule": "", "update": "", "decisions": "go 1", "digest": "no 2", "reconcile": "apply 3", "workstream": "on r/5", "follow-ups": "file 1", "focus": "--top r/5", "lead": "--fresh"}
 
 
 def deny() -> list[str]:
@@ -38,7 +38,7 @@ class Skill(unittest.TestCase):
     def test_every_command_the_skill_says_acts_is_refused_but_follow_up(self):
         line = next(l for l in SKILL.read_text().splitlines() if l.startswith("Acts for the person"))
         named = set(re.findall(r"`([a-z-]+)`", line.split(":", 1)[1]))
-        self.assertEqual(named - {"follow-up", "reset-auto", "queue", "apply-edit", "decide", "ask", "hold", "note"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups", "focus", "wait"})  # follow-ups, focus --top and wait are the lead's, and the skill is not changed here
+        self.assertEqual(named - {"follow-up", "reset-auto", "queue", "apply-edit", "decide", "ask", "hold", "note"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups", "focus", "lead", "wait"})  # follow-ups, focus --top, lead --fresh and wait are the lead's, and the skill is not changed here
         for name in named - {"follow-up"}:
             self.assertTrue(refused(deny(), "Bash", typed(name)), name)
 
@@ -58,7 +58,7 @@ class Wordings(unittest.TestCase):
                 self.assertTrue(refused(deny(), "Bash", command), command)
 
     def test_what_reads_and_what_a_person_asked_for_still_runs(self):
-        for command in ("workshop status --json", "workshop explain --json r/5", "workshop pr-context r/5", "workshop ci r/5", "workshop answers", "workshop decisions", "workshop digest", "workshop reconcile", "workshop follow-ups --json", "workshop cause r/5", "workshop focus", "workshop focus --json", "workshop follow-up 5 /runs/r--5/follow-up.md",
+        for command in ("workshop status --json", "workshop explain --json r/5", "workshop pr-context r/5", "workshop ci r/5", "workshop answers", "workshop decisions", "workshop digest", "workshop reconcile", "workshop follow-ups --json", "workshop cause r/5", "workshop focus", "workshop focus --json", "workshop lead", "workshop follow-up 5 /runs/r--5/follow-up.md",
                         'grep -rn "workshop approve" .', "rg 'workshop merge' docs", 'git commit -m "Deny workshop approve to run agents"'):
             self.assertEqual(refused(deny(), "Bash", command), [], command)
 

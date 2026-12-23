@@ -1,5 +1,6 @@
 """`workshop wait` waits with no model until something needs a lead, prints that and ends: lead_wait.md."""
 
+import json
 import os
 import re
 import sys
@@ -21,23 +22,29 @@ EVERY, PAUSE, QUIET = 5 * 60, 5, 30 * 60  # seconds between looks, between reads
 FULL = 150_000  # tokens of context past which a lead starts a fresh chat. Both briefs name it
 COUNT = re.compile(r"(?<![\w/#.-])\d+(?:\.\d+)?(?!\.?\w|[-/])")  # never the number in a ticket, a PR or a version
 NUMBERED = re.compile(r"(?<!\S)[^\s/]*\d[^\s/]*(?!\S)")  # any word with a digit, such as the id of a failed request, but no path or ticket
+COUNTED = ("base_red", "write_gave_up")  # the events whose text is a fault. A number in what an agent or a person wrote makes it another thing
 # The checks that never name a ticket, so a workstream lead isn't told that one can't be read.
 OVERALL = ("red_base", "rework", "cap", "load_high", "not_installed", "old_plugins", "queue", "free_slot")
+
+
+def quoted(text: str) -> str:
+    """What an agent or a person wrote, on one line. A quote inside it can't end it: "Quotes mark text from an agent" in lead_wait.md."""
+    return json.dumps(" ".join(text.split()), ensure_ascii=False)
 
 
 def told_of(engine: Engine, event: dict[str, Any]) -> str:
     """What to tell of an event, or nothing. Any event not named here is quiet."""
     ref, kind = f"{event['repo']}/{event['key']}", event["type"]
     if kind == "waiting" and still(engine, event, "waiting"):
-        said = f"{ref} waits for the person: {event['reason']}"
+        said = f"{ref} waits for the person: {quoted(event['reason'])}"
     elif kind == "lead_left" and still(engine, event, "parked"):  # a question it left has woken the lead already
-        said = f"{ref} is stopped, and the lead agent left it: {event['suggest'] or 'it suggests nothing'}"
+        said = f"{ref} is stopped, and the lead agent left it: {quoted(event['suggest']) if event['suggest'] else 'it suggests nothing'}"
     elif kind == "base_red":
         said = f"{event['repo']}: the base is red after the merge of {event['pr']}: {', '.join(event['checks'])}"
     elif kind == "write_gave_up":
-        said = f"{ref}: workshop gave up on a {event['write']} for its ticket: {event['reason']}"
+        said = f"{ref}: workshop gave up on a {event['write']} for its ticket: {quoted(event['reason'])}"
     elif kind == "decided" and event["via"] != "chat":  # the lead sent an answer given in the chat
-        said = f"{ref}: the person answered \"{event['ask']}\" with \"{event['choice']}\""
+        said = f"{ref}: the person answered {quoted(event['ask'])} with {quoted(event['choice'])}"
     else:
         return ""
     return " ".join(said.split())
@@ -81,7 +88,7 @@ def logged(engine: Engine, events: list[Any], name: str) -> Iterator[tuple[str, 
     ours = names(engine, name) if name and events else set()
     for event in events:
         if isinstance(event, dict) and (not name or f"{event.get('repo')}/{event.get('key')}" in ours) and (text := told_of(engine, event)):
-            yield f"{event['type']} {COUNT.sub('N', text)}", text
+            yield f"{event['type']} {COUNT.sub('N', text) if event['type'] in COUNTED else text}", text
 
 
 def held(home: Path) -> int:
@@ -110,10 +117,11 @@ def wait(engine: Engine, cfg: dict[str, Any], name: str, file: str) -> None:
     version = store.read(updates.INSTALLED_STATE).get("commit")
     state = {"read": len(log.read()), "looked": -EVERY, "told": {}} | store.read(file) | me
     store.write(file, state)
-    while True:
-        if {key: store.read(file).get(key) for key in me} != me:
-            print("A newer `workshop wait` has taken over from this one.")
-            return
+
+    def newest() -> bool:
+        return {key: store.read(file).get(key) for key in me} == me
+
+    while newest():
         if store.read(updates.INSTALLED_STATE).get("commit") != version:
             os.execv(sys.executable, [sys.executable, *sys.orig_argv[1:]])  # the same wait on the new code, which wakes no model
         now, found = engine.clock(), []
@@ -132,12 +140,15 @@ def wait(engine: Engine, cfg: dict[str, Any], name: str, file: str) -> None:
         state["told"] = {what: at for what, at in state["told"].items() if 0 <= now - at < QUIET}
         new = {what: text for what, text in found if what not in state["told"]}
         state["told"] |= dict.fromkeys(new, now)
+        if not newest():  # one began during the look, which can take long, and tells all this itself
+            break
         if due or new:
             store.write(file, state)
         if new:
             print("\n".join([*new.values(), *full(store.root / "lead" / name, name)]))
             return
         time.sleep(PAUSE)
+    print("A newer `workshop wait` has taken over from this one.")
 
 
 def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> None:

@@ -608,8 +608,16 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_fo
 
 
 def _handover_rules(kept: Path) -> list[str]:
-    """No writes to the Lead tab's handover, or to the folder of them all."""
-    return [f"Edit(/{kept if kept.suffix else kept / '**'})", *_check_bash("/".join(kept.parts[-2:]) if kept.suffix else kept.name)]
+    """No writes to the Lead tab's handover, or to the folder of them all. With the first, none that names the folder alone, as a copy into it can bring a `lead.md`."""
+    if not kept.suffix:
+        return [f"Edit(/{kept / '**'})", *_check_bash(kept.name)]
+    folder = kept.parent.name
+    return [
+        f"Edit(/{kept})",
+        *_check_bash(f"{folder}/{kept.name}"),
+        f"Bash(rm *{folder}*)",  # whole, as no rule can tell `/*` from the name of one file
+        *(f"Bash({verb} *{folder}{slash}{end})" for verb in ("mv", "cp", "rsync", "ln", "install") for slash in ("", "/", "/.") for end in ("", '"', "'", " *", '" *', "' *")),
+    ]
 
 
 HERDR_DRIVES = ("pane run *", "pane send*", "agent prompt *")  # each types into another agent's pane, which runs as the person
