@@ -107,7 +107,9 @@ class Run:
     left_unpushed: int = 0  # commits a reply or conflict run ended with that weren't on origin, or -1 where git couldn't count them
     kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
-    base_tip: str = ""  # the base's commit when that fix started, which has to be merged in before anything is pushed
+    base_tip: str = ""  # the base's commit when a conflict fix started, which has to be merged in before anything is pushed
+    clashes: int = 0  # conflict fixes `ci` has started for this run
+    clash_head: str = ""  # the branch's head when the last of those started
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
     below_head: str = ""  # the commit of that PR this branch last moved onto
     counted_pr: str = ""  # the PR whose files outside the plan were counted, so a stop between finding a PR and counting it can't skip it

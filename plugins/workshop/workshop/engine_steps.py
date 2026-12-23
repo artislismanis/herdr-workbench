@@ -472,7 +472,7 @@ class Steps:
             self._finding_tests(run, step)
             return
         if run.phase == "":
-            if qa and run.on_a_pr and not run.reviewing and self._block_weakened(run, step):
+            if qa and (run.on_a_pr or run.base_tip) and not run.reviewing and self._block_weakened(run, step):
                 return
             if not run.commands.get(step["id"]):
                 if qa and self._tests_due(run):

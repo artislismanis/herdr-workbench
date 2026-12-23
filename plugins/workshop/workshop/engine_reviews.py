@@ -336,8 +336,8 @@ class Reviews:
         return self.store.sized(run.repo, run.key)
 
     def _auto_approves(self, run: Run, verdict: str) -> str:
-        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with nothing in the branch that looks like a secret, and no rework or warning in the whole run that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
-        if verdict != "passes" or run.on_a_pr:
+        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with nothing in the branch that looks like a secret, and no clash fix, rework or warning in the whole run that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
+        if verdict != "passes" or run.on_a_pr or run.clashes:  # no review saw a clash fix
             return ""
         events = self.store.events(run)
         claimed = max((n for n, e in enumerate(events) if e["type"] == "claimed"), default=0)

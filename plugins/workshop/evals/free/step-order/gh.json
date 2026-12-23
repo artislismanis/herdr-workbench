@@ -37,9 +37,12 @@
         "view",
         "https://github.com/acme/widgets/pull/1",
         "--json",
-        "headRefOid,statusCheckRollup"
+        "state,isDraft,mergeable,headRefOid,statusCheckRollup"
       ],
       "stdout": {
+        "state": "OPEN",
+        "isDraft": true,
+        "mergeable": "MERGEABLE",
         "headRefOid": "1111111111111111111111111111111111111111",
         "statusCheckRollup": [
           {

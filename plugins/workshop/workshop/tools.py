@@ -2011,6 +2011,13 @@ class Tools:
     def merging(self, work: Path) -> bool:
         return subprocess.run(["git", "rev-parse", "--quiet", "--verify", "MERGE_HEAD"], cwd=work, capture_output=True).returncode == 0
 
+    def clashing(self, work: Path, commit: str) -> list[str]:
+        """The files a merge of a fetched commit would leave in conflict. The checkout isn't touched."""
+        done = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", commit], cwd=work, capture_output=True, text=True)
+        if done.returncode not in (0, 1):
+            raise ToolError(f"git merge-tree failed: {done.stderr.strip()}")
+        return done.stdout.splitlines()[1:]
+
     def merge_in(self, work: Path, commit: str) -> None:
         """Merges a commit that's been fetched into HEAD. One that fails leaves the checkout as it was."""
         if self.merging(work):  # before the abort below, which would throw that one away

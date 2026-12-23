@@ -153,6 +153,22 @@ class MergeIn(unittest.TestCase):
             Tools().merge_in(self.work, self.theirs)
         self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain"), Tools().merging(self.work)), (fix, "", False))
 
+    def test_the_files_that_clash_are_named_and_the_checkout_is_not_touched(self):
+        self.git("checkout", "-q", "theirs")
+        gone = self.commit("gone.txt", "base")
+        self.git("checkout", "-q", "main")
+        self.git("reset", "-q", "--hard", gone)
+        self.git("checkout", "-q", "theirs")
+        self.git("rm", "-q", "gone.txt")
+        self.git("commit", "-q", "-m", "deleted")
+        theirs = self.commit("a.txt", "theirs again")
+        self.git("checkout", "-q", "main")
+        self.commit("gone.txt", "edited")
+        head = self.commit("a.txt", "mine")
+        self.assertEqual(sorted(Tools().clashing(self.work, theirs)), ["a.txt", "gone.txt"])
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), (head, ""))
+        self.assertEqual(Tools().clashing(self.work, self.start), [])
+
     def test_a_merge_already_in_progress_is_left_alone(self):
         self.commit("a.txt", "fix")
         subprocess.run(["git", "merge", "theirs"], cwd=self.work, capture_output=True)
