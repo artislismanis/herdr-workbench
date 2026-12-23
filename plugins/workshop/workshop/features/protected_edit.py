@@ -47,7 +47,7 @@ def protected(path: str) -> bool:
     *folders, name = path.split("/")
     if {"", ".", "..", ".git"} & {*folders, name}:
         return False
-    return name == ".mcp.json" or ".claude" in folders and not f"/{path}".endswith("/.claude/settings.local.json")
+    return (name == ".mcp.json" or ".claude" in folders) and "/.claude/settings.local.json/" not in f"/{path}/"
 
 
 def _git(folder: str, *args: str, stdin: bytes = b"") -> str:

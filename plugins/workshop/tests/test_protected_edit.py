@@ -4,7 +4,9 @@ import isolation  # noqa: F401
 import contextlib
 import hashlib
 import io
+import itertools
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -114,6 +116,11 @@ class Checks(Edits):
             with self.subTest(path):
                 self.put(path, "x\n")
                 self.assertIn(f"touches `{path}`", self.why(edit(diff(SETTINGS, "{}", "[]") + diff(path, "x", "y"), SETTINGS, path)))
+
+    def test_a_folder_with_the_name_of_workshops_own_settings_is_refused(self):
+        for path in (".claude/settings.local.json/x", "web/.claude/settings.local.json/.mcp.json", ".claude/settings.local.json/.claude/x"):
+            with self.subTest(path):
+                self.assertIn(f"touches `{path}`", self.why(edit(added(path, "x"), path)))
 
     def test_both_names_of_a_rename_and_a_copy_are_checked(self):
         self.put(".claude/settings.local.json", "x\n")
@@ -536,6 +543,80 @@ class CutOff(Edits):
         outside.rename(self.work / ".claude")
         self.assertEqual(self.command(self.digest)[0], 0)
         self.applied_whole()
+
+
+class Killed(Edits):
+    """Workshop is killed partway through a yes, at each call that makes, moves or removes a file or a folder, or sets its mode."""
+
+    HOOKS = '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo hi"}]}]}}'
+    OLD = {SETTINGS: "{}\n", ".claude/a": "x\n", ".claude/gone/b.md": "x\n"}
+    NEW = {SETTINGS: f"{HOOKS}\n", ".claude/a/c.md": "one\n", ".mcp.json": "{}\n"}
+
+    def setUp(self):
+        super().setUp()
+        for path, text in self.OLD.items():
+            self.put(path, text)
+        gone = [f"diff --git a/{path} b/{path}\ndeleted file mode 100644\n--- a/{path}\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n" for path in (".claude/a", ".claude/gone/b.md")]
+        body = "".join([diff(SETTINGS, "{}", self.HOOKS), *gone, added(".claude/a/c.md", "one"), added(".mcp.json", "{}")])
+        self.digest = self.ask(edit(body, *{**self.OLD, **self.NEW})).edit_digest
+
+    def files(self):
+        return {name: path.read_text() for path in self.work.rglob("*") if path.is_file() and (name := path.relative_to(self.work).as_posix()).startswith((".claude/", ".mcp.json", "..mcp.json"))}
+
+    def killed_at(self, call):
+        """Whether the yes got as far as this call. It dies there, in a process of its own, with no clean-up."""
+        calls = 0
+
+        def counted(real):
+            def run(path, *args, **kwargs):
+                nonlocal calls
+                calls += str(self.root) in str(path)
+                if calls == call:
+                    os._exit(9)
+                return real(path, *args, **kwargs)
+            return run
+
+        child = os.fork()
+        if not child:
+            try:
+                with contextlib.ExitStack() as patches:
+                    for name in ("chmod", "mkdir", "replace", "rmdir", "unlink"):
+                        patches.enter_context(mock.patch.object(os, name, counted(getattr(os, name))))
+                    os._exit(self.command(self.digest)[0])
+            finally:
+                os._exit(1)
+        code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+        self.assertIn(code, (0, 9))
+        return code == 9
+
+    def test_after_a_kill_at_any_point_a_yes_finishes_it_and_a_note_tells_the_truth(self):
+        halves = 0
+        for call in itertools.count(1):
+            for then in ("yes", "note"):
+                with self.subTest(call=call, then=then):
+                    self.setUp()
+                    if not self.killed_at(call):
+                        self.assertEqual(self.files(), self.NEW)
+                        self.assertGreater(halves, 5)  # or the kills missed the write
+                        return
+                    left = self.files()
+                    halves += left not in (self.OLD, self.NEW)
+                    self.engine = self.fresh_engine()
+                    self.engine.person = True
+                    advance_all(self.engine)
+                    self.assertEqual(self.files(), left)
+                    run = self.now_run()
+                    if then == "note" and run.edit_digest:
+                        self.engine.answer(run, "No")
+                        now, told = self.files(), self.now_run().edit_told
+                        self.assertEqual(now, {path: text for path, text in left.items() if not path.endswith(".workshop")})
+                        changed = [path for path in {**self.OLD, **now} if now.get(path) != self.OLD.get(path)]
+                        self.assertEqual("no file changed" in told, not changed)
+                        self.assertEqual([path for path in changed if f"`{path}`" not in told], [])
+                        continue
+                    if run.edit_digest:
+                        self.assertEqual(self.command(run.edit_digest)[0], 0)
+                    self.assertEqual((self.files(), len(self.events("protected_edit_applied"))), (self.NEW, 1))
 
 
 class Other(Edits):

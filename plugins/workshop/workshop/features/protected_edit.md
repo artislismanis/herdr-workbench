@@ -2,7 +2,7 @@
 
 A protected file is any `.mcp.json` or any file in a `.claude` folder, however deep. An agent can't change one alone. It writes a diff and stops.
 
-You read the diff and decide. `.claude/settings.local.json` belongs to workshop, so no diff may touch it.
+You read the diff and decide. `.claude/settings.local.json` belongs to workshop. No diff can touch it or make a folder of that name.
 
 ### Answer the stop
 
@@ -37,8 +37,6 @@ Your yes is for the diff you saw. The yes carries one hash over every path, with
 
 Workshop also checks the fit again before it applies the diff. A diff that fails goes back to the agent with the reason.
 
-Asking for your yes can't stop every write. An agent runs as you. Where Claude Code lets it, a shell command can write these files. Check the PR for changes you gave no yes to.
-
 ### After a stop partway, workshop asks for your yes again
 
 If workshop stops partway through the write, the run still waits. The card says the edit may be half in place. Type `apply` again to finish it. No tick does that for you.
@@ -49,6 +47,17 @@ If workshop stops partway through the write, the run still waits. The card says 
 - Workshop writes each file as `.<name>.workshop` first, then swaps it in. It removes any such copy that a stop left. The log has the name of any copy it can't remove.
 - Where a write fails, workshop puts the old files back. The agent gets the reason.
 - Where the old files can't go back, the run waits with the reason. Clear the cause and type `apply` again.
+
+### What a yes can't promise
+
+The rest of this page holds against a bad diff. It also holds where workshop is killed partway through the write. It can't hold against an agent that runs its own code. That code runs as you, so it can:
+
+- Write a protected file by script. The run doesn't stop to ask you.
+- Fake your yes. A script can call `workshop apply-edit` the way the board does.
+- Edit the state workshop keeps for the run, such as its record of the diff.
+- Swap a folder for a link during the write. The new files then land outside the worktree.
+
+The [deny list](../../../../docs/reference/safety.md#safety) refuses agents `workshop apply-edit`. It matches the text of a command, so a script gets past it. Check the PR for changes you gave no yes to. The PR won't have files that landed outside the worktree.
 
 ### Your git setup can't change the diff
 
