@@ -16,7 +16,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import suite  # noqa: E402
-from workshop.__main__ import show_status  # noqa: E402
+from workshop.features.status import show_status  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import HUNG, Tools  # noqa: E402
 from test_board_scale import fake_engine  # noqa: E402

@@ -13,12 +13,13 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from workshop import __main__ as cli  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop.features.status import show_status  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
 from fakes import FakeSource, FakeThrottle, FakeTools, OnAPr, to_draft  # noqa: E402
 
 PR = "https://example.test/o/r/pull/9"
@@ -164,8 +165,8 @@ class OnRealGit(Case):
                 self.assertEqual(("kept     r/7 workshop/7: it moved after the check" in text, "r/7" in data), (listed, listed))
 
     def status(self, as_json=False):
-        with mock.patch.object(self.engine.throttle, "hold_new", lambda active: "", create=True), mock.patch.object(cli, "your_pile", return_value=""), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)}), contextlib.redirect_stdout(io.StringIO()) as out:
-            cli.show_status(self.engine, {}, as_json)
+        with mock.patch.object(self.engine.throttle, "hold_new", lambda active: "", create=True), cli_patch("your_pile", return_value=""), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)}), contextlib.redirect_stdout(io.StringIO()) as out:
+            show_status(self.engine, {}, as_json)
         return out.getvalue()
 
     def test_a_branch_checked_out_elsewhere_after_the_check_stays(self):
@@ -375,8 +376,8 @@ class Dropping(Case):
         self.stopped("review", status="done", worktree=str(self.tools.work))
         why = f"{self.tools.work}: workshop/7 has 2 commits that aren't on main or in a merged PR"
         for as_json in (True, False):
-            with self.subTest(as_json=as_json), mock.patch.object(self.engine.throttle, "hold_new", lambda active: "", create=True), mock.patch.object(cli, "your_pile", return_value=""), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)}), contextlib.redirect_stdout(io.StringIO()) as out:
-                cli.show_status(self.engine, {}, as_json)
+            with self.subTest(as_json=as_json), mock.patch.object(self.engine.throttle, "hold_new", lambda active: "", create=True), cli_patch("your_pile", return_value=""), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)}), contextlib.redirect_stdout(io.StringIO()) as out:
+                show_status(self.engine, {}, as_json)
             if as_json:
                 self.assertEqual(json.loads(out.getvalue())["kept"], {"r/7": why, "r/old": f"{self.tools.work}: dropped before workshop recorded why"})
             else:
@@ -452,8 +453,8 @@ class Unpushed(OnAPr):
         run = self.reply(2)
         ref, line = f"r/{run.key}", "2 commits on their-branch aren't pushed."
         for as_json in (True, False):
-            with self.subTest(as_json=as_json), mock.patch.object(self.engine.throttle, "hold_new", lambda active: "", create=True), mock.patch.object(cli, "your_pile", return_value=""), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)}), contextlib.redirect_stdout(io.StringIO()) as out:
-                cli.show_status(self.engine, {}, as_json)
+            with self.subTest(as_json=as_json), mock.patch.object(self.engine.throttle, "hold_new", lambda active: "", create=True), cli_patch("your_pile", return_value=""), mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root)}), contextlib.redirect_stdout(io.StringIO()) as out:
+                show_status(self.engine, {}, as_json)
             if as_json:
                 self.assertEqual(json.loads(out.getvalue())["unpushed"], {ref: line})
             else:

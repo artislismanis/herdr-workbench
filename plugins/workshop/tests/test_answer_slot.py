@@ -8,7 +8,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.__main__ import show_status  # noqa: E402
+from workshop.features.status import show_status  # noqa: E402
 from workshop.launch import bad_liveness, running, state_root  # noqa: E402
 from workshop.boardview import doing  # noqa: E402
 from workshop.tick import resume_answers, set_room, tick  # noqa: E402
