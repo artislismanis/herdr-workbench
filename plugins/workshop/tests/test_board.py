@@ -593,6 +593,15 @@ class PRs(unittest.TestCase):
         self.assertEqual(next(span for span in theirs.spans if "them" in span.text).style, theirs.spans[1].style)
         self.assertNotEqual(mine.spans[1].style, theirs.spans[1].style)
 
+    def test_long_names_cut_the_title_and_keep_the_age_and_ci_dot(self):
+        url = "https://github.com/o/herdr-workshop/pull/1112"
+        found = run("1099", "done", pr=url)
+        found.repo = "herdr-workshop"
+        row = next(line for line in deliveries([found], [], lambda r: "T" * 90, 56) if line.run)
+        self.assertIn("herdr-workshop/1099 #1112", row.text)
+        self.assertLessEqual(columns(row.text), 54)
+        self.assertEqual(row.spans[-1].text, "●")
+
     def test_a_row_is_mark_status_pr_title_author_ci(self):
         row = self.rows(pr(state="comments to address", mine=True))[0]
         self.assertRegex(row.text, r"^ ⌕ respond    r#7 A change +you +0s ●$")

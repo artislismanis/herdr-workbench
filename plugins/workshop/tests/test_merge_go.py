@@ -4,12 +4,13 @@ import shutil
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.tools import Uncompared  # noqa: E402
 from workshop.engine_base import CI_SETTLE, DROPPED, MERGING, UPDATES  # noqa: E402
-from workshop.merging import finish_merges, fix_first  # noqa: E402
+from workshop.merging import finish_merges, fix_first, merge, merge_listed  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
@@ -276,3 +277,78 @@ class GoEnds(Case):
         held = json.loads((lister / "merge-heads.json").read_text(encoding="utf-8"))
         self.assertEqual(held["held"][URL], "DE-1 was rejected and is back at work")  # so merge_listed merges nothing on the old go
         self.assertEqual(self.engine.store.read(DROPPED)[URL]["told"], False)  # the tick answers it, as the engine can't call merge_listed
+
+
+class LeftDraft(Case):
+    """Your go takes a draft out of draft first, so one that then merges nothing goes back: docs/how-to/deploy.md, "Drafts"."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg = {"repos": {"repo": {"merge": "admin", "path": str(self.root)}}}
+        self.tools.pr = {"isDraft": True, "baseRefName": "main", "reviewDecision": ""}
+        self.tools.heads, self.tools.ci_head, self.tools.ci = ["a1"], "a1", [{"name": "ci", "state": "SUCCESS", "link": ""}]
+        self.tools.required, self.tools.open_threads = ("ci",), lambda url: 0
+        self.tools.drafted, self.merged = "", []
+        self.engine.person, self.engine.wait = True, lambda seconds: None
+        self.tools.merge = lambda url, admin, sha: self.merged.append(sha)
+        self.tools.mark_ready = self.leave_draft
+        self.starts = []  # the checks that leaving draft starts
+        patch = cli_patch("repo_of", return_value=("repo", "9"))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def leave_draft(self, work, url):
+        self.tools.pr["isDraft"] = False
+        self.tools.ci = self.tools.ci + self.starts
+
+    def refused(self, why):
+        with self.assertRaisesRegex(ToolError, why) as caught:
+            merge(self.engine, self.cfg, URL)
+        self.assertEqual(self.merged, [])
+        return str(caught.exception)
+
+    def test_a_clash_puts_the_pr_back_to_draft(self):
+        self.tools.stale, self.tools.mergeable = 1, "CONFLICTING"
+        self.refused("conflicts with main")
+        self.assertEqual(self.tools.drafted, URL)
+
+    def test_a_refusal_of_github_at_the_merge_puts_it_back(self):
+        self.tools.merge = mock.Mock(side_effect=ToolError("Pull request is not mergeable"))
+        self.refused("not mergeable")
+        self.assertEqual(self.tools.drafted, URL)
+
+    def test_a_refused_pr_that_was_ready_stays_ready(self):
+        self.tools.pr["isDraft"] = False
+        self.tools.stale, self.tools.mergeable = 1, "CONFLICTING"
+        self.refused("conflicts with main")
+        self.assertEqual(self.tools.drafted, "")
+
+    def test_a_merged_draft_is_not_put_back(self):
+        merge(self.engine, self.cfg, URL)
+        self.assertEqual((self.merged, self.tools.drafted), (["a1"], ""))
+
+    def test_a_failure_to_put_it_back_is_said_with_the_refusal(self):
+        self.tools.stale, self.tools.mergeable = 1, "CONFLICTING"
+        self.tools.mark_draft = mock.Mock(side_effect=ToolError("no rights"))
+        self.assertIn("It couldn't be put back to draft: no rights", self.refused("conflicts with main"))
+
+    def test_a_listed_pr_that_is_refused_after_its_wait_goes_back(self):
+        lister = self.engine.start("repo", "DE-0", self.root, "main", to_draft(), self.source)
+        folder = self.engine.store.files(lister)
+        (folder / "merges.md").write_text(f"{URL}\n", encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({URL: "a1"}), encoding="utf-8")
+        self.engine.store.write(MERGING, {URL: {"approved": "a1", "from": "a1", "base": "b1", "branch": "main", "checks": ["ci"], "since": self.now - CI_SETTLE - 1, "rounds": 0, "run": "repo/DE-0", "ready": True, "drafted": True}})
+        self.tools.pr["isDraft"], self.tools.stale, self.tools.mergeable = False, 1, "CONFLICTING"
+        self.engine.answer, self.tools.approve = mock.Mock(), lambda url, body: None
+        self.assertIn("conflicts with main", merge_listed(self.engine, self.cfg, lister, URL))
+        self.assertEqual(self.tools.drafted, URL)
+
+    def test_a_saved_merge_that_gives_up_puts_it_back(self):
+        self.starts = [{"name": "evals", "state": "IN_PROGRESS", "link": ""}]
+        merge(self.engine, self.cfg, URL)
+        self.assertEqual((self.engine.store.read(MERGING)[URL]["drafted"], self.tools.drafted), (True, ""))
+        self.tools.ci = [{"name": "evals", "state": "FAILURE", "link": ""}]
+        self.now += CI_SETTLE + 1
+        finish_merges(self.engine, self.cfg)
+        self.assertIn("Checks failed after it was marked ready", self.engine.store.read(DROPPED)[URL]["why"])
+        self.assertEqual(self.tools.drafted, URL)

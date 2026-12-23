@@ -2507,7 +2507,7 @@ class Tools:
         """work may be None where pr is a URL, which names its repo."""
         run("gh", "pr", "ready", pr, cwd=work)
 
-    def mark_draft(self, work: Path, pr: str) -> None:
+    def mark_draft(self, work: Path | None, pr: str) -> None:
         run("gh", "pr", "ready", pr, "--undo", cwd=work)
 
     def edit_pr(self, work: Path, pr: str, title: str, body: str) -> None:
