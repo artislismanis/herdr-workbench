@@ -62,8 +62,8 @@ class Premise:
         if not run.premise_base:  # not retaken on a rule's retry, which would hide an edit made before it
             work = Path(run.worktree)
             run.premise_base = [self.tools.head(work), self.tools.snapshot(work)]
-        sender = run.sent_back and run.pipeline["steps"][run.index_of(run.sent_back)]
-        where = f"`{self._report(run, sender)}`" if sender else f"the reports in `{self.store.files(run)}`"
+        senders = self._senders(run)
+        where = " and ".join(f"`{self._report(run, one)}`" for one in senders) if senders else f"the reports in `{self.store.files(run)}`"
         text = contract_text("premise-reset.md")
         for mark, value in {"{first}": failed[-2]["premise"], "{second}": failed[-1]["premise"]}.items():
             text = text.replace(mark, value or "(none given)")
@@ -135,14 +135,19 @@ class Premise:
         if not self._fixing(run, step):
             return
         path, key = self._premise_file(run), step["id"]
-        run.premises.setdefault(key, []).append({"sender": (run.prompted_with[1:2] or [""])[0], "premise": self._stated(run)[0]})
+        run.premises.setdefault(key, []).append({"sender": " ".join(run.sent_by((run.prompted_with[1:2] or [""])[0])), "premise": self._stated(run)[0]})
         if path.exists():
             earlier = len(list(path.parent.glob(f"premise-{key}-*.md")))
             path.rename(path.with_name(f"premise-{key}-{earlier + 1}.md"))
 
     def _check_passed(self, run: Run, step_id: str) -> None:
         """The fixes this step sent back for worked, so they no longer count as failed."""
-        run.premises = {key: [a for a in attempts if a["sender"] != step_id] for key, attempts in run.premises.items()}
+        def left(attempt: dict[str, str]) -> list[dict[str, str]]:
+            """An attempt that two steps sent back for counts until both have passed."""
+            others = " ".join(name for name in attempt["sender"].split() if name != step_id)
+            return [attempt | {"sender": others}] if others or not attempt["sender"] else []
+
+        run.premises = {key: [kept for a in attempts for kept in left(a)] for key, attempts in run.premises.items()}
 
     def _new_guidance(self, run: Run) -> None:
         """A person's words are a new premise, so the loop starts again."""

@@ -1,0 +1,218 @@
+import isolation  # noqa: F401
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from workshop import lead, profiles  # noqa: E402
+from workshop.engine import Engine  # noqa: E402
+from workshop.proof import disputed  # noqa: E402
+from workshop.store import Store  # noqa: E402
+from fakes import FakeSource, FakeThrottle, FakeTools  # noqa: E402
+
+SAW = {"ai-review": ["a.py"], "security": ["b.py"]}
+
+
+class Tools(FakeTools):
+    """Each reviewer reviewed its own file, and `fixed` is what each build changes. A tree is named `<build>.<snapshot>`."""
+
+    def __init__(self, root):
+        super().__init__(root)
+        self.saw, self.fixed, self.build = {}, [], 0
+
+    def snapshot(self, work):
+        self.snapshots += 1
+        return f"{self.build}.{self.snapshots}"
+
+    def touched(self, work, before, after):
+        if before == "abc123":
+            return self.saw.get(after, [])
+        return [] if before.split(".")[0] == after.split(".")[0] else self.fixed
+
+
+def report(verdict, finding=""):
+    return f"## Findings\n\n{finding}\n\nVERDICT: {verdict}\n"
+
+
+PASS = report("PASS")
+BLOCKS = report("CHANGES_NEEDED", "### F1 blocking: A fault\n\nIn a.py:3.")
+INJECTS = report("CHANGES_NEEDED", "### F1 blocking: An injection\n\nIn b.py:3.")
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.tools, self.source = Tools(self.root), FakeSource()
+        self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
+        by = {s["id"]: s for s in profiles.build("M-medium", profiles.shipped()["M-medium"])["steps"]}
+        later = {"id": "qa", "kind": "agent", "prompt": "implement.md", "verdict": ["PASS", "FAILED"], "then": {"FAILED": {"goto": "implement", "max": 2, "prompt": "fix.md"}}}
+        steps = [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"], later]
+        self.run = self.engine.start("r", "1", self.root, "main", {"name": "x", "steps": steps}, self.source)
+        self.files = self.engine.store.files(self.run)
+
+    def at(self):
+        return self.run.current["id"]
+
+    def finish(self, text="Done\n"):
+        step = self.at()
+        if step in SAW:
+            self.tools.saw[self.run.checking] = SAW[step]
+        self.tools.build += step == "implement"
+        (self.files / f"{step}.md").write_text(text)
+        self.tools.statuses[self.run.step_agent or self.run.agent] = "idle"
+        self.run = self.engine.advance(self.run)
+        if step == "implement" and self.run.status == "running" and self.at() == step:
+            self.finish(text)  # a second send-back asks for a design note first
+
+    def through(self, *texts):
+        for text in texts:
+            self.finish(text)
+
+    def count(self, step):
+        return len(list(self.files.glob(f"prompt-{step}-*.md")))
+
+    def sent(self, step):
+        return (self.files / f"prompt-{step}-{self.count(step)}.md").read_text()
+
+
+class OneRound(Case):
+    def test_security_reads_what_ai_review_blocked_before_anything_goes_back(self):
+        self.finish()
+        self.assertIn("CHANGES_NEEDED: goes on to security, which reads before", (self.files / "where.md").read_text())
+        self.finish(BLOCKS)
+        self.assertEqual((self.at(), self.count("implement")), ("security", 1))
+        self.assertIn("PASS: leads to what ai-review asked for", (self.files / "where.md").read_text())
+        self.finish(INJECTS)
+        self.assertEqual((self.at(), self.count("implement"), self.run.rounds), ("implement", 2, 1))
+        for name in ("ai-review.md", "security.md", "F1 from security"):
+            self.assertIn(name, self.sent("implement"))
+        self.assertIn("Sent back by ai-review and security", (self.files / "where.md").read_text())
+        self.assertEqual([e["by"] for e in self.engine.store.events(self.run) if e["type"] == "sent_back"], ["ai-review"])
+
+    def test_a_reviewer_left_out_catches_up_once_the_other_passes(self):
+        self.through("Done\n", BLOCKS, PASS)
+        first_saw = self.run.seen_by["security"]
+        self.tools.fixed = ["a.py"]
+        self.finish()
+        self.finish(BLOCKS)
+        self.assertEqual((self.at(), self.count("security")), ("implement", 1))
+        self.finish()
+        self.finish(PASS)
+        self.assertEqual(self.at(), "security")
+        self.assertIn(f"git diff {first_saw} ", self.sent("security"))
+        self.finish(PASS)
+        self.assertEqual(self.at(), "qa")
+
+    def test_a_passed_reviewer_reads_again_where_its_files_changed(self):
+        self.through("Done\n", PASS, INJECTS)
+        self.assertIn("security.md", self.sent("implement"))  # one blocking reviewer is named alone
+        self.assertNotIn("asked for changes too", self.sent("implement"))
+        self.tools.fixed = ["a.py"]
+        self.finish()
+        self.assertEqual((self.at(), self.count("ai-review")), ("ai-review", 2))
+        self.finish(PASS)
+        self.assertEqual(self.at(), "security")
+
+    def test_a_blocking_reviewer_reads_again_where_no_file_changed(self):
+        self.through("Done\n", PASS, INJECTS, "## Disputed\n\n- F1 from security: it's quoted\n")
+        self.assertEqual((self.at(), self.count("ai-review"), self.count("security")), ("security", 1, 2))
+
+    def test_a_fix_qa_asked_for_is_read_by_both_before_qa(self):
+        self.through("Done\n", PASS, PASS, report("FAILED"))
+        self.tools.fixed = ["b.py"]
+        self.finish()
+        self.assertEqual((self.at(), self.count("ai-review")), ("security", 1))
+        self.finish(PASS)
+        self.assertEqual(self.at(), "ai-review")
+        self.finish(PASS)
+        self.assertEqual((self.at(), self.count("security")), ("qa", 2))  # and both passing goes on
+
+
+class Stops(Case):
+    def test_needs_you_stops_after_security_and_an_answer_reads_ai_review_alone(self):
+        self.through("Done\n", report("NEEDS_YOU", "### F1 needs you: A call"))
+        self.assertEqual(self.at(), "security")
+        self.finish(PASS)
+        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+        self.run = self.engine.answer(self.run, "Keep it")
+        self.assertEqual((self.at(), self.count("ai-review")), ("ai-review", 2))
+        self.finish(PASS)
+        self.assertEqual((self.at(), self.count("security")), ("qa", 1))
+
+    def cap(self):
+        self.tools.fixed = ["a.py", "b.py"]
+        self.through("Done\n", BLOCKS, PASS, "Done\n", BLOCKS, PASS, "Done\n", BLOCKS)
+        self.assertEqual((self.run.status, self.at()), ("running", "security"))
+        self.finish(INJECTS)
+        self.assertEqual((self.run.status, self.at()), ("parked", "ai-review"))
+        self.assertIn("ai-review still says CHANGES_NEEDED after 2 rounds.", self.run.reason)
+
+    def test_a_pass_at_a_cap_sends_back_the_other_findings_without_another_read(self):
+        self.cap()
+        reads = self.count("security")
+        self.run = self.engine.accept(self.run)
+        self.assertEqual((self.at(), self.count("security")), ("implement", reads))
+        self.assertNotIn("ai-review.md", self.sent("implement"))
+        self.assertIn("security.md", self.sent("implement"))
+        self.tools.fixed = []
+        self.finish()
+        self.assertEqual((self.at(), self.count("ai-review")), ("security", 3))
+
+    def test_a_rethink_at_a_cap_lists_the_findings_of_both(self):
+        self.cap()
+        self.run = self.engine.rethink(self.run)
+        self.assertIn("- F1: A fault", self.sent("implement"))
+        self.assertIn("- F1 from security: An injection", self.sent("implement"))
+
+    def test_the_leads_note_at_a_cap_lists_the_findings_of_security(self):
+        self.cap()
+        with mock.patch.object(lead, "judge_stop", return_value={"retry": True, "why": "clear"}):
+            seen = lead.consult_capped(self.engine, self.run, {})
+        self.assertIn("- F1 from security: An injection", seen["note"])
+
+
+class Kept(Case):
+    TESTED = report("CHANGES_NEEDED", "### F1 blocking: A fault\n\nTest: t.Case.test\nFiles: tests/t.py")
+
+    def test_the_tests_of_ai_review_outlast_the_read_of_security(self):
+        self.run.commands = {"test": "run $TEST"}
+        self.tools.proof_trees = ["read"]
+        self.finish()
+        copy = self.files / "finding-tests/F1/tests/t.py"
+        copy.parent.mkdir(parents=True)
+        copy.write_text("test")
+        self.tools.read_file = lambda path: path.read_text() if path.exists() else None
+        self.through(self.TESTED, PASS)
+        self.assertIn("TEST=t.Case.test", self.sent("implement"))
+
+    def test_a_dispute_of_securitys_finding_leaves_the_test_of_ai_review_on(self):
+        said = "## Disputed\n\n- F1 from security: no\n- F2 from ai-review: no\n- F3: no\n"
+        self.assertEqual(disputed(said, self.run.pipeline["steps"]), {"F2", "F3"})
+
+    def test_a_round_from_both_counts_as_one_failed_fix_for_each(self):
+        self.through("Done\n", BLOCKS, INJECTS, "Done\n")
+        self.assertEqual([a["sender"] for a in self.run.premises["implement"]], ["ai-review security"])
+        self.tools.fixed = ["a.py"]
+        self.engine._check_passed(self.run, "ai-review")
+        self.assertEqual([a["sender"] for a in self.run.premises["implement"]], ["security"])
+        self.engine._check_passed(self.run, "security")
+        self.assertEqual(self.run.premises["implement"], [])
+
+
+    def test_a_run_saved_before_the_update_goes_back_straight_from_ai_review(self):
+        saved = self.engine.store.path("r", "1")
+        data = json.loads(saved.read_text())
+        for name in ("together", "reads", "senders"):
+            del data[name]
+        saved.write_text(json.dumps(data))
+        self.run = self.engine.store.load("r", "1")
+        self.through("Done\n", BLOCKS)
+        self.assertEqual((self.at(), self.count("security")), ("implement", 0))
+
+
+if __name__ == "__main__":
+    unittest.main()

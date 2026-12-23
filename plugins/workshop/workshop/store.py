@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .events import check
+from .pipeline import read_together
 
 ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
@@ -55,6 +56,9 @@ class Run:
     next_prompt: str = ""
     brief_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
+    together: bool = False  # `security` reads before `ai-review` sends anything back. False for a run begun before that
+    reads: dict[str, list[str]] = field(default_factory=dict)  # by reviewer's step id, the [tree, verdict] of its last read, until the findings go back
+    senders: list[str] = field(default_factory=list)  # the steps the last send-back came from, the one in `sent_back` first
     heed_note: bool = False  # you sent the work back to a step you chose, so prompts point at your note until an agent's step passes
     loops: dict[str, int] = field(default_factory=dict)
     arms: dict[str, dict[str, Any]] = field(default_factory=dict)  # by step id, the arm, model and share of its trial
@@ -251,6 +255,14 @@ class Run:
 
     def index_of(self, step_id: str) -> int:
         return [s["id"] for s in self.pipeline["steps"]].index(step_id)
+
+    def reviewers(self) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """The two reviewers this run sends back as one, where it does."""
+        return read_together(self.pipeline["steps"]) if self.together else None
+
+    def sent_by(self, step_id: str) -> list[str]:
+        """Every step that sent work back with `step_id`, which is first."""
+        return self.senders if step_id and self.senders[:1] == [step_id] else [step_id] if step_id else []
 
     def kept(self) -> list[str]:
         """The steps that have run: `ran`, or for a run saved before it was kept, the steps before this one and up to the furthest that sent one back."""

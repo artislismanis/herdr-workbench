@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from . import app_evidence, learn, workstreams
-from .pipeline import EFFORT, contract_text
+from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import criteria
 from .review import section
 from .shell import ToolError
@@ -252,11 +252,6 @@ def _at_cap(run: Any) -> bool:
     """Whether a review that sorts its findings stopped for want of rounds."""
     step = run.current or {}
     return run.status == "parked" and _sorts_findings(step) and bool(CAPPED.match(run.reason)) and run.reason.startswith(step["id"])
-
-
-def _is_security(step: dict[str, Any]) -> bool:
-    """Workshop's own security step. A repo's own may use the same prompt name, and there's no knowing the shape of its report."""
-    return step.get("id") == "security" and step.get("prompt") == "security.md" and not step.get("own")
 
 
 def _review_files(step: dict[str, Any]) -> tuple[str, str]:

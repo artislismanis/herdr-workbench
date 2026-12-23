@@ -33,6 +33,11 @@ PARKS = "parks the run, and a person decides"
 
 def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | None) -> str:
     """Where one result of a step goes, as `_follow` takes it, and as the other kinds of step take it with no rule."""
+    pair = run.reviewers()
+    if rule and pair and step["id"] == pair[0]["id"]:
+        return f"goes on to {pair[1]['id']}, which reads before anything goes back or stops"
+    if pair and step["id"] == pair[1]["id"] and rule is None and run.reads.get(pair[0]["id"], ["", ""])[1] in pair[0].get("then", {}):
+        return f"leads to what {pair[0]['id']} asked for, which is still held"
     if rule is None:
         stops = step["kind"] in FAILS or (step["kind"] == "command" and verdict == "FAILED")  # these park where an agent's verdict goes on
         return PARKS if stops else f"goes on to {_next(run, run.step)}"
@@ -73,7 +78,7 @@ def _sent_back(run: Run) -> str:
     sender = senders[0]
     rule = next((r for s in senders for r in s.get("then", {}).values() if r.get("goto") == run.reworking[1] and "max" in r), None)  # a clash fix adds a second `qa`
     done = int(run.reworking[2]) if len(run.reworking) > 2 and run.reworking[2] else run.loops.get(sender["id"], 0)  # kept with the sender, as a person stepping in clears the count
-    return f"Sent back by {sender['id']}" + (f", round {done} of {rule['max']}" if rule and done else "") + "."
+    return f"Sent back by {' and '.join(run.sent_by(sender['id']))}" + (f", round {done} of {rule['max']}" if rule and done else "") + "."
 
 
 def state(run: Run) -> str:

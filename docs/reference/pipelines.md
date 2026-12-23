@@ -45,6 +45,22 @@ A delivery doesn't run `ticket` as it is, unless the repo sets `pipeline`. It ru
 | L-medium | `ticket` + `security`, and [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) after `tasks` | opus high / opus medium / sonnet high | 3 | 30 |
 | L-high | `ticket` + `security`, your approval after `tasks`, then [hidden acceptance tests](../how-to/change-a-pipeline.md#changing-how-a-step-works) | opus xhigh / opus high / opus high | 3 | 50 |
 
+Where `security` comes straight after `ai-review`, both read before anything goes back to `implement`. Both must be the steps workshop ships. Both must send work back to the same step.
+
+- `security` reads whatever `ai-review` says. Any `blocking` finding then sends the work back once, with both reports.
+- After a fix, a reviewer reads again if it had `blocking` findings or the fix changed a file it reviewed. One that passed and was left out reads once nothing else is left to send back. The run goes on only when both have passed.
+- A stop, `NEEDS_YOU` or the cap on rounds, comes after the other has read. `workshop pass` passes only the reviewer it stopped at.
+- A round from both counts as one failed fix for each. `workshop rethink` and the lead agent list the findings of both.
+- A run that began before this order keeps the one it began with.
+
+Where `security` comes straight after `ai-review`, both read before anything goes back to `implement`. Both must be the steps workshop ships. Both must send work back to the same step.
+
+- `security` reads whatever `ai-review` says. Any `blocking` finding then sends the work back once, with both reports.
+- After a fix, a reviewer reads again if it had `blocking` findings or the fix changed a file it reviewed. One that passed and was left out reads once nothing else is left to send back. The run goes on only when both have passed.
+- A stop, such as `NEEDS_YOU` or the cap on rounds, comes after the other has read. `workshop pass` passes only the reviewer it stopped at.
+- A round from both counts as one failed fix for each. `workshop rethink` and the lead agent list the findings of both.
+- A run that began before this order keeps the one it began with.
+
 `security` is a second reviewer, run after `ai-review` in every medium and high cell, on `opus` at `high`. It looks for security faults alone, marks each finding `blocking`, `note` or `pre-existing`, and sends the work back to `implement` for a `blocking` one. Its findings are handled like [`ai-review`'s](#pipelines): a new `blocking` one is checked, each gets its outcome in `findings.json`, hunk shows its notes marked `security:`, and the handover lists its `pre-existing` and `note` findings. Its report is `security.md` in the run's folder. Its later rounds read `git diff {since} {now}` through `security-re-review.md`, as `ai-review` does through `ai-re-review.md`. In the high cells, it and `ai-review` are also held to the [high-risk rubric](../how-to/change-a-pipeline.md#changing-how-a-step-works), and `ai-review` runs on `opus`: elsewhere it runs on `sonnet`, which found as much as `opus` in the `ai-review` evals at a third of the cost, though those evals can't yet tell them apart on harder bugs.
 
 Before the agent starts, workshop runs three scanners over copies of the changed files. That takes in uncommitted and new files.

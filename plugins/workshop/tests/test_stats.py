@@ -54,8 +54,22 @@ def acted(key, day, hour, minute=0, what="approve", step="tasks-ok"):
     return at("intervened", key, day, hour, minute, what=what, step=step)
 
 
-DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "analysis", "sent_back", "send_back_causes", "send_backs_per_merged", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review", "board", "free_slots", "denied", "clashes", "soft_limit_by_step", "design_note"}
+DATA = {"tickets_finished", "first_pass", "first_pass_machine", "cost_per_ticket", "rounds_per_ticket", "analysis", "sent_back", "send_back_causes", "send_backs_per_merged", "interventions", "retried_by_rule", "stops", "by_step", "by_model", "by_repo", "by_ticket", "merged_without_approval", "watch_calls", "findings", "corrections", "scores", "risk_review", "board", "free_slots", "denied", "clashes", "soft_limit_by_step", "design_note", "security_rounds"}
 ROWS = {"rounds", "tokens_in", "tokens_out", "minutes", "usd", "unpriced"}
+
+
+class SecurityRounds(unittest.TestCase):
+    def test_the_rounds_security_alone_caused_are_counted_before_and_after(self):
+        def ended(key, **fields):
+            return {"repo": "a", "key": key, "type": "step", "step": "security", "state": "done", **fields}
+
+        def claim(key):
+            return {"repo": "a", "key": key, "type": "claimed"}
+
+        log = [claim("1"), ended("1"), back("1", "security", "CHANGES_NEEDED"), ended("1"), claim("1"), ended("1", together=True), back("1", "ai-review", "CHANGES_NEEDED"), claim("2"), ended("2", together=True), back("2", "security", "CHANGES_NEEDED"), spent("1", "security")]
+        self.assertEqual(stats_data(log)["security_rounds"], {"before": {"runs": 1, "rounds": 1, "per_run": 1.0}, "after": {"runs": 2, "rounds": 1, "per_run": 0.5}})
+        self.assertIn("  after: 0.50 (1 over 2 runs)", stats(log))
+        self.assertEqual(stats_data([])["security_rounds"]["after"], {"runs": 0, "rounds": 0, "per_run": None})
 
 
 class Corrections(unittest.TestCase):

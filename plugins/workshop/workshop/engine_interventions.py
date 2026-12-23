@@ -12,6 +12,7 @@ from .findings import FILE as FINDINGS
 from .pipeline import blocks
 from .review import proposed_places, verdicts
 from .shell import Unanswered
+from .pipeline import is_security as _is_security
 from .store import Run, run_fields
 
 
@@ -264,7 +265,8 @@ class Interventions:
         if _sorts_findings(step):
             try:
                 self._record_findings(run, step, "waved", note or "passed by hand", theirs=note)
-                self._forget_tests(run)
+                if not (self._paired(run, step) and _is_security(step)):
+                    self._forget_tests(run)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
         self._keep_guidance(run, note)
@@ -276,6 +278,16 @@ class Interventions:
             self._sign_off(run, step)
             run.phase = ""
             self._step_done(run, step, report, verdict)
+        elif self._paired(run, step):  # the other's findings still go back, so the next step isn't always next
+            try:
+                tree = self.tools.snapshot(Path(run.worktree))
+                run.seen_by[step["id"]], run.reads[step["id"]] = tree, [tree, "PASS"]
+                self._check_passed(run, step["id"])  # or its failed fixes hold back the next one
+                self._route_reviews(run)
+            except (Park, *STOPS) as stop:
+                self._park(run, str(stop))
+                self.save(run)
+                return run
         else:
             if step["id"] == OUTLINE and self._agreed(run, step):  # its sub-topics still need their steps
                 try:
@@ -525,6 +537,8 @@ class Interventions:
         if any(s.get("again") for s in later):
             run.reviewed = run.checking = ""
             run.seen_by.clear()
+            run.reads.clear()
+            run.senders = []
         # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
@@ -721,6 +735,7 @@ class Interventions:
         self._check(run, "rethink")
         step = run.current
         listed = self._tried(run, step)[0] if self._report(run, step).exists() else []
+        listed += [f"- {one['id']}: {one['summary']}" for one in self._held_blocking(run, step["id"])]
         (self.store.files(run) / RETHINK_OPEN).write_text("\n".join(listed) or "None is left open.", encoding="utf-8")
         return self._send_back(run, note, "implement", stopped=True, prompt=RETHINK, what="rethink")
 

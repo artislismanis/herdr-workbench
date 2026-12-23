@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
-from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
+from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _review_files, _risk_line, hidden_notes
+from .pipeline import is_security as _is_security
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source
 from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts

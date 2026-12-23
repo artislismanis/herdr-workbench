@@ -802,6 +802,7 @@ class SecurityFindings(unittest.TestCase):
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: 1000.0)
         by = {s["id"]: s for s in profiles.build("S-medium", profiles.shipped()["S-medium"])["steps"]}
         self.security = by["security"]
+        self.tools.tree, self.tools.touched_files = "tree0", ["a.py"]  # each build changes a file both reviewed
         pipeline = {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}, by["ai-review"], by["security"]]}
         self.run = self.engine.start("r", "1", self.root, "main", pipeline, self.source)
 
@@ -809,6 +810,8 @@ class SecurityFindings(unittest.TestCase):
         return self.engine.store.files(self.run)
 
     def finish(self, step, text):
+        if step == "implement":
+            self.tools.tree = f"tree{len(self.tools.prompts)}"
         (self.files() / f"{step}.md").write_text(text)
         self.tools.statuses[self.run.step_agent or self.run.agent] = "idle"
         self.run = self.engine.advance(self.run)
@@ -939,9 +942,9 @@ class RoundCap(unittest.TestCase):
     def stop(self, step):
         for _ in range(3):
             self.finish("implement", "Done\n")
-            if step == "security":
-                self.finish("ai-review", "## Findings\n\nVERDICT: PASS\n")
-            self.finish(step, "## Findings\n\n### F1 blocking: An injection\n\nIn a.py:3.\n\nVERDICT: CHANGES_NEEDED\n")
+            while self.run.status == "running" and (now := self.run.current["id"]) != "implement":
+                said = "### F1 blocking: An injection\n\nIn a.py:3.\n\nVERDICT: CHANGES_NEEDED" if now == step else "VERDICT: PASS"
+                self.finish(now, f"## Findings\n\n{said}\n")
 
     def test_each_reviewer_stops_at_round_three_with_the_rethink_first(self):
         for step in ("ai-review", "security"):

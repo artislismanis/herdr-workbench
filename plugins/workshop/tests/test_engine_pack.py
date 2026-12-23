@@ -58,7 +58,9 @@ class Delivery(Prompts):
         self.finish("implement", "Done\n")
         self.finish("ai-review")
         self.finish("security", "## Findings\n\n### F1 blocking: An injection\n\nIn a.py:3.\n\nVERDICT: CHANGES_NEEDED\n")
+        self.tools.touched_files = ["a.py"]  # the fix changes a file `ai-review` reviewed
         self.finish("implement", "Done\n")
+        self.tools.touched_files = []  # and nothing changes between the two reads
 
     def test_every_round_of_ai_review_and_security_gets_its_own_diff(self):
         self.start()
@@ -125,6 +127,7 @@ class Delivery(Prompts):
         self.tools.replies = ["F1 | KEEP | real"]
         self.finish("implement", "Done\n")
         self.finish("ai-review", "## Findings\n\n### F1 blocking: wrong\n\nVERDICT: CHANGES_NEEDED\n")
+        self.finish("security")
         self.tools.pack_fails = ToolError("git went away")
         self.finish("implement", "Done\n")
         self.assertEqual((self.run.current["id"], self.run.status), ("ai-review", "running"))
