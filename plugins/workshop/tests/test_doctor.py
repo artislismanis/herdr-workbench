@@ -426,7 +426,8 @@ class AgentSettings(unittest.TestCase):
             self.assertIn(rule, deny)
         # A rule that starts with a * would refuse a grep for the same words. A redirect can follow any command, and a variable or a path can come before prepare or an acting command, so only theirs do. Any wording of reset-auto is refused, and a kill by name or pattern, or of a group, is whatever shell wraps it.
         anywhere = {*own_folder_rules(Path("/w")), *KILLS, *(f"Bash({wrap}{name} prepare*)" for wrap in ("*=* *", "*/") for name in ("workshop", "workshop.__main__")), *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")), *(r for r in acting_rules() if r.startswith(("Bash(*=* *", "Bash(*/")))}
-        self.assertFalse([r for r in deny if r.startswith("Bash(*") and r not in anywhere])
+        # A form behind `workshop suite` names it, so a grep for that whole line alone is refused.
+        self.assertFalse([r for r in deny if r.startswith("Bash(*") and not r.startswith("Bash(*workshop suite *") and r not in anywhere])
 
     def test_commits_plain_pushes_and_new_prs_arent_denied(self):
         deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]

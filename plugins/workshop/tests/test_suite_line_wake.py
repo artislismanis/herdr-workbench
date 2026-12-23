@@ -11,6 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.tools import Tools  # noqa: E402
+from test_suite_line import scripted  # noqa: E402
 
 WORKSHOP = str(Path(__file__).resolve().parents[1] / "bin" / "workshop")
 
@@ -19,7 +20,7 @@ class Wake(unittest.TestCase):
     def test_a_qa_that_waited_is_still_woken_at_its_limit(self):
         tmp = Path(tempfile.mkdtemp())
         env = {k: v for k, v in os.environ.items() if k != "WORKSHOP_SUITE_HELD"} | {"HOME": str(tmp)}
-        holder = subprocess.Popen([WORKSHOP, "suite", "--", sys.executable, "-c", "import pathlib, time; pathlib.Path('up').touch(); time.sleep(7)"], cwd=tmp, env=env)
+        holder = subprocess.Popen([WORKSHOP, "suite", "--", *scripted(tmp, "import pathlib, time; pathlib.Path('up').touch(); time.sleep(7)")], cwd=tmp, env=env)
         self.addCleanup(holder.wait)
         deadline = time.monotonic() + 30
         while not (tmp / "up").exists() and time.monotonic() < deadline:

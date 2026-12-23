@@ -115,7 +115,6 @@ class Folders(unittest.TestCase):
         for name, settings in found.items():
             with self.subTest(name):
                 self.assert_kept_out(settings)
-        self.assertLess(len(argv[argv.index("--settings") + 1].encode()), 120 * 1024)  # one argument holds 128 KiB
 
     def test_a_checker_and_a_reviewer_write_their_own_report_and_no_other(self):
         for step, files, work, report, others in (

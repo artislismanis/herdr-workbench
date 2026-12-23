@@ -108,7 +108,7 @@ From the second time one step sends work back, the builder writes a [design note
 
 When a step passes its [soft limit](../../plugins/workshop/workshop/features/soft_limit.md), workshop asks its agent to finish. The message never stops the run.
 
-A build agent that works for `stall_minutes` with no new commit gets `stalled` on its row until it commits or reports. The mark never stops the run.
+A build agent that works for `stall_minutes` with no new commit gets `stalled` on its row until it commits or reports. Time in line for a full test suite does not count. The mark never stops the run.
 
 Workshop keeps what you answer, and the lead agent may propose a standing decision from it, which `workshop decisions` asks you about. See [what it keeps](lead-agent.md#what-it-keeps-and-what-it-proposes).
 
