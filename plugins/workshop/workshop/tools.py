@@ -47,6 +47,7 @@ LINE_WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ -s "$5" ] &&
 # Running a repo's checks leaves these behind, even where it doesn't ignore them.
 USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
+COMPARE_TIMEOUT = 60
 # 100 reviews, as each reply you make to a thread is a review too.
 APPROVAL_REVIEWS = "reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } }"
 APPROVALS_QUERY = f"query($url: URI!) {{ resource(url: $url) {{ ... on PullRequest {{ author {{ login }} {APPROVAL_REVIEWS} }} }} }}"
@@ -158,6 +159,14 @@ LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state fold
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
 
+
+
+def tracking_ref(branch: str) -> str:
+    return f"refs/remotes/origin/{branch}"
+
+
+def tracking_refspec(branch: str) -> str:
+    return f"+refs/heads/{branch}:{tracking_ref(branch)}"
 
 
 def last_pane(layout: dict[str, Any], pane: str) -> str:
@@ -954,8 +963,8 @@ class Tools:
         return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
 
     def reset_onto(self, work: Path, base: str) -> None:
-        run("git", "fetch", "origin", base, cwd=work)
-        run("git", "reset", "--keep", f"origin/{base}", cwd=work)
+        run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), cwd=work)
+        run("git", "reset", "--keep", tracking_ref(base), cwd=work)
 
     def head(self, work: Path) -> str:
         return run("git", "rev-parse", "HEAD", cwd=work, timeout=pack.SECONDS).strip()
@@ -2287,8 +2296,8 @@ class Tools:
         return commit in run("git", "log", "--walk-reflogs", "--format=%H", "HEAD", "--", cwd=work).split()
 
     def tip(self, work: Path, branch: str) -> str:
-        run("git", "fetch", "origin", branch, cwd=work)
-        return run("git", "rev-parse", f"origin/{branch}", cwd=work).strip()
+        run("git", "fetch", "--no-tags", "origin", tracking_refspec(branch), cwd=work)
+        return run("git", "rev-parse", tracking_ref(branch), cwd=work).strip()
 
     def same_work(self, work: Path, was: str, now: str, base: str, sat: tuple[str, ...] = ()) -> bool:
         """Whether a branch at `now` is what `was` becomes once it sits on what `now` sits on: its old work replayed there gives the files of `now`. A move, or taking in what it sat on, passes; more work, an edit put elsewhere, or a conflict doesn't. What a commit sat on is the nearest of the merge base with the base and the `sat` commits that are its ancestors. The base is fetched first, as a look may run before anything else has. Needs git 2.40 for `--merge-base`."""
@@ -2305,10 +2314,10 @@ class Tools:
     def took_base(self, work: Path, url: str, was: str, taken: str, now: str, base: str) -> bool:
         """Whether `now` is `was` with `taken`, a commit of the base, merged in and nothing else: its files are those of a clean merge of the two. Raises Uncompared where git can't tell."""
         try:
-            run("git", "fetch", "-q", "origin", base, f"pull/{url.rstrip('/').rsplit('/', 1)[-1]}/head", cwd=work)
+            run("git", "fetch", "-q", "--no-tags", "origin", tracking_refspec(base), f"refs/pull/{url.rstrip('/').rsplit('/', 1)[-1]}/head", cwd=work, timeout=COMPARE_TIMEOUT)
             # `^{tree}`, as a whole sha resolves even where the clone lacks the commit
             *_, made = [run("git", "rev-parse", "--verify", f"{sha}^{{tree}}", cwd=work).strip() for sha in (was, taken, now)]
-            on_base = subprocess.run(["git", "merge-base", "--is-ancestor", taken, f"origin/{base}"], cwd=work, capture_output=True, text=True)
+            on_base = subprocess.run(["git", "merge-base", "--is-ancestor", taken, tracking_ref(base)], cwd=work, capture_output=True, text=True)
             if on_base.returncode == 1:
                 return False
             if on_base.returncode != 0:
@@ -2322,7 +2331,7 @@ class Tools:
 
     def move_onto(self, work: Path, base: str, old: str) -> None:
         """The commits after old, replayed onto the base. A conflict leaves the branch as it was."""
-        if subprocess.run(["git", "rebase", "--onto", f"origin/{base}", old], cwd=work, capture_output=True).returncode != 0:
+        if subprocess.run(["git", "rebase", "--onto", tracking_ref(base), old], cwd=work, capture_output=True).returncode != 0:
             subprocess.run(["git", "rebase", "--abort"], cwd=work, capture_output=True)
             raise Conflict(f"moving onto {base} hit a conflict")
 

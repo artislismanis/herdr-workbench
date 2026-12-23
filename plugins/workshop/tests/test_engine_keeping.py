@@ -633,7 +633,7 @@ class FixingConflicts(OnAPr):
 
     def test_a_conflict_resolved_is_checked_pushed_and_watched_until_it_passes(self):
         run = self.start(commands={"qa": "make test"})
-        self.assertIn("git merge origin/main", self.tools.prompts[0][1])
+        self.assertIn("git merge refs/remotes/origin/main", self.tools.prompts[0][1])
         run = self.agent_says(run, "FIXED")
         self.assertEqual((run.current["id"], self.tools.commands, self.tools.pushes), ("qa", ["make test"], 0))
         (self.engine.store.files(run) / "qa.exit").write_text("0\n")
@@ -726,6 +726,7 @@ class FixingConflicts(OnAPr):
                     run = self.engine.accept(run)
                 self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
                 self.assertIn("origin/main isn't merged into this branch", run.reason)
+                self.assertIn("git merge refs/remotes/origin/main ", run.reason)
                 self.assertEqual(lead.stopped(run), "")
         self.tools.ancestor = True  # merged by hand
         self.assertEqual(self.engine.retry(run).current["id"], "ci")
@@ -1280,7 +1281,7 @@ class TicketCi(Case):
                 self.setUp()
                 run = self.later(self.clashing(checks))
                 self.assertEqual((run.status, run.current["id"]), ("running", "fix-conflict"))
-                self.assertIn("git merge origin/main", self.tools.prompts[-1][1])
+                self.assertIn("git merge refs/remotes/origin/main", self.tools.prompts[-1][1])
 
     def test_a_fixed_clash_is_checked_pushed_and_waits_for_ci_afresh(self):
         run = self.later(self.clashing())
@@ -2434,7 +2435,7 @@ class Stacked(Case):
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
         self.assertEqual((run.status, run.current["id"]), ("running", "restack"))
-        self.assertIn("git rebase --onto origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
+        self.assertIn("git rebase --onto refs/remotes/origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
         run = self.engine.advance(run)
         reports, kept = len(self.source.reports), len(self.tools.kept)
         run = self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")

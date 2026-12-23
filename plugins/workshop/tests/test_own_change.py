@@ -5,6 +5,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import reconcile  # noqa: E402
@@ -198,10 +199,6 @@ class ThroughUnchanged(Repo):
         self.assertFalse(self.unchanged("DE-2", self.two, new_two))  # as it would look had the commits it sat on never been read
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TookBase(Repo):
     """A PR's head is its approved commit with a commit of the base merged in and nothing else, whoever merged it."""
     URL = "https://github.com/o/r/pull/9"
@@ -276,3 +273,80 @@ class TookBase(Repo):
     def test_a_fetch_that_fails_is_raised_so_the_tick_tries_again(self):
         with self.assertRaisesRegex(Uncompared, "git fetch failed"):
             Tools().took_base(self.work, self.URL, self.was, self.main, self.was, "main")
+
+    def update(self, taken):
+        """Merges `taken` into `layer` and returns the new head."""
+        self.git("merge", "-q", "--no-edit", taken)
+        return self.git("rev-parse", "HEAD")
+
+    def forged(self):
+        """A commit on top of `main` that `origin` doesn't have."""
+        self.git("checkout", "-q", "-b", "other", self.main)
+        forged = self.commit("forged.txt", "forged")
+        self.git("checkout", "-q", "layer")
+        return forged
+
+    def test_a_tag_named_like_the_base_of_origin_lets_no_forged_commit_in(self):
+        forged = self.forged()
+        self.git("tag", "origin/main", forged)
+        self.assertFalse(self.took(self.update(forged), forged))
+
+    def test_a_tag_named_like_the_base_of_origin_refuses_no_true_update(self):
+        self.git("tag", "origin/main", "main~1")
+        self.assertTrue(self.took(self.update(self.main)))
+
+    def test_a_tag_named_like_the_base_refuses_no_true_update_in_a_clone_that_is_behind(self):
+        self.git("push", "-q", "origin", f"{self.main}~1:refs/tags/main")
+        self.git("update-ref", "refs/remotes/origin/main", f"{self.main}~1")
+        self.assertTrue(self.took(self.update(self.main)))
+
+    def test_a_tag_named_like_the_base_lets_no_forged_commit_in(self):
+        forged = self.forged()
+        head = self.update(forged)
+        self.git("push", "-q", "origin", f"{forged}:refs/tags/main")
+        self.assertFalse(self.took(head, forged))
+
+    def test_a_fetch_that_runs_past_its_limit_cant_be_compared(self):
+        self.git("config", "remote.origin.uploadpack", "sleep 5; git-upload-pack")
+        with mock.patch("workshop.tools.COMPARE_TIMEOUT", 1), self.assertRaisesRegex(Uncompared, "ran past 1 seconds"):
+            self.took(self.was)
+
+
+class FullNames(Repo):
+    """A tag named like a branch of origin is never read as that branch."""
+
+    def setUp(self):
+        super().setUp()
+        self.git("fetch", "-q", "origin")
+        self.main = self.git("rev-parse", "main")
+
+    def forge(self):
+        self.git("checkout", "-q", "-b", "other", self.main)
+        self.git("tag", "origin/main", self.commit("forged.txt", "forged"))
+        self.git("checkout", "-q", "layer")
+
+    def test_the_tip_is_that_of_the_branch_with_a_tag_named_like_it_on_origin(self):
+        self.forge()
+        self.assertEqual(Tools().tip(self.work, "main"), self.main)
+
+    def test_the_tip_is_fetched_with_a_tag_named_like_the_branch_and_a_clone_that_is_behind(self):
+        self.git("push", "-q", "origin", f"{self.main}~1:refs/tags/main")
+        self.git("update-ref", "refs/remotes/origin/main", f"{self.main}~1")
+        self.assertEqual(Tools().tip(self.work, "main"), self.main)
+
+    def test_a_layer_moves_onto_the_branch_not_the_tag(self):
+        self.forge()
+        self.git("checkout", "-q", "layer")
+        Tools().move_onto(self.work, "main", self.git("merge-base", "layer", "main"))
+        self.assertFalse((self.work / "forged.txt").exists())
+        self.assertTrue((self.work / "main.txt").exists())
+
+    def test_a_layer_starts_again_on_the_branch_not_the_tag(self):
+        self.forge()
+        self.git("checkout", "-q", "-b", "again", "main~1")
+        Tools().reset_onto(self.work, "main")
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.main)
+
+
+if __name__ == "__main__":
+    unittest.main()
