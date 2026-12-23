@@ -6,6 +6,7 @@ import io
 import json
 import os
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import conftest
@@ -15,13 +16,14 @@ import test_land
 from fakes import Case, to_draft
 from test_github_limit_parks import GH
 from workshop import __main__ as cli
-from workshop import shell
+from workshop import shell, sources
 from workshop.board import Board
 from workshop.features.github_limit import Meter, clock_time
 from workshop.merging import finish_merges
 from workshop.pipeline import load
 from workshop.sources import Ticket
 from workshop.tick import tick, timed_tick
+from workshop.tools import Tools
 
 RESET = 4000
 LOOK = "api graphql -f query=query { viewer { login } } -i"  # the one call that reads the counts
@@ -127,6 +129,23 @@ class Waits(FakeGitHub, Case):
         (self.gh / "limited").unlink()
         self.now = RESET + 1
         self.assertEqual(self.engine.advance(run).phase, "prompted")
+
+    def test_the_check_for_a_closed_ticket_is_asked_again_after_the_wait(self):
+        closed, self.source.closed = self.source.closed, lambda key: shell.run("gh", "issue", "view", key) == ""
+        self.limit()
+        run = self.start()
+        self.assertEqual((run.status, run.phase, run.github_until), ("running", "", RESET))
+        self.source.closed = lambda key: True
+        self.answers_again()
+        run = self.engine.advance(run)
+        self.assertEqual((run.status, run.landed), ("done", "dropped"))
+
+    def test_a_refusal_as_a_run_finishes_waits(self):
+        run = self.start()
+        run.step, run.phase = len(run.pipeline["steps"]), ""
+        with mock.patch.object(self.engine, "_finish", side_effect=shell.Limited("used up")):
+            run = self.engine.advance(run)
+        self.assertEqual((run.status, run.github_until, self.parked()), ("running", self.now, []))
 
     def test_status_and_the_board_say_until_when_and_the_board_drops_it_once_github_answers(self):
         self.limit()
@@ -239,6 +258,47 @@ class Replies(FakeGitHub, Case):
         self.assertEqual(posted, [("a", "[ai] Fixed a."), ("a", ""), ("b", "[ai] Fixed b.")])
 
 
+class ResolveRefused(unittest.TestCase):
+    URL = "https://github.com/o/r/pull/1"
+
+    def answered(self, body):
+        """The `gh` calls made for one thread, and what the refusal of its resolve says of the reply."""
+        sent = []
+
+        def gh(*argv, **kwargs):
+            sent.append(argv[2])
+            if argv[2] == "graphql":
+                raise shell.Limited("used up")
+            return ""
+
+        tools = Tools()
+        with mock.patch("workshop.tools.run", gh), mock.patch.object(tools, "denied_commands", return_value={}), self.assertRaises(shell.Limited) as refused:
+            tools.answer_thread(Path("."), self.URL, 1, "a", body)
+        return sent, refused.exception.posted
+
+    def test_the_reply_that_went_out_is_marked_as_posted(self):
+        self.assertEqual(self.answered("Fixed."), (["repos/{owner}/{repo}/pulls/1/comments/1/replies", "graphql"], True))
+
+    def test_a_reply_that_is_out_already_is_not_posted_again(self):
+        self.assertEqual(self.answered(""), (["graphql"], True))
+
+
+class CiAnswer(test_engine_keeping.FixingCi):
+    def test_your_own_push_is_still_taken_after_a_wait_held_your_answer(self):
+        run = self.agent_says(self.start(), "FIXED")
+        run.status, run.phase = "parked", "pushed"
+        self.engine.save(run)
+        checks, self.tools.checks = self.tools.checks, mock.Mock(side_effect=shell.Limited("used up"))
+        run = self.engine.answer(run, "I pushed a fix.")
+        self.tools.checks, self.tools.ci_head = checks, "theirs1"
+        run = self.later(run)
+        self.assertEqual((run.status, run.head_owed, self.tools.heads[0]), ("running", False, "theirs1"), run.reason)
+
+
+for name in [name for name in dir(test_engine_keeping.FixingCi) if name.startswith("test_")]:
+    setattr(CiAnswer, name, None)  # its tests run in test_engine_keeping.py
+
+
 class SavedMerge(FakeGitHub, test_land.Lands):
     def test_it_is_kept_over_the_limit_and_merges_after_the_reset(self):
         self.github()
@@ -286,6 +346,27 @@ class SignOff(test_engine_planning.Prepare):
 
 for name in [name for name in dir(test_engine_planning.Prepare) if name.startswith("test_")]:
     setattr(SignOff, name, None)  # its tests run in test_engine_planning.py
+
+
+class Split(test_engine_planning.Prepare):
+    def test_a_rerun_makes_the_link_the_limit_refused(self):
+        filed, linked = [], []
+
+        def add_part(original, blocker, title, body):
+            filed.append(title)
+            sources.FILED("9")
+            raise shell.Limited("used up")
+
+        self.ticket.add_part, self.ticket.link_part = add_part, lambda *args: linked.append(args)
+        run = self.agree(self.agree(self.start()), "design", "### How\n\nIn two.\n\nPR: Tests\nPR: Docs\nQUEUE: hold\nVERDICT: READY\n")
+        self.assertEqual((run.status, run.unlinked), ("running", "9"), run.reason)
+        run = self.engine.advance(run)
+        self.assertEqual((filed, linked, run.unlinked), (["Docs"], [("7", "7", "9")], ""), run.reason)
+        self.assertEqual([e.get("part", e.get("parts")) for e in self.engine.store.history() if e["type"] in ("part_filed", "split")], ["9", ["9"]])
+
+
+for name in [name for name in dir(test_engine_planning.Prepare) if name.startswith("test_")]:
+    setattr(Split, name, None)  # its tests run in test_engine_planning.py
 
 
 class CiCommand(FakeGitHub, test_engine_keeping.FixingCi):

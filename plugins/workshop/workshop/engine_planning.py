@@ -12,7 +12,7 @@ from .engine_base import AFTER_BRANCH, AGENT_NAME, NOTHING_QUEUED, OUTLINE, PROP
 from .outcomes import merged_prs
 from .pipeline import RISKS, SIZES, blocks, workflow_source
 from .review import decisions
-from .sources import MultiSource, Source
+from .sources import MultiSource, Source, filing
 from .store import SNAPSHOT, Run
 from .tools import slug
 
@@ -227,11 +227,22 @@ class Planning:
         filed = self.store.parts(run.repo, ticket)
         title = source.get(run.key).title
         keys = [ticket, *filed]
+
+        def noted(key: str) -> None:
+            """A part is on record as soon as its issue exists, and owed its links until `add_part` returns."""
+            if run.unlinked != key:
+                self.store.event(run, "part_filed", part=key)
+                run.unlinked = key
+                self.save(run)
+
         for n, (name, size, alone) in list(enumerate(parts, 1))[1:]:
+            blocker = keys[before - 1] if (before := blocked_by(parts, n)) else ""
             if n <= len(keys):
+                if keys[n - 1] == run.unlinked:
+                    getattr(source, "link_part", lambda *args: None)(run.key, blocker, run.unlinked)
+                    run.unlinked = ""
                 self._size_part(source, n, keys[n - 1], size, offered)
                 continue
-            blocker = keys[before - 1] if (before := blocked_by(parts, n)) else ""
             body = (
                 f"### Summary\n\nPart {n} of {len(parts)} of {ticket}, {title}. Build only PR {n}, \"{name}\", from the design of {ticket}. "
                 + ("It needs none of the other parts, so it starts from the base branch. " if alone else f"It builds on {blocker}, and workshop gives it the branch to start from. ")
@@ -239,9 +250,11 @@ class Planning:
                 + (f" It plans to change {_listed(owned[n])}, and may find it needs other files." if n in owned else "")
                 + "\n"
             )
-            key = source.add_part(run.key, blocker, name, body)
+            with filing(noted):
+                key = source.add_part(run.key, blocker, name, body)
+            noted(key)  # for a source that doesn't say as it files
+            run.unlinked = ""
             keys.append(key)
-            self.store.event(run, "part_filed", part=key)
             self._size_part(source, n, key, size, offered)
         blockers = [keys[before - 1] if (before := blocked_by(parts, n)) else "" for n in range(1, len(parts) + 1)]
         if kind := workstreams.split(self.store, run.repo, list(zip(keys, blockers, strict=False)), design, {key: owned[n] for n, key in enumerate(keys, 1) if n in owned}):

@@ -11,7 +11,7 @@ from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
 from .review import proposed_places, verdicts
-from .shell import Unanswered
+from .shell import Unanswered, limited_by
 from .store import Run, run_fields
 
 
@@ -670,19 +670,27 @@ class Interventions:
         self.store.event(run, "answered")
         self._move(run, "working")
         try:
-            head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
-            if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
-                self._push_ci(run, theirs=True)
-            else:
-                if head != self.tools.head(work):
-                    self._move_to(run, work, head)
-                else:
-                    run.started_at, run.watch_until = self.clock(), 0.0
-                run.phase = "pushed"
+            self._take_head(run)
         except (Park, *STOPS) as stop:
-            self._park(run, str(stop))
+            if limit := limited_by(stop):
+                run.head_owed = True
+                self._wait_for_github(run, limit)
+            else:
+                self._park(run, str(stop))
         self.save(run)
         return self.advance(run)
+
+    def _take_head(self, run: Run) -> None:
+        head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
+        if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
+            self._push_ci(run, theirs=True)
+        else:
+            if head != self.tools.head(work):
+                self._move_to(run, work, head)
+            else:
+                run.started_at, run.watch_until = self.clock(), 0.0
+            run.phase = "pushed"
+        run.head_owed = False
 
     def talk(self, run: Run) -> str:
         """Opens Claude beside the stopped run, briefed on why it stopped, in a pane of its own: the run's agent pane is never borrowed. The run stays stopped, and you still answer it."""

@@ -228,6 +228,9 @@ class Keeping:
     def _ci(self, run: Run, step: dict[str, Any]) -> None:
         """Pushes the fix and watches the PR's checks. A draft is yours alone, so its fix goes straight out. Once your team can see the PR, it waits for your go."""
         work = Path(run.worktree)
+        if run.head_owed:  # GitHub's limit held your answer before it was carried out
+            self._take_head(run)
+            return
         if run.phase == "":
             if self.tools.merging(work):  # committing now would stage the conflict markers
                 raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")

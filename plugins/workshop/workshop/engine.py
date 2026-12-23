@@ -628,6 +628,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def _park(self, run: Run, reason: str, yours: bool = False) -> None:
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
+        if run.held or run.github_until:  # or `status` would give the wait over why it stopped
+            run.held, run.github_until = "", 0.0
+            self.store.event(run, "held", reason="")
+        run.head_owed = False
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)
