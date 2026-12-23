@@ -157,6 +157,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
     def advance(self, run: Run) -> Run:
         """Move a run as far as it can go now. Parked and finished runs stay put."""
         while run.status == "running":
+            if run.check_of and run.stopped_at:  # a check that stopped never carries on: features/second_check.md
+                return self._check_again(run)
             if run.queued_at or run.wake_at > self.clock():
                 break
             run.wake_at = 0.0

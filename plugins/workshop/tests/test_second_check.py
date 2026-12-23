@@ -26,6 +26,7 @@ from fakes import Case, to_draft  # noqa: E402
 URL = "https://github.com/o/r/pull/9"
 GREEN = [{"name": "ci", "state": "SUCCESS", "link": ""}]
 SAFE = "## Findings\n\n## Not tested\n\nThe browser.\n\nVERDICT: SAFE\n"
+NO_VERDICT = "## Findings\n\nVERDICT: SAFE\n"  # nothing untested, so the check stops
 NOT_SAFE = "## Findings\n\n### F1 blocking: the total is wrong\n\nIn `total.py:12`, a zero total divides.\n\n## Not tested\n\nNothing.\n\nVERDICT: NOT_SAFE\n"
 
 
@@ -251,31 +252,75 @@ class Verdicts(Checks):
             with self.subTest(name):
                 self.setUp()
                 self.assertNotEqual(self.checked(body.format(findings, said)).status, "done")
-                self.assertEqual(self.verdicts(), {})
+                self.assertNotIn("verdict", self.verdicts()["o/r#9"])
 
-    def test_a_stopped_check_cannot_be_passed(self):
-        stopped = self.checked("## Findings\n\nVERDICT: SAFE\n")
-        with self.assertRaisesRegex(KeyError, "second check"):
-            self.engine.accept(stopped)
-        self.assertEqual((self.verdicts(), self.checks()[0].status), ({}, "parked"))
+    def test_a_stopped_check_never_carries_on(self):
+        for name, act in (
+            ("retry", lambda check: self.engine.retry(check)),
+            ("retry with words", lambda check: self.engine.retry(check, "try again")),
+            ("answer", lambda check: self.engine.answer(check, "yes")),
+            ("pass", lambda check: self.engine.accept(check)),
+            ("resume", lambda check: self.engine.resume(check)),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                stopped = self.checked(NO_VERDICT)
+                act(stopped)
+                self.ended_and_started_again(stopped)
+                self.assertEqual(self.kinds("passed"), [])
 
-    def test_a_check_that_moved_its_checkout_gives_no_safe_on_a_retry(self):
+    def ended_and_started_again(self, old):
+        self.assertEqual((old.landed, self.tools.removed), ("dropped", [self.engine.store.files(old) / "checkout"]))
+        self.tick()
+        (check,) = self.checks()
+        self.assertEqual((check.status, len(self.tools.checkouts)), ("running", 2))
+        self.assertNotIn("verdict", self.verdicts()["o/r#9"])
+
+    def test_a_retry_after_the_checker_edited_a_file_starts_in_a_fresh_checkout(self):
         self.delivery()
         self.tick()
-        self.tools.heads = ["moved"]
-        check = self.report(SAFE)
-        self.assertIn("read-only but changed files", check.reason)
-        self.tools.statuses[check.step_agent] = "gone"
-        self.engine.resume(check)
-        self.assertNotEqual(self.report(SAFE).status, "done")
-        self.assertEqual(self.verdicts(), {})
+        self.tools.changed = [" M a.py"]
+        stopped = self.report(SAFE)
+        self.assertIn("read-only but changed files", stopped.reason)
+        self.tools.changed = []
+        self.engine.retry(stopped)
+        self.ended_and_started_again(stopped)
 
-    def test_a_retry_of_a_stopped_check_reads_the_change_again(self):
-        stopped = self.checked("## Findings\n\nVERDICT: SAFE\n")
-        self.assertEqual(stopped.status, "parked")
-        self.engine.resume(stopped)
-        self.assertEqual(self.report(SAFE).status, "done")
-        self.assertIn("Verdict: safe", self.written())
+    def test_a_question_answered_in_the_pane_ends_the_check_too(self):
+        self.delivery()
+        self.tick()
+        (check,) = self.checks()
+        ask = self.engine.store.files(check) / "ask.md"
+        ask.write_text("Ask: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tools.statuses[check.step_agent] = "idle"
+        check = self.engine.advance(check)
+        self.assertEqual(check.status, "waiting")
+        ask.unlink()
+        self.assertEqual(self.engine.advance(self.engine.answered_in_pane(check)).landed, "dropped")
+
+    def test_no_rule_starts_a_gone_checker_again(self):
+        self.delivery()
+        self.tick()
+        (check,) = self.checks()
+        self.tools.statuses[check.step_agent] = "gone"
+        self.assertEqual(self.engine.advance(check).status, "parked")
+
+    def test_a_commit_gets_no_second_check_where_a_killed_tick_never_saved_the_first(self):
+        self.checked()
+        run = self.run_()
+        run.check_tried = ""
+        self.engine.save(run)
+        self.tick()
+        self.assertEqual((len(self.kinds("independent_review")), self.run_().check_tried), (1, "one"))
+
+    def test_a_check_of_the_commit_last_judged_reads_the_whole_change(self):
+        self.checked()
+        self.engine.store.path("repo", "check-DE-1").unlink()  # as for another run on the same PR
+        run = self.run_()
+        run.check_tried = ""
+        self.engine.save(run)
+        self.tick()
+        self.assertIn("git diff abc123 HEAD", self.tools.prompts[-1][1])
 
     def test_a_later_push_gets_a_new_check_told_what_to_read(self):
         self.checked(NOT_SAFE.replace("blocking", "note").replace("NOT_SAFE", "SAFE"))
@@ -411,15 +456,75 @@ class Lands(Checks):
         self.assertEqual(self.run_().pr, URL)
         self.assertEqual([(key, one["url"]) for key, one in self.verdicts().items()], [("o/r#9", URL)])
 
-    def test_the_entry_goes_once_its_pr_merges_or_closes(self):
-        for state in ("MERGED", "CLOSED"):
-            with self.subTest(state):
+    def test_the_entry_goes_once_its_pr_merges_and_stays_through_a_close(self):
+        self.checked(NOT_SAFE, status="done")
+        self.tools.pr = {"state": "CLOSED"}
+        self.tick()
+        self.assertIn("a zero total divides", self.tools.bodies[-1])
+        self.refused()  # opened again
+        self.tools.pr = {"state": "MERGED"}
+        self.tick()
+        self.assertEqual(self.verdicts(), {})
+
+    def test_a_check_with_no_verdict_holds_a_merge_with_no_person_and_says_why(self):
+        def held_because(why):
+            with self.assertRaisesRegex(ToolError, why):
+                self.merged()
+
+        self.delivery()
+        self.tick()
+        held_because("its second check hasn't ended")
+        stopped = self.report(NO_VERDICT)
+        held_because("its second check, check-DE-1, stopped with no verdict")
+        self.engine.drop(stopped)
+        held_because("its second check gave no verdict")
+        self.engine.person = True
+        self.assertEqual(self.merged(), [(URL, "one")])
+
+    def test_a_check_that_did_not_start_holds_the_merge(self):
+        self.delivery()
+        with mock.patch("workshop.features.second_check.begin_check", side_effect=ToolError("no room on disk")):
+            self.tick()
+        with self.assertRaisesRegex(ToolError, "its second check gave no verdict"):
+            self.merged()
+
+    def test_a_safe_lets_the_merge_through_until_the_next_check_starts(self):
+        self.checked()
+        self.assertEqual(self.merged(), [(URL, "one")])
+        self.engine.store.write(MERGING, {})  # that merge is over
+        self.github("two")
+        self.tools.heads = ["two"]
+        self.tick()
+        with self.assertRaisesRegex(ToolError, "its second check hasn't ended"):
+            self.merged(head="two")
+
+    def test_a_record_with_no_valid_verdict_holds_the_merge_and_never_fails_a_tick(self):
+        for record in ({}, "safe", {"verdict": "fine"}, {"verdict": 1, "url": 2, "head": None}):
+            with self.subTest(record):
                 self.setUp()
-                self.checked(NOT_SAFE, status="done")
-                self.tools.pr = {"state": state}
+                self.delivery(status="done")
+                self.engine.store.write("second-checks.json", {"o/r#9": record})
+                with self.assertRaisesRegex(ToolError, "second-checks.json has no valid verdict"):
+                    self.merged()
                 self.tick()
-                self.assertEqual(self.verdicts(), {})
-                self.assertIn("a zero total divides", self.tools.bodies[-1])
+                with self.assertRaisesRegex(ToolError, "waits for you"):
+                    self.merged()
+
+    def test_a_not_safe_with_fields_missing_never_fails_a_tick(self):
+        self.delivery(status="done")
+        self.engine.store.write("second-checks.json", {"o/r#9": {"verdict": "not safe"}})
+        self.tools.pr = {"isDraft": False}
+        self.tick()
+        self.assertEqual(self.verdicts()["o/r#9"]["acted"], "told")
+        self.assertIn("nothing is sent back", self.tools.bodies[-1])
+
+    def test_a_check_begun_before_the_pr_was_known_lifts_no_not_safe_the_pr_has(self):
+        run = self.delivery(pr="", status="running")
+        old = {"url": URL, "head": "old", "verdict": "not safe"}
+        self.engine.store.write("second-checks.json", {"repo/DE-1": {"url": "", "checking": "one"}, "o/r#9": old})
+        run.pr = URL
+        second_check.pr_opened(self.engine, run, Path(run.worktree))
+        self.assertEqual(self.verdicts(), {"o/r#9": old | {"checking": "one"}})
 
     def test_your_own_merge_goes_over_a_not_safe(self):
         self.checked(NOT_SAFE)
@@ -496,6 +601,13 @@ class SendsBack(Checks):
         self.tools.statuses[run.agent] = "working"
         self.tick()
         self.assertEqual((self.run_().status, self.kinds("sent_back")), ("done", []))
+
+    def test_a_tick_killed_after_the_send_back_keeps_it(self):
+        self.checked(NOT_SAFE, status="done")
+        self.tools.statuses[self.run_().agent] = "idle"
+        with mock.patch("workshop.features.second_check._acted", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.tick()
+        self.assertEqual((self.run_().status, self.run_().current["id"]), ("running", "implement"))
 
     def test_it_sends_back_from_the_last_steps_too(self):
         self.delivery(pr="", status="running")

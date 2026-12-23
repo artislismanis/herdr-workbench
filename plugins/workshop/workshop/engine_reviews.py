@@ -144,10 +144,10 @@ class Reviews:
         why = "" if said else "it needs one verdict line outside code, and a `## Findings` section that holds findings alone."
         if safe and (not untested or blocking):
             why = "a SAFE needs nothing blocking and a `## Not tested` section."
-        if run.read_head != run.start:  # a retry starts on whatever the checkout was moved to
-            why = "its checkout had moved to another commit. Drop this check."
+        if run.read_head != run.start:  # moved before the agent was first prompted
+            why = "its checkout had moved to another commit."
         if why:
-            run.step, run.phase = 0, ""  # so a retry reads the change again
+            run.step, run.phase = 0, ""  # the stop is at the check's step, where retry, answer and pass apply
             raise Park(f"{report} gave no valid verdict: {why}")
         fault = "" if safe else "\n\n".join(blocking.values()) or "\n".join(section(text, "findings")).strip()
         delivery = self.store.load(run.repo, run.check_of) if self.store.exists(run.repo, run.check_of) else None
@@ -162,10 +162,21 @@ class Reviews:
         run.status, run.landed = "done", "reviewed"
         self.save(run)
 
+    def _check_again(self, run: Run, what: str = "") -> Run:
+        """Ends a stopped check, so the tick starts a new one in a fresh checkout. `what` is what a person did to it."""
+        if what:
+            self._intervened(run, what)
+        if self.store.exists(run.repo, run.check_of):
+            delivery = self.store.load(run.repo, run.check_of)
+            delivery.check_tried = ""
+            self.save(delivery)
+        return self._drop(run, "A stopped check never carries on, so a new one starts.", person=False)
+
     def _scope(self, run: Run) -> str:
         """What a second check is told to read: the lines added since the last one, or the whole change."""
         work, last = Path(run.worktree), last_verdict(self.store, self.store.load(run.repo, run.check_of))
-        tree = self.tools.since_checked(work, run.base, last["head"]) if last else ""
+        checked = last.get("head", "")
+        tree = self.tools.since_checked(work, run.base, checked) if checked not in ("", run.start) else ""  # from the commit itself, the diff is empty
         read = (
             f"An earlier check read `{last['head']}`. Read only the lines added since: `git diff {tree} HEAD`, which leaves out what came in from `{run.base}`."
             if tree
