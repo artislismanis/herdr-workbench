@@ -20,7 +20,7 @@ from workshop.shell import ToolError  # noqa: E402
 Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
 from workshop.sources import MARKER, Ticket  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
-from workshop.tools import Conflict, Tools  # noqa: E402
+from workshop.tools import Conflict, Shadowed, Tools  # noqa: E402
 
 
 class FakeSource:
@@ -319,6 +319,13 @@ class FakeTools:
     def pr_worktree(self, repo, number, base):
         self.work.mkdir(exist_ok=True)
         return self.work, "their-branch"
+
+    shadow = ""  # why the clone's names can't be trusted, where it has a tag or branch named like one on origin
+
+    def look_alikes(self, repo, *branches):
+        self.looked = [branch for branch in branches if branch]
+        if self.shadow:
+            raise Shadowed(self.shadow)
 
     def fork_point(self, work, base):
         return "abc123"

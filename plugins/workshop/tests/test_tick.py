@@ -41,7 +41,7 @@ class FinishMerges(unittest.TestCase):
         self.engine.store = Store(Path(tmp.name))
         self.engine.clock.side_effect = lambda: self.now
         self.tools = self.engine.tools
-        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "baseRefName": "main"}
         self.tools.open_threads.return_value = 0
         self.tools.stale_below.return_value = None
         self.tools.parents.return_value = ["approved1", "base1"]
@@ -287,7 +287,7 @@ class FinishMerges(unittest.TestCase):
         self.assertEqual(self.logged(), ["merge_held"])
 
     def test_an_approval_the_update_dismissed_is_asked_for_again(self):
-        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": ""}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "baseRefName": "main", "reviewDecision": ""}
         self.assertEqual(self.finish({}), {})
         self.tools.merge.assert_not_called()
         self.assertIn("Approve it again on GitHub", self.tools.notify.call_args.args[1])
@@ -355,7 +355,7 @@ class FinishMerges(unittest.TestCase):
 
     def test_an_unapproved_ready_wait_doesnt_blame_an_update(self):
         self.ready_wait()
-        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": ""}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "baseRefName": "main", "reviewDecision": ""}
         self.assertEqual(self.finish({}), {})
         self.assertNotIn("up to date", self.tools.notify.call_args.args[1])
         self.assertIn("isn't approved", self.tools.notify.call_args.args[1])
@@ -444,7 +444,7 @@ class FinishMerges(unittest.TestCase):
         return self.engine.store.read(DROPPED)
 
     def test_a_pr_turned_back_into_a_draft_loses_its_go_without_a_call_on_it(self):
-        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "baseRefName": "main"}
         self.assertEqual(self.finish(), {})
         self.assert_untouched()
         self.assertEqual(self.notices(), {self.URL: {"why": "Your go ended, as the PR is a draft again.", "run": "", "told": True}})
@@ -452,13 +452,13 @@ class FinishMerges(unittest.TestCase):
 
     def test_a_draft_again_behind_its_base_is_not_updated_either(self):
         self.behind = 1
-        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "baseRefName": "main"}
         self.assertEqual(self.finish(), {})
         self.assert_untouched()
 
     def test_a_listed_draft_again_tells_its_run_and_merges_nothing(self):
         folder = self.listed()
-        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "baseRefName": "main"}
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(self.finish(), {})
         self.assert_untouched()
@@ -561,7 +561,7 @@ class FinishMerges(unittest.TestCase):
     def test_a_notice_stays_until_the_pr_merges_or_closes(self):
         self.engine.store.write(DROPPED, {self.URL: {"why": "x", "run": "", "told": True}})
         self.engine.store.write(MERGING, {})
-        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": True, "baseRefName": "main"}
         forget_updates(self.engine)
         self.assertIn(self.URL, self.notices())
         self.now += 3600
@@ -572,7 +572,7 @@ class FinishMerges(unittest.TestCase):
     def test_a_new_go_clears_the_notice(self):
         self.engine.store.write(MERGING, {})
         self.engine.store.write(DROPPED, {self.URL: {"why": "x", "run": "", "told": True}})
-        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "reviewDecision": "APPROVED"}
+        self.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "baseRefName": "main", "reviewDecision": "APPROVED"}
         self.engine.store.all = mock.Mock(return_value=[])
         with cli_patch("repo_of", return_value=("r", "9")):
             merge(self.engine, {"repos": {"r": {"merge": "admin", "path": "/clone", "without_me": ALONE}}}, self.URL)

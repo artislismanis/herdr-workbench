@@ -34,7 +34,7 @@ from .shell import Offline, Unanswered
 from .sources import Source, for_readers, owner, short_summary
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
-from .tools import CommitRefused, Tools, slug
+from .tools import CommitRefused, Shadowed, Tools, slug
 
 
 REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub refuses one over 65,536 characters
@@ -440,6 +440,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def _push(self, run: Run, work: Path) -> None:
         """A round of rework may move the branch onto its base to clear a conflict. Workshop then replaces the branch, only while it's workshop's own and holds a push of workshop's or of an agent here."""
+        self._park_look_alikes(run)
         if (on := self.tools.current_branch(work)) and on != run.branch:
             raise Park(f"The worktree is on {on}, not {run.branch}, so a push would leave out the commits on {on}. Move {run.branch} to that work, check it out, then retry.")
         tip = self.tools.remote_tip(work, run.branch) if self._owned(run) else ""  # an agent can push before there's a PR
@@ -544,7 +545,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._notify(run, "ready", f"{run.pr} It's open in hunk: g on the board goes there, and prefix+shift+u there {'posts' if run.on_a_pr else 'finishes'} it. {left}".strip())
         except (Park, *STOPS) as failed:  # the PR is delivered either way, and g tries again
             self.store.event(run, "review_failed", reason=str(failed))
-            self._notify(run, "ready", f"{run.pr} hunk didn't open: g on the board tries again. {left}".strip())
+            why = f"{failed} " if isinstance(failed, Shadowed) else ""
+            self._notify(run, "ready", f"{run.pr} hunk didn't open: {why}g on the board tries again. {left}".strip())
 
     def _report_gate(self, run: Run) -> None:
         """Your go on an analysis report: the ticket hears only that it waits, and the board shows the summary and the places it proposes."""

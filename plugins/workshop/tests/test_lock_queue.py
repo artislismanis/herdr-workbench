@@ -131,7 +131,7 @@ class Pause(test_cli.DraftMerge):
         self.assertIn("wait", order)
 
     def test_a_pr_merged_meanwhile_is_not_merged_or_landed_again(self):
-        self.engine.tools.pr_state.side_effect = [{"isDraft": True, "reviewDecision": "", "state": "OPEN"}, {"state": "MERGED"}]
+        self.engine.tools.pr_state.side_effect = [{"isDraft": True, "reviewDecision": "", "state": "OPEN", "baseRefName": "main"}, {"state": "MERGED", "baseRefName": "main"}]
         said = self.merge()
         self.assertIn("merged meanwhile", said)
         self.assertNotIsInstance(said, Updating)
@@ -139,7 +139,7 @@ class Pause(test_cli.DraftMerge):
         self.engine.land.assert_not_called()
 
     def test_a_pr_closed_meanwhile_is_refused(self):
-        self.engine.tools.pr_state.side_effect = [{"isDraft": True, "reviewDecision": "", "state": "OPEN"}, {"state": "CLOSED"}]
+        self.engine.tools.pr_state.side_effect = [{"isDraft": True, "reviewDecision": "", "state": "OPEN", "baseRefName": "main"}, {"state": "CLOSED", "baseRefName": "main"}]
         with self.assertRaisesRegex(ToolError, "closed while it waited"):
             self.merge()
         self.engine.tools.merge.assert_not_called()
