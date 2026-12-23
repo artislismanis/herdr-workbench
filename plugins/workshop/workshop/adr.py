@@ -182,7 +182,7 @@ def index(files: dict[str, str], changed: list[str] | None = None) -> list[str]:
     return lines
 
 
-def reading(glossary: str, listed: list[str], ref: str, reviewing: bool) -> str:
+def reading(glossary: str, listed: list[str], ref: str, reviewing: bool, light: bool = False) -> str:
     """What `tasks` and `ai-review` are told to read, or nothing where the repo has neither yet."""
     if not glossary and not listed:
         return ""
@@ -193,7 +193,8 @@ def reading(glossary: str, listed: list[str], ref: str, reviewing: bool) -> str:
         kept = "These ADRs name paths this change touches" if reviewing else "These are the ADRs and the paths each applies to"
         text += f" {kept}. Read {'each' if reviewing else 'those that touch what you plan to change'} with `git show {ref}:<file>`:\n\n" + "\n".join(listed)
         if reviewing:
-            text += "\n\nA change that contradicts one of these ADRs is a `blocking` finding, unless the ticket's signed-off `## Design` agreed to replace that decision. The change's own edits to an ADR are part of the diff you review, and don't excuse it."
+            kind = "`note` on its own" if light else "`blocking` finding"
+            text += f"\n\nA change that contradicts one of these ADRs is a {kind}, unless the ticket's signed-off `## Design` agreed to replace that decision. The change's own edits to an ADR are part of the diff you review, and don't excuse it."
         else:
             text += "\n\nPlan within them, and name each one that applies in the task list."
     return text

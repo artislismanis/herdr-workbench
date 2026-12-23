@@ -57,7 +57,7 @@ A file in `features/` can hold any of these names:
 
 `workshop list`: The tickets each repo has ready.
 
-`workshop stats`: Tokens, cost, first-pass rates, send-backs, stops, the times you stepped in, the [minutes a slot stood free](../../plugins/workshop/workshop/features/slots.md) and the [clashes the file hold let through](../../plugins/workshop/workshop/features/plan_check.md). It counts [denied calls](../../plugins/workshop/workshop/features/denied.md) too, and [soft limit messages](../../plugins/workshop/workshop/features/soft_limit.md) by step. It covers all runs: see [Cost and trust](cost-and-trust.md). `--by-arm` splits each step on [trial](../../plugins/workshop/workshop/features/trial.md) by arm.
+`workshop stats`: Tokens, cost, first-pass rates, send-backs, stops, the times you stepped in, the [minutes a slot stood free](../../plugins/workshop/workshop/features/slots.md) and the [clashes the file hold let through](../../plugins/workshop/workshop/features/plan_check.md). It counts [denied calls](../../plugins/workshop/workshop/features/denied.md) too, and [soft limit messages](../../plugins/workshop/workshop/features/soft_limit.md) by step. It covers all runs: see [Cost and trust](cost-and-trust.md). `--by-arm` splits each step on [trial](../../plugins/workshop/workshop/features/trial.md) by arm, and counts the bugs found after the review.
 
 `workshop board`: Draws [the board](board.md). `prefix+shift+b` in herdr opens it in its own workspace.
 

@@ -193,7 +193,7 @@ def shipped(name: str) -> bool:
 
 def prompts_of(pipeline: dict[str, Any]) -> list[str]:
     steps = pipeline["steps"]
-    named = [s[k] for s in steps for k in ("prompt", "again") if k in s] + [r["prompt"] for s in steps for r in s.get("then", {}).values() if "prompt" in r]
+    named = [t[k] for s in steps for t in (s, s.get("trial", {})) for k in ("prompt", "again") if k in t] + [r["prompt"] for s in steps for r in s.get("then", {}).values() if "prompt" in r]
     return list(dict.fromkeys(named))
 
 
@@ -223,10 +223,17 @@ def _check_trial(where: str, step: dict[str, Any]) -> None:
     trial = step["trial"]
     if not step.get("fresh"):
         raise PipelineError(f"{where}: trial needs fresh = true, as steps that aren't fresh share an agent, which has one model")
-    if not isinstance(trial, dict) or not {"model", "share"} <= set(trial) <= {"model", "share", "runs"}:
-        raise PipelineError(f"{where}: trial takes model, share and optionally runs")
-    if not isinstance(trial["model"], str) or not trial["model"]:
+    if not isinstance(trial, dict) or "share" not in trial or not {"model", "prompt"} & set(trial) or set(trial) - {"model", "prompt", "again", "share", "runs"}:
+        raise PipelineError(f"{where}: trial takes share, a model or a prompt or both, and optionally again and runs")
+    if "model" in trial and (not isinstance(trial["model"], str) or not trial["model"]):
         raise PipelineError(f"{where}: trial.model is a model name")
+    if "again" in trial and "prompt" not in trial:
+        raise PipelineError(f"{where}: trial.again needs trial.prompt")
+    if "prompt" in trial and "again" in step and "again" not in trial:
+        raise PipelineError(f"{where}: trial needs again as well as prompt, as the step has its own")
+    for key in ("prompt", "again"):
+        if key in trial:
+            _check_prompt(f"{where}: trial.{key}", trial[key])
     share = trial["share"]
     if isinstance(share, bool) or not isinstance(share, int | float) or not 0 < share < 100:
         raise PipelineError(f"{where}: trial.share is a percentage above 0 and below 100")
