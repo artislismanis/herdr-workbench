@@ -18,6 +18,8 @@ from test_github_limit_parks import GH
 from workshop import __main__ as cli
 from workshop import shell, sources
 from workshop.board import Board
+from workshop.engine_base import MOVED
+from workshop.engine_keeping import UPDATES
 from workshop.features.github_limit import Meter, clock_time
 from workshop.merging import finish_merges
 from workshop.pipeline import load
@@ -284,15 +286,44 @@ class ResolveRefused(unittest.TestCase):
 
 
 class CiAnswer(test_engine_keeping.FixingCi):
-    def test_your_own_push_is_still_taken_after_a_wait_held_your_answer(self):
+    def held_answer(self, phase="pushed", tip="theirs1"):
+        """You answer a stopped `ci` step with the PR's head at tip, and the limit holds the answer."""
         run = self.agent_says(self.start(), "FIXED")
-        run.status, run.phase = "parked", "pushed"
+        run.status, run.phase, run.reason = "parked", phase, MOVED  # the one stop before a push that takes an answer
         self.engine.save(run)
+        self.pushed_to(run, tip)
         checks, self.tools.checks = self.tools.checks, mock.Mock(side_effect=shell.Limited("used up"))
         run = self.engine.answer(run, "I pushed a fix.")
-        self.tools.checks, self.tools.ci_head = checks, "theirs1"
+        self.tools.checks = checks
+        return run
+
+    def pushed_to(self, run, tip):
+        self.tools.tips, self.tools.ci_head = {run.branch: tip}, tip
+
+    def test_your_own_push_is_still_taken_after_a_wait_held_your_answer(self):
+        run = self.later(self.held_answer())
+        self.assertEqual((run.status, run.head_owed, self.tools.heads[0]), ("running", "", "theirs1"), run.reason)
+
+    def test_a_push_during_the_wait_stops_the_run(self):
+        for phase, unpushed in (("pushed", False), ("", True)):
+            with self.subTest(phase=phase):
+                self.setUp()
+                run = self.held_answer(phase)
+                self.tools.behind = int(unpushed)
+                self.pushed_to(run, "stranger1")
+                before = (self.tools.pushes, self.tools.followed, getattr(self.tools, "merged_in", []))
+                run = self.later(run)
+                self.assertEqual((run.status, run.head_owed), ("parked", ""), run.reason)
+                self.assertIn(MOVED, run.reason)
+                self.assertEqual((self.tools.pushes, self.tools.followed, getattr(self.tools, "merged_in", [])), before)
+
+    def test_workshops_update_during_the_wait_is_taken(self):
+        run = self.held_answer()
+        self.engine.store.write(UPDATES, {run.pr: [["theirs1", "base1"]]})
+        self.tools.parented = {"merged1": ["theirs1", "base1"]}
+        self.pushed_to(run, "merged1")
         run = self.later(run)
-        self.assertEqual((run.status, run.head_owed, self.tools.heads[0]), ("running", False, "theirs1"), run.reason)
+        self.assertEqual((run.status, self.tools.heads[0]), ("running", "merged1"), run.reason)
 
 
 for name in [name for name in dir(test_engine_keeping.FixingCi) if name.startswith("test_")]:

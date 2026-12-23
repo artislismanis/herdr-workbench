@@ -670,10 +670,11 @@ class Interventions:
         self.store.event(run, "answered")
         self._move(run, "working")
         try:
+            seen = self.tools.remote_tip(Path(run.worktree), run.branch)  # read first, as a refused call takes a while
             self._take_head(run)
         except (Park, *STOPS) as stop:
             if limit := limited_by(stop):
-                run.head_owed = True
+                run.head_owed = seen
                 self._wait_for_github(run, limit)
             else:
                 self._park(run, str(stop))
@@ -682,6 +683,10 @@ class Interventions:
 
     def _take_head(self, run: Run) -> None:
         head, work = self.tools.checks(run.pr)[0], Path(run.worktree)
+        if seen := run.head_owed:  # the wait gave others time to push
+            for sha in (head, self.tools.remote_tip(work, run.branch)):
+                if not self._workshops_update(run, sha, lambda found: found == seen):
+                    raise Park(f"The PR's head is {sha[:7]}, which wasn't there when you answered, so {MOVED}. Nothing was pushed. Look before going on.")
         if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
             self._push_ci(run, theirs=True)
         else:
@@ -690,7 +695,7 @@ class Interventions:
             else:
                 run.started_at, run.watch_until = self.clock(), 0.0
             run.phase = "pushed"
-        run.head_owed = False
+        run.head_owed = ""
 
     def talk(self, run: Run) -> str:
         """Opens Claude beside the stopped run, briefed on why it stopped, in a pane of its own: the run's agent pane is never borrowed. The run stays stopped, and you still answer it."""

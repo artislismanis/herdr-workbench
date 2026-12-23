@@ -12,7 +12,7 @@ The wait lasts an hour where the reset time is unknown or further off.
 
 - `workshop doctor` asks GitHub for most of its checks, and your own `gh` runs as usual. During a wait, `workshop` sends nothing but that one call each tick.
 - A run with a step that needs GitHub stays `running`. `workshop status` gives the latest end of the wait.
-- A saved merge is kept, and merges after the wait.
+- After the wait, saved merges and answers at a stopped `ci` step go ahead. A push by anyone else stops the answer.
 - Comments and moves on GitHub tickets go later. The wait uses up none of their tries.
 - The board says on its bottom line that the limit holds the runs.
 

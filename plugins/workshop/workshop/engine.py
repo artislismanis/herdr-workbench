@@ -631,7 +631,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.held or run.github_until:  # or `status` would give the wait over why it stopped
             run.held, run.github_until = "", 0.0
             self.store.event(run, "held", reason="")
-        run.head_owed = False
+        run.head_owed = ""
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)
