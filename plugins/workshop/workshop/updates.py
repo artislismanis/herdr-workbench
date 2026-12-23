@@ -65,6 +65,10 @@ def git(checkout: Path, *argv: str) -> str:
     return run("git", "-C", str(checkout), *argv).strip()
 
 
+class Waiting(ToolError):
+    """A refusal that clears by itself, so the tick tries again."""
+
+
 def guard_clone(checkout: Path, link: Path) -> None:
     """Refuses unless the checkout is the installed copy, on `main` with nothing of its own."""
     entry = checkout / "plugins/workshop/bin/workshop"
@@ -101,9 +105,9 @@ def guard_checks(tools: Tools, checkout: Path, sha: str) -> None:
     if (state := ci_state(checks)) == "passed":
         return
     if state == "none":
-        raise ToolError(f"Not updating: main at {sha[:7]} has no checks yet.")
+        raise Waiting(f"Not updating: main at {sha[:7]} has no checks yet.")
     named = [c["name"] for c in checks if c["state"] in FAILED_CHECKS] if state == "failed" else [c["name"] for c in checks if c["state"] not in (*FAILED_CHECKS, *PASSED_CHECKS)]
-    raise ToolError(f"Not updating: main at {sha[:7]} has {'a red' if state == 'failed' else 'a running'} check: {', '.join(named)}.")
+    raise Waiting(f"Not updating: main at {sha[:7]} has {'a red' if state == 'failed' else 'a running'} check: {', '.join(named)}.")
 
 
 def go_back(checkout: Path, old: str, new: str, why: str) -> None:
@@ -124,8 +128,8 @@ def installed_commit(store: Store, checkout: Path, head: str) -> str:
     return head if attempt([str(checkout / "install.sh"), "--check"], checkout, INSTALL_SECONDS) is None else ""
 
 
-def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = LINK, clock: Callable[[], float] = time.time) -> str:
-    """Moves the installed clone to the tip of `main`, and installs it. Needs the lock held: no tick may start an agent meanwhile. Before the merge the record keeps the commit to go back to and the one being tried, so a cut-off install leaves both."""
+def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = LINK, clock: Callable[[], float] = time.time, agents: bool = True) -> str:
+    """Moves the installed clone to the tip of `main`, and installs it. Needs the lock held: no tick may start an agent meanwhile. The tick's own install passes agents=False, as agents are always at work by then. Before the merge the record keeps the commit to go back to and the one being tried, so a cut-off install leaves both."""
     guard_clone(checkout, link)
     run("git", "-C", str(checkout), "fetch", "--quiet", "origin", "main", timeout=60)
     head, new = git(checkout, "rev-parse", "HEAD"), git(checkout, "rev-parse", "origin/main")
@@ -136,7 +140,8 @@ def update(store: Store, tools: Tools, checkout: Path = CHECKOUT, link: Path = L
         raise ToolError(f"{checkout} has commits of its own on main, so nothing was updated.")
     cut_off = head == new or head == store.read(INSTALLED_STATE).get("trying")
     old = installed if installed and cut_off and not subprocess.run(["git", "-C", str(checkout), "merge-base", "--is-ancestor", installed, head]).returncode else head
-    guard_agents(store, tools)
+    if agents:
+        guard_agents(store, tools)
     guard_checks(tools, checkout, new)
     store.write(INSTALLED_STATE, {"commit": installed or head, "trying": new})
     git(checkout, "merge", "--ff-only", new)

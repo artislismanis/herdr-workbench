@@ -192,6 +192,16 @@ class Update(unittest.TestCase):
         self.store.save(saved_run("8", "waiting", agent="a8", preparing=True))
         self.refused("r/")
 
+    def test_the_ticks_install_runs_beside_agents_and_a_running_check_is_a_wait(self):
+        self.merge()
+        self.store.save(saved_run("7", "running", agent="a7"))
+        self.tools.agent_status.return_value = "working"
+        self.tools.commit_checks.return_value = [{"name": "ci", "state": "IN_PROGRESS", "link": ""}]
+        with self.assertRaises(updates.Waiting):
+            updates.update(self.store, self.tools, self.clone, self.link, agents=False)
+        self.tools.commit_checks.return_value = GREEN
+        self.assertTrue(updates.update(self.store, self.tools, self.clone, self.link, agents=False).startswith(updates.INSTALLED))
+
     def test_a_finished_run_has_no_agent_to_ask_about(self):
         self.merge()
         self.store.save(saved_run("7", "done", agent="a7"))
@@ -426,7 +436,7 @@ class Update(unittest.TestCase):
             self.update()
         self.assertEqual(self.head(self.clone), full)
 
-    def test_tick_sample_and_advance_never_run_an_update(self):
+    def test_sample_and_advance_never_run_an_update(self):
         source = Path(cli.__file__).read_text()
         self.assertEqual(source.count("updates.update("), 1)
         self.assertEqual(source.count("run_update("), 2)

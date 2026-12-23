@@ -555,16 +555,21 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
     check_chat(engine, cfg, root)
     started, waited = time.monotonic(), []
 
+    installed: list[str] = []
+
     def turn() -> None:
         if waited:
             engine.tools.cool()  # what was read before the wait is old, so each PR is read as it is now
         tick(engine, cfg, consulted, looked, batch)
         workstream_lead.collect(engine)
+        installed.extend(name for name, module in features.having("tick_last").items() if module.tick_last(engine, cfg))  # last: it can swap the code that runs
 
     if locked(root, turn, TICK_WAIT, "tick", lambda _: waited.append(1)):
         print(f"Held the lock for {time.monotonic() - started:.1f}s")
     else:
         look_again(engine, looked_before, looked)
+    if installed:
+        return
     poll(cfg, engine.store)
     sync_checkouts(engine, cfg)  # after the poll, as a slow remote holds nothing else up
     score(engine, cfg, root)  # last, as its model calls hold nothing else up

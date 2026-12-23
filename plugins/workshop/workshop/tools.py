@@ -1103,7 +1103,7 @@ class Tools:
         """`fresh` asks GitHub even where a tick has read it already."""
         if not fresh and (hit := self._warmed("pr_state", url)) is not None:
             return hit
-        pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews")
+        pr = run_json("gh", "pr", "view", url, "--json", "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews,author")
         # GitHub leaves the decision blank on a branch whose rules ask for no review, though people approved it.
         if not pr.get("reviewDecision"):
             standing = {r["state"] for r in pr.get("latestReviews") or []}
@@ -1133,8 +1133,7 @@ class Tools:
 
     def merge(self, url: str, admin: bool, sha: str) -> None:
         """By the first method the repo allows, squash before a merge commit before a rebase. GitHub refuses it if the PR's head isn't sha."""
-        allowed = run_json("gh", "repo", "view", url.split("/pull/")[0], "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
-        method = next(flag for key, flag in (("squashMergeAllowed", "--squash"), ("mergeCommitAllowed", "--merge"), ("rebaseMergeAllowed", "--rebase")) if allowed[key])
+        method = self._method(url)
         try:
             try:
                 run("gh", "pr", "merge", url, method, "--match-head-commit", sha, *(["--admin"] if admin else []))
@@ -1145,6 +1144,14 @@ class Tools:
         except ToolError as refused:
             self._refuse_if_moved(url, sha, refused)
             raise
+
+    def _method(self, url: str) -> str:
+        allowed = run_json("gh", "repo", "view", url.split("/pull/")[0], "--json", "squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed")
+        return next(flag for key, flag in (("squashMergeAllowed", "--squash"), ("mergeCommitAllowed", "--merge"), ("rebaseMergeAllowed", "--rebase")) if allowed[key])
+
+    def stack_merge(self, work: Path, number: int, url: str) -> None:
+        """Merges the whole stack of that number, all or nothing. url is any PR in its repo."""
+        run("gh", "stack", "merge", str(number), "--yes", self._method(url), cwd=work)
 
     def _refuse_if_moved(self, url: str, sha: str, refused: ToolError) -> None:
         """Raises HeadMoved where the PR's head isn't sha. Read again, not from gh's words, which vary. Where that fails too, the first error says more."""
@@ -1311,6 +1318,13 @@ class Tools:
         """The branch under the bottom layer of the PR's stack."""
         owner, repo = url.rstrip("/").split("/")[-4:-2]
         return run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{self._stack(url)['number']}")["pull_requests"][0]["base"]["ref"]
+
+    def stack_layers(self, url: str) -> tuple[int, list[str]]:
+        """The number of the PR's stack, and its open PRs bottom first."""
+        owner, repo = url.rstrip("/").split("/")[-4:-2]
+        number = self._stack(url)["number"]
+        layers = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{number}")["pull_requests"]
+        return number, [layer["html_url"] for layer in layers if layer["state"] == "open"]
 
     def open_below(self, url: str) -> list[dict[str, Any]]:
         """The open PRs below this one in its GitHub stack, bottom first, as GitHub merges those with it. A PR in no stack costs one read of the repo's stacks."""

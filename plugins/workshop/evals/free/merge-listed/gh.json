@@ -45,9 +45,10 @@
         "view",
         "https://github.com/acme/widgets/pull/1",
         "--json",
-        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews"
+        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews,author"
       ],
       "stdout": {
+        "author": { "id": "U_1", "is_bot": false, "login": "octo-dev", "name": "Octo Dev" },
         "state": "OPEN",
         "isDraft": false,
         "reviewDecision": "APPROVED",
@@ -67,9 +68,10 @@
         "view",
         "https://github.com/acme/widgets/pull/2",
         "--json",
-        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews"
+        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews,author"
       ],
       "stdout": {
+        "author": { "id": "U_1", "is_bot": false, "login": "octo-dev", "name": "Octo Dev" },
         "state": "MERGED",
         "isDraft": false,
         "reviewDecision": "APPROVED",
@@ -93,9 +95,10 @@
         "view",
         "https://github.com/acme/widgets/pull/3",
         "--json",
-        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews"
+        "state,isDraft,reviewDecision,headRefOid,baseRefName,body,mergeCommit,mergedAt,mergedBy,latestReviews,author"
       ],
       "stdout": {
+        "author": { "id": "U_1", "is_bot": false, "login": "octo-dev", "name": "Octo Dev" },
         "state": "OPEN",
         "isDraft": false,
         "reviewDecision": "APPROVED",

@@ -1,13 +1,196 @@
-"""A check GitHub lists twice counts once."""
+"""The tick lands finished runs' drafts: features/land.md."""
 
 import isolation  # noqa: F401
+import contextlib
+import io
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import updates  # noqa: E402
+from workshop.engine_base import DROPPED, INSTALL_DUE, MERGING  # noqa: E402
+from workshop.features import land  # noqa: E402
+from workshop.merging import cancel, finish_merges, merge  # noqa: E402
+from workshop.shell import Offline, ToolError  # noqa: E402
+from workshop.sources import PrepareSource  # noqa: E402
 from workshop.tools import _checks  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
+from fakes import Case  # noqa: E402
+
+URL, TOP = "https://github.com/o/r/pull/9", "https://github.com/o/r/pull/10"
+GREEN, RED, RUNNING = ([{"name": "ci", "state": state, "link": ""}] for state in ("SUCCESS", "FAILURE", "IN_PROGRESS"))
+
+
+class Lands(Case):
+    """A finished S-low run whose draft is green, in a repo that lists S-low and M-medium."""
+
+    def setUp(self):
+        super().setUp()
+        self.run_ = self.to_verify()
+        self.run_.pr, self.run_.cell, self.run_.status = URL, "S-low", "done"
+        self.engine.save(self.run_)
+        self.tools.pr = {"isDraft": True, "reviewDecision": "", "baseRefName": "main"}
+        self.tools.heads, self.tools.ci_head, self.tools.ci, self.tools.required = ["a1"], "a1", GREEN, ("ci",)
+        self.tools.open_threads = lambda url: 0
+        self.engine.wait = lambda seconds: None
+        self.tools.commit_checks = lambda repo, sha: self.tip
+        self.tools.against_base = lambda url, head: {"behind": 0, "base": "b1", "branch": "main", "mergeable": "MERGEABLE", "files": self.files, "theirs": None}
+        self.tools.mark_ready = lambda work, url: self.tools.pr.update(isDraft=False)
+        self.tools.merge = lambda url, admin, sha: self.merged.append((url, sha))
+        self.tip, self.files, self.merged, self.labels = GREEN, ["a.py"], [], ["size-s", "risk-low"]
+        ticket = mock.Mock(**{"labels.side_effect": lambda key: list(self.labels)})
+        for patch in (mock.patch("workshop.without_me.prepare_source", side_effect=lambda cfg, name: PrepareSource(ticket, {})), cli_patch("repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.github_repo", return_value="o/r")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def cfg(self, act=("merge",)):
+        return {"lead": {"act": list(act)}, "repos": {"repo": {"path": str(self.root), "without_me": {"merge": ["S-low", "M-medium"], "admin": ["S-low", "M-medium"]}}}}
+
+    def tick(self, **how):
+        with contextlib.redirect_stdout(io.StringIO()):
+            land.tick_ended(self.engine, self.cfg(**how))
+        return self.merged
+
+    def change(self, **fields):
+        for name, value in fields.items():
+            setattr(self.run_, name, value)
+        self.engine.save(self.run_)
+
+    def verdict(self, verdict, head="a1"):
+        self.engine.store.note("repo", "review-9", "independent_verdict", verdict=verdict, blocking=[], head=head)
+
+    def kinds(self, kind):
+        return [e for e in self.engine.store.history() if e["type"] == kind]
+
+    def test_it_merges_at_the_head_it_read_logs_it_and_owes_an_install(self):
+        self.assertEqual(self.tick(), [(URL, "a1")])
+        self.assertEqual([(e["key"], e["pr"]) for e in self.kinds("landed_by_tick")], [("DE-1", URL)])
+        self.assertEqual(self.engine.store.read(INSTALL_DUE), {"due": True})
+
+    def test_no_merge_in_act_makes_no_call_to_github(self):
+        self.tools.pr_state = self.tools.checks = mock.Mock(side_effect=AssertionError)
+        self.assertEqual(self.tick(act=()), [])
+        self.tools.pr_state.assert_not_called()
+
+    def test_what_the_lead_is_left(self):
+        for why, attr, value in (
+            ("an unlisted cell", "labels", ["size-l", "risk-low"]),
+            ("no size", "labels", ["risk-low"]),
+            ("a change to CI", "files", [".github/actions/x.yml"]),
+            ("a list of files cut short", "files", None),
+        ):
+            with self.subTest(why):
+                before = getattr(self, attr)
+                setattr(self, attr, value)
+                self.assertEqual(self.tick(), [])
+                setattr(self, attr, before)
+        for why, pr in (("Dependabot", {"author": {"login": "app/dependabot"}}), ("release steps", {"body": "## Release steps\n\n- Refresh it.\n"}), ("marked ready by a person", {"isDraft": False})):
+            with self.subTest(why), mock.patch.dict(self.tools.pr, pr):
+                self.assertEqual(self.tick(), [])
+        self.assertEqual(self.tools.notes, [])
+
+    def test_a_wait_is_told_to_nobody_and_tried_again(self):
+        for why, change, back in (
+            ("a running check", lambda: setattr(self.tools, "ci", RUNNING), lambda: setattr(self.tools, "ci", GREEN)),
+            ("a red base", lambda: setattr(self, "tip", RED), lambda: setattr(self, "tip", GREEN)),
+            ("a missing check on the base", lambda: setattr(self, "tip", []), lambda: setattr(self, "tip", GREEN)),
+            ("a layer below", lambda: self.change(below="DE-0"), lambda: self.change(below="")),
+            ("an order", lambda: self.change(merge_after="DE-0 ships"), lambda: self.change(merge_after="")),
+            ("a review to come", lambda: self.change(wants_review=True), lambda: self.change(wants_review=False)),
+        ):
+            with self.subTest(why):
+                change()
+                self.assertEqual(self.tick(), [])
+                back()
+        self.tools.merge = mock.Mock(side_effect=Offline("offline"))
+        self.tick()
+        self.tools.merge = lambda url, admin, sha: self.merged.append((url, sha))
+        self.assertEqual(self.tick(), [(URL, "a1")])  # though the go marked it ready
+        self.assertEqual(self.tools.notes, [])
+
+    def test_medium_risk_needs_a_review_of_this_commit(self):
+        self.labels = ["size-m", "risk-medium"]
+        self.change(passed={"ai-review": ["tree", "a0"]})
+        self.assertEqual(self.tick(), [])
+        self.verdict("PASS")
+        self.assertEqual(self.tick(), [(URL, "a1")])
+
+    def test_an_ai_review_on_the_head_counts_unless_passed_by_hand(self):
+        self.labels = ["size-m", "risk-medium"]
+        self.change(passed={"ai-review": ["tree", "a1"]})
+        self.engine.store.event(self.run_, "passed", step="ai-review", note="")
+        self.assertEqual(self.tick(), [])
+
+    def test_the_latest_verdict_on_the_head_counts_at_any_risk(self):
+        self.verdict("PASS")
+        self.verdict("CHANGES_NEEDED")
+        self.assertEqual(self.tick(), [])
+
+    def test_changes_needed_ends_a_merge_waiting_for_checks(self):
+        self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", RUNNING))
+        self.tick()
+        self.assertTrue(self.engine.store.read(MERGING)[URL]["tick"])
+        self.verdict("CHANGES_NEEDED")
+        finish_merges(self.engine, self.cfg())
+        self.assertEqual(self.engine.store.read(MERGING), {})
+        self.assertIn("asks for changes", self.engine.store.read(DROPPED)[URL]["why"])
+        self.assertEqual(len(self.tools.notes), 1)
+
+    def test_a_waiting_merge_is_yours_once_you_ask_for_it(self):
+        self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", RUNNING))
+        self.tick()
+        self.engine.person = True
+        merge(self.engine, self.cfg(), URL)
+        self.assertNotIn("tick", self.engine.store.read(MERGING)[URL])
+
+    def test_a_cancel_sticks_though_an_update_moved_the_head(self):
+        self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", RUNNING))
+        self.tick()
+        self.tools.ci, self.tools.ci_head, self.tools.heads = GREEN, "a2", ["a2"]
+        cancel(self.engine, self.cfg(), URL)
+        self.assertEqual(self.tick(), [])
+
+    def test_a_failed_merge_is_told_once_until_the_head_moves(self):
+        self.tools.merge = mock.Mock(side_effect=ToolError("GitHub said no"))
+        self.tick()
+        self.tick()
+        self.assertEqual((self.tools.merge.call_count, len(self.tools.notes)), (1, 1))
+        self.tools.heads, self.tools.ci_head = ["a2"], "a2"
+        self.tick()  # no longer a draft, and still the tick's to try
+        self.assertEqual((self.tools.merge.call_count, len(self.tools.notes)), (2, 2))
+
+    def test_a_waiting_merge_holds_the_next_in_its_repo(self):
+        self.engine.store.write(MERGING, {TOP: {}})
+        self.assertEqual(self.tick(), [])
+
+    def test_a_stack_lands_whole_from_its_top_or_not_at_all(self):
+        self.engine.store.save(type(self.run_)(**{**self.run_.__dict__, "key": "DE-2", "pr": TOP}))
+        self.tools.stacked, self.tools.below = True, ()
+        self.tools.open_below = lambda url: [{"html_url": URL, "base": {"ref": "main"}}] if url == TOP else []
+        self.tools.stack_layers = lambda url: (3, [URL, TOP])
+        self.tools.stack_merge = lambda work, number, url: (self.merged.append(number), self.tools.pr.update(state="MERGED"))
+        self.tools.pr["isDraft"] = False
+        ready = [URL, TOP]
+        self.tools.pr_state = lambda url, fresh=False: {"state": "MERGED" if self.merged else "OPEN", "isDraft": url in ready, "baseRefName": "main", "reviewDecision": ""}
+        self.tools.mark_ready = lambda work, url: ready.remove(url)
+        self.files = [".github/x"]
+        self.assertEqual(self.tick(), [])
+        self.files = ["a.py"]
+        self.assertEqual(self.tick(), [])  # marked ready, so it waits a tick
+        self.assertEqual((self.tick(), ready), ([3], []))
+        self.assertEqual({e["pr"] for e in self.kinds("landed_by_tick")}, {URL, TOP})
+
+    def test_it_installs_once_main_passes_and_tells_a_failure_once(self):
+        self.engine.store.write(INSTALL_DUE, {"due": True})
+        with mock.patch.object(updates, "git", return_value="c1"), mock.patch.object(updates, "update", side_effect=updates.Waiting("running")) as update:
+            self.assertFalse(land.tick_last(self.engine, self.cfg()))
+            update.side_effect = ToolError("install failed")
+            self.assertTrue(land.tick_last(self.engine, self.cfg()))
+            self.assertFalse(land.tick_last(self.engine, self.cfg()))
+        self.assertEqual((update.call_count, update.call_args.kwargs, len(self.tools.notes)), (2, {"agents": False}, 1))
 
 
 class ListedTwice(unittest.TestCase):

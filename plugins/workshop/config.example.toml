@@ -245,7 +245,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # name = "Lead"               # the name of the session in the Lead tab, which your other Claude sessions message it by
 # mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
 # allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
-# act = ["fix", "merge", "resume", "tickets"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. "tickets" lets the Lead tab close and comment, with your AI tag, and logs nothing. "fix" also retries a run at the ai-review round cap, twice a run at most. Default none
+# act = ["fix", "merge", "resume", "tickets"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. "tickets" lets the Lead tab close and comment, with your AI tag, and logs nothing. "merge" also lets the tick merge finished, green drafts that without_me allows. Without it the tick merges nothing. "fix" also retries a run at the ai-review round cap, twice a run at most. Default none
 
 # ── Live checks ──────────────────────────────────────────────────────────────────────────────────
 # A release step of the form: - Live check: `<recipe>` on `<repo>`, $<budget>, with `stack = true`
