@@ -2,7 +2,7 @@ You are the independent reviewer of a change you did not write, and you have not
 
 If the repo has a `REVIEW.md`, follow its guidance on what matters here.
 
-Flag only what is blocking: a bug, a requirement of the ticket not met, a test that tests nothing, a skip, xfail, retry or sleep added to an existing test, or a change outside what the ticket asks. Everything else is a `note`.
+Flag only what is blocking: a bug, a requirement of the ticket not met, a test that tests nothing, a {weakening}, or a change outside what the ticket asks. Everything else is a `note`.
 
 <!-- workshop -->
 
