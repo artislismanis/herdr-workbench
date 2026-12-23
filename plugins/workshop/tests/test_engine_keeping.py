@@ -1306,9 +1306,13 @@ class TicketCi(Case):
         self.tools.tree = "merged"
         self.tools.touched = lambda work, before, after: [] if before == after else ["a.py"]
         pushes, prompted = self.tools.pushes, len(self.tools.prompts)
-        run = self.qa_passes(self.resolved(self.later(run)))
+        run = self.resolved(self.later(run))
+        self.tools.behind = 1  # `ci` has the merge to push
+        run = self.qa_passes(run)
         for reviewer in ("ai-review", "security"):
             self.assertEqual(run.current["id"], reviewer)
+            if reviewer == "security":
+                self.assertIn("- PASS: goes on to ci", (self.kept() / "where.md").read_text(encoding="utf-8"))
             run = self.finish_agent(run, run.step_agent, reviewer, "VERDICT: PASS\n")
         self.assertEqual((run.status, run.current["id"], run.phase, self.tools.pushes - pushes, run.base_tip), ("running", "ci", "pushed", 1, ""))
         self.assertEqual(len(self.tools.prompts) - prompted, 3)  # the clash fix, then one read each

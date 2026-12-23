@@ -282,6 +282,14 @@ class Run:
             return "stop", stops[:1]
         return ("back", pending) if pending else ("on", [])
 
+    def after_pair(self) -> int:
+        """Where the run goes once both reviewers pass. A conflict fix not yet pushed goes to `ci`, which checks it first."""
+        steps = self.pipeline["steps"]
+        after = self.index_of(self.reviewers()[1]["id"]) + 1
+        if self.base_tip and not self.resolving:
+            return next((at for at, one in enumerate(steps) if one["kind"] == "ci"), after)
+        return after
+
     def sent_by(self, step_id: str) -> list[str]:
         """Every step that sent work back with `step_id`, which is first."""
         return self.senders if step_id and self.senders[:1] == [step_id] else [step_id] if step_id else []

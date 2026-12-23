@@ -48,7 +48,7 @@ def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | 
         return f"leads to what {other['id']} asked for, which is still held" + (", with these findings" if step in who else "")
     caveat = f", though {other['id']} reads first where it must" if theirs == "current" else ""
     if move == "on":
-        return f"goes on to {_next(run, run.index_of(pair[1]['id']))}{caveat}"
+        return f"goes on to {_next(run, run.after_pair() - 1)}{caveat}"
     return _plain(run, step, verdict, rule) + caveat
 
 
