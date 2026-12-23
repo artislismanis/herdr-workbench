@@ -4,6 +4,7 @@ import unittest
 import test_engine_keeping as keeping
 from fakes import Case
 from workshop import profiles
+from workshop.pipeline import load
 
 BLOCK = "### F1 blocking: A fault\n\nIn a.py:1.\n\nVERDICT: CHANGES_NEEDED\n"
 PASS = "VERDICT: PASS\n"
@@ -25,8 +26,8 @@ class StepsOfTheRepoAfterAClashFix(Case):
         run = self.clashing()
         cell = profiles.build("M-medium", profiles.shipped()["M-medium"])
         after = run.index_of("ai-review") + 1
-        run.pipeline["steps"][after:after] = [next(s for s in cell["steps"] if s["id"] == "security"), dict(step)]
-        run.step += 2
+        run.pipeline["steps"][after:after] = [next(s for s in cell["steps"] if s["id"] == "security"), dict(step), next(s for s in load("ticket")["steps"] if s["id"] == "pr-text")]
+        run.step += 3
         run.reads = {"ai-review": ["before", "PASS"], "security": ["before", "PASS"]}
         self.engine.store.save(run)
         self.tools.tree = "merged"
@@ -57,6 +58,8 @@ class StepsOfTheRepoAfterAClashFix(Case):
         self.assertEqual((run.status, run.current["id"]), ("running", "ci"), run.reason)
         ids = [s["id"] for s in run.pipeline["steps"]]
         self.assertNotIn("fix-conflict", ids)
+        opened = [e for e in self.engine.store.events(run) if e["type"] == "step" and e["step"] == "open-pr"]
+        self.assertEqual(len(opened), 1)
         self.assertEqual(len([a for a, _ in self.tools.prompts if "fix-conflict" in a]), 1)
 
     def test_a_review_of_the_repo_reads_the_rework(self):

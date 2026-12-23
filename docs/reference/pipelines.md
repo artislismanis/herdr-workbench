@@ -53,7 +53,7 @@ A second reviewer, `security`, can come straight after `ai-review`. The two then
 - A `restack` or `fix-conflict` step between the two does not split the pair.
 - Your own `fix-conflict` pipeline can hold a review. It is never one of the two, even as `ai-review`.
 - A later step of the pipeline waits for both. Workshop first acts on a `blocking` or `NEEDS_YOU` verdict not yet sent back. A reviewer whose `PASS` is on old files reads again. `restack`, `fix-conflict` and steps after a merge do not wait.
-- While a conflict fix is not pushed, the run leaves out `pr-text` and `open-pr`. The added fix steps go once both reviews pass. Reviews and gates of the repo still run before `ci`, which checks the fix and pushes it.
+- While a conflict fix is not pushed, the run leaves out `pr-text` and `open-pr`. Workshop removes the added fix steps once both reviews pass. Reviews and gates of the repo still run before `ci`, which checks the fix and pushes it.
 - A stop comes only after both have read. This covers `NEEDS_YOU` and the cap on rounds, which each reviewer counts alone.
 - `workshop pass` passes only the reviewer the run stopped at. Findings of the other still go back.
 - A round that both sent back is one failed fix. It counts until both have passed.
