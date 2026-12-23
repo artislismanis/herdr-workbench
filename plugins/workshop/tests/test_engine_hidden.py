@@ -145,7 +145,7 @@ class Written(Case):
         self.leave(GOOD[:1])
         run = self.finish(self.finish(run))
         self.engine.retry(run)
-        self.assertFalse((self.kept() / "hidden-tests").exists())
+        self.assertEqual([path.name for path in (self.kept() / "hidden-tests").iterdir()], ["unfinished"])
 
     def test_blocked_stops_for_a_person_without_a_word_about_the_format(self):
         run = self.writing()

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import app_evidence, autoapprove, causes, shadow
+from . import app_evidence, autoapprove, causes, hidden, shadow
 from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, STOPS, _is_security, _review_files, _risk_line, hidden_notes
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source
@@ -295,6 +295,9 @@ class Reviews:
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
             said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
         said = [*said, *(f"- {note}" for note in hidden_notes(events))]
+        files = self.store.files(run)
+        if hidden.in_pipeline(run.pipeline) and (tasks := files / "tasks.md").exists():
+            said = [*said, *(f"- {line}" for line in hidden.changes(files / hidden.FOLDER, tasks.read_text(encoding="utf-8", errors="replace")))]
         said = [*said, *self._unverified(run, events)]  # a passed run shows you this, not the review's Needs you
         said = [*said, *self._shown_in_app(run)]
         # This round's only, and never its verdict: seeing that would colour yours, and the two are compared.

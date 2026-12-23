@@ -19,6 +19,10 @@ A run that stopped, such as at `proof`, goes back the same way with `workshop re
 - No changed hooks wait for a yes.
 - The stop is not for a secret an agent committed.
 
+Send a run back to `acceptance-tests` when you change the design after the hidden tests are written. A fresh agent writes them again, and your note tells it what changed. `reject --to acceptance-tests` does the same. A run agent can't run either command.
+
+The new tests replace the old ones in `hidden-tests/` in the run folder. Finished older sets move to `hidden-tests/earlier/<n>/`, the highest number newest. At self-review, you see which test was added, removed, changed or kept for each done line. Where the branch holds a build, the writer is pointed at a copy of the code from before it.
+
 ## Saying why it came back
 
 After a send-back from self-review, tag the cause: `workshop cause <key> tests` or `workshop cause <key> "tests, docs"`. The causes are `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`. `workshop cause <key>` with no cause reads your note and suggests one, and prints the command that confirms it. If the read fails you still choose. Leaving it out changes nothing: the send-back runs and your note goes to `feedback.md` as before. A send-back by ai-review gets a cause from the kinds of its open findings, and one by Copilot is `other`. `workshop stats` counts them by source and cause, and `stats --share` exports the counts only.

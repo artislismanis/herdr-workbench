@@ -141,7 +141,7 @@ class Interventions:
             self._keep_earlier(report)
             for suffix in (".exit", ".preflight"):
                 report.with_suffix(suffix).unlink(missing_ok=True)
-        self._keep_earlier(files / hidden.FOLDER)
+        hidden.set_aside(files / hidden.FOLDER)
 
     def _retire_agent(self, run: Run) -> None:
         """Closes the run's own agent where it's mid-turn, so it can't write into the next attempt. The next prompt starts a new one."""
@@ -250,6 +250,8 @@ class Interventions:
                 return run
         if step["kind"] == "proof" or step["id"] == "qa" and (run.on_a_pr or run.base_tip) and not run.reviewing:  # by step, or a later one's pass would wave these
             run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
+        if step["id"] == hidden.STEP:
+            self._writer_done(run, "")  # or the set `proof` runs stays unfinished, and the next rewrite deletes it
         if step["kind"] == "proof":
             run.passed_lines, run.hidden_red = run.passed_lines + [line | {"note": note} for line in run.hidden_red], []
             try:
