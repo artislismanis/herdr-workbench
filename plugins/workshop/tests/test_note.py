@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_asks  # noqa: E402
 from test_engine_proof_hidden import STEPS, Hidden  # noqa: E402
-from workshop import hidden  # noqa: E402
+from workshop import hidden, lead  # noqa: E402
 from workshop.features import note  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import run_from  # noqa: E402
@@ -70,12 +70,13 @@ class Delivery(Noted):
         self.assertTrue(self.leave().unread_note)
         self.assertEqual((self.times(), self.at()), (0, ("running", "ai-review")))
         self.assertFalse(self.finish(BLOCKS).unread_note)
-        self.assertEqual(self.prompt("implement").count(SAID), 1)
+        self.assertEqual((self.prompt("implement").count(SAID), self.times()), (1, 0))
         self.assertIn("win over the review findings where the two differ", self.prompt("implement"))
         self.build(self.load())
         self.assertIn(SAID, self.prompt("ai-review"))
 
     def test_reviews_that_pass_with_one_unread_send_it_to_the_builder_and_use_no_round(self):
+        self.tools.tree = "same"  # so only the note makes a review that passed read again
         self.build(self.to_implement([*PLAIN, "security", "pr-text"]))
         self.leave()
         self.finish(PASS)
@@ -83,7 +84,6 @@ class Delivery(Noted):
         run = self.finish(PASS)
         self.assertEqual((self.at(), run.unread_note, run.loops.get("ai-review", 0)), (("running", "implement"), False, 0))
         self.assertIn(SAID, self.prompt("implement"))
-        self.tools.tree = "same"  # a review that passed these files before reads them again
         self.build(self.load())
         self.assertEqual(self.at(), ("running", "ai-review"))
 
@@ -140,6 +140,7 @@ class Stop(Noted):
         before = len(self.tools.started), len(self.tools.prompts), len(self.tools.commands), len(self.tools.asked)
         self.assertEqual((self.at(), run.phase, run.command_pid), (("parked", step), "", 0))
         self.assertIn(way, run.reason)
+        self.assertTrue(lead.set_aside(self.engine, run))
         self.tick(3)
         self.assertEqual((self.at(), before), (("parked", step), (len(self.tools.started), len(self.tools.prompts), len(self.tools.commands), len(self.tools.asked))))
 

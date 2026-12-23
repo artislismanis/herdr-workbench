@@ -57,8 +57,8 @@ See `docs/reference/commands.md` in the `herdr-workshop` repo.
 
 - `workshop note <repo>/<key> "<text>"` gives it guidance, and the run carries on. Use it where the agent can take the note and keep its work.
 - Add `--stop` where the work in hand is wrong or wasted. It ends the step and stops the run. End that stop with `answer` at an agent step and `retry` at any other.
-- Once the run has a plan, say whether the note changes a done line. Pass `--no-done-line`, or `--done-line <n> "<new line>"`. A changed line gets new tests before the build goes on.
-- `unread_note` in `status --json` is true until a builder has read the note.
+- Once the run has a plan, say whether the note changes a done line. Pass `--no-done-line`, or `--done-line <n> "<new line>"`. Where the pipeline writes hidden tests, a changed line gets new ones before the build goes on.
+- `unread_note` in `status --json` is true while a note waits for a builder.
 
 ## Reading a run's pane
 

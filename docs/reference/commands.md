@@ -114,7 +114,7 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop hold`: Puts a stopped run [on hold](../../plugins/workshop/workshop/features/hold.md) with a reason, so the tick leaves it alone. `workshop hold off` ends it.
 
-`workshop note`: [Gives a run at work your guidance](../../plugins/workshop/workshop/features/note.md), and the run carries on. `--stop` ends its step too. Once there is a plan, `--no-done-line` or `--done-line` says whether the note changes a done line.
+`workshop note`: [Gives a run at work your guidance](../../plugins/workshop/workshop/features/note.md), and the run carries on. `--stop` ends its step and stops the run instead. Once there is a plan, `--no-done-line` or `--done-line` says whether the note changes a done line.
 
 `workshop cause`: Tags why your latest self-review send-back came back, from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, one or several. A word outside the list counts as `other`. With no cause, a cheap read of your note suggests one and prints the command that confirms it. The send-back never waits on this. `stats` counts the causes.
 
