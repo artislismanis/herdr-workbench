@@ -158,7 +158,7 @@ PROTECTED = (
     "`.claude/settings.local.json` belongs to workshop and can't change. You then hear whether the diff was applied. Commit it once it is, and do this step's other work as usual."
 )
 BUILDS = ("implement", "fix-ci", "fix-conflict")  # the steps sent back for a weakened test
-NO_WEAKENING = f"\n\nWorkshop sends the work back for a {WEAKENING}. A new test in an old test file is refused too. Use a new test file or a fake clock instead."
+NO_WEAKENING = f"\n\nWorkshop sends the work back for a {WEAKENING}. The same goes for a new test with such a line, where you add it to an old test file. Use a new test file or a fake clock instead. Any other new test can go in an old test file."
 
 
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
