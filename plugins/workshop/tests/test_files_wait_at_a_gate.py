@@ -2,6 +2,7 @@ import isolation  # noqa: F401
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -10,6 +11,7 @@ from workshop import boardview, workstreams  # noqa: E402
 from workshop.engine_base import HELD_CHECK  # noqa: E402
 from workshop.launch import overlap_held  # noqa: E402
 from workshop.pipeline import expand  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run  # noqa: E402
 
 
@@ -25,6 +27,10 @@ class PassAtAGate(Case):
         self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
 
 class PlanAtAGate(Case):
+    def setUp(self):
+        super().setUp()
+        self.tools.ahead_count = 0  # a fresh branch
+
     def begin(self, key, *steps):
         return self.engine.start("repo", key, self.root, "main", expand({"steps": list(steps or ("tasks", "approve", "implement"))}, "gated"), self.source)
 
@@ -90,7 +96,20 @@ class PlanAtAGate(Case):
         self.park_gone(self.engine.approve(self.planned("DE-1")))
         self.assertEqual(self.planned("DE-2", "tasks", "implement").waits_on, "DE-1")
 
+    def test_a_gate_with_commits_or_edits_or_no_answer_from_git_holds(self):
+        def broken(work, base):
+            raise ToolError("no origin/main")
+
+        self.planned("DE-1")
+        for name, value in (("ahead_count", 1), ("changed", ["?? a.py"]), ("ahead", broken)):
+            with self.subTest(name), mock.patch.object(self.tools, name, value):
+                run = self.planned("DE-2", "tasks", "implement")
+                self.assertEqual(run.waits_on, "DE-1")
+                self.engine.store.path("repo", "DE-2").unlink()
+
     def test_a_gate_after_the_build_still_holds(self):
+        self.tools.ahead_count = 1
+        self.tools.changed_parts = lambda work, base, ref="HEAD": ["src/a.py"]
         first = self.ends(self.planned("DE-1", "tasks", "implement", "approve"), "implement")
         self.assertEqual(self.at(first)[:2], ("waiting", "approve"))
         self.assertEqual(self.planned("DE-2", "tasks", "implement").waits_on, "DE-1")
