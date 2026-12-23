@@ -17,7 +17,7 @@ from ..boardview import DONE_HOURS, YOUR_MOVE, Standing, ago, doing, heading, mo
 from ..card import parse
 from ..engine import Engine, Park
 from ..engine_base import DROPPED, LANDED, MERGES, MERGING, listed_prs
-from ..events import Event, Field
+from ..events import NAME, NUMBER, Event, Field
 from ..finishing import here
 from ..launch import repo_of
 from ..pipeline import PipelineError
@@ -563,6 +563,6 @@ EVENTS = {
     "decided": Event(
         "2026-12-22",
         "A decision on the list of `workshop needs-you` was answered.",
-        {"decision": Field("its number on the list"), "ask": Field("what was asked"), "choice": Field("the option's words, your own words, or the command you ran"), "via": Field("`card` from the board, `chat` from a Claude session, else `terminal`")},
+        {"decision": Field("its number on the list", mark=NUMBER), "ask": Field("what was asked"), "choice": Field("the option's words, your own words, or the command you ran"), "via": Field("`card` from the board, `chat` from a Claude session, else `terminal`", mark=NAME)},
     )
 }

@@ -10,7 +10,7 @@ from typing import Any
 
 from .. import pack
 from ..engine_base import NAMED, NAMED_PART, SHELL, _within, bare, delivers, files_of, shared
-from ..events import Event, Field
+from ..events import NAME, Event, Field
 from ..store import Run, stamp
 
 HEADING = re.compile(r" {0,3}#{1,6}\s(.*)")
@@ -293,7 +293,7 @@ EVENTS = {
             "changed": Field("the parts the branch changes"),
             "missed": Field("those in `changed` that no planned name holds"),
             "unused": Field("those in `planned` with nothing changed"),
-            "until": Field("`pr` or `merge`, the repo's `overlap_waits_for`"),
+            "until": Field("`pr` or `merge`, the repo's `overlap_waits_for`", mark=NAME),
         },
     )
 }
