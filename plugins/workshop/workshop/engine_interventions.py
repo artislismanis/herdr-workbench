@@ -332,8 +332,8 @@ class Interventions:
         self._check(run, "drop")
         return self._drop(run, reason, person)
 
-    def _drop(self, run: Run, reason: str, person: bool, closed: bool = False) -> Run:
-        """`closed` is the hourly look's, which has checked the worktree already and keeps the branch."""
+    def _drop(self, run: Run, reason: str, person: bool, clear: bool = True) -> Run:
+        """`clear` is off for the hourly look, which has removed the worktree already and keeps the branch."""
         run.queued_at, run.queued_prompt = 0.0, ""
         self._end_github_wait(run)
         self._rearm(run)
@@ -380,7 +380,8 @@ class Interventions:
                 self.tools.notify(f"Workshop: {run.key} dropped", f"{run.pr} {left}")
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"notice: {failed}")
-        self._clear_dropped(run, closed)
+        if clear:
+            self._clear_dropped(run)
         return run
 
     def resume(self, run: Run, person: bool = False) -> Run:

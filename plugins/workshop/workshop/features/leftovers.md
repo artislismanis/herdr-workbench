@@ -12,7 +12,7 @@ The branch stays, and so do the scratchpads of the agents. While the branch has 
 
 `workshop retry` on a run that ended this way changes nothing. Open the ticket again and run `workshop start <repo> <key> --restart`. A review, reply, fix or prepare run starts again with its own command.
 
-The new run carries on from the commits on the branch. With no commits of its own, the branch is made afresh from the base. A restart on top of a different PR stops if the branch has commits.
+The new run carries on from the commits on the branch. With no commits of its own, the branch is made afresh from the base. A branch made on top of another PR holds the commits of that PR too. Where it also has commits of its own, a restart anywhere else stops. That goes for the base and for a different PR. Rename the branch to keep its commits, or delete it. Then start again.
 
 ## What keeps a worktree
 
@@ -28,7 +28,7 @@ Any other stopped or finished run keeps its worktree for one of these:
 
 The shell of the pane and its idle agent don't count. What they started does. The `systemd` manager of your login doesn't count either, as it hides its folder on every machine.
 
-A check that can't run keeps the worktree. Workshop reads the ticket again right before it ends a run. If you have opened it again, the run stays.
+A check that can't run keeps the worktree. The same goes where `wt` refuses to remove it. In both cases a stopped run doesn't end. Workshop reads the ticket again right before it ends a run. If you have opened it again, the run stays.
 
 Markdown tickets and those of a `command` source always read as open. Their worktrees can go when the PR merges or closes, or at a drop.
 

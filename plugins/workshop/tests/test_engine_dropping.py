@@ -144,7 +144,7 @@ class OnRealGit(Case):
 
     def while_removing(self, happens):
         """Runs `happens` between the check and the removal."""
-        def remove(repo, work, keep_branch):
+        def remove(repo, work):
             happens()
             Tools.remove_worktree(self.tools, repo, work)
         return mock.patch.object(self.tools, "remove_worktree", side_effect=remove)

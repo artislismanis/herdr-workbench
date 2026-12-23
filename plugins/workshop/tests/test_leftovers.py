@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_engine_dropping as dropping  # noqa: E402
 from test_engine_dropping import PR, git  # noqa: E402
 from workshop import system, tick  # noqa: E402
-from workshop.engine_base import Park  # noqa: E402
+from workshop.engine_base import Park, _sorts_findings  # noqa: E402
 from workshop.features import leftovers  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -31,7 +31,7 @@ case " $* " in *" --no-delete-branch "*) ;; *) git -C "$5" branch -q -d "$branch
 
 
 class RealGit(dropping.RealGit):
-    contains, reset_onto, fork_point = Tools.contains, Tools.reset_onto, Tools.fork_point
+    contains, reset_onto, fork_point, snapshot = Tools.contains, Tools.reset_onto, Tools.fork_point, Tools.snapshot
 
     def processes_in(self, work, panes=()):
         return [one for one in system.working_in(work, set()) if "can't be read" not in one]  # those are the machine's, and have a test of their own
@@ -170,8 +170,8 @@ class ClosedTickets(dropping.OnRealGit):
             self.start()
         self.assertEqual((self.source.claimed, self.left().status), ([], "done"))
 
-    def restart_onto_6(self, own):
-        """A run stacked on 5 ends as its ticket closes. The ticket opens again, and the run starts on top of 6."""
+    def restart_off_5(self, own, *onto):
+        """A run stacked on 5 ends as its ticket closes. The ticket opens again, and the run starts on top of 6, or of what `onto` says."""
         self.commit("parent5")
         git(self.work, "push", "-q", "origin", "HEAD:workshop/5")
         five = git(self.work, "rev-parse", "HEAD")
@@ -181,15 +181,28 @@ class ClosedTickets(dropping.OnRealGit):
         git(self.repo, "commit", "-q", "--allow-empty", "-m", "parent6")
         git(self.repo, "push", "-q", "origin", "six:workshop/6")
         self.ended(base="workshop/5", below="5", below_head=five)
-        return self.start("workshop/6", below="6")
+        base, below = onto or ("workshop/6", "6")
+        return self.start(base, below=below)
 
     def test_a_start_onto_a_new_pr_below_never_takes_the_old_one_along(self):
-        with self.assertRaisesRegex(Park, "commits of its own on workshop/5"):
-            self.restart_onto_6(own=True)
+        with self.assertRaisesRegex(Park, "commits of its own on workshop/5, so it can't move onto workshop/6 for 6"):
+            self.restart_off_5(own=True)
         self.assertTrue(git(self.repo, "branch", "--list", "workshop/7"))
 
+    def test_a_start_on_the_base_never_takes_the_pr_it_sat_on_along(self):
+        with self.assertRaisesRegex(Park, "commits of its own on workshop/5, so it can't move onto main, with no PR below it. Rename the branch"):
+            self.restart_off_5(True, "main", "")
+        self.assertEqual((self.source.claimed, self.left().status), ([], "done"))
+        git(self.repo, "branch", "-m", "workshop/7", "kept-7")
+        self.start()
+        self.assertEqual(git(self.work, "rev-parse", "HEAD"), git(self.repo, "rev-parse", "origin/main"))
+
+    def test_a_start_on_the_base_moves_a_branch_with_no_work_off_the_pr_it_sat_on(self):
+        self.restart_off_5(False, "main", "")
+        self.assertEqual(git(self.work, "rev-parse", "HEAD"), git(self.repo, "rev-parse", "origin/main"))
+
     def test_a_start_onto_a_new_pr_below_moves_a_branch_with_no_work(self):
-        self.restart_onto_6(own=False)
+        self.restart_off_5(own=False)
         self.assertEqual(git(self.work, "rev-parse", "HEAD"), git(self.repo, "rev-parse", "origin/workshop/6"))
 
     def test_a_second_tick_inside_the_hour_reads_no_ticket(self):
@@ -228,25 +241,39 @@ class ClosedTickets(dropping.OnRealGit):
                 self.assertEqual(self.tools.closed_workspaces, [])
         self.assertIn(f"kept     r/7 {self.work}: it has uncommitted", self.status())
 
-    def test_a_removal_that_wt_refuses_is_said_once(self):
-        self.run_7()
-        with mock.patch.object(self.tools, "remove_worktree", side_effect=ToolError("wt says no")):
-            for _ in range(3):
-                self.look()
-        self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "kept_worktree"], ["wt says no"])
-        self.assertEqual((self.left().landed, self.engine.kept_why(self.left())), ("dropped", "wt says no"))
+    def test_a_refused_removal_or_a_failed_look_at_the_panes_leaves_the_run_as_it_is_and_is_said_once(self):
+        self.run_7(step_pane="w5:2")
+        for call in ("remove_worktree", "panes_beside"):
+            before = self.left()
+            with self.subTest(call), mock.patch.object(self.tools, call, side_effect=ToolError(f"{call} says no")):
+                for _ in range(3):
+                    self.look()
+                self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "kept_worktree"][-2:].count(f"{call} says no"), 1)
+                self.assertEqual((self.left(), self.work.exists(), self.engine.kept_why(self.left())), (before, True, f"{call} says no"))
+        self.assertEqual((self.source.reports, self.tools.closed, [e for e in self.engine.store.history() if e["type"] == "dropped"]), ([], [], []))
+        self.look()
+        self.assertEqual((self.work.exists(), self.left().landed), (False, "dropped"))
 
-    def test_a_run_that_cant_be_ended_leaves_the_others_to_go_and_is_tried_again(self):
+    def test_the_findings_of_a_review_that_stopped_partway_are_closed_with_the_run(self):
+        run = self.run_7()
+        run.step = next(at for at, step in enumerate(run.pipeline["steps"]) if _sorts_findings(step))
+        self.engine.store.save(run)
+        self.engine._report(run, run.current).write_text("## Findings\n\n### F1 blocking: wrong\n\nVERDICT: CHANGES_NEEDED\n")
+        self.look()
+        self.assertEqual((self.work.exists(), [e["id"] for e in self.engine.store.history() if e["type"] == "finding"]), (False, ["F1"]))
+        self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"], [])
+
+    def test_a_run_that_cant_be_ended_leaves_the_others_to_go_and_a_drop_still_ends_it(self):
         self.run_7()
         self.stopped(key="8", repo_path=str(self.repo), worktree=str(self.root / "eight"), branch="workshop/8", pane="")
         git(self.repo, "worktree", "add", "-q", "-b", "workshop/8", str(self.root / "eight"))
         real = self.engine._post
         with mock.patch.object(self.engine, "_post", side_effect=lambda run, *said: real(run, *said) if run.key == "8" else (_ for _ in ()).throw(ToolError("no comment"))):
             self.look()
-        self.assertEqual((self.work.exists(), self.left().status, (self.root / "eight").exists()), (True, "parked", False))
+        self.assertEqual((self.work.exists(), self.left().status, (self.root / "eight").exists()), (False, "parked", False))
         self.assertIn("leftovers: no comment", [e.get("reason") for e in self.engine.store.history() if e["type"] == "check_failed"])
-        self.look()
-        self.assertEqual((self.work.exists(), self.left().landed), (False, "dropped"))
+        self.engine.drop(self.left())
+        self.assertEqual((self.left().landed, self.left().worktree, bool(git(self.repo, "branch", "--list", "workshop/7"))), ("dropped", "", True))
 
     def test_a_line_from_before_the_run_stopped_again_is_old(self):
         (self.work / "note.txt").write_text("mine")

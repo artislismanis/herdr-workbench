@@ -32,5 +32,5 @@ def settle(engine: Engine, found: dict[str, Any]) -> None:
             run = engine.store.load(repo, key)
             try:
                 engine.tidy_closed(run)
-            except STOPS as failed:  # such as a comment the ticket refused. The next look tries again
+            except STOPS as failed:  # its worktree has gone, so `workshop drop` or a retry takes it from there
                 engine.store.event(run, "check_failed", reason=f"leftovers: {failed}")

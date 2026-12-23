@@ -582,8 +582,9 @@ class Planning:
                 self.tools.delete_branch(repo, old.branch, at)
             except ToolError as failed:
                 raise Park(f"{old.branch} holds no work, and workshop can't make it afresh: {failed}") from failed
-        elif below and below != old.below:
-            raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {base} for {below}. Move it by hand, or delete it and start the ticket again.")
+        elif below != old.below:  # it holds the commits of the PR it sat on too
+            onto = f"{base} for {below}" if below else f"{base}, with no PR below it"
+            raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {onto}. Rename the branch to keep them, or delete it. Then start the ticket again.")
 
     def _onto_new_base(self, old: Run, base: str, below: str) -> str:
         """Where a restarted branch sits on the PR below it. A restart that brings a new PR below moves the branch onto it, but only while the branch holds no commits of its own."""
