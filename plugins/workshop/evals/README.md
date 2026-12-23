@@ -111,7 +111,7 @@ Both arms are the checkout: its harness, `steps.toml`, model, effort and cases. 
 
 - **Blind.** Each side runs in its own copy of the plugin, as `arm-1` and `arm-2` by a coin toss, and each run is graded on its own under that name. `arms.json` says which was which, and is written after both are scored.
 - **Leaks.** A run that read a case's canary, or went where `stayed-inside` looks, is unknown and counted, as with `run.sh`.
-- **Report.** `report.md` and `report.json` in `--out` show each case's numbers side by side. Each arm's own results are under `arms/arm-N/`.
+- **Report.** `report.md` and `report.json` in `--out` show each case's numbers side by side. For `ai-review`, the row `All cases` gives the recall of each side over the whole set. Each arm's own results are under `arms/arm-N/`.
 - **Cost.** About twice a `run.sh` run of the same cases, under one cap: $8 unless `--max-cost-usd` says otherwise, half for each arm. The arms run one after the other, and after an API error in the first, the second doesn't start.
 - **Exit codes.** 3 when an arm hit an API error, 2 when the cap stopped one or a check before any run failed, 1 when an arm left no report, else 0, whatever the cases scored.
 - **Only `tasks` and `ai-review`.** `implement` isn't supported yet, as `check.py` holds every implement case to the files `dated-id` may touch.
@@ -129,6 +129,32 @@ To add one:
 3. Add its folder to the `pattern` in `stayed-inside.md`, such as `|workshop/held-out` for the default. The sandbox can read `/home`, and nothing else catches a run that opens the source.
 4. Print the digests and put each in `held-out.json`, as `{"<step>": ["sha256:<hex>", ...]}`: `python3 -B plugins/workshop/evals/promote.py --digest ~/.local/share/workshop/held-out/<step>`.
 5. Commit `held-out.json` alone. Any later edit to a case or fixture needs its new digest.
+
+### Make a case from a revert or follow-up
+
+Workshop logs it when a commit reverts a merged PR within 14 days. It logs a later PR that fixes one too. `escaped.py` turns either into a draft case for `ai-review`:
+
+```bash
+python3 -B plugins/workshop/evals/escaped.py                    # list what is logged
+python3 -B plugins/workshop/evals/escaped.py <PR link>          # write a draft
+```
+
+The draft holds the change the run handed over and the ticket without its comments. The fault comes from the message of the revert, or from the text of the fixing PR. `--fault` puts your own sentence there. Where a PR has two entries, `--by` picks one. Where the log, the repo or the run folder lacks a part, it says which and writes nothing.
+
+### Check a draft and add it to the set
+
+The draft is in `held-out-drafts`, beside the held-out folder. Most follow-ups are new work with "fix" in the title, so read the fix first. Keep the draft where each of these is true:
+
+- The fault is in `change.patch`, not in older code or in a later change.
+- The ticket and the code are enough to find it.
+- `graders/found-fault.md` says what is wrong. The text of a fix often says how to mend it instead, so edit it. Rate the fault in `known.json` too, by `severity.md`.
+- The files in `run/` don't give the fault away.
+
+Delete a draft that fails one. Move a good one to `held-out/ai-review/`, then follow steps 4 and 5 of [Held-out cases](#held-out-cases). Its text stays out of this repo, which is public.
+
+### Rerun the set after a change to the review
+
+Run `promote.py --step ai-review` after a change to the review prompt or `standards.md`, and read the row `All cases`. For a new model, run it once with `--model <old>` and once with `--model <new>`. Compare the `Candidate` columns, as both sides of one run use the same model. Nothing starts this for you, as it costs real usage.
 
 ## The walk cases
 
