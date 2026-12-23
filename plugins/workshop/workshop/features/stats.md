@@ -1,0 +1,67 @@
+# What workshop stats prints
+
+`workshop stats` prints figures over all runs. [Cost and trust](../../../../docs/reference/cost-and-trust.md) explains most of them. The figures include tokens, cost, first-pass rates, send-backs and stops. They count the times you stepped in too.
+
+These features add their own lines:
+
+- [Minutes a slot stood free](slots.md)
+- [Clashes the file hold missed](plan_check.md)
+- [Denied calls](denied.md)
+- [Soft limit messages](soft_limit.md), by step
+- [Test minutes](test_minutes.md), by step
+- Rounds with and without a [design note](design_note.md)
+
+`workshop stats --by-arm` splits each step on [trial](trial.md) by arm. It counts the bugs found after the review too.
+
+`workshop stats --share` writes a file you can [carry to another machine](../../../../docs/reference/cost-and-trust.md). `--since <date>` leaves out tickets that finished before that day. It needs `--share`, which takes no `--json`. With either flag, a wrong word or date exits with 2 and writes nothing.
+
+## JSON output
+
+`workshop stats --json` prints one object. These parts of the text are not in it:
+
+- Shadow verdicts and outcomes by month
+- Cache writes, setup tokens and peak context
+- The cost split, and prepare cost by size and by sub-topic depth
+- Skipped reviews, and files outside the plan of a split
+- Which sources can have automatic approval
+
+`workshop stats --by-arm --json` has one field, `arms`. It is a list of [the rows by arm](trial.md#read-the-result).
+
+### Tickets and runs
+
+- `tickets_finished`: how many tickets finished.
+- `first_pass`: how many of them had no step run twice.
+- `first_pass_machine`: how many of them no step sent back.
+- `cost_per_ticket`: `total`, `delivery` and `prepare`. It is null with no finished ticket.
+- `rounds_per_ticket`: null with no finished ticket.
+- `analysis`: `finished` and `cost_per_run`, for runs that ended in a report. No ticket figure includes them.
+- `by_step`, `by_model`, `by_repo` and `by_ticket`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd` and `unpriced`.
+- `merged_without_approval`: repo to a count.
+- `watch_calls`: repo to `ticks`, `calls`, `per_tick` and `fell_back`.
+
+### Send-backs and stops
+
+- `sent_back`: who sent work back, to a count.
+- `send_back_causes`: source (`self-review`, `ai-review` or `copilot`) to cause to count. `unset` counts send-backs with no cause.
+- `send_backs_per_merged`: each week with merges, to `merged`, `send_backs` and `per_ticket`. The name of a week is its Monday, as `YYYY-MM-DD` in UTC.
+- `security_rounds`: `before` and `after`, each with `runs`, `rounds` and `per_run`. `after` holds the runs where `security` reads before any work goes back. `rounds` counts the send-backs of `security` alone. `per_run` is null with no runs.
+- `stops`: the reason, such as `login`, to a count.
+- `retried_by_rule`: the rule to a count.
+- `interventions`: `count`, `per_ticket`, `where`, `median_wait_minutes` and `stops_measured`.
+- `board`: what you did on the board, each figure with the count it rests on.
+- `corrections`: repo to `open`, `landed`, `rejected` and `released`.
+
+### Reviews and scores
+
+- `findings`: `by_kind`, `by_model` and `by_month`. Each is a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share` and `noise_share`.
+- `scores`: scorer to `by_repo`, `by_model` (the step model) and `by_week`. Each is a name to `scored`, `passed`, `pass_share` and `mean_score`.
+- `risk_review`: `rated` and `by_default`, each a rated risk to `compared`, `matched`, `too_low` and `too_high`. `not_reviewed` is a count of tickets.
+
+### Figures from other features
+
+- `free_slots`: day to `empty`, in minutes, and `held`, a reason to its minutes ([free slots](slots.md)).
+- `denied`: a list of `kind`, `tool`, `step` and `calls`, most first ([denied calls](denied.md)).
+- `clashes`: `total` and `wrong_list` ([plan check](plan_check.md)).
+- `design_note`: `with_note` and `without_note`, each `rounds` and `sent_back_again` ([design note](design_note.md)).
+- `soft_limit_by_step`: step to a count of [soft limit messages](soft_limit.md).
+- `test_minutes_by_step`: step to `minutes` and `calls` ([test minutes](test_minutes.md)).

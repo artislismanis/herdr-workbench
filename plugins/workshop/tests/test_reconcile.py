@@ -10,10 +10,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cli_patch import cli_patch  # noqa: E402
 from fakes import Case, to_draft  # noqa: E402
 
 from workshop import lead, reconcile, workstreams  # noqa: E402
-from workshop.__main__ import show_status  # noqa: E402
+from workshop.features.status import show_status  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Ticket, noted  # noqa: E402
@@ -266,7 +267,7 @@ class Reconcile(Case):
         for part in ("1. repo/DE-2", OLD, "Call `Table.read`.", "interface: `Table.load` is now `Table.read`.", "workshop reconcile apply 1", "workshop reconcile skip 1"):
             self.assertIn(part, text)
         self.throttle.hold_new = lambda active: ""
-        with redirect_stdout(io.StringIO()) as shown, mock.patch("workshop.__main__.your_pile", return_value=""):
+        with redirect_stdout(io.StringIO()) as shown, cli_patch("your_pile", return_value=""):
             show_status(self.engine, {"repos": {}})
         self.assertIn("proposed notes for siblings: 1, see workshop reconcile", shown.getvalue())
         self.assertEqual(len(self.tools.notes), 1)

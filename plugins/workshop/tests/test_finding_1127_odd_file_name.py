@@ -5,14 +5,14 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import test_leftovers as base  # noqa: E402
 from test_engine_dropping import git  # noqa: E402
-from workshop import __main__ as cli  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
+from workshop.features.status import show_status  # noqa: E402
 
 
 class OddFileName(base.World):
@@ -45,8 +45,8 @@ class OddFileName(base.World):
         """What `workshop status` prints on a UTF-8 terminal."""
         raw = io.BytesIO()
         terminal = io.TextIOWrapper(raw, encoding="utf-8", errors="strict")
-        with mock.patch.object(cli, "your_pile", return_value=""), contextlib.redirect_stdout(terminal):
-            cli.show_status(self.engine, self.cfg)
+        with cli_patch("your_pile", return_value=""), contextlib.redirect_stdout(terminal):
+            show_status(self.engine, self.cfg)
             terminal.flush()
         return raw.getvalue().decode("utf-8")
 

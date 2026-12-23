@@ -20,6 +20,8 @@ class Command:
     needs: int
     run: Callable[..., int | None]  # (engine, cfg, argv, locked), where locked(act) takes the lock
     reads: bool = False  # it acts for nobody, so it needs no deny rule
+    json: bool = False  # it takes --json, which `run` gets as the last word
+    names_run: bool = False  # its first word is a ticket or a PR, never text a person wrote
 
 
 def modules() -> list[ModuleType]:

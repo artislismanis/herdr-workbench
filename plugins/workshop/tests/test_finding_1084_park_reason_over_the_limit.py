@@ -4,8 +4,8 @@ import io
 import unittest
 
 from fakes import Case
-from workshop import __main__ as cli
 from workshop import shell
+from workshop.features.status import show_status
 from workshop.pipeline import load
 from workshop.store import Run
 
@@ -27,7 +27,7 @@ class ParkedDuringTheWait(Case):
         self.assertEqual(run.status, "parked")
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            cli.show_status(self.engine, {"repos": {}})
+            show_status(self.engine, {"repos": {}})
         self.assertIn(run.reason, said.getvalue())
 
 
