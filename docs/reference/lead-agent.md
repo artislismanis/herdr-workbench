@@ -105,7 +105,7 @@ When a run merges, the next `tick` makes one model call about its findings, and 
 - You get a notice when workshop drafts them.
 - `file <number>...` files each pick like the ticket of its run, but never with the delivery label and never queued. A Markdown inbox gets the file in `held/`. Filing a number twice files one ticket.
 - On a public repo, a draft that holds a secret, a path under the home folder or an email address is never filed. Its state is `refused` and `why` says what it held.
-- The Lead tab asks about the drafts of each run in one multi-select question, then runs `file` for the picks.
+- With no live run, the Lead tab asks about drafts. It asks one multi-select question for each run. It then runs `file` for the picks. While a run is live, it names them in its reply.
 - Drafts are in `follow-ups.json` in the state folder. The spend is logged as `lead`, so `[lead] daily_usd` caps it and `[lead] enabled = false` turns it off.
 
 Escalation, which asks you to reopen the design after enough deviations, is a later layer.
@@ -128,6 +128,8 @@ It never builds from its chat. It names a change and waits for your go, then sen
 `L` on the board opens a Lead tab beside the board, with a Claude session to talk to. Ask it what is going on, what to do next or to fix a stuck run. It reads the state and runs `workshop` commands for you, and asks before it posts or touches preprod or prod. It merges only what [the settings of the repo](../../plugins/workshop/workshop/features/without_me.md) allow. With `tickets` in `[lead] act` it closes and comments on tickets and PRs without asking, each comment tagged. `workshop lead` and the herdr action do the same. A second press goes back to the tab. The session is named `Lead`, so your other Claude sessions can find it and message it. `[lead] name` sets another name, and the tab stays `Lead`. Closing it loses nothing: the next one picks up the last talk. The first time, Claude asks you to trust the folder. With `[github] lead_token_file` set, it and each workstream lead hold that token in place of your `gh` login ([Safety](safety.md#a-token-that-cant-act-as-you)).
 
 The Lead sets two schedules in its chat. Every 5 minutes it runs [`workshop focus`](../../plugins/workshop/workshop/features/focus.md) and acts on each line. Every hour it reviews its own work.
+
+While a run is live, a hook refuses the Lead tab [a question dialog](../../plugins/workshop/workshop/features/question_guard.md). An open dialog would stop the Lead until you answer. The Lead puts the decision on the list of `workshop needs-you` instead. Set `[lead] block_questions = false` to turn the hook off. A change to it works at once. A tab keeps the hooks it opened with, so reopen it after an update.
 
 The Lead tab never builds from its chat. A code or doc change in a repo goes to a ticket and a workshop run. Where no ticket fits, it opens a worktree with `wt-open` and starts an agent there. It watches and unblocks that agent. Reading, checks and surveys stay with it, and it proposes a ticket for what slows delivery.
 

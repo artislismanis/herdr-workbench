@@ -80,6 +80,8 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop ask`: Adds [a question from the Lead](../../plugins/workshop/workshop/features/asks.md#a-question-from-the-lead) to the list of open decisions, or drops one.
 
+`workshop question-guard`: The hook that refuses the Lead tab [a question dialog while a run is live](../../plugins/workshop/workshop/features/question_guard.md).
+
 `workshop status`: Lists each finished run that kept its worktree, with why. It lists each dropped run that kept its branch too. It also counts unpushed commits from reply and conflict runs, or says it can't.
 
 `workshop review`: Opens a finished run in hunk, with the reviewer's notes on the diff. A run does this itself when its PR is ready.

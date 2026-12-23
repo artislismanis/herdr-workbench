@@ -284,6 +284,8 @@ def bad_lead(cfg: dict[str, Any]) -> str:
     act = lead.get("act", [])
     if not isinstance(act, list) or not all(isinstance(word, str) for word in act) or set(act) - set(ACTS):
         return f"lead.act must be a list of words from {', '.join(ACTS)}"
+    if not isinstance(lead.get("block_questions", True), bool):
+        return "lead.block_questions must be true or false"
     return ""
 
 def acts_of(cfg: dict[str, Any]) -> frozenset[str]:
