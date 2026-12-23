@@ -8,7 +8,7 @@ from ..engine import STOPS, Engine
 from ..engine_base import INSTALL_DUE, LANDING, LANDING_HELD, MERGING, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
-from ..merging import delivered, give_up, hold, landing_on, merge_stack, note_hold, note_landing, tick_merge
+from ..merging import LAST_FAILED, delivered, give_up, hold, landing_on, merge_stack, note_hold, note_landing, tick_merge
 from ..shell import Offline, ToolError
 from ..tools import HeadMoved
 from ..without_me import allowed
@@ -85,8 +85,8 @@ def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
         if not allowed(cfg, name, "merge"):
             continue
         if waiting := [url for url in engine.store.read(MERGING) if repo_of(cfg, url)[0] == name]:
-            for url in engine.store.read(LANDING_HELD):  # an older reason may no longer be true
-                if url not in waiting and repo_of(cfg, url)[0] == name and not tried.get(url, {}).get("head"):
+            for url, why in engine.store.read(LANDING_HELD).items():  # an older reason may no longer be true
+                if url not in waiting and repo_of(cfg, url)[0] == name and not why.startswith(LAST_FAILED):
                     note_hold(engine, url, "another merge in this repo goes first")
             continue
         runs = [r for r in engine.store.all() if r.repo == name and r.pr and delivered(engine, name, r.pr) == r]

@@ -24,6 +24,9 @@ from .tools import owner_repo, sets_checks
 from .without_me import allowed, alone, merge_check, merge_refusal, not_ready, review_hold, skips_review
 
 
+LAST_FAILED = "its last merge failed at this commit"
+
+
 class Updating(str):
     """What a merge says where it merged nothing yet, as it waits for checks: on a branch brought up to date, or started by leaving draft."""
 
@@ -55,8 +58,6 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     url = url.rstrip("/")
     repo = repo_of(cfg, url)[0]
     forget_drop(engine, url)  # this is a new go
-    if engine.person and not tick and url in (ended := engine.store.read(GO_ENDED)):
-        engine.store.write(GO_ENDED, {other: why for other, why in ended.items() if other != url})
     head, checks = engine.tools.checks(url)
     held = engine.store.read(MERGING).get(url)
     if held and not tick and held.pop("tick", None):  # whoever else asks takes it over
@@ -515,6 +516,8 @@ def go_of(engine: Engine, pending: dict[str, Any] | None) -> dict[str, bool]:
 
 
 def wait_for(engine: Engine, url: str, entry: dict[str, Any]) -> None:
+    if not entry.get("lead") and url in (ended := engine.store.read(GO_ENDED)):  # only here, as a refused go lifts nothing
+        engine.store.write(GO_ENDED, {other: why for other, why in ended.items() if other != url})
     engine.store.write(MERGING, engine.store.read(MERGING) | {url: entry})
 
 
@@ -755,7 +758,6 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
 
 
 def pushed_over(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, Any], head: str) -> None:
-    stop_tick(engine.store, url, pending, "Someone pushed to it while your go waited.")
     drop(engine, url)
     engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"Someone pushed to it while it waited for its checks: {url}")
     if pending["run"]:
@@ -779,7 +781,7 @@ def give_up(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, An
     drop(engine, url)
     mark_tried(engine, cfg, url, pending)
     if url in engine.store.read(LANDING):  # the tick's own, which it leaves at this commit
-        note_hold(engine, url, f"its last merge failed at this commit: {why}")
+        note_hold(engine, url, f"{LAST_FAILED}: {why}")
     engine.store.write(DROPPED, engine.store.read(DROPPED) | {url: {"why": why, "run": pending["run"], "told": True}})
     engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "merge_held", pr=url, why=why)
     engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"{why} {url}")

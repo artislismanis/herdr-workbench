@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.engine_base import DROPPED, INSTALL_DUE, LANDING_HELD, MERGING  # noqa: E402
+from workshop.engine_base import DROPPED, GO_ENDED, INSTALL_DUE, LANDING, LANDING_HELD, MERGING  # noqa: E402
 from workshop import merging  # noqa: E402
 from workshop.__main__ import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
@@ -336,7 +336,34 @@ class Lands(Case):
         cancel(self.engine, self.cfg(), URL)
         self.stays_off_until_a_new_go()
 
+    def test_a_refused_new_go_lifts_nothing(self):
+        self.go_that_waits()
+        cancel(self.engine, self.cfg(), URL)
+        self.tools.pr["isDraft"], self.tools.ci, self.tools.heads, self.tools.ci_head = True, GREEN, ["a2"], "a2"
+        self.change(pushed="a2")
+        self.engine.person = True
+        with self.assertRaises(ToolError):
+            merge(self.engine, self.cfg(), URL, "a1" * 4)
+        self.engine.person = False
+        self.assertEqual(self.tick(), [])
+
+    def test_a_new_go_that_waits_lifts_the_hold(self):
+        self.go_that_waits()
+        cancel(self.engine, self.cfg(), URL)
+        self.tools.pr["isDraft"], self.tools.ci = True, GREEN
+        self.go_that_waits()
+        self.assertEqual(self.engine.store.read(GO_ENDED), {})
+
+    def test_status_keeps_why_a_merge_failed_behind_another(self):
+        self.tools.merge = mock.Mock(side_effect=ToolError("GitHub said no"))
+        self.tick()
+        why = self.engine.store.read(LANDING_HELD)
+        self.engine.store.write(MERGING, {TOP: {}})
+        self.tick()
+        self.assertEqual(self.engine.store.read(LANDING_HELD), why)
+
     def test_status_drops_an_old_reason_while_another_merge_goes_first(self):
+        self.engine.store.write(LANDING, {URL: {"head": "a0"}})
         self.engine.store.write(LANDING_HELD, {URL: "its checks haven't passed"})
         self.engine.store.write(MERGING, {TOP: {}})
         self.tick()
