@@ -21,6 +21,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop import risk  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
+from workshop.engine_base import Outlet  # noqa: E402
 from workshop.launch import adrs_for, budget_for, risk_for  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -836,7 +837,7 @@ class FollowUp(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             note = Path(folder) / "follow-up.md"
             note.write_text("# Fix the postcode descriptions\n\nThey name the wrong sources.\n", encoding="utf-8")
-            jira, engine = mock.Mock(label="ai"), mock.Mock()
+            jira, engine = mock.Mock(label="ai"), mock.Mock(**{"outlet.side_effect": lambda run, source: source})
             jira.hand_on_new.return_value = "DE-9"
             run = Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[])
             with cli_patch("make_source", return_value=jira):
@@ -854,8 +855,8 @@ class FollowUp(unittest.TestCase):
             jira = mock.Mock(label="ai")
             jira.hand_on_new.return_value = "DE-9"
             with cli_patch("make_source", return_value=jira):
-                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
-        self.assertEqual(jira.hand_on_new.call_args.args[3], "One tag turns on every guard.")
+                cli.follow_up(mock.Mock(**{"outlet.side_effect": lambda run, source: Outlet(source, lambda f: {k: f"clean: {v}" if k in (2, 3) else v for k, v in f.items()})}), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+        self.assertEqual(jira.hand_on_new.call_args.args[2:4], ("clean: Protect the raw copies", "clean: One tag turns on every guard."))
         self.assertEqual(jira.hand_on_new.call_args.kwargs, {"parent": "none", "size": "X-Small (1 Day)", "labels": ["platform", "dbt", "size-s"]})
 
     def test_a_file_with_no_title_files_nothing(self):
@@ -864,7 +865,7 @@ class FollowUp(unittest.TestCase):
             note.write_text("\n", encoding="utf-8")
             jira = mock.Mock()
             with cli_patch("make_source", return_value=jira), self.assertRaises(KeyError):
-                cli.follow_up(mock.Mock(), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
+                cli.follow_up(mock.Mock(**{"outlet.side_effect": lambda run, source: source}), {"repos": {"r": {}}}, Run(repo="r", key="DE-1", repo_path=folder, base="main", pipeline=[]), str(note))
         jira.hand_on_new.assert_not_called()
 
 class BeginByProfile(unittest.TestCase):

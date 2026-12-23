@@ -25,6 +25,30 @@ These aren't denials and aren't counted:
 - A command that failed by itself
 - Output that quotes a denial
 
+### What leaves the machine
+
+A denied command can hold a token. Workshop keeps its text off tickets, PRs, reports and notices. It keeps it out of the event log too.
+
+- After a denial, a stop sends none of the agent's words. It sends one fixed line and up to three denied calls. The board has the rest.
+- Each call shows as a program and rule, such as `curl` under `Bash(curl *)`. Workshop names the program only where the rule does. With no Bash match, you get the type of rule. `~` stands for your home folder.
+- The `refused` event holds the same lines. The `hidden_touched` event names a denied Bash call as `Bash` alone.
+- Workshop also cleans other text as it goes out. That covers the log, notices, comments, PRs, replies, reports and new tickets. It covers review notes in hunk too.
+- It cuts each denied command, its lines and its parts. Pieces under eight characters stay. So does the body of a heredoc.
+- The calls that workshop names keep their rules. Workshop cleans a rule that an agent writes.
+- The words you type at a stop stay, apart from tokens the scanner flags.
+- It also cuts each value the token scanner flags in the command, wherever it shows.
+- A stop never quotes the pane.
+- Tokens the scanner flags are cut from the text above, even with nothing denied.
+- A sweep cleans each report it copies by the denials of the run that wrote it.
+
+The scanner can't flag a password with no known shape. If an agent copies one into its own text, it goes out. So does a command the agent rewords. Commit messages and committed files aren't cleaned.
+
+Claude Code deletes old transcripts. After that, workshop can't cut the commands a run was denied. A password the scanner can't flag then goes out.
+
+The pane of the agent has the full command, and stays open while the run waits.
+
+### Counts
+
 `workshop stats` lists the counts, most first. `--json` has them under `denied`.
 
 The count rests on how Claude Code words each denial. If a wording changes, its kind drops to zero with no error. A round that never ends logs nothing, such as in a dropped run. Calls by the Lead tab and its agents aren't counted.

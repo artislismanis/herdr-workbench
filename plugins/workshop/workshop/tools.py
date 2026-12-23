@@ -459,9 +459,34 @@ def _flagged(drives: Iterable[str]) -> list[str]:
 
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
-    parts = [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
+    parts = _parts(command)
     patterns = [rule[len("Bash("):-1] for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW)]
     return any(_glob(pattern, part) for pattern in patterns for part in parts)
+
+
+def _parts(command: str) -> list[str]:
+    return [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
+
+
+# How the person is told of each kind in `transcripts.DENIALS`.
+DENIED_BY = {"bash_rule": "a deny rule on a Bash command", "tool_rule": "a deny rule on a tool", "path_rule": "a deny rule on a path", "auto_mode": "the check of auto mode", "safety_check": "the built-in safety check of Claude Code", "guard": "the acting guard of workshop"}
+
+
+def denied_label(tool: str, kind: str, command: str, rules: list[str]) -> str:
+    """A denied call as its program and rule. Nothing else of the command goes in: the program is named only where the rule that matched names it too. Claude Code doesn't write which rule it was, so it is matched here."""
+    if tool != "Bash":
+        return f"`{tool}`, denied by {DENIED_BY[kind]}"
+    for part in _parts(command) if kind == "bash_rule" else ():
+        bare = re.sub(r"""^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+)+""", "", part)
+        for rule in rules:
+            pattern = re.sub(r":\*$", "*", rule[len("Bash("):-1])
+            if rule.startswith("Bash(") and (_glob(pattern, part) or _glob(pattern, bare)):
+                name = next(iter(bare.split()), "").rsplit("/", 1)[-1]
+                named = re.fullmatch(r"[\w.+-]+", name) and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", pattern)
+                shown = rule.replace(f"/{Path.home()}", "~").replace(str(Path.home()), "~")
+                who = f"`{name}`" if named else "a program that can't be told"
+                return f"{who}, denied by `{shown}`"
+    return f"a Bash command, denied by {DENIED_BY[kind]}"
 
 
 def _glob(pattern: str, text: str) -> bool:
@@ -1630,6 +1655,15 @@ class Tools:
     def refused(self, work: Path, since: float) -> list[str]:
         return transcripts.refused(transcripts.transcripts(work), since)
 
+    def denied_commands(self, work: Path) -> dict[str, str]:
+        return transcripts.denied_commands(transcripts.transcripts(work))
+
+    def _clean(self, work: Path, text: str) -> str:
+        """The one way out for the words of a PR."""
+        from .engine_base import scrubbed
+
+        return scrubbed(text, self.denied_commands(work))
+
     def denied_calls(self, work: Path, since: float, until: float) -> list[tuple[str, str, str]]:
         return transcripts.denials(transcripts.transcripts(work), since, until)
 
@@ -2238,7 +2272,7 @@ class Tools:
 
     def answer_thread(self, work: Path, pr: str, comment: int, thread: str, body: str) -> None:
         """Replies on the thread, then resolves it. Only ever used on a bot's thread."""
-        run("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr.rstrip('/').rsplit('/', 1)[-1]}/comments/{comment}/replies", "-f", f"body={body}", cwd=work)
+        run("gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr.rstrip('/').rsplit('/', 1)[-1]}/comments/{comment}/replies", "-f", f"body={self._clean(work, body)}", cwd=work)
         run("gh", "api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }", "-F", f"id={thread}", cwd=work)
 
     def pr_context(self, url: str, work: Path) -> dict[str, Any]:
@@ -2262,13 +2296,13 @@ class Tools:
         run("gh", "pr", "ready", pr, "--undo", cwd=work)
 
     def edit_pr(self, work: Path, pr: str, title: str, body: str) -> None:
-        run("gh", "pr", "edit", pr, "--title", title, "--body", body, cwd=work)
+        run("gh", "pr", "edit", pr, "--title", self._clean(work, title), "--body", self._clean(work, body), cwd=work)
 
     def edit_pr_body(self, work: Path, pr: str, body: str) -> None:
-        run("gh", "pr", "edit", pr, "--body", body, cwd=work)
+        run("gh", "pr", "edit", pr, "--body", self._clean(work, body), cwd=work)
 
     def create_pr(self, work: Path, branch: str, base: str, title: str, body: str) -> str:
-        made = run("gh", "pr", "create", "--draft", "--base", base, "--head", branch, "--title", title, "--body", body, cwd=work)
+        made = run("gh", "pr", "create", "--draft", "--base", base, "--head", branch, "--title", self._clean(work, title), "--body", self._clean(work, body), cwd=work)
         return made.strip().splitlines()[-1]
 
 

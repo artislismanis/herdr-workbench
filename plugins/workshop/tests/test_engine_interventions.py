@@ -391,12 +391,13 @@ class DialogOnPrompt(Interventions):
         run = self.engine.answer(run, "v2")
         self.assertIn("offer to teach auto mode", run.reason)
 
-    def test_another_failed_prompt_keeps_the_error_and_adds_the_pane(self):
+    def test_another_failed_prompt_keeps_the_error_and_points_at_the_pane(self):
         run = self.asked()
         self.tools.prompt_fails, self.tools.screens[run.pane] = self.BLOCKED, "Allow edit? | 1. Yes 2. No"
         run = self.engine.answer(run, "v2")
         self.assertIn("agent_blocked", run.reason)
-        self.assertIn("Allow edit? | 1. Yes 2. No", run.reason)
+        self.assertIn("Look in the agent's pane", run.reason)
+        self.assertNotIn("Allow edit?", "".join([run.reason, *self.source.sent, *self.tools.bodies, (self.engine.store.root / "events.jsonl").read_text()]))
         self.assertNotIn("auto-mode", run.reason)
 
 

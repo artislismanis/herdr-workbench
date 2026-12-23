@@ -10,6 +10,7 @@ import test_multi_source
 from workshop import followups, launch
 from workshop.doctor import Result, _repo
 from workshop.engine import Park
+from workshop.engine_base import Outlet
 from workshop.sources import GitHubSource, JiraSource, PrepareSource, SweepSource, bad_sources, needs_labels
 from workshop.store import Run
 
@@ -72,7 +73,7 @@ class Filed(unittest.TestCase):
             note = Path(folder) / "follow-up.md"
             note.write_text("# Tidy up\nsize: S\nrisk: low\n\nIt is untidy.\n", encoding="utf-8")
             with mock.patch("workshop.launch.make_source", return_value=GitHubSource(Path(folder), "ai")), mock.patch("workshop.sources.run", side_effect=lambda *argv, **_: made.append(argv) or "u/12"), mock.patch("workshop.sources.run_json", return_value={"labels": [{"name": "size-l"}]}):
-                launch.follow_up(mock.Mock(), {"repos": {"r": {"source": "github"}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
+                launch.follow_up(mock.Mock(**{"outlet.side_effect": lambda run, source: source}), {"repos": {"r": {"source": "github"}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
         [create] = [argv for argv in made if argv[1:3] == ("issue", "create")]
         self.assertEqual([create[i + 1] for i, word in enumerate(create) if word == "--label"], ["size-s", "risk-low"])
 
@@ -85,13 +86,14 @@ class Filed(unittest.TestCase):
         draft = dict.fromkeys(("title", "problem", "where", "fix", "test"), "x") | {"number": 1, "repo": "r", "key": "7", "size": "M", "risk": "high"}
         with mock.patch("workshop.followups.make_source") as made:
             made.return_value.hand_on_new.return_value = "12"
-            followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {"source": "github"}}}, {}, draft)
+            followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7"), "outlet.side_effect": lambda run, source: Outlet(source, lambda f: {k: f"clean: {v}" if k in (2, 3) else v for k, v in f.items()})}), {"repos": {"r": {"source": "github"}}}, {}, draft)
+        self.assertEqual([text[:7] for text in made.return_value.hand_on_new.call_args.args[2:4]], ["clean: ", "clean: "])
         self.assertEqual(made.return_value.hand_on_new.call_args.kwargs["labels"], ["size-m", "risk-high"])
 
     def test_a_draft_with_no_risk_files_nothing(self):
         draft = dict.fromkeys(("title", "problem", "where", "fix", "test"), "x") | {"number": 1, "repo": "r", "key": "7", "size": "M"}
         with mock.patch("workshop.followups.make_source") as made:
-            said = followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7")}), {"repos": {"r": {"source": "github"}}}, {}, draft)
+            said = followups.file_one(mock.Mock(**{"store.load.return_value": mock.Mock(repo="r", key="7"), "outlet.side_effect": lambda run, source: source}), {"repos": {"r": {"source": "github"}}}, {}, draft)
         self.assertIn("no size or no risk", said)
         made.return_value.hand_on_new.assert_not_called()
 
@@ -103,7 +105,7 @@ class Filed(unittest.TestCase):
             note = Path(folder) / "follow-up.md"
             note.write_text("# Tidy up\nsize: S\n\nIt is untidy.\n", encoding="utf-8")
             with self.assertRaisesRegex(KeyError, "no single risk label"):
-                launch.follow_up(mock.Mock(), {"repos": {"r": {"source": "github"}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
+                launch.follow_up(mock.Mock(**{"outlet.side_effect": lambda run, source: source}), {"repos": {"r": {"source": "github"}}}, Run("r", "7", folder, "main", {"steps": []}), str(note))
         made.return_value.hand_on_new.assert_not_called()
 
     def test_jira_with_no_estimate_takes_a_bare_size_as_the_label_alone(self):
