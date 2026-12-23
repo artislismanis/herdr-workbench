@@ -43,7 +43,7 @@ It reads the text alone, so it can refuse a harmless command too. An example is 
 - Someone approved the PR, if the branch rules need a review. `admin` skips this for what it lists. Where workshop can't read the branch rules, the merge waits for you.
 - Each check the base needs has passed. Where workshop can't read which ones those are, the merge waits for you too.
 
-The tick holds its own merges to [a few rules more](land.md). A failed check stops every merge, needed by the base or not. It counts even where a later run of the same name passed. A later run replaces only a cancelled one. A merge that waited for checks goes through these rules again at the end. A run on a pipeline of the repo keeps no rating from its start. The labels and `prepare` alone count there.
+The tick holds its own merges to [a few rules more](land.md). A failed check stops every merge, needed by the base or not. A merge that waited for checks goes through these rules again at the end. A run on a pipeline of the repo keeps no rating from its start. The labels and `prepare` alone count there.
 
 ### A PR with no run
 

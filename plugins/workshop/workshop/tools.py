@@ -61,7 +61,7 @@ CONVERSATION = f"query($owner: String!, $repo: String!, $number: Int!) {{ viewer
 # One watched PR in the batched read: its health, its conversation and whose approval stands.
 WATCHED = f"""fragment watched on PullRequest {{
   state isDraft mergeable headRefOid
-  commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ __typename ... on CheckRun {{ name status conclusion detailsUrl startedAt checkSuite {{ workflowRun {{ workflow {{ name }} }} }} }} ... on StatusContext {{ context state targetUrl }} }} }} }} }} }} }}{SAID}
+  commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ __typename ... on CheckRun {{ name status conclusion detailsUrl }} ... on StatusContext {{ context state targetUrl }} }} }} }} }} }} }}{SAID}
   author {{ login }}
   approvals: {APPROVAL_REVIEWS} }}"""
 PR_CONTEXT = """query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
@@ -175,24 +175,8 @@ def _paths(compared: dict[str, Any]) -> list[str] | None:
     return None if files is None or len(files) >= 300 else [path for f in files for path in (f["filename"], f.get("previous_filename")) if path]
 
 
-def _latest(checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Each check, less a cancelled one with a later run of the same name and workflow that passed or is still going. One yet to start is the newest. One with no workflow is kept, as another app can use its name."""
-    rows: list[tuple[tuple[str, ...], tuple[str, int], dict[str, Any]]] = []
-    newer: dict[tuple[str, ...], tuple[str, int]] = {}  # the latest run that passed or is still going
-    for at, c in enumerate(checks):
-        workflow = c.get("workflowName") or (((c.get("checkSuite") or {}).get("workflowRun") or {}).get("workflow") or {}).get("name", "")
-        key = (c.get("__typename", ""), workflow, c.get("name") or c.get("context", "")) if workflow else ("", "", str(at))
-        started = c.get("startedAt") or ""
-        if started.startswith("0001") or not started and c.get("status") not in (None, "COMPLETED"):
-            started = "~"  # after any date
-        rows.append((key, (started, at), c))
-        if c.get("conclusion") == "SUCCESS" or c.get("status") not in (None, "COMPLETED"):
-            newer[key] = max(newer.get(key, ("", -1)), (started, at))
-    return [c for key, order, c in rows if c.get("conclusion") != "CANCELLED" or order > newer.get(key, ("", -1))]
-
-
 def _checks(pr: dict[str, Any]) -> list[dict[str, str]]:
-    return [{"name": c.get("name") or c.get("context", ""), "state": (c.get("conclusion") or c.get("status") or "") if c.get("__typename") == "CheckRun" else c.get("state", ""), "link": c.get("detailsUrl") or c.get("targetUrl") or ""} for c in _latest(pr["statusCheckRollup"] or [])]
+    return [{"name": c.get("name") or c.get("context", ""), "state": (c.get("conclusion") or c.get("status") or "") if c.get("__typename") == "CheckRun" else c.get("state", ""), "link": c.get("detailsUrl") or c.get("targetUrl") or ""} for c in pr["statusCheckRollup"] or []]
 
 
 def owner_repo(url: str) -> str:

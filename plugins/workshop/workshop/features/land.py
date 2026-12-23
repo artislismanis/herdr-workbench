@@ -46,6 +46,8 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
     if entry and entry["head"] == head:
         if notice := engine.store.read(DROPPED).get(url):
             engine.holds[url] = f"its last merge failed at this commit: {notice['why']}"
+        else:  # such as a tick killed in its wait
+            engine.holds[url] = "the tick already tried this commit, so it is left to the Lead"
         return False
     kind, why = hold(engine, cfg, url, head)
     if kind and ci_state(checks) == "passed":

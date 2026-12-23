@@ -196,6 +196,8 @@ def _merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str, run: str, tr
             engine.wait(READY_POLL)
             return merge(engine, cfg, url, head, run, tries - 1, tick)
     record_merge(engine, repo, url, head, target, files)
+    if tick:  # only here, as a merge another made during the wait is not the tick's
+        landed_by_tick(engine, repo, url)
     if going:
         engine.store.note(repo, key_of(engine, url), "merged_early", pr=url, checks=going)
     if held and not held["run"]:  # a listed PR's stays, so the tick still tells its run
@@ -372,12 +374,9 @@ def landed_by_tick(engine: Engine, repo: str, url: str) -> None:
 
 def tick_merge(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str = "") -> str:
     """merge(), for a merge the tick starts."""
-    repo = repo_of(cfg, url)[0]
     said = merge(engine, cfg, url, head, tick=lambda now: hold(engine, cfg, url, now, reviewed))
-    if not isinstance(said, Updating):
-        landed_by_tick(engine, repo, url)
-    elif url not in engine.store.read(MERGING):
-        note_landing(engine, url, "")
+    if url not in engine.store.read(MERGING):  # nothing waits, so the head is not held as tried
+        note_landing(engine, url, "" if isinstance(said, Updating) else None)
     return said
 
 

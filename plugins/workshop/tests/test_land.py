@@ -17,7 +17,7 @@ from workshop.features import asks, land  # noqa: E402
 from workshop.merging import cancel, finish_merges, hold, merge, merge_listed  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
-from workshop.tools import Tools, _checks  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
 from fakes import Case  # noqa: E402
 
@@ -446,6 +446,18 @@ class Lands(Case):
         self.assertEqual((self.tick(), self.tools.pr["isDraft"], self.tools.notes), ([], True, []))
         self.assertEqual(self.status(), ["unlanded repo/DE-1 it is in a stack"])
 
+    def test_status_says_why_after_a_tick_is_killed_in_its_wait(self):
+        self.engine.wait = mock.Mock(side_effect=KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.tick()
+        self.engine.holds = {}
+        self.assertEqual((self.tick(), self.status()), ([], ["unlanded repo/DE-1 the tick already tried this commit, so it is left to the Lead"]))
+
+    def test_a_merge_made_by_another_during_the_wait_is_not_the_ticks(self):
+        self.engine.wait = lambda seconds: self.tools.pr.update(state="MERGED")
+        self.tick()
+        self.assertEqual((self.merged, self.kinds("landed_by_tick")), ([], []))
+
     def held(self, head="a1"):
         return hold(self.engine, self.cfg(), URL, head)
 
@@ -642,25 +654,6 @@ class Lands(Case):
         self.tools.merge, self.engine.person, self.tools.pr["reviewDecision"] = merge_then_fail, True, "APPROVED"
         with self.assertRaises(ToolError):
             merge(self.engine, self.cfg(), URL)
-
-
-class ListedTwice(unittest.TestCase):
-    def test_only_a_cancelled_run_gives_way_to_a_later_one_of_its_workflow(self):
-        def run(state, started, workflow="CI", status="COMPLETED"):
-            return {"__typename": "CheckRun", "name": "test", "workflowName": workflow, "conclusion": state, "status": status, "startedAt": started}
-
-        def states(*runs):
-            return [c["state"] for c in _checks({"statusCheckRollup": list(runs)})]
-
-        self.assertEqual(states(run("FAILURE", "2026-01-01"), run("SUCCESS", "2026-01-02")), ["FAILURE", "SUCCESS"])
-        self.assertEqual(states(run("CANCELLED", "2026-01-01"), run("SUCCESS", "2026-01-02")), ["SUCCESS"])
-        self.assertEqual(states(run("CANCELLED", "2026-01-02"), run("SUCCESS", "2026-01-01")), ["CANCELLED", "SUCCESS"])
-        self.assertEqual(states(run("CANCELLED", "2026-01-01"), run("", "0001-01-01", status="QUEUED")), ["QUEUED"])
-        self.assertEqual(states(run("CANCELLED", "2026-01-01"), run("SUCCESS", "2026-01-02", "Docs")), ["CANCELLED", "SUCCESS"])
-        for later in ("SKIPPED", "NEUTRAL", "FAILURE"):
-            self.assertEqual(states(run("CANCELLED", "2026-01-01"), run(later, "2026-01-02")), ["CANCELLED", later])
-        batched = run("SUCCESS", "2026-01-02") | {"workflowName": None, "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}}
-        self.assertEqual(states(run("CANCELLED", "2026-01-01"), batched), ["SUCCESS"])
 
 
 if __name__ == "__main__":
