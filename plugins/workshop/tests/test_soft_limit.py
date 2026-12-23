@@ -60,9 +60,13 @@ class SoftLimit(Case):
         run = self.after(self.begin(), 30)
         self.engine._park(run, "stopped")
         self.engine.save(run)
+        self.now += 40 * 60
         run = self.after(self.engine.retry(run, "again"), 0)
-        self.after(self.after(run, 0), 30)
-        self.assertEqual(len(self.sent()) + sum("soft limit" in line for line in self.tools.lines), 2)
+        run = self.after(self.after(run, 0), 29)
+        said = lambda: len(self.sent()) + sum("soft limit" in line for line in self.tools.lines)
+        self.assertEqual(said(), 1)
+        self.after(run, 1)
+        self.assertEqual(said(), 2)
 
     def test_a_blocked_or_gone_agent_is_not_told(self):
         for status in ("blocked", "gone", "unknown"):
