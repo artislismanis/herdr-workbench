@@ -39,6 +39,19 @@ A caller can have used more points than it shows. Only the queries for the lists
 
 `unplaced` holds calls of your agents, `workshop doctor`, your own `gh` and other machines. It misses points used between a tick and a reset.
 
+## A repeated read is free where nothing changed
+
+Workshop asks GitHub for these over REST each time it needs them. The call sends the `ETag` of the last answer. Where nothing changed, GitHub says `304` and takes no point. Workshop then uses the answer it saved.
+
+- The lists of open and ready tickets
+- The state and labels of a ticket
+- Your login, which the check on a queued ticket needs
+- The checks of a commit
+
+Only a `304` brings back a saved answer. A refusal, a lost connection or any other error stops the read as usual.
+
+The saved answers are in `~/.local/state/workshop/etags/`, a file for each read. You alone can open them, and each holds the fields workshop uses and no more. Workshop drops an answer after a day with no read of it. You can delete the folder. The next reads are then full ones.
+
 ## A poll of the PR lists has a cap
 
 One poll reads the words of 1500 review threads at most. Past that cap, threads of merged PRs are the first with no words. You see only the file and line of those.
