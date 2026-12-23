@@ -2,6 +2,7 @@ import isolation  # noqa: F401
 import contextlib
 import fcntl
 import io
+import itertools
 import sys
 import unittest
 from pathlib import Path
@@ -163,30 +164,15 @@ class TickInstall(Clone):
                 self.tick()
                 self.waits_on(lock, self.change(edited=f"2 {lock}", deleted=None, added="2"))
 
-    def test_a_lock_keeps_what_a_person_staged_meanwhile(self):
-        self.change("Before", mine="1", theirs="1")
-        self.tick()
-        new = self.change(theirs="2")
-
-        def stages(*asked):
-            (self.clone / "mine").write_text("edited by a person")
-            self.git(self.clone, "add", "mine")
-            return GREEN
-
-        self.fake.commit_checks.side_effect = stages
-        (self.clone / ".git/HEAD.lock").write_text("")
-        self.tick()
-        self.assertNotEqual(self.head(self.clone), new)
-        self.assertEqual(((self.clone / "mine").read_text(), self.git(self.clone, "status", "--porcelain")), ("edited by a person", "M  mine"))
-
-    def test_a_locked_index_with_a_staged_change_is_still_a_wait(self):
-        for staged in ("mine", "theirs"):
-            with self.subTest(staged=staged):
+    def test_a_lock_with_a_staged_change_claims_no_moved_files(self):
+        locks = ("index.lock", "ORIG_HEAD.lock", "HEAD.lock", "refs/heads/main.lock")
+        for number, (name, staged) in enumerate(itertools.product(locks, ("mine", "theirs"))):
+            with self.subTest(lock=name, staged=staged):
                 self.fake.commit_checks.side_effect = None
-                self.change(f"Before {staged}", mine=f"1 {staged}", theirs=f"1 {staged}")
+                self.change(f"Before {number}", mine=f"1 {number}", theirs=f"1 {number}")
                 self.tick()
-                head, lock = self.head(self.clone), self.clone / ".git/index.lock"
-                self.change(theirs=f"2 {staged}")
+                new = self.change(theirs=f"2 {number}")
+                head, told, lock = self.head(self.clone), len(self.told()), self.clone / ".git" / name
 
                 def stages(*asked):
                     (self.clone / staged).write_text("edited by a person")
@@ -196,13 +182,22 @@ class TickInstall(Clone):
 
                 self.fake.commit_checks.side_effect = stages
                 self.tick()
-                self.assertEqual((self.told(), self.failures()), ([], []))
                 self.assertEqual((self.head(self.clone), self.git(self.clone, "status", "--porcelain")), (head, f"M  {staged}"))
+                self.assertEqual((self.clone / staged).read_text(), "edited by a person")
+                bodies = [body for _, body in self.told()[told:]]
+                # git stops on the edit before it gets to the lock of the branch
+                stopped_by_edit = staged == "theirs" and name in ("HEAD.lock", "refs/heads/main.lock")
+                if stopped_by_edit:
+                    (body,) = bodies
+                    self.assertIn("would be overwritten", body)
+                    self.assertNotIn("The files are at", body)
+                else:
+                    self.assertEqual(bodies, [])
                 lock.unlink()
                 self.git(self.clone, "read-tree", "--reset", "-u", "HEAD")
                 self.fake.commit_checks.side_effect = None
                 self.tick()
-                self.assertEqual(self.head(self.clone), self.git(self.clone, "rev-parse", "origin/main"))
+                self.assertEqual(self.head(self.clone), head if stopped_by_edit else new)
 
     def merge_runs(self, merge=None, after_undo=None):
         """A tick whose merge runs `merge` first, and whose undo of it runs `after_undo` last."""

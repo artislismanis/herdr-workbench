@@ -149,21 +149,20 @@ def go_back(checkout: Path, old: str, new: str, why: str) -> None:
 def fast_forward(checkout: Path, head: str, new: str) -> None:
     """Moves the clone from `head` to `new`. A git lock raises Waiting, with the clone as it was."""
     english = {**os.environ, "LC_ALL": "C"}  # LOCKED matches the English words
+    index = git(checkout, "ls-files", "-s")
     try:
         run("git", "-C", str(checkout), "merge", "--ff-only", new, env=english)
     except ToolError as failed:
         if not LOCKED.search(str(failed)):
             raise
         why = f"Not updating: git met a lock in {checkout}. {failed}"
-        undo_merge(checkout, head, new, why, english)
+        if git(checkout, "ls-files", "-s") != index:  # the same index means git moved no file
+            undo_merge(checkout, head, new, why, english)
         raise Waiting(why) from failed
 
 
 def undo_merge(checkout: Path, head: str, new: str, why: str, env: dict[str, str]) -> None:
     """Puts the files back where git moved them but not the branch. Where `HEAD` has moved, someone else's merge landed, and its files stay."""
-    changed, unlike = (set(git(checkout, "diff", "--no-renames", "--name-only", *between).splitlines()) for between in ((head, new), ("--cached", new)))
-    if not changed or changed & unlike:
-        return
     for tried in range(1, UNDO_TRIES + 1):
         if git(checkout, "rev-parse", "HEAD") != head:
             return

@@ -35,7 +35,7 @@ Git can move the files and then stop at its own lock. The tick puts the files ba
 
 A failed install or doctor puts the clone back. A clone the tick can't move fails too, and stays as it is. That covers local changes, a detached `HEAD`, another branch and commits of its own.
 
-A git lock can end here too. That takes an undo that keeps failing, or a `HEAD` that moves during it.
+A git lock can end here too. That takes an undo that fails, or a `HEAD` that moves during it.
 
 You get one notice with the commit and the reason. The log gets one `check_failed` event. The tick leaves that commit alone until `main` has a newer one, but `workshop update` can try it.
 
