@@ -45,7 +45,7 @@ from .throttle import Throttle, hours_of, usage_path
 from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
 from .tools import Tools, temp_folder
 from .usage import sample
-from .without_me import by_person, label_guard, start_check
+from .without_me import by_person, label_guard, off_list, start_check
 
 
 # Commands that print JSON on --json. Only these take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
@@ -404,7 +404,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
 
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     tools.BASES[:] = [repo.get("base", "main") for repo in cfg.get("repos", {}).values()]
-    engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), risk_for=risk_for(cfg), needs_labels_for=needs_labels_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), never_holds_for=lambda run: never_holds(cfg, run.repo), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg), note_rounds=cfg.get("design_note", {}).get("rounds", 2) if scans else 2)
+    engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), risk_for=risk_for(cfg), needs_labels_for=needs_labels_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), never_holds_for=lambda run: never_holds(cfg, run.repo), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg), off_list_for=lambda run, keys: off_list(engine, cfg, run.repo, keys, it=run.key.removeprefix("prep-")), note_rounds=cfg.get("design_note", {}).get("rounds", 2) if scans else 2)
     engine.acts = acts_of(cfg)
     engine.person = by_person(command, via, os.environ)
     set_room(engine, cfg)

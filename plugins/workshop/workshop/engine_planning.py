@@ -220,9 +220,8 @@ class Planning:
 
     def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool, design: str) -> None:
         """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
-        noted = self.store.files(run) / "parts.json"
-        filed = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
         ticket = run.key.removeprefix("prep-")
+        filed = self.store.parts(run.repo, ticket)
         title = source.get(run.key).title
         keys = [ticket, *filed]
         for n, (name, size, alone) in list(enumerate(parts, 1))[1:]:
@@ -239,7 +238,7 @@ class Planning:
             )
             key = source.add_part(run.key, blocker, name, body)
             keys.append(key)
-            noted.write_text(json.dumps(keys[1:]), encoding="utf-8")
+            self.store.event(run, "part_filed", part=key)
             self._size_part(source, n, key, size, offered)
         blockers = [keys[before - 1] if (before := blocked_by(parts, n)) else "" for n in range(1, len(parts) + 1)]
         if kind := workstreams.split(self.store, run.repo, list(zip(keys, blockers, strict=False)), design, {key: owned[n] for n, key in enumerate(keys, 1) if n in owned}):
@@ -273,6 +272,30 @@ class Planning:
         keys = self.in_order(run.repo, self.source_for(run).queued())
         return "\n".join(f"{place}. {key}: {titles.get(key, '')}" for place, key in enumerate(keys, 1)) or NOTHING_QUEUED
 
+    def takes(self, source: Source, repo: str, ticket: str) -> tuple[list[str], list[str]]:
+        """The tickets a queueing takes: this one and its split parts that are open and have no run. Then those of them with no delivery label, which it labels and takes back off after a failed move."""
+        queued = source.queued()
+        taken = [one for one in (ticket, *self.store.parts(repo, ticket)) if not source.closed(f"prep-{one}") and not self.store.exists(repo, one)]
+        return taken, [one for one in taken if one not in queued and not source.in_queue(f"prep-{one}")]
+
+    def queue_by(self, source: Source, repo: str, ticket: str, refused: list[str], card: str) -> str:
+        """What a person uses to queue the refused tickets. Only a designed card takes Q."""
+        if all("designed" in source.stages(f"prep-{one}") for one in refused):
+            return f"Q on {card} card on the Backlog"
+        return f"workshop queue {repo}/{ticket}"
+
+    def put_in_queue(self, source: Source, taken: list[str], new: list[str]) -> None:
+        tried = []
+        try:
+            for one in taken:
+                tried.append(one)
+                source.enqueue(f"prep-{one}")
+        except Exception:
+            for one in tried:
+                if one in new:
+                    source.dequeue(f"prep-{one}")  # it labels before it moves
+            raise
+
     def _enqueue(self, run: Run, report: str) -> None:
         """A place in the queue, counted from 1, or out of it, back to designed. Hold leaves things as they are."""
         found = re.findall(r"^QUEUE: (\d+|out|hold)\s*$", report, re.MULTILINE)
@@ -280,18 +303,27 @@ class Planning:
             return
         ticket, source = run.key.removeprefix("prep-"), self.source_for(run)
         others = self.in_order(run.repo, [key for key in source.queued() if key != ticket])
-        noted = self.store.files(run) / "parts.json"
-        parts = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []  # they wait on this one, so they go with it
+        parts = self.store.parts(run.repo, ticket)  # they wait on this one, so they go with it
         others = [key for key in others if key not in parts]
+        run.unqueued = ""
         if found[-1] == "out":
             for key in [run.key, *parts]:
                 source.dequeue(key)
             run.landed_as = "designed"
         else:
-            for key in [run.key, *parts]:
-                source.enqueue(key)
+            taken, new = self.takes(source, run.repo, ticket)
+            if ticket not in taken:
+                run.unqueued, run.landed_as = "It's designed, and wasn't queued, as it is closed or in delivery.", "designed"
+                return
+            if new and (why := self.off_list_for(run, new)):
+                if ticket in new:
+                    run.unqueued, run.landed_as = f"It's designed, and wasn't queued: {why}. {self.queue_by(source, run.repo, ticket, [ticket], 'its')} queues it.", "designed"
+                    return
+                run.unqueued = f"It's in the queue, but {', '.join(new)} {'was' if len(new) == 1 else 'were'} not: {why}. {self.queue_by(source, run.repo, ticket, new, 'a')} queues it."
+                taken, new = [one for one in taken if one not in new], []
+            self.put_in_queue(source, taken, new)
             place = max(int(found[-1]) - 1, 0)
-            others[place:place] = [ticket, *parts]
+            others[place:place] = taken
             run.landed_as = "queued"
         self.store.write(QUEUE, {**self.store.read(QUEUE), run.repo: others})
         self.store.event(run, "queued", place=found[-1])

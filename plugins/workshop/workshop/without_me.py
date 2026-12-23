@@ -135,21 +135,30 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
     return "someone else pushed to it, and no AI review passed on that commit" if cell.endswith("-low") else "no AI review passed on this commit"
 
 
-def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size: str = "", risk: str = "") -> str:
+def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], given: tuple[str, ...] = (), it: str = "") -> str:
+    """Why `without_me.queue` leaves out one of these tickets, or nothing. Each is rated alone, as the list needn't hold the highest of their sizes and risks."""
+    if not (cells := allowed(cfg, name, "queue")):
+        return f"repos.{name}.without_me allows no queueing"
+    source = prepare_source(cfg, name)
+    for key in keys:
+        which = "it" if key == it else key
+        if not (cell := cell_now(engine, cfg, name, {key: [*source.ticket.labels(key), *given]})):
+            return f"{which} has no size or no risk"
+        if cell not in cells:
+            return f"{which} is {cell}, which repos.{name}.without_me.queue leaves out"
+    return ""
+
+
+def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size: str = "", risk: str = "", keys: tuple[str, ...] = ()) -> str:
     """Why the lead can't queue this ticket or start one that isn't queued, or nothing."""
     if engine.person:
         return ""
     source = prepare_source(cfg, name)
-    given = [label for label in (size and source._size_label(size), risk and source._risk_label(risk)) if label]
-    if not (cells := allowed(cfg, name, "queue")):
-        why = f"repos.{name}.without_me allows no queueing"
-    elif not (cell := cell_now(engine, cfg, name, {key: [*source.ticket.labels(key), *given]})):
-        why = "it has no size or no risk"
-    elif cell not in cells:
-        why = f"it is {cell}, which repos.{name}.without_me.queue leaves out"
-    else:
+    given = tuple(label for label in (size and source._size_label(size), risk and source._risk_label(risk)) if label)
+    if not (why := off_list(engine, cfg, name, list(keys or (key,)), given, key)):
         return ""
-    return f"{key} waits for you: {why}. Press p on the Backlog tab, or add the delivery label yourself."
+    press = "Press Q on its card on the Backlog tab" if "designed" in source.stages(key) else "Press p on the Backlog tab"
+    return f"{key} waits for you: {why}. {press}, or add the delivery label yourself."
 
 
 def start_check(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> None:

@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_learn import DAY, FINDING, a_run, failed_rounds, found, log, put  # noqa: E402
 from workshop import lead, learn, workstreams  # noqa: E402
 from workshop.engine import PREFIX, STEP_TIMEOUT, Engine, Park  # noqa: E402
+from workshop.without_me import off_list  # noqa: E402
 from workshop.engine_base import blocked_by, check_overlap, estimating, owned_files, part, size_named  # noqa: E402
 from workshop.launch import size_of  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
@@ -786,6 +787,15 @@ class Prepare(unittest.TestCase):
         self.now = [1000.0]
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now[0])
 
+    def lists(self, *cells, labels=("size-s", "risk-low")):
+        """The real check of `without_me.queue`, with the repo listing `cells` and each ticket labelled `labels`."""
+        cfg = {"repos": {"r": {"without_me": {"queue": list(cells)}} if cells else {}}}
+        patch = mock.patch("workshop.without_me.prepare_source", lambda *_: self.source)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.ticket.labelled = [*labels, "designed"]  # the sign-off labels it before the queueing
+        self.engine.off_list_for = lambda run, keys: off_list(self.engine, cfg, run.repo, keys, it=run.key.removeprefix("prep-"))
+
     def start(self, at=0):
         return self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=at)
 
@@ -961,6 +971,7 @@ class Prepare(unittest.TestCase):
         forwarded = []
         self.ticket.forward = lambda key, move: forwarded.append(move)
         self.ticket.label = "ai"
+        self.lists("S-low")
         run = self.medium("### How\n\nLike so.\n\nQUEUE: 1\nVERDICT: READY\n")
         self.assertTrue(self.ticket.text.startswith("## Design\n\n### How"))
         self.assertEqual(self.ticket.tags, ["designed", "ai"])
@@ -1245,6 +1256,7 @@ class Prepare(unittest.TestCase):
 
     def test_a_design_of_several_prs_files_a_ticket_for_each_after_the_first(self):
         filed, sized = self.splitting()
+        self.lists("S-low", "M-low", "L-low")
         run = self.design(self.SPLIT)
         self.assertEqual([(original, blocker, title) for original, blocker, title, _ in filed], [("7", "7", "Pin the libraries"), ("7", "8", "Explain the policy")])
         self.assertIn('Part 2 of 3 of 7, Title. Build only PR 2, "Pin the libraries"', filed[0][3])
@@ -1270,6 +1282,21 @@ class Prepare(unittest.TestCase):
         self.ticket.add_part = lambda original, blocker, title, body: filed.append((original, blocker, title, body)) or "9"
         run = self.engine.resume(run)
         self.assertEqual([(blocker, title) for _, blocker, title, _ in filed], [("7", "Pin the libraries"), ("8", "Explain the policy")])
+        self.assertEqual(self.engine.store.parts("r", "7"), ["8", "9"])
+
+    def test_an_older_split_is_read_from_its_split_event(self):
+        self.engine.store.note("r", "prep-7", "split", parts=["8", "9"])
+        self.assertEqual(self.engine.store.parts("r", "7"), ["8", "9"])
+
+    def test_a_ticket_an_agent_names_in_the_run_folder_is_not_taken_as_a_part(self):
+        _, held = self.labelling()
+        self.lists("S-low")
+        self.ticket.labels = lambda key: held.setdefault(key, [])
+        held["7"], held["99"] = ["size-s", "risk-low"], ["size-l", "risk-low"]
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2)
+        (self.engine.store.files(run) / "parts.json").write_text('["99"]', encoding="utf-8")
+        self.agree(self.agree(run), "design", "### How\n\nIn two.\n\nPR: Tests\nPR: Docs | S\nQUEUE: 1\nVERDICT: READY\n")
+        self.assertEqual((held["99"], self.engine.store.parts("r", "7")), (["size-l", "risk-low"], ["8"]))
 
     def refused(self, report):
         """The design talk's yes on `report`: the run, and whether it left the ticket as the requirements talk did."""
@@ -1294,7 +1321,7 @@ class Prepare(unittest.TestCase):
                 self.assertIn(f"PR 1 and PR 2 both own `{shared}`", run.reason)
                 self.assertIn("drop ` | alone` from one of them, then retry", run.reason)
                 self.assertEqual((filed, sized, handed, untouched), ([], [], [], True))
-                self.assertFalse(any((self.engine.store.files(run) / name).exists() for name in ("parts.json", "handoffs.json")))
+                self.assertEqual((self.engine.store.parts("r", "7"), (self.engine.store.files(run) / "handoffs.json").exists()), ([], False))
 
     def test_only_parts_that_can_run_at_once_must_not_share_a_path(self):
         chain = [part(name) for name in ("One", "Two", "Three")]
@@ -1636,6 +1663,7 @@ class Prepare(unittest.TestCase):
 
     def test_a_yes_to_the_queue_adds_the_label_and_its_place(self):
         self.ticket.label, self.ticket.queue = "ai", ["3", "4"]
+        self.lists("S-low")
         run = self.design("### How\n\nLike so.\n\nQUEUE: 1\nVERDICT: READY\n")
         self.assertEqual((run.label, self.ticket.tags), ("queued", ["planned", "designed", "ai"]))
         self.assertEqual(self.engine.in_order("r", ["3", "4", "7"]), ["7", "3", "4"])
@@ -1645,6 +1673,110 @@ class Prepare(unittest.TestCase):
         self.ticket.label, self.ticket.queue = "ai", []
         run = self.design("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
         self.assertEqual((run.label, self.ticket.tags), ("designed", ["planned", "designed"]))
+
+    def held(self, answer="1", talk="design"):
+        """The run after a talk's `QUEUE:` line on a ticket that isn't queued."""
+        self.ticket.label, self.ticket.queue = "ai", ["3"]
+        self.engine.store.write("queue.json", {"r": ["3"]})
+        if talk == "design":
+            return self.design(f"### How\n\nLike so.\n\nQUEUE: {answer}\nVERDICT: READY\n")
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        return self.agree(run, "queue", f"QUEUE: {answer}\nVERDICT: READY\n")
+
+    def test_a_talk_queues_only_what_the_repo_lists(self):
+        rated = ("size-s", "risk-low")
+        for talk in ("design", "queue"):
+            for cells, labels, why in ((("S-low",), rated, ""), (("M-low",), rated, "it is S-low, which repos.r.without_me.queue leaves out"), ((), rated, "repos.r.without_me allows no queueing"), (("S-low",), ("size-s",), "it has no size or no risk"), (("S-low",), ("risk-low",), "it has no size or no risk")):
+                with self.subTest(talk=talk, cells=cells, labels=labels):
+                    self.setUp()
+                    self.lists(*cells, labels=labels)
+                    run = self.held(talk=talk)
+                    self.assertEqual((run.status, run.label, "ai" in self.ticket.tags), ("done", "designed" if why else "queued", not why))
+                    self.assertEqual(self.engine.store.read("queue.json"), {"r": ["3"] if why else ["7", "3"]})
+                    if why:
+                        self.assertEqual(self.tools.bodies[-1], f"It's designed, and wasn't queued: {why}. Q on its card on the Backlog queues it.")
+
+    def test_a_refusal_names_the_command_where_there_is_no_designed_stage(self):
+        self.lists("M-low")
+        self.source.stages = lambda key: []
+        self.held()
+        self.assertEqual(self.tools.bodies[-1], "It's designed, and wasn't queued: it is S-low, which repos.r.without_me.queue leaves out. workshop queue r/7 queues it.")
+
+    def test_a_refused_queueing_still_signs_off_the_design(self):
+        self.held()
+        self.assertIn("## Design\n\n### How\n\nLike so.", self.ticket.text)
+        self.assertIn("designed", self.ticket.tags)
+
+    def test_an_engine_handed_no_list_queues_nothing(self):
+        self.assertEqual(self.held().label, "designed")
+        self.assertNotIn("ai", self.ticket.tags)
+
+    def test_the_list_holds_the_line_under_a_persons_own_command_too(self):
+        self.engine.person = True
+        self.lists("M-low")
+        self.assertEqual(self.held().label, "designed")
+        self.assertNotIn("ai", self.ticket.tags)
+
+    def test_a_ticket_queued_in_a_status_the_timer_skips_moves_with_no_list(self):
+        self.ticket.labelled = ["ai"]
+        self.assertEqual(self.held(talk="queue").label, "queued")
+
+    def test_a_split_is_queued_whole_or_not_at_all_each_ticket_rated_alone(self):
+        for cells, queued in ((("M-medium",), False), (("S-medium", "M-medium"), True)):
+            with self.subTest(cells=cells):
+                self.setUp()
+                _, held = self.labelling()
+                self.lists(*cells)
+                self.ticket.labels = lambda key: held.setdefault(key, [])
+                held["7"] = ["size-s", "risk-medium"]
+                self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | M\nQUEUE: 1\nVERDICT: READY\n")
+                self.assertEqual(["ai" in held[key] for key in ("7", "8")], [queued, queued])
+
+    def parted(self, *cells):
+        """Ticket 7, queued by hand, with a part, 8, filed at an earlier sign-off."""
+        self.lists(*cells)
+        held = {"7": ["ai", "size-s", "risk-low", "designed"], "8": ["size-m", "risk-low", "designed"]}
+        self.ticket.label, self.ticket.queue = "ai", ["3", "7"]
+        self.ticket.labels = lambda key: list(held[key])
+        self.ticket.tag = lambda key, label: held[key].append(label)
+        self.ticket.untag = lambda key, label: held[key].remove(label)
+        self.engine.store.write("queue.json", {"r": ["3", "7"]})
+        self.engine.store.note("r", "prep-7", "part_filed", part="8")
+        return held
+
+    def requeue(self, meanwhile=lambda: None):
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        meanwhile()
+        return self.agree(run, "queue", "QUEUE: 1\nVERDICT: READY\n")
+
+    def test_a_queued_ticket_moves_and_the_notice_names_the_parts_left_out(self):
+        self.parted("S-low")
+        run = self.requeue()
+        self.assertEqual((run.label, self.engine.store.read("queue.json")), ("queued", {"r": ["7", "3"]}))
+        self.assertEqual(self.tools.bodies[-1], "It's in the queue, but 8 was not: 8 is M-low, which repos.r.without_me.queue leaves out. Q on a card on the Backlog queues it.")
+
+    def test_a_talk_on_a_closed_ticket_queues_none_of_its_parts(self):
+        held = self.parted("S-low", "M-low")
+        self.requeue(lambda: setattr(self.ticket, "closed", lambda key: key == "7"))  # no talk starts on a closed ticket
+        self.assertEqual(("ai" in held["8"], self.engine.store.read("queue.json")), (False, {"r": ["3", "7"]}))
+        self.assertEqual(self.tools.bodies[-1], "It's designed, and wasn't queued, as it is closed or in delivery.")
+
+    def test_a_talk_leaves_a_closed_part_out_of_the_queue(self):
+        held = self.parted("S-low", "M-low")
+        self.ticket.closed = lambda key: key == "8"
+        self.requeue()
+        self.assertEqual(("ai" in held["8"], self.engine.store.read("queue.json")), (False, {"r": ["7", "3"]}))
+
+    def test_a_talk_whose_part_wont_move_takes_its_new_label_back(self):
+        held = self.parted("S-low", "M-low")
+
+        def move(key, to):
+            if key == "8":
+                raise ToolError("no such move")
+
+        self.ticket.move = move
+        self.requeue()
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [True, False])
 
     def test_the_talk_sees_what_is_queued(self):
         self.ticket.label, self.ticket.queue = "ai", ["3"]
