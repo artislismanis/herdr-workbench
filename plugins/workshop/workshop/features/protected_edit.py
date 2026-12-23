@@ -4,7 +4,6 @@ import base64
 import hashlib
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -27,10 +26,15 @@ PARTLY = "A person said yes to the diff in `protected-edit.md`, but workshop was
 STUCK = "The diff you said yes to may be only partly applied, and workshop can't finish it: {why}. Clear that and run `workshop apply-edit` again, or send a note."
 CHANGED = "The diff changed after the run stopped, so it is not shown. A yes has workshop check the new one, and applies nothing."
 UNSHOWN = "The diff can't be shown, so it takes no yes and the run waits: {why}. Clear that, then run the command again. A note still works."
+NO_TERMINAL = "Workshop found no terminal width here, so it takes no yes. Run the command in a terminal of your own."
+NARROW = "This terminal is {width} columns wide, and the diff needs at least {least}. Make it wider, then run the command again."
+RESIZED = "The width changed after the diff printed, so its rows may have moved. Open the diff again and read from line 1."
+LEAST_WIDTH = 40
 RECHECK = "recheck"  # in place of a digest, by a person who wasn't shown the diff: checks it again and applies nothing
 TWO_ASKS = "You also left `ask.md`. Ask one thing at a time."
 YESES = ("yes", APPLY)
 WIDE = re.compile("[\u1100-\U0010ffff]")  # may take two columns. Terminals disagree on which do, so a row allows two for each: see protected_edit.md
+TAB = "<U+0009>"
 REASON = re.compile(r"[-*] `([^`]+)`:\s*(\S.*)")
 
 
@@ -148,7 +152,7 @@ def edit_text(run: Run, path: Path) -> str:
 
 def _rows(text: str, gutter: str, width: int) -> list[str]:
     """One line cut to the width of the terminal. Only its first row has the gutter, so no text in it passes for a line of its own."""
-    rows, used, room = [""], 0, max(width - len(gutter), 20)
+    rows, used, room = [""], 0, width - len(gutter)
     for c in text:
         takes = 2 if WIDE.match(c) else 1
         if used + takes > room:
@@ -159,6 +163,14 @@ def _rows(text: str, gutter: str, width: int) -> list[str]:
     return [f"{' ' * len(gutter) if i else gutter}{row}" for i, row in enumerate(rows)]
 
 
+def _width() -> int:
+    """The columns of the terminal that the yes is typed in, whatever `COLUMNS` says, or 0 where there is no terminal."""
+    try:
+        return os.get_terminal_size(sys.stdin.fileno()).columns
+    except OSError:
+        return 0
+
+
 def printed(engine: Engine, run: Run, text: str, width: int) -> list[str]:
     """What a person reads before their yes: the ticket, the ask, then each line of the diff with its number."""
     brief = engine.store.files(run) / "brief.md"
@@ -166,8 +178,8 @@ def printed(engine: Engine, run: Run, text: str, width: int) -> list[str]:
     lines = text.removesuffix("\n").split("\n")
     wide = len(str(len(lines)))
     head = [f"{run.repo}/{run.key}  {title}".rstrip(), *edit_card(run)]
-    rows = [row for line in head for row in _rows(visible(line).replace("\n", " "), " " * (wide + 3), width)]
-    return [*rows, "", *(row for n, line in enumerate(lines, 1) for row in _rows(line.replace("\t", "<U+0009>"), f"{n:>{wide}} | ", width))]
+    rows = [row for line in head for row in _rows(visible(line).replace("\n", " ").replace("\t", TAB), " " * (wide + 3), width)]
+    return [*rows, "", *(row for n, line in enumerate(lines, 1) for row in _rows(line.replace("\t", TAB), f"{n:>{wide}} | ", width))]
 
 
 def asked(engine: Engine, run: Run, step: dict[str, Any]) -> None:
@@ -364,9 +376,9 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
     try:
         told = _settle(engine, run, step)
     except Park as stuck:
-        if run.reason != str(stuck):
-            run.reason = str(stuck)
-            engine.store.event(run, "check_failed", reason=run.reason)
+        if not run.reason.startswith(str(stuck)):
+            run.reason = "\n".join([str(stuck), *run.reason.splitlines()[1:]])
+            engine.store.event(run, "check_failed", reason=str(stuck))
             engine.save(run)
         return str(stuck)
     engine.answer(run, told, who=YES, guided=False, where="with workshop apply-edit")
@@ -377,19 +389,25 @@ def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callab
     run, digest = engine.store.find(argv[1]), argv[2] if len(argv) > 2 else ""
     if engine.person and run.edit_digest and (not digest or sys.stdin.isatty()):
         digest = digest or run.edit_digest
+        if (width := _width()) < LEAST_WIDTH:
+            print(f"{NARROW.format(width=width, least=LEAST_WIDTH) if width else NO_TERMINAL}\nNothing was applied.")
+            return 1
         try:
             text = edit_text(run, engine._edit_file(run))
         except (Bad, OSError) as failed:
             print(f"{UNSHOWN.format(why=failed)}\nNothing was applied.")
             return 1
         digest = RECHECK if text == CHANGED else digest
-        print("\n".join(printed(engine, run, text, shutil.get_terminal_size().columns)))
+        print("\n".join(printed(engine, run, text, width)))
         try:
             typed = input(f"\nThe diff has {len(text.splitlines())} lines. Type `yes` to apply it: " if text != CHANGED else "\nType `yes` to check the new diff: ")
         except (EOFError, KeyboardInterrupt):
             typed = ""
         if typed.strip().lower() not in YESES:
             print("Nothing was applied.")
+            return 1
+        if _width() != width:
+            print(f"{RESIZED}\nNothing was applied.")
             return 1
     found: list[str] = []
     locked(lambda: found.append(apply(engine, engine.store.find(argv[1]), digest)))

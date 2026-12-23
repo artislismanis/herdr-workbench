@@ -27,14 +27,16 @@ Where the checkout already holds hooks you haven't accepted, a yes accepts none.
 
 Workshop makes the diff from the bytes a yes writes. The new text of a copy or a rename is there in full.
 
-- Each line of the diff has its number in front. Workshop cuts a long line into rows. The first row alone has the number. So spaces can't push the end of a line into what looks like a new one.
-- A tab, a control code or a mark that turns text around prints as a code such as `<U+202E>`.
+- Each line of the diff has its number in front. Workshop asks the terminal for its width and cuts a long line into rows. The first row alone has the number. So spaces can't push the end of a line into what looks like a new one.
+- A tab, a control code or a mark that turns text around prints as a code such as `<U+202E>`. That holds for all the text above the diff too.
 - A character such as `漢` takes two columns. Terminals disagree on others, such as `☰`. Workshop leaves two columns for each character from `U+1100` up.
 - The question gives the number of lines. Scroll up to line 1 before you answer.
 
 ### Workshop takes no yes to a diff it can't show
 
 A full disk can stop workshop from making the diff. `workshop apply-edit` then prints the reason and stops. The run still waits. Clear the cause, then run the command again.
+
+Type your yes in a terminal. Workshop refuses one that a script pipes in. It also stops where the terminal has under 40 columns. If the width changes after the diff prints, workshop applies nothing. Run the command again.
 
 The diff can also change before you run the command. Workshop then says so in place of the diff. Type `yes` there to have workshop check the new diff. That applies nothing.
 

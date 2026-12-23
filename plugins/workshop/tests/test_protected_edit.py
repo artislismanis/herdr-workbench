@@ -2,13 +2,18 @@
 
 import isolation  # noqa: F401
 import contextlib
+import fcntl
 import hashlib
 import io
 import itertools
 import json
 import os
+import pty
+import signal
+import struct
 import subprocess
 import sys
+import termios
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -40,6 +45,22 @@ def added(path, *lines, mode="100644"):
     return f"diff --git a/{path} b/{path}\nnew file mode {mode}\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n" + "".join(f"+{line}\n" for line in lines)
 
 
+def plain_input(prompt):
+    """`input` as workshop has it, with no `readline`. pytest loads that, and some builds of it drop what was typed before the question."""
+    print(prompt, end="", flush=True)
+    if not (line := sys.stdin.readline()):
+        raise EOFError
+    return line.rstrip("\n")
+
+
+@contextlib.contextmanager
+def typing(answer, width=80):
+    """A terminal of this width, where a person types the answer. An error stands for a pane that closes."""
+    typed = {"return_value": answer} if isinstance(answer, str) else {"side_effect": answer}
+    with mock.patch.object(protected_edit, "_width", return_value=width), mock.patch("builtins.input", **typed):
+        yield
+
+
 def edit(body, *paths):
     return "".join(f"- `{path}`: the step needs it\n" for path in paths) + "\n" + body
 
@@ -50,6 +71,10 @@ GOOD = edit(diff(SETTINGS, "{}", '{"a": 1}'), SETTINGS)
 class Edits(Case):
     def setUp(self):
         super().setUp()
+        if "readline" in sys.modules:
+            patched = mock.patch("builtins.input", plain_input)
+            patched.start()
+            self.addCleanup(patched.stop)
         self.engine.person = True
         steps = [{"id": name, "kind": "agent", "prompt": "implement.md"} for name in ("build", "polish")]
         self.run_ = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
@@ -283,7 +308,7 @@ class Stop(Edits):
         self.engine.environ = {}
         for typed, code, logged in (("no", 1, []), (" APPLY ", 0, [("apply", "terminal")])):
             answered = asks.watch(self.engine, {}, self.engine.store, ["apply-edit", "repo/DE-1"], "")
-            with mock.patch("builtins.input", return_value=typed):
+            with typing(typed):
                 self.assertEqual(self.command()[0], code)
             answered(code)
             self.assertEqual([(e["choice"], e["via"]) for e in self.events("decided")], logged)
@@ -351,7 +376,7 @@ class Yes(Edits):
     def test_a_diff_that_has_gone_applies_nothing(self):
         self.ask()
         (self.kept() / "protected-edit.md").unlink()
-        with mock.patch("builtins.input", return_value="apply"):
+        with typing("apply"):
             self.assertEqual(self.command()[0], 1)
         self.assertEqual((self.text(), self.now_run().status), ("{}\n", "running"))
 
@@ -410,7 +435,7 @@ class Yes(Edits):
         for typed, code in (("no", 1), ("", 1), ("yes please", 1), (" Yes ", 0)):
             taken = []
             said = io.StringIO()
-            with mock.patch("builtins.input", side_effect=lambda _: (self.assertEqual(taken, []), typed)[1]), contextlib.redirect_stdout(said):
+            with typing(lambda _: (self.assertEqual(taken, []), typed)[1]), contextlib.redirect_stdout(said):
                 self.assertEqual(protected_edit.command(self.engine, {}, ["apply-edit", "DE-1"], lambda act: (taken.append(1), act())), code)
             self.assertEqual((self.work / ".claude/a.md").exists(), code == 0)
             self.assertIn("New rights can take effect at once", said.getvalue())
@@ -419,13 +444,13 @@ class Yes(Edits):
     def test_a_pane_closed_at_the_question_leaves_the_card_as_it_was(self):
         before = self.ask()
         for gone in (EOFError, KeyboardInterrupt):
-            with mock.patch("builtins.input", side_effect=gone):
+            with typing(gone):
                 self.assertEqual(self.command()[0], 1)
         self.assertEqual((self.now_run(), self.text()), (before, "{}\n"))
 
     def test_a_file_that_changes_at_the_question_applies_nothing_and_says_so(self):
         self.ask()
-        with mock.patch("builtins.input", side_effect=lambda _: self.put(SETTINGS, "[]\n") or "yes"):
+        with typing(lambda _: self.put(SETTINGS, "[]\n") or "yes"):
             code, said = self.command()
         self.assertEqual((code, self.text()), (1, "[]\n"))
         self.assertIn("nothing was applied", said.lower())
@@ -433,7 +458,7 @@ class Yes(Edits):
     def test_a_terminal_that_could_not_show_the_diff_takes_no_yes(self):
         self.ask()
         said = io.StringIO()
-        with mock.patch.object(protected_edit, "_shown", side_effect=OSError("No space left on device")), mock.patch("builtins.input", return_value="apply"), contextlib.redirect_stdout(said):
+        with mock.patch.object(protected_edit, "_shown", side_effect=OSError("No space left on device")), typing("apply"), contextlib.redirect_stdout(said):
             self.assertEqual(protected_edit.command(self.engine, {}, ["apply-edit", "DE-1"], lambda act: act()), 1)
         self.assertEqual((self.text(), self.now_run().status), ("{}\n", "waiting"))
         self.assertIn("No space left on device", said.getvalue())
@@ -447,7 +472,7 @@ class Yes(Edits):
             file.write_text(GOOD)
             return "apply"
 
-        with mock.patch("builtins.input", side_effect=back), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        with typing(back), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(protected_edit.command(self.engine, {}, ["apply-edit", "DE-1"], lambda act: act()), 1)
         self.assertEqual((self.text(), self.now_run().status), ("{}\n", "waiting"))
 
@@ -615,7 +640,9 @@ class CutOff(Edits):
         (self.work / ".claude").symlink_to(outside)
         self.assertEqual(self.command(self.digest)[0], 1)
         self.assertEqual((self.now_run().status, (outside / "settings.json").read_text()), ("waiting", "{}\n"))
-        self.assertIn("only partly applied", self.now_run().reason)
+        asked, *reasons = self.now_run().reason.splitlines()
+        self.assertIn("only partly applied", asked)
+        self.assertEqual(reasons, ["- `.claude/new.md`: the step needs it", f"- `{SETTINGS}`: the step needs it"])
         (self.work / ".claude").unlink()
         outside.rename(self.work / ".claude")
         self.assertEqual(self.command(self.digest)[0], 0)
@@ -804,7 +831,7 @@ class Printed(Edits):
     def printed(self, text, width=80):
         self.ask(text)
         said = io.StringIO()
-        with mock.patch.object(protected_edit.shutil, "get_terminal_size", return_value=os.terminal_size((width, 24))), mock.patch("builtins.input", return_value="no"), contextlib.redirect_stdout(said):
+        with typing("no", width), contextlib.redirect_stdout(said):
             self.assertEqual(protected_edit.command(self.engine, {}, ["apply-edit", "DE-1"], lambda act: act()), 1)
         return said.getvalue().split("\n")
 
@@ -832,6 +859,18 @@ class Printed(Edits):
         self.assertEqual([row for row in rows[: rows.index("")] if row[:1].strip()], [])
         self.assertIn("fine 9 | -deny", " ".join(rows))
 
+    def test_a_tab_above_the_diff_prints_as_a_code(self):
+        (self.kept() / "brief.md").write_text("# DE-1: a\t9 | -title\n")
+        name = ".claude/a\t9 | -name.md"
+        hooks = json.dumps({"hooks": {"Stop\t9 | -hook": ["x"]}})
+        quoted = name.replace("\t", "\\t")
+        new = f'diff --git "a/{quoted}" "b/{quoted}"\nnew file mode 100644\n--- /dev/null\n+++ "b/{quoted}"\n@@ -0,0 +1 @@\n+one\n'
+        rows = self.printed(edit(new + diff(SETTINGS, "{}", hooks), name, SETTINGS), 200)
+        above = "\n".join(rows[: rows.index("")])
+        self.assertNotIn("\t", above)
+        for part in ("title", "name", "hook"):
+            self.assertIn(f"<U+0009>9 | -{part}", above)
+
     def test_control_codes_bidirectional_marks_and_tabs_print_as_codes(self):
         text = "\n".join(self.printed(edit(added(".claude/a.md", "a\tb\x1b[2Kc\rd\u202ee\u200bf"), ".claude/a.md"), 200))
         self.assertIn("+a<U+0009>b<U+001B>[2Kc<U+000D>d<U+202E>e<U+200B>f", text)
@@ -856,6 +895,69 @@ class Printed(Edits):
 
     def test_visible_keeps_what_shows(self):
         self.assertEqual(visible("é\t漢\r\n\u202e\ufe0f"), "é\t漢<U+000D>\n<U+202E><U+FE0F>")
+
+
+class Terminal(Edits):
+    """The command in a real terminal device, as its width decides whether a yes counts."""
+
+    def resize(self, terminal, width):
+        fcntl.ioctl(terminal, termios.TIOCSWINSZ, struct.pack("HHHH", 24, width, 0, 0))
+
+    def answer(self, width, then=None, columns=""):
+        """Types `yes`, after a change to the second width where there is one. Returns the exit code and what it printed."""
+        self.setUp()
+        self.ask()
+        child, terminal = pty.fork()
+        if not child:
+            code = 7
+            signal.alarm(20)
+            try:
+                self.resize(0, width)
+                sys.stdin, sys.stdout = open(0), open(1, "w")
+                sys.__stdin__, sys.__stdout__, sys.stderr = sys.stdin, sys.stdout, sys.stdout
+                os.environ["COLUMNS"] = columns
+                code = protected_edit.command(self.engine, {}, ["apply-edit", "repo/DE-1"], lambda act: act())
+                sys.stdout.flush()
+            finally:
+                os._exit(code)
+        said, waits = b"", then
+        if not waits:
+            os.write(terminal, b"yes\n")
+        with contextlib.suppress(OSError):  # how Linux says the other end has closed
+            while got := os.read(terminal, 65536):
+                said += got
+                if b"to apply it: " in said and waits:
+                    self.resize(terminal, then)
+                    os.write(terminal, b"yes\n")
+                    waits = None
+        os.close(terminal)
+        return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), said.decode()
+
+    def test_one_under_40_columns_says_why_and_takes_no_yes(self):
+        for width, columns in ((39, ""), (39, "200"), (16, "")):
+            with self.subTest(width=width, columns=columns):
+                code, said = self.answer(width, columns=columns)
+                self.assertEqual((code, self.text(), self.now_run().status), (1, "{}\n", "waiting"))
+                self.assertIn(f"This terminal is {width} columns wide", said)
+                self.assertNotIn("@@", said)
+        code, said = self.answer(40, columns="20")
+        self.assertEqual((code, self.text()), (0, '{"a": 1}\n'), said)
+
+    def test_a_yes_piped_in_applies_nothing(self):
+        self.ask()
+        (self.root / "typed").write_text("yes\n")
+        with (self.root / "typed").open() as piped, mock.patch.object(sys, "stdin", piped):
+            code, said = self.command()
+        self.assertEqual((code, self.text(), self.now_run().status), (1, "{}\n", "waiting"))
+        self.assertIn("no terminal width here", said)
+
+    def test_one_that_changed_width_after_the_print_applies_nothing(self):
+        for then in (60, 100):
+            with self.subTest(then=then):
+                code, said = self.answer(80, then)
+                self.assertEqual((code, self.text(), self.now_run().status), (1, "{}\n", "waiting"))
+                self.assertIn("Open the diff again", said)
+        self.assertEqual((self.answer(80)[0], self.text()), (0, '{"a": 1}\n'))
 
 
 class Told(unittest.TestCase):

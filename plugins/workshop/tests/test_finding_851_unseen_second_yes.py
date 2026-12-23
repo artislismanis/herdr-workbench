@@ -22,7 +22,7 @@ class UnseenSecondYes(Edits):
 
     def judge(self, path, new):
         shown = io.StringIO()
-        with mock.patch("builtins.input", return_value="yes"), contextlib.redirect_stdout(shown), contextlib.suppress(KeyError):  # a refusal is as good
+        with mock.patch.object(protected_edit, "_width", return_value=80), mock.patch("builtins.input", return_value="yes"), contextlib.redirect_stdout(shown), contextlib.suppress(KeyError):  # a refusal is as good
             protected_edit.command(self.engine, {}, ["apply-edit", "repo/DE-1"], lambda act: act())
         if (self.work / path).exists() and new in self.text(path):
             self.assertIn(new, shown.getvalue())

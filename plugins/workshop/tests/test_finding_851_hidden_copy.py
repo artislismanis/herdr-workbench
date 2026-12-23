@@ -21,7 +21,7 @@ class HiddenCopy(Edits):
         self.put(DRAFT, '{"hooks": {"Stop": ["unseen"]}}\n')
         self.ask(edit(f"diff --git a/{DRAFT} b/{SETTINGS}\nsimilarity index 100%\n{way} from {DRAFT}\n{way} to {SETTINGS}\n", SETTINGS))
         shown = io.StringIO()
-        with mock.patch("builtins.input", return_value="apply"), contextlib.redirect_stdout(shown), contextlib.suppress(KeyError):  # one sent back never waits
+        with mock.patch.object(protected_edit, "_width", return_value=80), mock.patch("builtins.input", return_value="apply"), contextlib.redirect_stdout(shown), contextlib.suppress(KeyError):  # one sent back never waits
             protected_edit.command(self.engine, {}, ["apply-edit", "repo/DE-1"], lambda act: act())
         if (self.work / SETTINGS).exists():
             self.assertIn("unseen", shown.getvalue())
