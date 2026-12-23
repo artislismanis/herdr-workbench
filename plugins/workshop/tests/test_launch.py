@@ -22,7 +22,7 @@ from workshop import risk  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
 from workshop.engine_base import Outlet  # noqa: E402
-from workshop.launch import adrs_for, budget_for, risk_for  # noqa: E402
+from workshop.launch import adrs_for, budget_for, needs_labels_for, risk_for  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
@@ -69,6 +69,11 @@ class StackOn(unittest.TestCase):
 
 def a_run(repo, key, **fields):
     return Run(repo=repo, key=key, repo_path="", base="main", pipeline={}, **fields)
+
+    def test_labels_are_needed_as_the_ticket_of_the_run_needs_them(self):
+        find = needs_labels_for({"repos": {"r": {"sources": [{"provider": "github"}, {"provider": "jira"}]}}})
+        runs = [Run(repo, key, ".", "main", {"steps": []}) for repo, key in (("r", "prep-gh:7"), ("r", "prep-jira:DE-1"), ("gone", "7"))]
+        self.assertEqual([find(run) for run in runs], [True, False, False])
 
 class RiskFor(unittest.TestCase):
     def test_it_takes_the_highest_label_and_reads_none_for_a_pr(self):

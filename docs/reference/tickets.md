@@ -67,6 +67,14 @@ A talk can agree that some work belongs to another ticket. The report then has a
 - A `command` source can't take work, so the run stops.
 - `HANDOFF: new | <title> | <text>` files a new ticket on GitHub and Jira, or a proposal in `held/` for a folder.
 
+A `new` line also takes the size and risk you agreed. Put them before the first `|`, after `new` and any repo:
+
+`HANDOFF: new, size=M, risk=low | <title> | <text>`
+
+Workshop files the ticket with both labels, under the names you set in `[backlog]`. On Jira, a size from the `[jira] estimate` field sets that field too.
+
+Where the repo needs labels, workshop files the ticket even with one missing. A value that isn't a choice counts as missing. The text of the ticket then says work can't start without them. It lists the labels to pick from. A proposal in a folder takes no labels.
+
 ### A draft instead of the talk
 
 `medium_pipeline = "prepare-draft"` on a repo prepares its M tickets without the questions one at a time. A fresh agent reads the ticket and the code, drafts the requirements and the design, and writes each open question where it matters, with its recommended answer. The draft is at most 12,000 characters and opens with a summary that says what was left out. It opens in the [annotate pane](https://github.com/plannotator/herdr-annotate) beside the agent. Mark it up in one sitting and send your notes from there. The agent revises it once, and again only if you ask. Your go in the agent's pane does what a talk's yes does: it writes the `Design` section, adds `designed` and settles the queue. Until then the draft and your notes stay in the run's folder, and the ticket is untouched. Where the pane can't open, the agent gives you the draft's path and takes your notes where it is. Where the draft shows it needs a talk, say `talk` in the agent's pane for the M talk, `grill-plan`, in the same run. `talk large` starts the requirements talk instead, for a draft that opens deep questions of design, and the design talk follows at the next `p`. The talk starts from the draft and your notes, and asks only what they left open or you disputed. The ticket stays untouched until the talk ends in a yes. `prepare_pipeline = "prepare-draft"` does the same for L, with no separate requirements sign-off. `workshop stats` shows what drafted, talked and drafted-then-talked tickets cost apart.

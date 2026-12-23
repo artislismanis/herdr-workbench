@@ -154,6 +154,9 @@ def risk_for(cfg: dict[str, Any]) -> Callable[[Run], str]:
 
     return find
 
+def needs_labels_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
+    return lambda run: needs_labels(cfg.get("repos", {}).get(run.repo, {}), run.ticket)
+
 def bad_budget(cfg: dict[str, Any]) -> bool:
     """Checked at startup, as a wrong type would only fail once a step ends, outside what stops a run cleanly."""
     found = [table["max_usd"] for table in (cfg, *cfg.get("repos", {}).values()) if "max_usd" in table]
