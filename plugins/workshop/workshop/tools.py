@@ -174,19 +174,22 @@ RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
 
 
 def _commit_checks(repo: str, sha: str) -> tuple[list[dict[str, str]], set[str]]:
-    """A commit's checks, and the names of the failed Dependabot update jobs left out of them.
+    """A commit's checks, and the names that only Dependabot update jobs left out of them go by.
 
     GitHub's combined status reads pending for a commit with only check runs, so check runs and statuses are both read.
     """
     runs = run_json("gh", "api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]
     statuses = run_json("gh", "api", f"repos/{repo}/commits/{sha}/status?per_page=100")["statuses"]
-    ignored = _failed_dependabot(repo, runs)
+    updates = _dependabot_checks(repo, runs)
+    ignored = [c for c in updates if (c["conclusion"] or "").upper() in BASE_RED]
     kept = [{"name": c["name"], "state": (c["conclusion"] or c["status"]).upper(), "link": c.get("details_url") or ""} for c in runs if c not in ignored]
-    return kept + [{"name": s["context"], "state": s["state"].upper(), "link": s.get("target_url") or ""} for s in statuses], {c["name"] for c in ignored}
+    others = [{"name": s["context"], "state": s["state"].upper(), "link": s.get("target_url") or ""} for s in statuses]
+    repos_own = {c["name"] for c in runs if c not in updates} | {s["name"] for s in others}
+    return kept + others, {c["name"] for c in ignored} - repos_own
 
 
-def _failed_dependabot(repo: str, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The failed check runs of Dependabot update jobs. A check whose run can't be read isn't one, so it still counts."""
+def _dependabot_checks(repo: str, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The check runs of Dependabot update jobs, read only where a check failed. A check whose run can't be read isn't one, so it still counts."""
     failed = [(c, match[1]) for c in checks if (c["conclusion"] or "").upper() in BASE_RED and (match := RUN_ID.search(c.get("details_url") or ""))]
     if not failed:
         return []
@@ -196,7 +199,7 @@ def _failed_dependabot(repo: str, checks: list[dict[str, Any]]) -> list[dict[str
         print(f"reading the runs behind the failed checks of {repo}: {unread}", file=sys.stderr)
         return []
     ours = {str(run["id"]) for run in found if run.get("path") == DEPENDABOT_RUN}
-    return [c for c, number in failed if number in ours]
+    return [c for c in checks if (match := RUN_ID.search(c.get("details_url") or "")) and match[1] in ours]
 
 
 def _paths(compared: dict[str, Any]) -> list[str] | None:
@@ -1391,7 +1394,7 @@ class Tools:
         return _commit_checks(repo, sha)[0]
 
     def ignored_checks(self, repo: str, sha: str) -> set[str]:
-        """The names commit_checks leaves out."""
+        """The names that only the checks commit_checks leaves out go by."""
         return _commit_checks(repo, sha)[1]
 
     def health(self, url: str) -> dict[str, Any]:

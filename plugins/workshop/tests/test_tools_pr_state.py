@@ -214,6 +214,10 @@ class DependabotJobs(unittest.TestCase):
         with github({"main": [job(1), job(2, "test")]}, {1: DEPENDABOT, 2: OWN}):
             self.assertEqual(Tools().ignored_checks("o/r", "main"), {"Dependabot"})
 
+    def test_a_cancelled_update_job_keeps_its_name_among_those_left_out(self):
+        with github({"main": [job(1), job(2, conclusion="cancelled")]}, {1: DEPENDABOT, 2: DEPENDABOT}):
+            self.assertEqual(Tools().ignored_checks("o/r", "main"), {"Dependabot"})
+
 
 if __name__ == "__main__":
     unittest.main()
