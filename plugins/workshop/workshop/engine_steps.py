@@ -21,7 +21,7 @@ from .review import addressed, drop_findings, finding_blocks, findings, review_r
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
 from .sources import Source, Ticket
 from .store import Run
-from .tools import HUNG, PREFLIGHT_SECONDS, denied_label, launch_profile
+from .tools import HUNG, PREFLIGHT_SECONDS, RunFolder, denied_label, launch_profile
 
 
 
@@ -61,6 +61,9 @@ class Steps:
             self.store.event(run, "check_failed", reason=why)
             return None
 
+    def _run_folder(self, run: Run) -> RunFolder:
+        return RunFolder(self.store.files(run), run.independent, f"{run.repo}--check-{run.key}")
+
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         step = _armed(run, step)
         before, wrote = self._keeping(run)
@@ -73,7 +76,7 @@ class Steps:
         waits = iter(rules.BUSY_WAITS)
         while True:
             try:
-                self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self._flag(name), read_only=bool(step.get("read_only")))
+                self.tools.start_agent(name, pane, self.store.files(run), step.get("model", ""), step.get("advisor", ""), Path(run.worktree), step.get("mcp", []), before, wrote, run.base, effort, ttl, launch, handover, flag=self._flag(name), read_only=bool(step.get("read_only")), own=self._run_folder(run))
                 return
             except ToolError as refused:
                 # A pane just made may not be a free shell yet, and is a few seconds later.
@@ -1652,7 +1655,7 @@ class Steps:
         before, wrote = self._keeping(run)
         effort, ttl = _effort_and_ttl(step, run.reviewing)
         launch = launch_profile(step, Path(run.worktree), skills=self._keeps_skills(run, step), hidden_tests=self._kept_from(run, step), tags=_tags(run, step))
-        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, read_only, self.store.files(run)))
+        wrote(self.tools.keep_settings(Path(run.worktree), step.get("model", ""), step.get("advisor", ""), before, step.get("mcp", []), run.base, effort, ttl, launch.handed_over() if handover else launch, read_only, self._run_folder(run)))
         self._wrote_kind(run, self.tools.kind(read_only), own)
         self.save(run)
 

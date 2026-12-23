@@ -133,6 +133,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 else:  # it went when the last review was posted, and a new one is made below
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
+        if independent:
+            run.folder_ino = self.store.files(run).lstat().st_ino
         self.save(run)
         carried = run.resolving and "merge" in self.acts
         if carried:

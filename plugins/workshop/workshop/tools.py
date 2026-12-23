@@ -452,12 +452,21 @@ def _check_bash(name: str) -> list[str]:
     return [f"Bash(*>*{name}*)", *(f"Bash({verb} *{name}*)" for verb in CHECK_VERBS), *(f"Bash({verb}*{name}*)" for verb in ("sed -i*", "sed * -i*"))]
 
 
-def _check_rules(states: list[Path], run_folder: Path | None) -> list[str]:
-    """Keeps all but the checker out of the folder of a check. A deny beats every allow, so a checker gets each other folder by name, in place of the glob."""
-    if run_folder is None or not any(mark in run_folder.name for mark in CHECK_MARKS):
+class RunFolder(NamedTuple):
+    """An agent's own run folder. The Run record says who checks, as a key or a repo name can hold a mark."""
+    path: Path
+    checker: bool = False
+    check: str = ""  # the folder name of this run's own second check
+
+
+def _check_rules(states: list[Path], mine: RunFolder | None) -> list[str]:
+    """Keeps all but the checker out of the folder of a check. A deny beats every allow, so an agent whose own folder the glob takes in gets each other folder by name instead."""
+    if mine is None or not any(mark in mine.path.name for mark in CHECK_MARKS):
         return [*(f"Edit(/{state}/runs/*{mark}*/**)" for state in states for mark in CHECK_MARKS), *(rule for mark in CHECK_MARKS for rule in _check_bash(mark))]
-    own = os.path.abspath(run_folder)
+    own = os.path.abspath(mine.path)
     others = [folder for state in states for mark in CHECK_MARKS for folder in state.glob(f"runs/*{mark}*") if folder.is_dir() and str(folder) != own]
+    if not mine.checker and mine.check:  # its own check, which starts later
+        others += [state / "runs" / mine.check for state in states]
     return [
         *(f"Edit(/{folder}/**)" for folder in others),
         *(rule for folder in others for rule in _check_bash(f"/{folder.name}/")),
@@ -465,7 +474,7 @@ def _check_rules(states: list[Path], run_folder: Path | None) -> list[str]:
     ]
 
 
-def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_folder: Path | None = None) -> list[str]:
+def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_folder: RunFolder | None = None) -> list[str]:
     """Keeps an agent from writing what workshop decides from: your config, and its state but for the run folders.
 
     A deny beats every allow, so the state folder is never denied whole: each rule names what it holds beside the run folders. A live check's workshop also keeps the denies of the one outside it. `whole_state` denies the state folder, for a session with no run folder. `run_folder` is the agent's own, which decides what it may write of a check.
@@ -679,7 +688,7 @@ def _base_pushes(bases: Iterable[str]) -> list[str]:
     ]
 
 
-def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False, kills: bool = True, bases: bool = True, run_folder: Path | None = None) -> dict[str, Any]:
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False, kills: bool = True, bases: bool = True, run_folder: RunFolder | None = None) -> dict[str, Any]:
     """What every agent starts with: the deny list, and no MCP server its step didn't name. A wide kill is refused unless `kills` is false. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`. `changes_nothing` adds the rules of a workstream lead. A push to `base` or to any of BASES is refused, the latter unless `bases` is false."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
@@ -819,7 +828,7 @@ def settings_file(path: Path, settings: dict[str, Any]) -> str:
     return shlex.quote(str(path))
 
 
-def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None, hook: bool = False, run_folder: Path | None = None) -> str:
+def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None, hook: bool = False, run_folder: RunFolder | None = None) -> str:
     """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
 
     Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
@@ -1813,27 +1822,28 @@ class Tools:
             raise Unanswered(f"Can't tell whether {what}. herdr pane get gave an answer that can't be read: {bad}") from bad
         return status in ("working", "blocked")
 
-    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path, read_only: bool = False) -> None:
+    def start_agent(self, name: str, pane: str, files: Path, model: str = "", advisor: str = "", work: Path | None = None, servers: list[str] | None = None, before: str | None = None, wrote: Callable[[str], None] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, handover: bool = False, *, flag: Path, read_only: bool = False, own: RunFolder | None = None) -> None:
         """wrote gets what went into the checkout's local settings, before the start, which can fail. flag is the file for this agent's settings, in a folder of such files only."""
         # Run files stay out of the repo, so agents need leave to reach them. Settings given here win over the repo's.
         # The cache TTL goes here too, as this beats the local file a later step rewrites.
-        settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else (), run_folder=files) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
+        own = own or RunFolder(files)
+        settings = with_launch(agent_settings(work, servers, base, grant=launch.grant if launch else (), run_folder=own) | {k: v for k, v in (("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}, launch)
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
         write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
         if work is not None:
-            written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only, files)
+            written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only, own)
             if wrote:
                 wrote(written)
         run("herdr", "agent", "start", name, "--kind", "claude", "--pane", pane, "--", "--add-dir", str(files), "--permission-mode", permission_mode(), *(["--model", model] if model else []), *(["--effort", effort] if effort else []), "--settings", str(flag), *(launch.args if launch else []), *self.record_session(read_only, launch, role="run"), env=clean_env())
 
-    def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False, run_folder: Path | None = None) -> str:
+    def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False, run_folder: RunFolder | None = None) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
         pushes.guard_pushes(work, (base, *BASES))  # before every start and resume, so a run already under way gets it too
         # With both keys the file holds the read-only token for every agent, and the hook gives a builder its own on a resume. A resume of a reading agent gets its token from the hook, so a builder's start no longer takes it.
         env = self.env_for(True) if self.agent_token and self.read_token else self.env_for(read_only) if self.agent_token or self.read_token else None
-        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, True, run_folder)  # the hook always: it holds the acting guard
+        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, True, run_folder=run_folder)  # the hook always: it holds the acting guard
 
     def _unleashed(self, before: str | None) -> str | None:
         """What the local settings held, less any token of workshop's. One a person put there stays."""

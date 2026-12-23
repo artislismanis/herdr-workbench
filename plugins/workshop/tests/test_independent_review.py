@@ -200,9 +200,26 @@ class Review(Case):
         said = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
         self.assertEqual(said, ["Its report changed after the verdict was taken, so no reply starts."])
 
+    def test_a_retry_takes_the_folder_of_the_review_as_it_stands(self):
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        run.folder_ino = 0  # another folder than the one there, as on a run that noted none
+        self.engine.save(run)
+        run = self.report(run, CLEAN)
+        self.assertEqual(run.status, "parked")
+        self.assertIn("isn't the one the run started with", run.reason)
+        self.engine.retry(run)
+        run = self.report(self.engine.store.load("repo", run.key), CLEAN)
+        self.assertTrue(run.offered)
+
     def test_a_review_that_ends_writes_the_settings_of_the_delivery_again(self):
-        self.review(CLEAN)  # its leave to write its report was in the file the two share
-        self.assertEqual(self.tools.kept_folders[-1], self.engine.store.files(self.engine.store.load("repo", "DE-1")))
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        self.tools.kept_folders = []  # the delivery wrote these settings before the review started
+        self.report(run, CLEAN)  # its leave to write its report was in the file the two share
+        self.assertIn(self.engine.store.files(self.engine.store.load("repo", "DE-1")), [kept.path for kept in self.tools.kept_folders])
 
     def test_the_offer_closes_without_asking_the_reviewer_again(self):
         run = self.review(CLEAN)

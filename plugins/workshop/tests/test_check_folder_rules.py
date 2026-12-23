@@ -14,7 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.pipeline import blocks, state_root  # noqa: E402
-from workshop.tools import ToolError, Tools, _glob, launch_profile  # noqa: E402
+from workshop.tools import RunFolder, ToolError, Tools, _glob, launch_profile  # noqa: E402
 
 
 def refused(settings, command):
@@ -57,13 +57,13 @@ class Folders(unittest.TestCase):
         subprocess.run(["git", "init", "-q", str(path)], check=True)
         return path
 
-    def started(self, step, files, work, before=None):
+    def started(self, step, files, work, before=None, own=None):
         """The settings an agent starts with, and those it resumes with."""
         flag = Path(tempfile.mkdtemp()) / "agent-settings" / "a.json"
         launch = launch_profile(blocks()[step], work, skills=False)
         with mock.patch("workshop.tools.run") as called:
             called.side_effect = lambda *a, **k: str(work / ".git") if a[0] == "git" else ""
-            Tools().start_agent("a", "p1", files, work=work, launch=launch, before=before, flag=flag)
+            Tools().start_agent("a", "p1", files, work=work, launch=launch, before=before, flag=flag, own=own)
         return json.loads(flag.read_text()), json.loads((work / ".claude" / "settings.local.json").read_text())
 
     def assert_kept_out(self, settings):
@@ -82,6 +82,20 @@ class Folders(unittest.TestCase):
             self.assertFalse(cant_edit(settings, report))
             for command in writes(report):
                 self.assertFalse(refused(settings, command), command)
+
+    def test_a_builder_named_like_a_check_is_kept_out_of_its_own_later_check(self):
+        runs = state_root() / "runs"
+        for repo, key in (("repo", "check-5"), ("repo", "rev-5"), ("a--check-b", "DE-1")):
+            own, later = runs / f"{repo}--{key}", runs / f"{repo}--check-{key}"
+            own.mkdir()
+            for settings in self.started("implement", own, self.work, own=RunFolder(own, check=later.name)):
+                with self.subTest(own.name):
+                    self.assertTrue(cant_edit(settings, later / "check.md"))
+                    for command in (*writes(later / "check.md"), f"rm -rf {later}"):
+                        self.assertTrue(refused(settings, command), command)
+                    self.assertFalse(cant_edit(settings, own / "implement.md"))
+                    for command in writes(own / "implement.md"):
+                        self.assertFalse(refused(settings, command), command)
 
     def test_the_lead_a_workstream_lead_a_talk_and_a_one_off_call_are_kept_out(self):
         found = {}
@@ -109,7 +123,7 @@ class Folders(unittest.TestCase):
         ):
             # Over the file of an earlier agent in the checkout, which was kept out of every check.
             builder = None if step == "second-check" else json.dumps(self.started("implement", self.own, work)[1])
-            for settings in self.started(step, files, work, builder):
+            for settings in self.started(step, files, work, builder, RunFolder(files, checker=True)):
                 with self.subTest(step):
                     self.assertFalse(cant_edit(settings, files / report))
                     for command in writes(files / report):
@@ -120,7 +134,7 @@ class Folders(unittest.TestCase):
                             self.assertTrue(refused(settings, command), command)
 
     def test_the_checker_is_refused_each_write_to_github_behind_a_shell_or_env(self):
-        flag, local = self.started("second-check", self.check, self.repo(self.check / "checkout"))
+        flag, local = self.started("second-check", self.check, self.repo(self.check / "checkout"), own=RunFolder(self.check, checker=True))
         acts = (
             "gh pr merge 5", "gh pr comment 5 -b hi", "gh pr create --fill", "gh api -X POST repos/o/r/issues", "gh api repos/o/r/issues -f title=x", "git push", "git push origin HEAD",
             "gh -R o/r pr merge 5", "gh pr -R o/r merge 5", "gh gist create a.txt",

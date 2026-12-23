@@ -40,23 +40,29 @@ A new commit gets a new check, unless a waiting merge made it by bringing in the
 
 Deny rules let only the checker write in the run folder of its check. That folder holds its checkout and report. The run folder of an [independent review](../../../../docs/reference/workflow.md) is guarded the same way. All agents can still read a report with `Read`.
 
-Workshop also takes no verdict from a report that changed after its agent ended the turn. It compares the change time of the file with the last reply in the transcript. `touch` can't set that time back. A check also stops where workshop can't read the reply. A stopped check records no verdict.
-
 [What gets past](#what-gets-past) lists the gaps.
+
+### Workshop refuses a changed or swapped report
+
+Workshop takes no verdict from a report that changed after its agent ended the turn. It compares the change time of the file with the last reply in the transcript. `touch` can't set that time back. A check also stops where workshop can't read the reply.
+
+The clock can step back between the report and the last reply. That stops a check with a good report.
+
+A link could hand workshop an older file, so it refuses a report or run folder that is one. It also refuses a folder swapped in since the run started. `workshop retry` of an independent review takes the folder as it stands.
+
+A stopped check records no verdict. All of this goes for an independent review too. A change after its verdict was taken starts no reply run.
 
 ### What gets past
 
-The rules match the text of a command. A change made during the turn passes the time check, and so does a faked transcript. These get past the rules:
+The rules match the text of a command. A change made during the turn passes the time check, and so does a faked transcript. A script can also swap the folder away and back while workshop reads the report. These get past the rules:
 
 - A script, `python3 -c` or a path built from a variable.
 - A relative path from inside the folder.
 - `git` run in the checkout.
-- A checker that writes a check folder made after it started.
+- A checker writing a check folder made after it started. So can a builder with `--check-` or `--rev-` in its folder name, bar its own check.
 - A builder that herdr resumes during an independent review. The two share one local settings file.
 
 The rules also refuse some harmless commands. One is a copy out of the folder. Another has `>` ahead of `--check-` or `--rev-`.
-
-An independent review stops on a changed report too. A change after its verdict was taken starts no reply run.
 
 ### What it does to the merge
 

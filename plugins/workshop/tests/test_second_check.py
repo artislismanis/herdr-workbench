@@ -278,6 +278,46 @@ class Verdicts(Checks):
                 self.assertNotIn("verdict", self.verdicts()["o/r#9"])
                 self.assertFalse((self.engine.store.files(self.run_()) / "second-check.md").exists())
 
+    def test_a_report_or_folder_swapped_in_after_the_turn_gives_no_verdict(self):
+        # The fake turn never ends before a change, so the change time alone stops none of these.
+        def report_link(folder, decoy):
+            (folder / "check.md").unlink()
+            (folder / "check.md").symlink_to(decoy / "check.md")
+
+        def folder_link(folder, decoy):
+            folder.rename(folder.with_name("moved"))
+            folder.symlink_to(decoy)
+
+        def folder_swap(folder, decoy):
+            folder.rename(folder.with_name("moved"))
+            decoy.rename(folder)
+
+        for swap, said in ((report_link, "is a link"), (folder_link, "is a link"), (folder_swap, "isn't the one the run started with")):
+            with self.subTest(swap.__name__):
+                self.setUp()
+                self.delivery()
+                self.tick()
+                (check,) = self.checks()
+                folder = self.engine.store.files(check)
+                decoy = folder.with_name("decoy")
+                (decoy / "checkout").mkdir(parents=True)  # or the engine sees the checkout gone and starts again
+                (decoy / "check.md").write_text(SAFE, encoding="utf-8")
+                (folder / "check.md").write_text(NOT_SAFE, encoding="utf-8")
+                swap(folder, decoy)
+                self.tools.statuses[check.step_agent] = "idle"
+                check = self.engine.advance(check)
+                self.assertEqual(check.status, "parked")
+                self.assertIn(said, check.reason)
+                self.assertNotIn("verdict", self.verdicts()["o/r#9"])
+
+    def test_the_run_record_says_who_checks(self):
+        self.delivery()
+        self.tick()
+        (check,) = self.checks()
+        self.assertEqual(self.tools.owns[check.step_agent], tools.RunFolder(self.engine.store.files(check), True, "repo--check-check-DE-1"))
+        builders = [own for own in self.tools.owns.values() if not own.checker]
+        self.assertIn(tools.RunFolder(self.engine.store.files(self.run_()), False, "repo--check-DE-1"), builders)
+
     def test_where_the_end_of_the_turn_cant_be_read_there_is_no_verdict(self):
         self.tools.turn_over = 0.0
         check = self.checked()

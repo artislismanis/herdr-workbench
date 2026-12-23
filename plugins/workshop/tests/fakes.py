@@ -763,7 +763,8 @@ class FakeTools:
     def redacted(self, text):
         return text.replace("build", "<token>").replace("read", "<token>") if self.read_token else text
 
-    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, handover=False, *, flag, read_only=False):
+    def start_agent(self, name, pane, files, model="", advisor="", work=None, servers=None, before=None, wrote=None, base="", effort="", ttl="", launch=None, handover=False, *, flag, read_only=False, own=None):
+        self.owns = {**getattr(self, "owns", {}), name: own}
         self.handovers = [*getattr(self, "handovers", []), handover]
         self.efforts[name], self.ttls[name] = effort, ttl
         self.launches[name] = launch
@@ -937,7 +938,7 @@ class Case(unittest.TestCase):
     writes_notes = False  # set where a test about something else is asked for a design note
 
     def change_later(self, path, text):
-        """Rewrites a file but keeps its modified time. Until the test ends, `Path.stat` reads a change time a second on."""
+        """Rewrites a file but keeps its modified time. Until the test ends, `Path.stat` and `Path.lstat` read a change time a second on."""
         modified, real = path.stat().st_mtime_ns, Path.stat
         path.write_text(text, encoding="utf-8")
         os.utime(path, ns=(modified, modified))
@@ -949,7 +950,7 @@ class Case(unittest.TestCase):
             fields = {name: getattr(found, name) for name in dir(found) if name.startswith("st_")}
             return SimpleNamespace(**{**fields, "st_ctime": found.st_ctime + 1, "st_ctime_ns": found.st_ctime_ns + 10**9})
 
-        later = mock.patch.object(Path, "stat", stat)
+        later = mock.patch.multiple(Path, stat=stat, lstat=lambda file: stat(file, follow_symlinks=False))
         later.start()
         self.addCleanup(later.stop)
 

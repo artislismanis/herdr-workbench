@@ -96,13 +96,18 @@ class Reviews:
     def report_moved(self, run: Run) -> bool:
         """Whether the report of an independent review changed since its verdict was taken."""
         report = self.store.files(run) / "independent-review.md"
-        return bool(run.judged_at) and (not report.exists() or report.stat().st_ctime_ns != run.judged_at)
+        return bool(run.judged_at) and (not report.exists() or report.lstat().st_ctime_ns != run.judged_at)
 
     def _late_change(self, run: Run, report: Path) -> str:
         """Why a report, already read, gives no verdict, or nothing: features/second_check.md."""
+        if report.parent.is_symlink() or report.is_symlink():
+            return "it or its folder is a link."
+        if report.parent.lstat().st_ino != run.folder_ino:
+            return "its folder isn't the one the run started with."
+        changed = report.lstat().st_ctime if report.exists() else 0.0  # before the transcripts, which take time to read
         if not (ended := self.tools.turn_end(Path(run.worktree), self.store.files(run), run.started_at)):
             return "the end of its agent's turn can't be read."
-        return "it changed after its agent ended the turn." if report.exists() and report.stat().st_ctime > ended else ""
+        return "it changed after its agent ended the turn." if changed > ended else ""
 
     def _suite(self, run: Run) -> str:
         """What an independent review is told to run: less where CI passed on the very files it reads."""
@@ -126,7 +131,7 @@ class Reviews:
             self._finish_check(run)
             return
         report, text = self.store.files(run) / "independent-review.md", self._independent_report(run)
-        stamp = report.stat().st_ctime_ns if report.exists() else 0
+        stamp = report.lstat().st_ctime_ns if report.exists() else 0
         if why := self._late_change(run, report):
             run.step, run.phase = 0, ""  # a retry runs the review afresh, which sets this report aside
             raise Park(f"{report} gave no valid verdict: {why}")
