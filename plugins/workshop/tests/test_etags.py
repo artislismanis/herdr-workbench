@@ -18,7 +18,7 @@ from workshop import etags, shell, tick, updates, without_me
 from workshop.engine_base import Park
 from workshop.features.github_limit import Meter
 from workshop.shell import Limited, Offline, ToolError
-from workshop.sources import GitHubSource
+from workshop.sources import GitHubSource, SweepSource, make_source
 from workshop.store import Store
 from workshop.tools import Tools
 
@@ -164,6 +164,20 @@ class Etags(unittest.TestCase):
                     self.assertEqual([call.args[2:] for call in patched["begin"].call_args_list], [("one", key)] if starts else [])
                     patched["save_skipped"].assert_called_once_with({} if starts else {f"one/{key}": "GitHub says it isn't open with the `ai` label."})
 
+    def test_a_sweep_leaves_a_queued_ticket_alone_whatever_a_saved_answer_says(self):
+        self.answer(f"{OPEN}1", [issue(2)])
+        one = {"path": str(self.source.repo), "source": "github"}
+        several = {"path": str(self.source.repo), "sources": [{"provider": "github"}]}
+        for table, key in ((one, "2"), (several, "gh:2")):
+            with self.subTest(key=key):
+                sweep = SweepSource(make_source("one", table, {}), "docs", [])
+                self.assertIn(f"- {key}: T2 (queued)", sweep.get("sweep-docs-1").body)
+                (saved,) = self.saved()
+                saved.write_text(saved.read_text().replace('"ai"', '"bug"'))
+                self.assertNotIn("(queued)", sweep.get("sweep-docs-1").body)  # the brief only shows it
+                self.assertEqual(sweep.out_of_reach(key), "it's queued")
+                saved.unlink()
+
     def listed(self):
         return [i.key for i in self.source.backlog()]
 
@@ -195,6 +209,29 @@ class Etags(unittest.TestCase):
             self.sent()
             self.saved()[0].write_text(damage)
             self.assertEqual((self.listed(), self.sent(), self.listed()), (["2"], [False], ["2"]), damage)
+
+    def test_an_answer_of_the_wrong_shape_means_a_full_read(self):
+        good = {"number": 2, "title": "T2", "html_url": "u/2", "labels": [{"name": "ai"}]}
+        self.answer(f"{OPEN}1", [issue(2)])
+        self.listed()
+        self.assert_read_again(self.listed, ["2"], None, 5, {}, [None], [{}], *([good | wrong] for wrong in ({"number": "x"}, {"number": True}, {"title": None}, {"pull_request": 5}, {"labels": None}, {"labels": ["ai"]})))
+        check = {"name": "test", "status": "completed", "conclusion": None, "head_sha": "abc", "details_url": None}
+        for path, value in (("check-runs", {"check_runs": [check]}), ("status", {"statuses": []})):
+            self.answer(f"repos/o/r/commits/abc/{path}?per_page=100", value, Path.cwd().name)
+        self.saved()[0].unlink()
+        checks = lambda: [c["state"] for c in Tools().commit_checks("o/r", "abc", stored=True)]
+        checks()
+        self.assert_read_again(checks, ["COMPLETED"], None, [], {}, {"check_runs": None, "statuses": None}, {"check_runs": [{"name": "test"}], "statuses": [{}]}, {"check_runs": [check | {"details_url": 5}], "statuses": [{}]})
+
+    def assert_read_again(self, read, wanted, *answers):
+        for answer in answers:
+            with self.subTest(answer=answer):
+                self.sent()
+                for path in self.saved():
+                    path.write_text(json.dumps(json.loads(path.read_text()) | {"answer": answer}))
+                self.assertEqual((read(), set(self.sent())), (wanted, {False}))
+                self.assertEqual((read(), set(self.sent())), (wanted, {True}))
+                read()
 
     def test_a_refusal_and_any_other_failure_raise_with_an_answer_saved(self):
         self.answer(f"{OPEN}1", [issue(2)])

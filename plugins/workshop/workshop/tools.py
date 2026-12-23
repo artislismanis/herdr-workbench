@@ -182,9 +182,9 @@ BASE_RED = tuple(s for s in FAILED_CHECKS if s != "CANCELLED")  # a newer push c
 CODEQL_RUN = "dynamic/github-code-scanning/codeql"  # GitHub's own setup, which tests the head alone
 DEPENDABOT_RUN = "dynamic/dependabot/dependabot-updates"  # its update jobs: docs/how-to/deploy.md, "Checks against the base"
 RUN_ID = re.compile(r"/actions/runs/(\d+)(?:/|$)")
-CHECK_RUNS = {"check_runs": [dict.fromkeys(("name", "status", "conclusion", "details_url", "head_sha"))]}  # what `etags.read` keeps of each answer
-STATUSES = {"statuses": [dict.fromkeys(("context", "state", "target_url"))]}
-WORKFLOW_RUNS = {"workflow_runs": [dict.fromkeys(("id", "path"))]}
+CHECK_RUNS = {"check_runs": [{"name": str, "status": str, "conclusion": str | None, "details_url": str | None | etags.ABSENT, "head_sha": str | etags.ABSENT}]}  # what `etags.read` keeps of each answer
+STATUSES = {"statuses": [{"context": str, "state": str, "target_url": str | None | etags.ABSENT}]}
+WORKFLOW_RUNS = {"workflow_runs": [{"id": int, "path": str | etags.ABSENT}]}
 
 
 def _commit_checks(repo: str, sha: str, stored: bool = False) -> tuple[list[dict[str, str]], set[str]]:

@@ -43,11 +43,11 @@ A caller can have used more points than it shows. Only the queries for the lists
 
 Workshop asks GitHub each time it reads these over REST. The call sends the `ETag` of the last answer. Where nothing changed, GitHub says `304` and takes no point. Workshop then uses the answer it saved.
 
-- The list of open tickets, for the board, a sweep and follow-ups
+- The list of open tickets, for the board, the brief of a sweep and follow-ups
 - The list of ready tickets, for each tick, `workshop list` and `workshop doctor`
 - The checks of each base branch, for `workshop focus`
 
-Only a `304` brings back a saved answer. A refusal, a lost connection or any other error stops the read as usual.
+Only a `304` brings back a saved answer. Where a saved answer is damaged, workshop asks GitHub in full. A refusal, a lost connection or any other error stops the read as usual.
 
 The saved answers are in `~/.local/state/workshop/etags/`, a file for each read. You alone can open them, and each holds the `ETag` and the fields workshop uses. Workshop drops an answer after a day with no read of it. You can delete the folder. The next reads then take points again.
 
@@ -57,6 +57,7 @@ An agent can edit a saved answer, as [the deny rules](../../../../docs/reference
 
 - The checks of a commit, apart from those for `workshop focus`
 - The queue, to queue a ticket or check a start by the lead agent
+- The list of open tickets, before a sweep closes a ticket or comments on one
 - The state and labels of a ticket
 - Your login
 

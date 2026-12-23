@@ -250,8 +250,9 @@ def _gh_change(at: str | None, who: dict[str, str] | None) -> list[Change]:
     return [Change(at, who["login"], who["__typename"] != "Bot")]
 
 
-ISSUE = {"state": None, "labels": [{"name": None}]}  # what `etags.read` keeps of one issue, and of a list of them
-ISSUES = [{"number": None, "title": None, "html_url": None, "labels": [{"name": None}], "pull_request": {}}]
+ISSUE = {"state": str, "labels": [{"name": str}]}  # what `etags.read` keeps of one issue, of a list to queue from and of a list to show
+NUMBERS = [{"number": int, "pull_request": dict | etags.ABSENT}]
+ISSUES = [NUMBERS[0] | {"title": str, "html_url": str, "labels": [{"name": str}]}]
 
 
 class GitHubSource:
@@ -270,13 +271,13 @@ class GitHubSource:
 
     def _labelled(self, *, stored: bool) -> list[str]:
         only = f"&labels={urllib.parse.quote(self.label, safe='')}"
-        return sorted((str(i["number"]) for i in self._open(only, stored=stored)), key=int)
+        return sorted((str(i["number"]) for i in self._open(NUMBERS, only, stored=stored)), key=int)
 
-    def _open(self, only: str = "", *, stored: bool = False) -> list[dict[str, Any]]:
+    def _open(self, shape: Any, only: str = "", *, stored: bool) -> list[dict[str, Any]]:
         """The open issues, the newest 200 at most. GitHub lists PRs among them, so a page of 100 can hold fewer."""
         found: dict[int, dict[str, Any]] = {}  # by number, as a new issue between two reads moves one onto the next page
         for page in itertools.count(1):
-            listed = etags.read(f"repos/{{owner}}/{{repo}}/issues?state=open&per_page=100&page={page}{only}", ISSUES, self.repo, stored=stored)
+            listed = etags.read(f"repos/{{owner}}/{{repo}}/issues?state=open&per_page=100&page={page}{only}", shape, self.repo, stored=stored)
             found |= {i["number"]: i for i in listed if "pull_request" not in i}
             if len(listed) < 100 or len(found) >= 200:
                 break
@@ -288,8 +289,8 @@ class GitHubSource:
     def closed(self, key: str) -> bool:
         return self._issue(key)["state"] == "closed"
 
-    def backlog(self) -> list[Item]:
-        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open(stored=True)]
+    def backlog(self, *, stored: bool = True) -> list[Item]:
+        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open(ISSUES, stored=stored)]
         return [Item(i.key, i.title, i.labels, self.label in i.labels, i.url) for i in items if f"{self.label}-claimed" not in i.labels]
 
     def body(self, key: str) -> str:
@@ -397,7 +398,7 @@ class GitHubSource:
     def _history(self, key: str) -> tuple[dict[str, Any], str]:
         fields = ["-F", "owner={owner}", "-F", "name={repo}", "-F", f"number={key}"]
         issue = run_json("gh", "api", "graphql", "-f", f"query={GITHUB_HISTORY}", *fields, cwd=self.repo)
-        me = etags.read("user", {"login": None}, self.repo)["login"]
+        me = etags.read("user", {"login": str}, self.repo)["login"]
         return issue["data"]["repository"]["issue"], me
 
     def timeline(self, key: str) -> list[dict[str, Any]]:
@@ -1450,8 +1451,8 @@ class SweepSource:
     def __init__(self, tickets: EditableSource, name: str, declined: list[str], into: str = "", labels: dict[str, str] | None = None) -> None:
         self.tickets, self.name, self.declined, self.into, self.names = tickets, name, declined, into, labels or {}  # into: the prefix of the source a proposal is filed in
 
-    def _all(self) -> list[Item]:
-        items = self.tickets.backlog()
+    def _all(self, *, stored: bool) -> list[Item]:
+        items = _backlog(self.tickets, stored=stored)
         # A sweep that can't see every ticket would propose ones you already have.
         if failed := failures(self.tickets):
             raise ToolError(together(failed))
@@ -1459,7 +1460,7 @@ class SweepSource:
 
     def out_of_reach(self, key: str) -> str:
         """Why a ticket can't be touched, or nothing."""
-        found = next((item for item in self._all() if item.key == key), None)
+        found = next((item for item in self._all(stored=False) if item.key == key), None)
         if found is None:
             return "it's no longer open, or it's claimed"
         if found.queued:
@@ -1470,7 +1471,7 @@ class SweepSource:
 
     def get(self, key: str) -> Ticket:
         # Queued work is yours, so a sweep can't reach it, but it's listed so that it isn't proposed again.
-        tickets = [f"- {item.key}: {item.title}{' (queued)' if item.queued else ''}" for item in self._all()] or ["None."]
+        tickets = [f"- {item.key}: {item.title}{' (queued)' if item.queued else ''}" for item in self._all(stored=True)] or ["None."]
         declined = [f"- {title}" for title in self.declined] or ["None."]
         return Ticket(key, f"{self.name} sweep", "\n".join(["Open tickets:", *tickets, "", "Declined before:", *declined]))
 
@@ -1646,8 +1647,8 @@ class MultiSource:
     def held(self) -> list[str]:
         return [self.key(prefix, bare) for prefix, bare in self._each(lambda source: source.held() if hasattr(source, "held") else [])]
 
-    def backlog(self) -> list[Item]:
-        return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: source.backlog())]
+    def backlog(self, *, stored: bool = True) -> list[Item]:
+        return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: _backlog(source, stored=stored))]
 
     def create(self, title: str, body: str, into: str = "", hold: bool = False, **more: Any) -> str:
         """In the source `into` names, or the first one listed. With hold, a Markdown source keeps it from being ready work."""
@@ -1806,6 +1807,11 @@ def owner(source: Any, key: str) -> tuple[Any, str]:
 def _ready_now(source: Any) -> list[str]:
     """The ready tickets with no saved answer. Only GitHub's list can come from one."""
     return source.ready_now() if isinstance(source, GitHubSource | MultiSource) else source.ready()
+
+
+def _backlog(source: Any, *, stored: bool) -> list[Item]:
+    """The open tickets. Only GitHub's list can come from a saved answer."""
+    return source.backlog(stored=stored) if isinstance(source, GitHubSource | MultiSource) else source.backlog()
 
 
 def left_queue(source: Any, key: str) -> str:
