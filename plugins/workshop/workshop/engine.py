@@ -92,6 +92,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._end_review(repo, pr)
         # Asked before the claim, which takes the label off.
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
+        read = self._read_ticket(source, key) if old and old.worktree else None  # before anything changes, so a ticket that can't be read leaves the run as it was
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent)
         if old:
@@ -99,9 +100,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.below_head = below_head
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
                 self._cut_off_attempt(old, run)
+                run.replan = True
             run.brief_changed = old.brief_changed  # work sent back reads the brief again
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
-            run.bug = old.bug  # its brief isn't written again, and a redo from later on never reads the tasks
+            run.bug = old.bug  # a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
             run.talk_pane, run.agent_kind = old.talk_pane, old.agent_kind  # the pane is still open, and the agent still holds its token
@@ -110,11 +112,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.fixing:  # a new red or a new conflict, so nothing said or found about the last one counts
                 for name in ("answers.md", "feedback.md", "qa.md", "ci.md"):
                     self._keep_earlier(self.store.files(run) / name)
-            if run.replying:
-                self.save(run)
-                self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
-                self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
-                self._write_brief(run)  # the comments have moved on
             if run.reviewing:
                 if run.worktree:
                     self._catch_up(run, old.reviewed)
@@ -136,8 +133,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._keep_earlier(self.store.files(run) / FINDING_TESTS)  # nor holds it to the last one's tests
         self._keep_earlier(self.store.files(run) / FINDING_TESTS_REPORT)
         self._forget_copies(run)
-        if old and below and below != old.below and run.worktree:
-            self._write_brief(run)  # its branch starts from somewhere new
+        if old:
+            if run.replying:
+                self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
+            self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
+            if run.worktree:  # a new checkout gets its brief when it's made
+                self._write_brief(run, read)
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)
         if override:
             self._intervened(run, "override", "")
@@ -250,6 +251,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def save(self, run: Run) -> None:
         """Every change goes through here, so herdr's sidebar shows the run's state as it changes."""
+        if not run.takes_word:
+            run.blocked_at = 0.0
         self.store.save(run)
         try:
             where.write(self.store.files(run), run)  # a convenience copy: the state file above is the record

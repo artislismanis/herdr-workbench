@@ -118,6 +118,7 @@ SKILL_LINE = re.compile(r"/[\w:.-]+( .*)?")  # a prompt that opens with this sta
 AFTER_MERGE = re.compile(r"^#+\s*after (the )?merge\s*$|^\s*[-*] \[ \] after (the )?merge", re.IGNORECASE | re.MULTILINE)
 AFTER_BRANCH = "-after-merge"
 FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open for its fix: branch, title and body
+REPLAN = "\n\nThis run is planning again, and the ticket may have changed. Read `{run}/brief.md` as it is now and plan afresh. Don't reuse an earlier plan, such as a `tasks-*.md` or `stale-*` file in `{run}`."  # after a restart or a rethink
 RETHINK = "rethink.md"  # the prompt that sends a builder back from a review stop to build another way
 RETHINK_OPEN = "rethink-open.md"  # the findings still open then, which the send-back would set aside
 CAPPED = re.compile(r"\S+ still says \S+ after \d+ rounds\.")  # how _follow words the stop at a round cap

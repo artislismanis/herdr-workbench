@@ -131,6 +131,7 @@ class Interventions:
 
     def _cut_off_attempt(self, old: Run, run: Run) -> None:
         """A restart stops the old step agent first, so nothing it writes can reach the new attempt, then sets the old files aside. answers.md stays, as it holds what people said."""
+        self._retire_agent(old)  # first, as it asks herdr, which may not answer
         self._let_go_of_step(old, keep=False)
         self._take_out_hidden(old)  # before the folder holding its copies moves
         files = self.store.files(run)
@@ -141,6 +142,12 @@ class Interventions:
             for suffix in (".exit", ".preflight"):
                 report.with_suffix(suffix).unlink(missing_ok=True)
         self._keep_earlier(files / hidden.FOLDER)
+
+    def _retire_agent(self, run: Run) -> None:
+        """Closes the run's own agent where it's mid-turn, so it can't write into the next attempt. The next prompt starts a new one."""
+        if run.pane and run.worktree and Path(run.worktree).is_dir() and self.tools.pane_agent_active(run.pane):
+            old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
+            self.tools.close_pane(old)
 
     def _let_go_of_step(self, run: Run, keep: bool = True) -> None:
         if run.step_pane:
@@ -467,12 +474,19 @@ class Interventions:
         gate = None if stopped or self.delivered(run) else self._at_gate(run)
         if gate and gate.get("proposals"):
             raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no --to")
-        if to not in (valid := self.targets(run)):
+        afresh = what == "rethink" and to == "tasks"  # a new plan, which the step the run stopped at may be making
+        if not afresh and to not in (valid := self.targets(run)):
             raise KeyError(f"{run.key} can't be sent back to {to}. Choose from: {', '.join(valid) or 'none'}")
         at = run.index_of(to)
         by = gate["id"] if gate else run.current["id"] if stopped and run.current else "self-review"
         if stopped:
-            self._write_brief(run)  # before anything changes, so a ticket that can't be read leaves the run as it was
+            read = self._read_ticket(self.source_for(run), run.key)  # before anything changes, so a ticket that can't be read leaves the run as it was
+            if afresh:
+                self._retire_agent(run)
+                if run.current and run.current["kind"] == "agent" and run.phase == "prompted" and not run.resumes_at:  # a usage hold has logged its own
+                    self._log_spent(run, run.current)
+                self._keep_earlier(self.store.files(run) / "context.md")  # or a comment since deleted stays
+            self._write_brief(run, read)
             self._let_go(run)
             self._intervened(run, what, said=note or what)
             if accept_hooks and run.hooks_pending:
@@ -483,7 +497,7 @@ class Interventions:
             self._rearm(run)
             self._fresh_rounds(run)
             self._new_guidance(run)
-            run.brief_changed = True
+            run.brief_changed = not afresh
         elif gate:
             self._intervened(run, "reject", said=note)
             self._post(run, f"Rejected. {spoken(note)}")
@@ -501,9 +515,9 @@ class Interventions:
             self._take_out_hidden(run)
         if any(_sorts_findings(s) for s in later):  # a new round's F1 isn't the old one, so the ledger starts over
             self._close_findings(run, f"sent back to {to}")
-            self._set_aside(run, at, self.store.files(run) / FINDINGS)
+            self._set_aside(run, at, self.store.files(run) / FINDINGS, keep=not afresh)
         else:
-            self._set_aside(run, at)
+            self._set_aside(run, at, keep=not afresh)
         for s in later:
             run.passed.pop(s["id"], None)
         if any(s.get("again") for s in later):
@@ -512,20 +526,27 @@ class Interventions:
         # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
-        run.sent_back, run.heed_note, run.hidden_red, run.note = "", True, [], {}
+        run.sent_back, run.heed_note, run.hidden_red, run.note = "", bool(note) or not afresh, [], {}
+        if afresh:
+            if run.command_pid:
+                self.tools.stop_command(run.command_pid)
+            run.command_pid, run.queued_at, run.queued_prompt, run.blocked_at = 0, 0.0, "", 0.0
+            run.replan, run.your_turn, run.files_due, run.held = True, False, False, ""
+            run.end_hold()
+            run.deadline_from, run.agent_seen, run.stalled = 0.0, "", False
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         self.save(run)
         return self.advance(run)
 
-    def _set_aside(self, run: Run, at: int, *more: Path) -> None:
+    def _set_aside(self, run: Run, at: int, *more: Path, keep: bool = True) -> None:
         """Renames what the steps from `at` on wrote, earlier rounds too, to `stale-<n>.<name>`, which no prompt's or engine's glob matches."""
         folder = self.store.files(run)
         nth = 1 + max((int(found[1]) for path in folder.glob("stale-*") if (found := re.match(r"stale-(\d+)\.", path.name))), default=0)
         steps = run.pipeline["steps"]
         names = [*more, *(folder / name for name in SELF_REVIEW_FILES)]
         # A chosen agent step keeps its report, which it starts from. A reviewer starts over, and any other step writes its own again or leaves none.
-        keeps = steps[at]["kind"] == "agent" and not (steps[at].get("again") or _sorts_findings(steps[at]))
+        keeps = keep and steps[at]["kind"] == "agent" and not (steps[at].get("again") or _sorts_findings(steps[at]))
         for step in steps[at + keeps:]:
             report = self._report(run, step)
             names += [report, *(folder / name for name in SIDE_FILES.get(step["id"], ()))]
@@ -692,14 +713,24 @@ class Interventions:
         return [("Run it again", "retry", "")], "Say what to change first", "retry"
 
     def rethink(self, run: Run, note: str = "") -> Run:
-        """Sends a run stopped at a review's round cap back to implement, to build another way. The open findings and what was tried on them go in its prompt, as the send-back sets the reports aside."""
-        self._check(run, "rethink")
+        """Sends a run stopped at a review's round cap back to implement, to build another way. The open findings and what was tried on them go in its prompt, as the send-back sets the reports aside. Any other run with a plan and no commit goes back to tasks."""
         if not _at_cap(run):
-            raise KeyError(f"{run.key} didn't stop at a review's round cap")
+            return self._plan_again(run, note)
+        self._check(run, "rethink")
         step = run.current
         listed = self._tried(run, step)[0] if self._report(run, step).exists() else []
         (self.store.files(run) / RETHINK_OPEN).write_text("\n".join(listed) or "None is left open.", encoding="utf-8")
         return self._send_back(run, note, "implement", stopped=True, prompt=RETHINK, what="rethink")
+
+    def _plan_again(self, run: Run, note: str) -> Run:
+        """At work or held, as a wrong plan is best stopped before it's built."""
+        steps = run.pipeline["steps"]
+        tasks = next((s for s in steps if s["id"] == "tasks"), None)
+        if run.status == "done" or run.on_a_pr or run.merged_by or not tasks or not (run.worktree and Path(run.worktree).is_dir() and self._report(run, tasks).exists()):
+            raise KeyError(f"{run.key} didn't stop at a review's round cap, and has no plan to make again")
+        if self.tools.own_commits(Path(run.worktree), run.below_head or f"origin/{run.base}"):
+            raise KeyError(f"{run.key} has commits and didn't stop at a review's round cap, so it can't be planned again")
+        return self._send_back(run, note, "tasks", stopped=True, prompt=tasks["prompt"], what="rethink")
 
     def next_action(self, run: Run) -> str:
         """What a person does now, for a run that's waiting on one."""

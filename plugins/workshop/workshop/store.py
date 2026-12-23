@@ -169,6 +169,7 @@ class Run:
     files_planned: list[str] = field(default_factory=list)  # the `FILES:` line of the last tasks report, which a design talk's list outranks
     files_at: float = 0.0  # when its first tasks step ended, which orders two runs that wait on a file they share
     files_due: bool = False  # its tasks step ended with no talk list, and it has yet to pass its check of shared files
+    replan: bool = False  # restarted or rethought, and its tasks step has yet to end
     waits_on: str = ""  # the run a file hold waits for, read through `on_hold`
     held_since: float = 0.0  # when this file hold began, kept while the run it waits on changes
     files_passed: list[str] = field(default_factory=list)  # the runs a `pass` let this plan go ahead of
@@ -238,6 +239,11 @@ class Run:
     def on_hold(self) -> bool:
         """Whether a file hold has this run waiting at this moment."""
         return bool(self.status == "running" and self.waits_on and self.wake_at)
+
+    @property
+    def takes_word(self) -> bool:
+        """Whether a comment on the ticket can still act on it: stopped, in a timed wait, or with a queued answer."""
+        return self.status in ("parked", "waiting") or self.status == "running" and bool(self.wake_at or self.queued_at)
 
     def end_hold(self) -> None:
         self.waits_on, self.held_since = "", 0.0
