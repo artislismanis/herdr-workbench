@@ -103,6 +103,13 @@ class BuiltParts(Case):
         self.assertIsNone(built_parts(self.engine.store, self.tools, other))
         self.assertIn("plans to change `a.py#two`", self.tasks_ends("a.py#two").reason)
 
+    def test_a_branch_that_changes_only_an_import_holds_nothing(self):
+        other = self.other(after={"a.py": "import os\n\n\n" + BEFORE["a.py"]}, branch="de-0")
+        subprocess.run(["git", "checkout", "-qb", "de-0"], cwd=other.worktree, check=True, capture_output=True)
+        self.real_git()
+        self.assertEqual(built_parts(self.engine.store, self.tools, other), [])
+        self.assertEqual(self.tasks_ends("a.py").reason, "")
+
     def test_the_last_read_counts_once_the_checkout_has_gone(self):
         other = self.other()
         built_parts(self.engine.store, self.tools, other)
