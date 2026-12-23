@@ -479,7 +479,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
 
     hooked(engine, "second_check", "tick_reviews", partial(second_check.tick_reviews, engine, cfg))
     for run in engine.store.all():
-        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)) or engine.writer_on(run) or second_check.covers(engine, cfg, run):
+        if not (run.wants_review and not run.reviewed_by and engine.reviewable(run)) or run.hold_reason or engine.writer_on(run) or second_check.covers(engine, cfg, run):
             continue
         if run.pr.rstrip("/") in engine.store.read(MERGING):
             continue

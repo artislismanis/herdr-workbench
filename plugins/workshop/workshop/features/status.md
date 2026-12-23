@@ -2,6 +2,8 @@
 
 `workshop status` lists every run and each ticket that did not start. It changes nothing.
 
+A finished talk labelled `queued` stays listed until you run `workshop drop prep-<key>`. That drop writes nothing to the ticket and keeps the files of the run. A queued ticket stays in the queue, and the drop tells you.
+
 The first word of a line says what it is about:
 
 | Line | What it holds |
