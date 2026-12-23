@@ -64,6 +64,8 @@ class Hidden(Case):
 
 
 class Proved(Hidden):
+    writes_notes = True
+
     def test_a_missed_done_line_fails_the_build_that_passes_without_the_step(self):
         run = self.build(self.to_implement([s for s in STEPS if s != "acceptance-tests"]))
         self.assertEqual((run.current["id"], self.tools.commands), ("ai-review", []))
@@ -247,6 +249,8 @@ class Proved(Hidden):
 
 
 class PassedByHand(Hidden):
+    writes_notes = True
+
     def stopped_red(self, bug="no", note="The test is stale."):
         """Stopped at proof's cap with line 1's test red, then passed."""
         run = self.round(self.to_implement(bug=bug))

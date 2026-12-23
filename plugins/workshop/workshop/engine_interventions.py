@@ -511,7 +511,7 @@ class Interventions:
         # The prompt a gate's rejection sends that step, such as revise.md for tasks, though this pipeline may have no such gate.
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
-        run.sent_back, run.heed_note, run.hidden_red = "", True, []
+        run.sent_back, run.heed_note, run.hidden_red, run.note = "", True, [], {}
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         self.save(run)
@@ -732,6 +732,7 @@ class Interventions:
             "choices": self.choices_data(run),
             "left_alone": list(run.left_alone),
             "passed_lines": [{"line": line["line"], "note": line["note"]} for line in run.passed_lines],
+            "design_note": run.noted,
             "pane": run.pane,
             "agent": run.agent,
             "step_pane": run.step_pane,
@@ -765,6 +766,10 @@ class Interventions:
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
         lines += [f"Passed by hand: {line['line']} Note: {line['note'] or 'none'}" for line in facts["passed_lines"]]
+        if note := facts["design_note"]:
+            from .boardview import clean  # it imports the engine, which loads this file
+
+            lines += [f"Design note from round {note['round']}, sent back by {note['by']}:", *map(clean, note["text"].splitlines())]
         if run.pr:
             lines.append(f"PR: {run.pr}")
         lines += [f"  {e['at']} {e['type']} {e['step']}".rstrip() for e in facts["events"]]
