@@ -356,6 +356,13 @@ class Queue(Case):
         self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7, repo/8.")
         self.assertEqual(["ai" in held[key] for key in ("7", "8")], [True, True])
 
+    def test_queue_refuses_a_closed_ticket(self):
+        held = self.split("size-s", "risk-low", person=True)
+        self.tickets.closed = lambda key: key == "7"
+        with self.assertRaisesRegex(ToolError, "7 is closed, so nothing was queued"):
+            queue(self.engine, self.cfg(None), "repo/7")
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, False])
+
     def test_the_lead_cant_queue_an_unlisted_part_through_its_parent(self):
         held = self.split("size-l", "risk-high")
         with self.assertRaisesRegex(ToolError, "7 waits for you: 8 is L-high"):
@@ -438,7 +445,7 @@ class Config(unittest.TestCase):
     def test_doctor_says_what_each_repo_allows_high_risk_first(self):
         table = {"queue": ["S-low"], "merge": ["S-low", "M-low", "S-high"], "admin": ["S-low"]}
         said = [r.note for r in doctor({"lead": {"act": ["merge"]}, "repos": {"a": {"merge": "admin", "without_me": table}, "b": {}}})]
-        self.assertEqual(said, ["the lead queues S at low risk. Workshop merges S at high risk, M at low risk, S at low risk. Of those, S at low risk without a review by others. Your own merge skips a review by others", "only you queue. Only you merge. Your own merge needs a review by others"])
+        self.assertEqual(said, ["talks and the lead queue S at low risk. Workshop merges S at high risk, M at low risk, S at low risk. Of those, S at low risk without a review by others. Your own merge skips a review by others", "only you queue. Only you merge. Your own merge needs a review by others"])
         self.assertIn("once `[lead] act` has merge", doctor({"repos": {"a": {"without_me": table}}})[0].note)
 
 

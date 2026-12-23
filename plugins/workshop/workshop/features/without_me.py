@@ -40,7 +40,7 @@ def doctor(cfg: dict[str, Any]) -> list[Result]:
     for name, repo in cfg.get("repos", {}).items():
         cells, admin = allowed(cfg, name, "merge"), allowed(cfg, name, "admin")
         alone_too = f"workshop merges {in_words(cells)}{off}. Of those, {in_words(admin)} without a review by others" if cells else "only you merge"
-        queues = f"the lead queues {in_words(allowed(cfg, name, 'queue'))}" if allowed(cfg, name, "queue") else "only you queue"
+        queues = f"talks and the lead queue {in_words(allowed(cfg, name, 'queue'))}" if allowed(cfg, name, "queue") else "only you queue"
         yours = "skips" if repo.get("merge") == "admin" else "needs"
         found.append(Result(f"{name}: without you", True, note=f"{queues}. {alone_too[0].upper()}{alone_too[1:]}. Your own merge {yours} a review by others"))
     return found
@@ -53,21 +53,15 @@ def queue(engine: Engine, cfg: dict[str, Any], ticket: str) -> str:
     source, prep = prepare_source(cfg, name), f"prep-{key}"
     if engine.store.exists(name, key):
         raise ToolError(f"{key} is already in delivery.")
-    if key in (queued := source.queued()):
+    if key in source.queued():
         return f"{key} is already queued."
-    parts = tuple(part for part in engine.store.parts(name, key) if part not in queued and not engine.store.exists(name, part))  # they wait on this one, so they go with it
-    if why := queue_refusal(engine, cfg, name, key, parts=parts):
+    taken, new = engine.takes(source, name, key)
+    if key not in taken:
+        raise ToolError(f"{key} is closed, so nothing was queued.")
+    if new and (why := queue_refusal(engine, cfg, name, key, keys=tuple(new))):
         raise ToolError(why)
-    tried = []
-    try:
-        for one in (key, *parts):
-            tried.append(one)
-            source.enqueue(f"prep-{one}")
-    except Exception:
-        for one in tried:
-            source.dequeue(f"prep-{one}")  # it labels before it moves
-        raise
-    return f"Queued {', '.join(f'{name}/{one}' for one in (key, *parts))}."
+    engine.put_in_queue(source, taken, new)
+    return f"Queued {', '.join(f'{name}/{one}' for one in taken)}."
 
 
 def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> None:

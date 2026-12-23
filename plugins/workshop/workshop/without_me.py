@@ -114,13 +114,13 @@ def skips_review(engine: Engine, cfg: dict[str, Any], name: str, url: str, pendi
     return set(cells) <= set(allowed(cfg, name, "admin"))
 
 
-def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], given: tuple[str, ...] = ()) -> str:
+def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], given: tuple[str, ...] = (), it: str = "") -> str:
     """Why `without_me.queue` leaves out one of these tickets, or nothing. Each is rated alone, as the list needn't hold the highest of their sizes and risks."""
     if not (cells := allowed(cfg, name, "queue")):
         return f"repos.{name}.without_me allows no queueing"
     source = prepare_source(cfg, name)
     for key in keys:
-        which = "it" if key == keys[0] else key
+        which = "it" if key == it else key
         if not (cell := cell_now(engine, cfg, name, {key: [*source.ticket.labels(key), *given]})):
             return f"{which} has no size or no risk"
         if cell not in cells:
@@ -128,13 +128,13 @@ def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], gi
     return ""
 
 
-def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size: str = "", risk: str = "", parts: tuple[str, ...] = ()) -> str:
+def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size: str = "", risk: str = "", keys: tuple[str, ...] = ()) -> str:
     """Why the lead can't queue this ticket or start one that isn't queued, or nothing."""
     if engine.person:
         return ""
     source = prepare_source(cfg, name)
     given = tuple(label for label in (size and source._size_label(size), risk and source._risk_label(risk)) if label)
-    if not (why := off_list(engine, cfg, name, [key, *parts], given)):
+    if not (why := off_list(engine, cfg, name, list(keys or (key,)), given, key)):
         return ""
     press = "Press Q on its card on the Backlog tab" if "designed" in source.stages(key) else "Press p on the Backlog tab"
     return f"{key} waits for you: {why}. {press}, or add the delivery label yourself."

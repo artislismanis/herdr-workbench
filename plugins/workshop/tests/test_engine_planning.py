@@ -794,7 +794,7 @@ class Prepare(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.ticket.labelled = list(labels)
-        self.engine.off_list_for = lambda run, keys: off_list(self.engine, cfg, run.repo, keys)
+        self.engine.off_list_for = lambda run, keys: off_list(self.engine, cfg, run.repo, keys, it=run.key.removeprefix("prep-"))
 
     def start(self, at=0):
         return self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=at)
@@ -1710,6 +1710,47 @@ class Prepare(unittest.TestCase):
                 held["7"] = ["size-s", "risk-medium"]
                 self.design("### How\n\nIn two.\n\nPR: Tests\nPR: Docs | M\nQUEUE: 1\nVERDICT: READY\n")
                 self.assertEqual(["ai" in held[key] for key in ("7", "8")], [queued, queued])
+
+    def parted(self, *cells):
+        """Ticket 7, queued by hand, with a part, 8, filed at an earlier sign-off."""
+        self.lists(*cells)
+        held = {"7": ["ai", "size-s", "risk-low"], "8": ["size-m", "risk-low"]}
+        self.ticket.label, self.ticket.queue = "ai", ["3", "7"]
+        self.ticket.labels = lambda key: list(held[key])
+        self.ticket.tag = lambda key, label: held[key].append(label)
+        self.ticket.untag = lambda key, label: held[key].remove(label)
+        self.engine.store.write("queue.json", {"r": ["3", "7"]})
+        noted = self.engine.store.root / "runs" / "r--prep-7"
+        noted.mkdir(parents=True, exist_ok=True)
+        (noted / "parts.json").write_text('["8"]', encoding="utf-8")
+        return held
+
+    def requeue(self):
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        return self.agree(run, "queue", "QUEUE: 1\nVERDICT: READY\n")
+
+    def test_a_queued_ticket_moves_and_the_notice_names_the_parts_left_out(self):
+        self.parted("S-low")
+        run = self.requeue()
+        self.assertEqual((run.label, self.engine.store.read("queue.json")), ("queued", {"r": ["7", "3"]}))
+        self.assertEqual(self.tools.bodies[-1], "It's in the queue, but 8 was not: 8 is M-low, which repos.r.without_me.queue leaves out. Q on a card on the Backlog queues it.")
+
+    def test_a_talk_leaves_a_closed_part_out_of_the_queue(self):
+        held = self.parted("S-low", "M-low")
+        self.ticket.closed = lambda key: key == "8"
+        self.requeue()
+        self.assertEqual(("ai" in held["8"], self.engine.store.read("queue.json")), (False, {"r": ["7", "3"]}))
+
+    def test_a_talk_whose_part_wont_move_takes_its_new_label_back(self):
+        held = self.parted("S-low", "M-low")
+
+        def move(key, to):
+            if key == "8":
+                raise ToolError("no such move")
+
+        self.ticket.move = move
+        self.requeue()
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [True, False])
 
     def test_the_talk_sees_what_is_queued(self):
         self.ticket.label, self.ticket.queue = "ai", ["3"]
