@@ -629,7 +629,7 @@ def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
 def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below: Run | None) -> str:
     """Why a ticket waits, if a started delivery in its repo counts a part it plans to change. The runs below it in its stack hold nothing, as it builds on them."""
     until = cfg["repos"][name].get("overlap_waits_for", "pr")
-    if not (runs := holding(engine.store, name, until)) or not (ours := workstreams.talked(engine.store, name, key)):
+    if not (runs := holding(engine.store, name, until, engine.tools)) or not (ours := workstreams.talked(engine.store, name, key)):
         return ""
     under = {below.key, *(layer.key for layer in engine.store.stacked_on(below))} if below else set()
     if not (found := list(sharing(engine.store, engine.tools, runs, ours, under))):

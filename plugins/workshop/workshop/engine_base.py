@@ -406,9 +406,22 @@ def delivers(run: Run) -> bool:
     return not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent)
 
 
-def holding(store: Store, repo: str, until: str) -> list[Run]:
-    """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet."""
-    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr))]
+def unbuilt(tools: Any, run: Run) -> bool:
+    """Whether the checkout has no commit past the base and no open edit. Where git can't say, it has code."""
+    try:
+        return bool(run.worktree) and not (tools.ahead(Path(run.worktree), run.base) or tools.changes(Path(run.worktree)))
+    except (OSError, *STOPS):
+        return False
+
+
+def planned(run: Run) -> bool:
+    """Whether its tasks step is behind it, so it can check its shared files."""
+    return any(s["id"] == "tasks" for s in run.pipeline["steps"][: run.step])
+
+
+def holding(store: Store, repo: str, until: str, tools: Any) -> list[Run]:
+    """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet. One at a gate with a plan from tasks and no code yet is left out."""
+    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr) or (r.status == "waiting" and r.current and r.current["kind"] == "gate" and planned(r) and unbuilt(tools, r)))]
 
 
 def awaits_files(run: Run) -> bool:

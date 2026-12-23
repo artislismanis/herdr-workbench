@@ -7,6 +7,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import events  # noqa: E402
+from workshop.features import otel  # noqa: E402
 from workshop.pipeline import PipelineError, expand, validate  # noqa: E402
 from workshop.stats import stats, stats_data  # noqa: E402
 from workshop.store import Run  # noqa: E402
@@ -42,6 +44,12 @@ class SoftLimit(Case):
             self.assertIn(part, text)
         self.assertEqual((run.status, self.tools.nudges), ("running", []))
         self.assertEqual([(e["step"], e["minutes"]) for e in self.events(run)], [("tasks", 30)])
+
+    def test_its_step_and_minutes_go_to_the_telemetry_store(self):
+        run = self.after(self.begin(), 30)
+        sent = otel.record(self.events(run)[0], events.table(), 0)["attributes"]
+        found = {one["key"]: one["value"] for one in sent}
+        self.assertEqual((found["step"], found["minutes"]), ({"stringValue": "tasks"}, {"intValue": "30"}))
 
     def test_a_step_can_set_its_own(self):
         run = self.after(self.begin(soft_minutes=10), 9)

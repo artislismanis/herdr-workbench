@@ -20,7 +20,7 @@ class Default(unittest.TestCase):
         with self.subTest("run after tasks"):
             self.assertEqual(launch.overlap_waits_for(cfg)(SimpleNamespace(repo="r")), "pr")
         with self.subTest("queued ticket"), mock.patch.object(launch, "holding", return_value=[]) as holding:
-            launch.overlap_held(SimpleNamespace(store=None), cfg, "r", "1", None)
+            launch.overlap_held(SimpleNamespace(store=None, tools=None), cfg, "r", "1", None)
             self.assertEqual(holding.call_args.args[2], "pr")
         with self.subTest("engine"):
             self.assertEqual(inspect.signature(Engine).parameters["overlap_waits_for"].default(None), "pr")
