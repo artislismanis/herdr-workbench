@@ -11,7 +11,7 @@ A run agent is refused each command that acts for you: those under "Acts for the
 
 Commands that act on a run take the lock in the order they asked, `workshop advance` from an agent included. A command that has to wait says on stderr which command holds the lock, the ticket or PR it acts on, and for how long. Where the holder isn't known it says only that workshop is busy. A `workshop refresh` never goes ahead of a command that waits. A tick that finds the lock busy waits its turn for up to 3 minutes, then gives up quietly.
 
-`workshop help` prints the commands and their arguments. It leaves out `rerequest <url>`, which asks for a review again after changes or a lost approval. The notes below add what `help` does not say. A feature keeps its notes beside its file in [`features/`](../../plugins/workshop/workshop/features/).
+`workshop help` prints the commands and their arguments. `workshop <command> --help` or `-h` prints the forms of that command and does nothing else. It must be the first word after the command. `rerequest <url>` asks for a review again after changes or a lost approval. The notes below add what `help` does not say. A feature keeps its notes beside its file in [`features/`](../../plugins/workshop/workshop/features/).
 
 ### Feature files
 
@@ -109,6 +109,8 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop tidy`: Tries again to remove the worktree and workspace of a landed or dropped run that kept them, and says why if it still keeps them. A dropped run goes by the same rule as `drop`, its local branch included. A merged run keeps its worktree too for [work `git status` can't see, or a branch outside `workshop/`](workflow.md#answering). If you removed the worktree yourself, it clears it from the run.
 
+`workshop hold`: Puts a stopped run [on hold](../../plugins/workshop/workshop/features/hold.md) with a reason, so the tick leaves it alone. `workshop hold off` ends it.
+
 `workshop cause`: Tags why your latest self-review send-back came back, from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, one or several. A word outside the list counts as `other`. With no cause, a cheap read of your note suggests one and prints the command that confirms it. The send-back never waits on this. `stats` counts the causes.
 
 ### Merging and PRs
@@ -149,7 +151,7 @@ A `<key>` can also be `repo/key`, as the board names runs, which you need when t
 
 `status`, `needs-you`, `explain`, `list` and `stats` take `--json`, before or after their other words, and print one JSON object. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
 
-Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on` and `held_since`.
+Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on`, `held_since` and `hold_reason`.
 
 | Command | Top-level keys | Each entry |
 |---|---|---|

@@ -33,6 +33,7 @@ class Run:
     status: str = "running"  # running, waiting (for a person, as planned), parked (stopped), done
     reason: str = ""
     held: str = ""  # why the throttle is keeping the next step back
+    hold_reason: str = ""  # why `workshop hold` keeps the tick off this stop
     merge_after: str = ""  # an order you set: its PR merges only once this is true
     worktree: str = ""
     branch: str = ""
@@ -317,7 +318,7 @@ class Run:
             self.reworking = []
 
 
-RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn")
+RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "your_turn")
 
 
 def run_fields(run: Run) -> dict[str, Any]:

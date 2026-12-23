@@ -4,7 +4,7 @@ Turns a ticket from GitHub, Jira or a Markdown intent into a self-reviewed draft
 
 ## Set up
 
-Ask Claude to set up workshop's config: the `workshop-config` skill asks the critical questions one at a time and writes the file. It also takes which models your Claude plan includes, and with a stronger one such as Fable it writes advisor lines for the planning talks and reviews into your pipeline files. Run it again after a plan change. Or copy `config.example.toml` to `~/.config/workshop/config.toml`, `chmod 600` it, and add your repos. Then:
+Ask Claude to set up workshop's config: the `workshop-config` skill asks the critical questions one at a time and writes the file. Run it again to remove old `advisor` settings from `config.toml` and your pipeline files. Or copy `config.example.toml` to `~/.config/workshop/config.toml`, `chmod 600` it, and add your repos. Then:
 
 ```bash
 cd <repo> && claude     # accept folder trust once per clone; its worktrees inherit it

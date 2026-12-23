@@ -17,6 +17,12 @@ class LeadTab(unittest.TestCase):
                 self.assertTrue(job)
                 self.assertNotIn("for any other block", job)
 
+    def test_it_holds_a_stop_that_waits_on_the_person(self):
+        brief = lead_brief("")
+        self.assertIn("workshop hold <repo>/<key>", section(brief, "Decisions", "##"))
+        self.assertIn("Ask the person first where the run is high-risk and at the cap", section(brief, "Drive delivery", "##"))
+        self.assertIn("A high-risk run stopped at the cap of `ai-review` is the person's call. Ask them", section(brief, "How to help", "##"))
+
 
 if __name__ == "__main__":
     unittest.main()

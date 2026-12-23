@@ -357,7 +357,7 @@ def validate(raw: Any) -> dict[str, Any]:
             raise PipelineError(f"{where}: needs fresh = true and read_only = true, as workshop checks what its own agent left behind")
     # They share the main agent, which has one model, one effort, one advisor and one launch.
     for key, unset in (("model", None), ("effort", EFFORT), ("advisor", None), ("tools", None), ("skills", None), ("subagent_model", None), ("read_only", False)):
-        if len({str(s.get(key, unset)) for s in steps if s["kind"] == "agent" and not s.get("fresh")}) > 1:
+        if len({str(s.get(key, unset)) for s in steps if s["kind"] == "agent" and not s.get("fresh") and (key != "advisor" or key in s)}) > 1:
             raise PipelineError(f"{raw['name']}: steps that aren't fresh share an agent, so they need the same {key}")
     return raw
 

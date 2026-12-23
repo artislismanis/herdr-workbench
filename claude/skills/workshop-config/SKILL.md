@@ -1,6 +1,6 @@
 ---
 name: workshop-config
-description: Guided setup of workshop's config at ~/.config/workshop/config.toml. Asks the critical questions one at a time, detects what it can, then writes or updates the file and checks it with workshop doctor. Use when setting up workshop, adding or changing a repo in it, connecting Jira or chat, after a change of Claude plan or of the models it includes, after an upgrade of Claude Code or herdr, or when the user is unsure what a workshop setting does or whether they need it.
+description: Guided setup of workshop's config at ~/.config/workshop/config.toml. Asks the critical questions one at a time, detects what it can, then writes or updates the file and checks it with workshop doctor. Use when setting up workshop, adding or changing a repo in it, connecting Jira or chat, after an upgrade of Claude Code or herdr, or when the user is unsure what a workshop setting does or whether they need it.
 ---
 
 # Workshop config
@@ -116,22 +116,11 @@ Offer as one multi-select question: "Anything else to set up? Each is off or at 
 
 ## Models
 
-Workshop's steps use only Opus and Sonnet, which every plan has. A stronger model on the person's plan, such as Fable, can advise the planning talks and reviews. Ask which models the plan includes as a line of the "use these" proposal, not as a question of its own: "Opus and Sonnet only" unless they said otherwise. If the request is only about a plan change, that line is the whole proposal. Say to run this skill again after a plan change.
+Workshop's steps name Opus and Sonnet, which every plan has. Don't ask which models the plan includes. Write nothing for a stronger one such as Fable.
 
-With a stronger model, here `fable`, each `requirements`, `design`, `grill-plan`, `queue` and `ai-review` step gets `advisor = "fable"`. That's in every pipeline the repos use that has one of them: `prepare`, `prepare-medium`, `review` and `ticket`, plus `reply` and `gated` where used, or the ones a repo's `pipeline` keys name. The files go in `$WORKSHOP_PIPELINES` (default `~/.config/workshop/pipelines`).
+Write no `advisor` setting. On a rerun, take out every `advisor` setting, whatever model it names. Keep the other keys that share its line. Look in `$WORKSHOP_PIPELINES` (default `~/.config/workshop/pipelines`) and in the profile cells of `config.toml`. Keep everything else, and delete any `[step.<name>]` table that ends up empty. Compare each pipeline file with the shipped one in the plugin folder's `pipelines/`. Name each match. The person can delete their copy.
 
-**A pipeline file replaces the shipped one whole**, so a file holding only an advisor line fails to load. Where the person has no file of that name, copy the whole of the shipped one from the plugin folder's `pipelines/`, then add the lines. Where they have one, edit it and keep everything else. Add the line to the step's `[step.<name>]` table if there is one, as a second table of the same name is invalid TOML. Otherwise add the table:
-
-```toml
-steps = ["requirements", "design", "queue"]
-
-[step.requirements]
-advisor = "fable"
-```
-
-A file of the same name in a repo's `.workshop/pipelines/`, or in `<repo>/pipelines/` under `$WORKSHOP_REPOS`, wins over these. Look for them, and say which repo and pipeline won't get the advisor. Don't edit a repo's own file unasked.
-
-Without a stronger model, write nothing. On a rerun, remove the `advisor` lines naming a model the plan no longer includes, and keep other advisors. Say which files now match the shipped ones, so the person can delete them.
+A repo may keep pipelines in `.workshop/pipelines/` or under `$WORKSHOP_REPOS`. Those may name an advisor too. Say where, and don't edit it unasked.
 
 ## Write it
 
@@ -147,5 +136,4 @@ A short table: each setting, set to what, or left at default, or skipped and why
 
 - `cd <path> && claude` once per new repo, to accept folder trust.
 - Fill in the Jira token, if it's still empty.
-- Run this skill again after a plan change, so the advisor lines follow it.
 - `workshop schedule 5m` when they want tickets to start unattended. Not before.

@@ -32,7 +32,7 @@ TOP = 999
 SELF_REVIEW_KEY, MERGE_KEY, ANSWER_KEY = "prefix+shift+u", "M", "a"
 RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop", "merge-listed")
 ANSWERING = (*RUN_ANSWERS, "merge", "follow-ups", "finish")  # every command besides `decide` that can answer a listed decision
-NAMED = re.compile(r"[\w.-]+/[\w.-]+")
+NAMED = re.compile(r"[\w.-]+/[\w.:-]+")
 HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)
 UNREADABLE = (Park, PipelineError, ToolError, AttributeError, KeyError, IndexError, OSError, TypeError, ValueError)
 CLEAR_YES = frozenset("accept accepted agree agreed approve approved confirm confirmed lgtm ok okay y yeah yep yes yup".split())  # one of these first is a yes, whatever follows
@@ -148,9 +148,19 @@ def listing(engine: Engine, cfg: dict[str, Any]) -> list[Found]:
     return found
 
 
+def named_in(holds_up: str) -> set[str]:
+    return {ref.rstrip(".:") for ref in NAMED.findall(holds_up)}
+
+
+def held_up(store: Store) -> set[str]:
+    """The runs that an open question from the Lead names. Read with no lock, so a tick never waits or writes."""
+    rows = read_state(store, STATE).get("rows")
+    return {ref for row in (rows.values() if isinstance(rows, dict) else ()) if sound_row(row) and "card" in row for ref in named_in(row["card"]["holds_up"])}
+
+
 def lead_row(ident: str, row: dict[str, Any]) -> Found:
     card = row["card"]
-    behind = len({ref.rstrip(".") for ref in NAMED.findall(card["holds_up"])})
+    behind = len(named_in(card["holds_up"]))
     return Found(ident, "lead", card["ask"], why_now=card["why_now"], options=[(n, text, "", "") for n, text in card["options"]], picked=card["picked"], why=card["why"], holds_up=card["holds_up"], since=row["since"], order=(False, behind, rank("decide")))
 
 
