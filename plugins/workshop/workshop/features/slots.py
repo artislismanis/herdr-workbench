@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..engine import Engine
-from ..events import Event, Field
+from ..events import NAME, NUMBER, Event, Field
 from ..launch import being_prepared, load_held, running, your_pile
 from ..store import SNAPSHOT, stamp
 
@@ -74,9 +74,9 @@ EVENTS = {
         "2026-12-22",
         "A tick ended with the slots in another state than the last tick left them in, or ran after a gap.",
         {
-            "state": Field("`full`, `held` when a slot is free and a ready ticket waits, or `empty` when a slot is free and nothing is queued"),
+            "state": Field("`full`, `held` when a slot is free and a ready ticket waits, or `empty` when a slot is free and nothing is queued", mark=NAME),
             "reason": Field("on `held`, the limit that holds every ticket, or the first ticket held and why. Empty otherwise"),
-            "gap": Field("the seconds since the last tick where that is over 30 minutes, else 0. No state is known for them"),
+            "gap": Field("the seconds since the last tick where that is over 30 minutes, else 0. No state is known for them", mark=NUMBER),
         },
     )
 }

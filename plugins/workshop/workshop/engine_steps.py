@@ -1046,7 +1046,7 @@ class Steps:
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
-        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
+        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", round=run.rounds, **spent)
         self._log_hidden_touched(run, step, since, until)
         for call, tool, kind in self.tools.denied_calls(Path(run.worktree), since, until):
             if call not in run.denied_seen:
