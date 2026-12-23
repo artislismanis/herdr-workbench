@@ -6,7 +6,7 @@ import re
 import secrets
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text
@@ -298,6 +298,7 @@ def pr_text(path: Path, key: str, headings: list[str], built: str = "", gaps: li
 
 AFTER_MERGE_STEP = {"id": "after-merge", "stage": "Deploy", "kind": "agent", "prompt": "after-merge.md", "fresh": True, "model": "sonnet", "verdict": ["PASS", "LATER", "PERSON", "FAILED"], "then": {"LATER": {"wait": 6 * 3600, "max": 3}, "PERSON": {"hand": "Only you can do the checks left after the merge. The report says what to check, and when."}, "FAILED": {"park": "A check after the merge failed."}}}
 RESTACK_STEP = {"id": "restack", "stage": "Build", "kind": "agent", "prompt": "restack.md", "fresh": True, "model": "sonnet", "advisor": "opus", "verdict": ["DONE", "FAILED"], "then": {"FAILED": {"park": "The branch couldn't move onto the PR below it."}}}
+STOPPED_HOLDS = 60 * 60  # seconds stopped for the person, after which a run holds no other on shared files
 RESTACKS = 3  # conflicts an agent resolves for one run before it waits on you
 ENVIRONMENTS = {"main": "prod", "master": "prod", "dev": "preprod", "preprod": "preprod"}  # a repo can name its own
 NO_STEPS = {"none", "n/a", "nothing", "no"}
@@ -397,9 +398,33 @@ def outside_plan(changed: list[str], owned: list[str]) -> int:
     return sum(not any(_within(path, owner) for owner in owned) for path in set(changed))
 
 
+def all_shared(ours: list[str], theirs: list[str]) -> list[str]:
+    """What both lists hold: for each pair that meets, the narrower entry, as a part, a file or a folder."""
+    return list(dict.fromkeys(max(a, b, key=len) for a in map(_whole, ours) for b in map(_whole, theirs) if _within(a, b) or _within(b, a)))
+
+
 def shared(ours: list[str], theirs: list[str]) -> str:
-    """What both lists hold: the narrower of the two entries, as a part, a file or a folder. Nothing where they share none."""
-    return next((max(a, b, key=len) for a in map(_whole, ours) for b in map(_whole, theirs) if _within(a, b) or _within(b, a)), "")
+    """The first thing both lists hold, or nothing."""
+    return next(iter(all_shared(ours, theirs)), "")
+
+
+def never_held(path: str, entries: list[str]) -> bool:
+    """Whether an entry of `never_holds` covers a shared part, file or folder."""
+    file = bare(path)
+    part = path[len(file) :]
+    for entry in (e.removeprefix("./") for e in entries):
+        named = bare(entry)
+        glob = re.escape(named).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*") + (".*" if named.endswith("/") else "")
+        wanted = entry[len(named) :]
+        if re.fullmatch(glob, file if "/" in named else file.rpartition("/")[2]) and (not wanted or part == wanted or part.startswith(f"{wanted}.")):
+            return True
+    return False
+
+
+def long_stopped(run: Run, now: float) -> bool:
+    """Whether a run has waited on the person for `STOPPED_HOLDS`. An answer that waits for a slot is no such wait."""
+    since = run.stopped_at or run.blocked_at  # a run parked before `stopped_at` was kept has the latter
+    return run.status in ("parked", "waiting") and not run.queued_at and 0 < since <= now - STOPPED_HOLDS
 
 
 def delivers(run: Run) -> bool:
@@ -491,23 +516,45 @@ def counted(store: Store, tools: Any, run: Run) -> tuple[list[str], bool]:
     return files_of(store, run) + (committed or []), False  # committed parts still hold beside the plan
 
 
-def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str, bool]]:
-    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`, with that path and whether it's built."""
+class Hit(NamedTuple):
+    run: Run
+    path: str
+    built: bool
+    left_out: str  # "" where it holds, else `listed` or `stopped`
+
+
+def note_left_out(found: list[dict[str, str]], hits: list[Hit]) -> None:
+    """Adds each hit that holds nothing to what `explain` names, once."""
+    for hit in hits:
+        entry = {"run": hit.run.key, "path": hit.path, "why": hit.left_out}
+        if hit.left_out and entry not in found:
+            found.append(entry)
+
+
+def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: set[str], now: float, never: list[str], before: float = math.inf) -> Iterator[Hit]:
+    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`.
+
+    A run gives one hit for each path it leaves out, and one for the first path that holds.
+    """
     for run in runs:
         if run.key in skip or run.files_due and run.files_at >= before:
             continue
         theirs, built = counted(store, tools, run)
-        if both := shared(ours, theirs):
-            yield run, both, built
+        stopped, held = long_stopped(run, now), False
+        for path in all_shared(ours, theirs):
+            why = "listed" if never_held(path, never) else "stopped" if stopped else ""
+            if why or not held:
+                yield Hit(run, path, built, why)
+            held = held or not why
 
 
 def waits_reason(key: str, path: str, built: bool, until: str) -> str:
     return f"Waits for {key}, which {'has changed' if built else 'plans to change'} `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
 
 
-def waits_for(store: Store, tools: Any, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
-    """Why a delivery with these files waits on the first run `sharing` gives. Nothing where it gives none."""
-    return next((waits_reason(run.key, path, built, until) for run, path, built in sharing(store, tools, runs, ours, skip, before)), "")
+def waits_for(store: Store, tools: Any, runs: list[Run], ours: list[str], until: str, skip: set[str], now: float, never: list[str], before: float = math.inf) -> str:
+    """Why a delivery with these files waits on the first run that holds it. Nothing where none does."""
+    return next((waits_reason(hit.run.key, hit.path, hit.built, until) for hit in sharing(store, tools, runs, ours, skip, now, never, before) if not hit.left_out), "")
 
 
 def has_priority(store: Store, source_for: Callable[[], Any], repo: str, key: str, now: float) -> bool:

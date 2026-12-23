@@ -205,7 +205,7 @@ class Interventions:
             self.save(run)
             return self.advance(run)
         if step is not None and step["kind"] == "gate":  # back to the question, with its rounds renewed
-            run.status, run.reason, run.blocked_at = "waiting", step.get("ask") or f"{step['report']} needs your approval.", 0.0
+            run.status, run.reason, run.blocked_at, run.stopped_at = "waiting", step.get("ask") or f"{step['report']} needs your approval.", 0.0, self.clock()
             self.store.event(run, "waiting", reason=run.reason)  # a new wait on you, which stats times. No _wait, as you're here
             self.save(run)
             return run
@@ -227,9 +227,10 @@ class Interventions:
         if _on_files(run):  # the pass ends the wait on shared files, not the step after it
             others = holding(self.store, run.repo, self.overlap_waits_for(run), self.tools)
             ours, skip = counted(self.store, self.tools, run)[0], {run.key, *run.waived}
-            urgent = [other.key for other, _, _ in sharing(self.store, self.tools, others, ours, skip) if self._priority(other)]
-            earlier = sharing(self.store, self.tools, others, ours, skip | set(urgent), run.files_at) if awaits_files(run) else []
-            run.files_passed += urgent + [other.key for other, _, _ in earlier]
+            now, never = self.clock(), self.never_holds_for(run)
+            urgent = list(dict.fromkeys(hit.run.key for hit in sharing(self.store, self.tools, others, ours, skip, now, never) if not hit.left_out and self._priority(hit.run)))
+            earlier = sharing(self.store, self.tools, others, ours, skip | set(urgent), now, never, run.files_at) if awaits_files(run) else []
+            run.files_passed += urgent + list(dict.fromkeys(hit.run.key for hit in earlier if not hit.left_out))
             run.waived += urgent
             run.files_due, run.reason, run.wake_at = False, "", 0.0
             run.end_hold()
@@ -763,6 +764,7 @@ class Interventions:
             "choices": self.choices_data(run),
             "left_alone": list(run.left_alone),
             "passed_lines": [{"line": line["line"], "note": line["note"]} for line in run.passed_lines],
+            "left_out": list(run.left_out),
             "design_note": run.noted,
             "pane": run.pane,
             "agent": run.agent,
@@ -796,6 +798,8 @@ class Interventions:
         elif run.phase == "prompted":
             lines.append(f"Waiting for agent {run.step_agent or run.agent}. See it in herdr workspace {run.key}.")
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
+        why = {"listed": "it is on `never_holds`", "stopped": "that run was stopped for you for an hour"}
+        lines += [f"Held nothing: `{one['path']}`, shared with {one['run']}, as {why[one['why']]}." for one in facts["left_out"]]
         lines += [f"Passed by hand: {line['line']} Note: {line['note'] or 'none'}" for line in facts["passed_lines"]]
         if note := facts["design_note"]:
             from .boardview import clean  # it imports the engine, which loads this file

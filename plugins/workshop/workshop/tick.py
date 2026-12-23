@@ -690,13 +690,17 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
             except STOPS as failed:
                 skipped[ticket] = str(failed)  # its source can't be read, and the others still start
                 continue
-            if held := overlap_held(engine, cfg, name, key, below):
+            left_out: list[dict[str, str]] = []
+            if held := overlap_held(engine, cfg, name, key, below, left_out):
                 skipped[ticket] = held
                 continue
             if ticket not in said:  # one that failed last time is quiet until it starts or its reason changes
                 print(f"{name}: starting {key}" + (f" on {below.key}" if below else ""))
             try:
-                begin(engine, cfg, name, key, below=below, floor=floor)
+                run = begin(engine, cfg, name, key, below=below, floor=floor)
+                if left_out:
+                    run.left_out += [one for one in left_out if one not in run.left_out]
+                    engine.save(run)
             except (Park, PipelineError, *STOPS) as failed:  # it stops no other ticket, and the next tick tries again
                 skipped[ticket] = failing[ticket] = why_unstarted(pipeline, failed)
                 if said.get(ticket) != failing[ticket]:
