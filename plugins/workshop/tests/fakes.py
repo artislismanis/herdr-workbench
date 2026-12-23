@@ -199,7 +199,7 @@ class FakeTools:
         self.behind_pr = False
         self.ci, self.ci_head = [], ""
         self.marked = {}
-        self.talks, self.focused = [], ""
+        self.talks, self.focused, self.edits_opened = [], "", []
         self.behind, self.ci_started = 0, []
         self.unanswered, self.at_work = set(), set()  # agents whose lookup fails, and panes holding an agent at work
         self.copilot_asked, self.copilot_reviewed, self.copilot_threads, self.answered_threads = 0, False, [], {}
@@ -495,6 +495,9 @@ class FakeTools:
 
     def talk(self, pane, files, text):
         self.talks.append((pane, files, text))
+
+    def open_edit(self, key):
+        self.edits_opened.append(key)
 
     def focus(self, pane):
         self.focused = pane

@@ -709,7 +709,7 @@ class Interventions:
         if run.status == "waiting" and step.get("kind") == "ci":
             return [("Push it", "approve", "")], "Say what to change", "reject"
         if run.status == "waiting" and run.edit_digest:
-            return [], "Type `apply` to apply the diff, or a note for the agent", "retry"
+            return [], "A note for the agent, which turns the diff down", "retry"
         if run.status == "waiting":
             return [], "Your answer", "retry"
         if self._watching_stopped(run) and MOVED in run.reason:  # running it again would only stop here again

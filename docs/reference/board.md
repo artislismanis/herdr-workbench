@@ -75,9 +75,8 @@ A stop's card also has links, each only where it has something to open. Each tak
 
 Where workshop writes the card for a stop, its own options give their gain and cost. The card says nothing was checked. Other cards, such as for size, risk, merge or snooze, take digits as text and ignore `tab`.
 
-The card for a [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md) opens on the row for your own words. Type `apply` to apply the diff. Anything else goes to the agent as a note.
+The card for a [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md) has the files, the reasons and how many lines change. Its first row opens a terminal beside the board, which prints the diff and asks for your yes. No key on the card applies the diff. Your own words go to the agent as a note.
 
-The panel and the report link hold the whole diff, however long. Text you leave with `esc` comes back only on the card for that diff.
 ### What the board logs
 
 The board logs what you do on it, to the event log on this machine and nowhere else. It writes `board_ask` events for a run's question (shown, peeked at, snoozed, answered) and `board_session` events for a session (opened, first action, each tab visited). They hold kinds, times, counts and choices, never the text of a card, an option or your words. Each is written once, as it happens. An answer that waits for another command is written when it's sent. A board closed by killing its pane keeps what it wrote. `workshop stats` adds them up, and `workshop events` lists the fields.

@@ -81,7 +81,8 @@ Where a pipeline has the [`evidence` step](pipelines.md#pipelines) and it couldn
 
 The board shows the reason and the report, so you shouldn't need to open the workspace to decide.
 
-A run also stops as `decide` to change a protected file. That is `.mcp.json` or any file in a `.claude` folder. You read the diff, then type `apply` or a note: see [Changing a protected file](../../plugins/workshop/workshop/features/protected_edit.md). A step that keeps sending bad diffs stops as `fix`.
+A run also stops as `decide` when an agent wants a protected file changed. That is `.mcp.json` or any file in a `.claude` folder. The card opens a terminal, where you read the diff and say yes. A note on the card turns it down: see [Changing a protected file](../../plugins/workshop/workshop/features/protected_edit.md). A step that keeps sending bad diffs stops as `fix`.
+
 To read a [denied command](../../plugins/workshop/workshop/features/denied.md#what-leaves-the-machine) or what an agent showed at a stop, press `g`.
 
 ## Answering

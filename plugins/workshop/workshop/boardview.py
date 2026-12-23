@@ -52,11 +52,11 @@ COLUMN_COLOURS = {"new": "others", "planned": "mine", "designed": "yellow", "que
 COLUMN_GAP = 3
 REVIEW_MARKS = {"APPROVED": ("✓", "green"), "CHANGES_REQUESTED": ("✗", "red")}
 MAX_LINES = 2000
-APPLY = "apply"  # the one word that applies a diff to a protected file
-EDIT_WARNING = ("`apply` puts this whole diff in the worktree. Anything else you type is a note.", "New rights can take effect at once in this run, before the PR is reviewed.")
+APPLY = "apply"  # as good as a yes to a diff to a protected file, in the terminal that shows it
+EDIT_WARNING = "New rights can take effect at once in this run, before the PR is reviewed."
+EDIT_HALF = "Workshop stopped partway through this edit, so it may be half in place. Say yes again to finish it."
 # Printable to Python, yet nothing a person can see.
 BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
-WIDE = re.compile("[\u1100-\U0010ffff]")  # may take two columns. Terminals disagree on which do, so `wrapped` allows two for each: see features/protected_edit.md
 TICKET_LINES = 8  # of the ticket under Needs you. All of it is in brief.md
 FINDINGS = 12  # lines of a stopped step's findings in the detail. The whole report is a click away
 BAD_VERDICTS = ("CHANGES_NEEDED", "BLOCKED", "FAILED")
@@ -131,8 +131,7 @@ def plain(text: str = "", style: str = "") -> Line:
 
 def wrapped(text: str, width: int, style: str = "") -> list[Line]:
     """For the detail views: lists stay one line per row, so the full text lives here."""
-    padded = WIDE.sub("\\g<0>\0", clean(text))
-    return [plain(part.replace("\0", ""), style) for part in textwrap.wrap(padded, max(width, 20) - ("\0" in padded), break_on_hyphens=False)]
+    return [plain(part, style) for part in textwrap.wrap(clean(text), max(width, 20), break_on_hyphens=False)]
 
 
 def clean(text: str) -> str:
@@ -161,10 +160,8 @@ def edit_hooks(files: dict[str, list[list[Any]]]) -> str:
 
 
 def edit_card(run: Run) -> list[str]:
-    """The ask, then a line for each file with its reason, then what a yes means."""
-    lines = [*run.reason.splitlines(), *EDIT_WARNING]
-    if run.edit_write:
-        lines.append("Workshop stopped partway through this edit, so it may be half in place. Type `apply` again to finish it.")
+    """What the terminal prints above the diff: the ask, a line for each file with its reason, then what a yes means."""
+    lines = [*run.reason.splitlines(), EDIT_WARNING, *[EDIT_HALF] * run.edit_write]
     if edit_digest(run.edit_shown) != run.edit_digest or not (hooks := edit_hooks(run.edit_shown["files"])):
         return lines
     lines.append("A yes also accepts these hooks, which run outside the deny list:" if run.edit_shown["accepts"] else "A yes does not accept these hooks, as the checkout already holds hooks you haven't accepted. The run stops over them next:")
@@ -1044,8 +1041,6 @@ def needs_you(run: Run, report: str, width: int, suggest: str = "") -> list[Line
     lines = [Line([Span("▌ Needs you", "red" if run.status == "parked" else "yellow")])]
     if run.current and run.current["kind"] == "gate":  # the decision needs all of it, here, not a trip to the workspace
         items = [run.reason, "", *(line for line in report.splitlines() if not line.startswith("VERDICT:"))]
-    if run.edit_digest:  # all of it, as nothing a person says yes to may be left out
-        items = [*run.reason.splitlines(), "", *report.splitlines()]
     lines += [plain("  " + part.text) for item in items for part in (wrapped(item, width - 2) or [plain()])]
     head = [] if suggest.startswith("The lead agent ") else [Line([Span("▌ The lead agent suggests", "dim")])]  # the retry line names it, and suggests nothing
     return lines + ([plain(), *head, *(plain("  " + part.text) for part in wrapped(suggest, width - 2))] if suggest else [])
@@ -1293,9 +1288,9 @@ def pulse(kind: str, now: float, changed: float = 0.0, tail: tuple[str, ...] = (
     return lines
 
 
-def document(path: str, text: str, width: int, most: int | None = MAX_LINES) -> list[Line]:
+def document(path: str, text: str, width: int) -> list[Line]:
     lines = [plain(path, "dim"), plain()]
-    for line in text.splitlines()[:most]:
+    for line in text.splitlines()[:MAX_LINES]:
         lines += wrapped(line, width) or [plain()]
     return lines
 

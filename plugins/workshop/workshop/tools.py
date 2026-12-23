@@ -1023,6 +1023,11 @@ class Tools:
         # The command, not the engine, so the board takes the same lock as everything else.
         return run(f"{Path.home()}/.local/bin/workshop", *args, env=os.environ | {"WORKSHOP_VIA": "board"})
 
+    def open_edit(self, key: str) -> None:
+        """The diff to a protected file and its yes, in a pane beside the board. The shell stays, so you can read what became of it."""
+        made = run_json("herdr", "pane", "split", "--current", "--direction", "right", "--cwd", str(Path.home()), "--focus")
+        run("herdr", "pane", "run", made["result"]["pane"]["pane_id"], f"{Path.home()}/.local/bin/workshop apply-edit {shlex.quote(key)}")
+
     def focus(self, pane: str) -> None:
         run("herdr", "workspace", "focus", pane.split(":")[0])
 

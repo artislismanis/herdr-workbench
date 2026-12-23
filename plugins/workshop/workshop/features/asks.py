@@ -251,7 +251,7 @@ def reasons(card: Ask) -> list[str]:
 
 def choices_of(card: Ask) -> list[tuple[int, str, str, str]]:
     """The rows a card has that one command sends, by the card's own numbers."""
-    return [(n, unmarked(label, words), command, words) for n, (label, command, words) in zip(numbered(card), card.options) if command not in (TALK, SEND_BACK, DROP_IT)]
+    return [(n, unmarked(label, words), command, words) for n, (label, command, words) in zip(numbered(card), card.options) if command not in (TALK, SEND_BACK, DROP_IT, APPLY_EDIT)]
 
 
 def unmarked(label: str, words: str) -> str:
@@ -376,6 +376,10 @@ def forms(label: str) -> set[str]:
     return {plain(part) for part in (label, label.rsplit(": ", 1)[0])}
 
 
+def no_yes(one: Found) -> ToolError:
+    return ToolError(f"`decide` can't apply a diff. Press {ANSWER_KEY} on {one.ref} on the board, or run `workshop {APPLY_EDIT} {one.ref}` in your own terminal.")
+
+
 def spelled(one: Found, choice: str) -> str:
     """The choice, as a number where it spells out an option. Refuses what would reject a gate or retry a run by mistake."""
     if choice in ("yes", "talk") or choice.isdecimal():
@@ -386,6 +390,8 @@ def spelled(one: Found, choice: str) -> str:
         number, command = hits[0]
         if command == TALK:
             return "talk"
+        if command == APPLY_EDIT:
+            raise no_yes(one)
         if command in (DROP_IT, SEND_BACK):
             run_it = f"workshop drop {one.ref}" if command == DROP_IT else f"workshop retry {one.ref} --to <step>"
             raise ToolError(f"`decide` can't send that. Run `{run_it}`.")
@@ -393,8 +399,8 @@ def spelled(one: Found, choice: str) -> str:
     typed = [word for word in re.findall(r"\w+", choice.casefold()) if not word.isdecimal()]
     first = next((word for word in typed if word != "i"), "")
     agrees = hits or plain(choice) in YES_PHRASES or first in CLEAR_YES or all(word in YES_WORDS for word in typed)
-    if one.cards and one.cards[0].command.startswith(APPLY_EDIT) and (agrees or first == APPLY):
-        raise ToolError(f"`decide` can't apply a diff. Press {ANSWER_KEY} on {one.ref} on the board, read the diff and type `{APPLY}`.")
+    if one.run and one.run.edit_digest and (agrees or first == APPLY):
+        raise no_yes(one)
     if one.cards and one.cards[0].command == "reject" and agrees:
         how = f"Say `yes`, the number of an option or your change, the change first. To accept it as it is, run `workshop approve {one.ref}`."
         raise refuse(one, f"That would reject decision {one.number}. {how}")
@@ -449,8 +455,7 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
             ways = f"`workshop drop {one.ref}`" if one.kind == "gate" else f"`workshop retry {one.ref}` or `workshop drop {one.ref}`"  # a gate takes no retry
             unread = f"Decision {number}'s card can't be read. Run {ways}."
             raise refuse(one, unread if one.run and not one.options else f"Decision {number} takes one of its options.")
-        command = one.cards[0].command
-        return send(engine, cfg, one, "retry" if command.startswith(APPLY_EDIT) else command, choice, choice)  # words are a note, never a yes
+        return send(engine, cfg, one, one.cards[0].command, choice, choice)
     _, text, command, words = found
     if one.kind == "merge":
         return send_merge(engine, cfg, one, text)

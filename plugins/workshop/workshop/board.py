@@ -16,12 +16,12 @@ from typing import Any, Protocol
 from . import hidden, stopcards
 from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, visible, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .engine_base import BASES, EDIT_FILE, MERGING, REFUSED_EDIT, no_rule
+from .engine_base import BASES, MERGING, no_rule
 from .pipeline import RISKS
 from .where import WHERE
 from .prs import FAILING
@@ -53,8 +53,6 @@ NOTE_ROWS = 6
 BRIEF_ROWS = 2  # a line that runs longer is cut, as the report above has it in full
 KEPT = "Kept with: "
 KEPT_COLUMNS = 60  # the keep offer cuts each answer here, so it can't push the asks off screen
-OWN = 0.6  # how soon a row in workshop's own words goes from a card too tall for the window: after all but the ask, the picked row and your typing
-CARD_CUT = "… This card is cut, so it doesn't list all that a yes does. Make the window taller, or read the whole diff with ctrl+r."
 OPTION_ROWS = 3  # an option that isn't picked is cut here, so it can't push the picked one off screen
 CURSOR = "▌"
 CTRL_U, CTRL_W = 21, 23
@@ -163,7 +161,6 @@ class Board:
         self.failed = False  # a failure stays until a key, so it can be read
         self.unread: list[str] = []  # the messages joined in one that stays
         self.printed: dict[str, tuple[str, ...]] = {}  # typed words a run's card shows until it closes
-        self.unshown: dict[str, tuple[str, str]] = {}  # by digest, a diff that couldn't be shown since its card opened: why, and what `apply` sends instead, if anything
         self.drafts: dict[tuple[str, str, tuple[str, ...]], str] = {}  # what esc left, by run, command and stop
         self.regions: list[tuple[int, int, int, Action]] = []
         self.finding, self.filter = False, ""  # typing a filter, and what the list is narrowed to
@@ -258,28 +255,13 @@ class Board:
 
     def viewed(self, width: int) -> list[Line]:
         try:
-            path = Path(self.viewing)
-            if path.name.startswith((Path(EDIT_FILE).stem, REFUSED_EDIT)):  # whole, with nothing hidden: see features/protected_edit.md
-                run = next((r for r in self.runs if path == self.store.files(r) / EDIT_FILE), None)
-                return document(self.viewing, self.edit_shown(run, path) if run and run.edit_digest else visible(path.read_bytes().decode(errors="backslashreplace")), width, None)
-            return document(self.viewing, path.read_text(encoding="utf-8", errors="replace"), width)
+            return document(self.viewing, Path(self.viewing).read_text(encoding="utf-8", errors="replace"), width)
         except OSError as failed:
             return document(self.viewing, str(failed), width)
 
     def stop_report(self, run: Run) -> tuple[str, str]:
-        return stopcards.stop_report(self.engine, run, self.edit_shown if run.edit_digest else None)
+        return stopcards.stop_report(self.engine, run)
 
-
-    def edit_shown(self, run: Run, path: Path) -> str:
-        from .features import protected_edit  # here, as workshop update loads no feature file
-
-        try:
-            text, sent = protected_edit.edit_text(run, path), protected_edit.RECHECK
-        except (protected_edit.Bad, OSError) as failed:
-            text, sent = protected_edit.UNSHOWN.format(why=failed), ""
-        if not sent or text == protected_edit.CHANGED:
-            self.unshown[run.edit_digest] = text, sent
-        return text
 
     def step_file(self, run: Run) -> Path | None:
         return stopcards.step_file(self.engine, run)
@@ -921,12 +903,9 @@ class Board:
 
     def begin_note(self, asking: Ask) -> None:
         self.record.card, self.looking, self.takes_enter_at = self.clock(), False, 0.0
-        if asking.command.startswith(APPLY_EDIT) and (run := next((r for r in self.runs if named(r) == asking.key), None)):
-            self.unshown.pop(run.edit_digest, None)
-            self.edit_shown(run, self.store.files(run) / EDIT_FILE)
         self.asking, self.typed = asking, self.drafts.get((asking.key, asking.command, asking.stop), "")
         self.cursor = len(self.typed)
-        self.choice = len(asking.options) if self.typed or asking.command.startswith(APPLY_EDIT) or all(command == TALK for _, command, _ in asking.options) else 0  # a talk is offered, never the default
+        self.choice = len(asking.options) if self.typed or all(command == TALK for _, command, _ in asking.options) else 0  # a talk is offered, never the default
 
     def insert(self, text: str) -> None:
         if self.asking and not self.asking.typed:
@@ -956,11 +935,6 @@ class Board:
         elif key in ENTERS:
             typing = self.choice == len(asking.options)
             command, words = (asking.command, self.typed.strip()) if typing else asking.options[self.choice][1:]
-            if typing and command.startswith(APPLY_EDIT):
-                digest = command.split()[1]
-                command, words = (APPLY_EDIT, self.unshown.get(digest, ("", digest))[1]) if words.lower() == APPLY else ("retry", words)
-                if command == APPLY_EDIT and not words:
-                    self.say("Nothing was applied, as the diff couldn't be shown.")
             if command == SNOOZE_NOW:
                 self.asking = None
                 self.snooze(self.snoozing, words)
@@ -971,6 +945,14 @@ class Board:
             if command in (SEND_BACK, DROP_IT) and (run := next((r for r in self.runs if named(r) == asking.key), None)):  # each opens a card of its own
                 self.open_from(asking, self.back_ask(run) if command == SEND_BACK else self.drop_ask(run), typing, command)
                 return
+            if any(found == APPLY_EDIT for _, found, _ in asking.options):
+                if typing and words.lower() in (APPLY, "yes"):  # as a note it would turn the diff down
+                    self.say("Nothing was applied. Pick the first row and say yes in the terminal.")
+                    return
+                if command == APPLY_EDIT:
+                    self.put_down(asking)
+                    self.open_edit(asking.key)
+                    return
             if command == TALK:  # the run stays stopped, and its card is here when you come back
                 log = self.log_answer(asking, typing, command)
                 self.asking, self.series = None, False
@@ -979,7 +961,7 @@ class Board:
             if words or not typing:
                 self.drafts.pop((asking.key, asking.command, asking.stop), None)
                 run = next((r for r in self.runs if named(r) == asking.key), None)
-                wrote = (*asking.wrote, self.typed.strip()) if typing else asking.wrote
+                wrote = (*asking.wrote, words) if typing else asking.wrote
                 if command == "reject" and typing and not self.series and run and (card := self.step_ask(run, words)):
                     self.open_from(asking, card._replace(wrote=wrote), typing, command)  # logged once a step is picked, and so sent
                     return
@@ -1040,6 +1022,13 @@ class Board:
             self.cursor = len(self.typed)
         elif 32 <= key < curses.KEY_MIN and key != 127:
             self.insert(chr(key))
+
+    def open_edit(self, key: str) -> None:
+        """The diff and its yes are in a terminal of their own: see features/protected_edit.md."""
+        try:
+            self.engine.tools.open_edit(key)
+        except STOPS as failed:
+            self.say(f"No terminal opened. Run `workshop {APPLY_EDIT} {key}` in your own. {failed}")
 
     def put_down(self, asking: Ask) -> None:
         """Leaves a card unanswered, with your draft and your place in a series kept."""
@@ -1293,8 +1282,6 @@ class Board:
         for line in asking.context:
             if not line.startswith(ANSWERS):
                 ranked += [((2 if i else 0) if keep else 6, plain(f" {part.text}")) for i, part in enumerate(wrapped(line, room)[: None if keep else BRIEF_ROWS])]
-        for line in filter(None, (self.unshown.get(asking.command.partition(" ")[2], ("",))[0], *asking.own)):
-            ranked += [(OWN, plain(f" {part.text}")) for part in wrapped(line, room)]
         ranked.append((6, plain()))
         for i, (number, (label, _, _)) in enumerate(zip(numbered(asking), asking.options)):
             parts = [part.text for part in wrapped(f"{number}. {label}" if asking.counted else label, room)]
@@ -1318,11 +1305,9 @@ class Board:
         ranked += [(0 if CURSOR in row else 1, plain(f"   {row}")) for row in rows[first : first + NOTE_ROWS]]
         tab = ", tab next stop" * asking.counted
         ranked += [(1, line) for line in wrapped(f"up and down choose, enter confirms{tab}, esc keeps a draft" if asking.options else "enter sends, esc keeps a draft", width - 1, "dim")]
-        kept = fitted(ranked, height)
-        if (own := [i for i, (rank, _) in enumerate(ranked) if rank == OWN]) and sum(rank == OWN for rank, _ in kept) < len(own):
-            ranked[own[-1] + 1 : own[-1] + 1] = [(-1, line) for line in wrapped(CARD_CUT, width - 1, "yellow")]
-            kept = fitted(ranked, height)
-        return [line for _, line in kept]
+        spare = len(ranked) - height if height is not None else 0
+        cut = set(sorted(range(len(ranked)), key=lambda i: (-ranked[i][0], -i))[: max(spare, 0)])
+        return [line for i, (_, line) in enumerate(ranked) if i not in cut]
 
     def full(self, width: int) -> bool:
         """A detail or report across the whole window, which scrolls like the panel rather than stepping through its links."""
@@ -1553,13 +1538,6 @@ class Board:
                 self.drain(screen, width - 1)
             elif not self.press(key, width - 1):
                 return
-
-
-def fitted(ranked: list[tuple[float, Line]], height: int | None) -> list[tuple[float, Line]]:
-    """The rows that fit, in order. The higher a row's rank, the sooner it goes, and the later of two equals first."""
-    spare = len(ranked) - height if height is not None else 0
-    cut = set(sorted(range(len(ranked)), key=lambda i: (-ranked[i][0], -i))[: max(spare, 0)])
-    return [row for i, row in enumerate(ranked) if i not in cut]
 
 
 def fold(line: Line, width: int) -> list[Line]:

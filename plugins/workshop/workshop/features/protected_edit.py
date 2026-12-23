@@ -2,15 +2,14 @@
 
 import base64
 import hashlib
-import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -25,11 +24,13 @@ YES = "A person said yes, and workshop"
 APPLIED = "Workshop applied the diff in `protected-edit.md` to the worktree. Commit that change, as it is, with your work."
 NOT_APPLIED = "The diff in `protected-edit.md` was not applied, and no file changed. It is in `{path}`."
 PARTLY = "A person said yes to the diff in `protected-edit.md`, but workshop was cut off and never finished it. {left} may hold part of that change. Don't commit or edit that yourself. To finish it or undo it, send a new diff against the files as they are. The old one is in `{path}`."
-STUCK = "The diff you said yes to may be only partly applied, and workshop can't finish it: {why}. Clear that and type `apply` again, or send a note."
-CHANGED = "The diff changed after the run stopped, so it is not shown. Type `apply` to have workshop check the new one, which applies nothing."
-UNSHOWN = "The diff can't be shown, so `apply` is off and the run waits: {why}. Clear that, then open the card or run the command again. A note still works."
+STUCK = "The diff you said yes to may be only partly applied, and workshop can't finish it: {why}. Clear that and run `workshop apply-edit` again, or send a note."
+CHANGED = "The diff changed after the run stopped, so it is not shown. A yes has workshop check the new one, and applies nothing."
+UNSHOWN = "The diff can't be shown, so it takes no yes and the run waits: {why}. Clear that, then run the command again. A note still works."
 RECHECK = "recheck"  # in place of a digest, by a person who wasn't shown the diff: checks it again and applies nothing
 TWO_ASKS = "You also left `ask.md`. Ask one thing at a time."
+YESES = ("yes", APPLY)
+WIDE = re.compile("[\u1100-\U0010ffff]")  # may take two columns. Terminals disagree on which do, so a row allows two for each: see protected_edit.md
 REASON = re.compile(r"[-*] `([^`]+)`:\s*(\S.*)")
 
 
@@ -41,6 +42,7 @@ class Edit(NamedTuple):
     digest: str  # of the file the agent wrote
     reasons: dict[str, str]  # by path
     files: dict[str, list[list[Any]]]  # those paths, and the old name of each rename or copy: each file as it is and as the diff leaves it, as `_contents` gives them
+    lines: tuple[int, int]  # added and taken out, a copy or a rename counted in full
 
 
 def protected(path: str) -> bool:
@@ -93,7 +95,7 @@ def _checked(work: Path, raw: bytes, folder: str) -> Edit:
     found = re.search(r"^(?:diff --git |--- )", text, re.MULTILINE)
     if found is None:
         raise Bad("It holds no diff.")
-    reasons = {match[1]: visible(match[2].strip()) for line in text[: found.start()].splitlines() if (match := REASON.fullmatch(line))}
+    reasons = {match[1]: " ".join(visible(match[2]).split()) for line in text[: found.start()].splitlines() if (match := REASON.fullmatch(line))}
     # Backwards, git gives the old name of a rename or a copy: see protected_edit.md.
     rows, back = ([row.split("\t", 2) for row in _git(folder, "apply", "--numstat", "-z", *way, stdin=raw).split("\0") if row] for way in ((), ("-R",)))
     paths = sorted({path for _, _, path in rows})
@@ -127,22 +129,45 @@ def _checked(work: Path, raw: bytes, folder: str) -> Edit:
     spares = {spare for path in touched if (spare := _spare(path)) in taken or os.path.lexists(work / spare)}  # a write removes them
     if in_way := sorted(in_way - (files.keys() - stays) | spares):
         raise Bad(f"{_named(in_way)} is in the way.")
-    return Edit(digest_of(raw), {path: reasons[path] for path in paths}, files)
+    counts = [row.split("\t")[:2] for row in _git(folder, "diff-tree", "-r", "--numstat", "--text", "--no-renames", before, after).splitlines()]
+    return Edit(digest_of(raw), {path: reasons[path] for path in paths}, files, (sum(int(added) for added, _ in counts), sum(int(gone) for _, gone in counts)))
 
 
-@lru_cache(maxsize=8)  # the board draws it again and again
-def _shown(files: str) -> str:
-    sides = json.loads(files)
+def _shown(files: dict[str, list[list[Any]]]) -> str:
     with tempfile.TemporaryDirectory() as folder:
         _git(folder, "init", "-q", "--template=")
-        return visible(_git(folder, "diff-tree", "-p", "--text", "--no-renames", _tree(folder, sides, 0), _tree(folder, sides, 1)))
+        return visible(_git(folder, "diff-tree", "-p", "--text", "--no-renames", _tree(folder, files, 0), _tree(folder, files, 1)))
 
 
 def edit_text(run: Run, path: Path) -> str:
     """The diff that waits for a yes, made from the bytes a yes writes and never from what the agent wrote. Raises Bad or OSError where it can't be made, and no yes counts then."""
     if edit_digest(run.edit_shown) != run.edit_digest or not run.edit_write and not (path.exists() and digest_of(path.read_bytes()) == run.edit_shown["diff"]):
         return CHANGED
-    return _shown(json.dumps(run.edit_shown["files"]))
+    return _shown(run.edit_shown["files"])
+
+
+def _rows(text: str, gutter: str, width: int) -> list[str]:
+    """One line cut to the width of the terminal. Only its first row has the gutter, so no text in it passes for a line of its own."""
+    rows, used, room = [""], 0, max(width - len(gutter), 20)
+    for c in text:
+        takes = 2 if WIDE.match(c) else 1
+        if used + takes > room:
+            rows.append("")
+            used = 0
+        rows[-1] += c
+        used += takes
+    return [f"{' ' * len(gutter) if i else gutter}{row}" for i, row in enumerate(rows)]
+
+
+def printed(engine: Engine, run: Run, text: str, width: int) -> list[str]:
+    """What a person reads before their yes: the ticket, the ask, then each line of the diff with its number."""
+    brief = engine.store.files(run) / "brief.md"
+    title = brief.read_text(encoding="utf-8", errors="replace").partition("\n")[0].removeprefix("# ").removeprefix(f"{run.key}: ") if brief.exists() else ""
+    lines = text.removesuffix("\n").split("\n")
+    wide = len(str(len(lines)))
+    head = [f"{run.repo}/{run.key}  {title}".rstrip(), *edit_card(run)]
+    rows = [row for line in head for row in _rows(visible(line).replace("\n", " "), " " * (wide + 3), width)]
+    return [*rows, "", *(row for n, line in enumerate(lines, 1) for row in _rows(line.replace("\t", "<U+0009>"), f"{n:>{wide}} | ", width))]
 
 
 def asked(engine: Engine, run: Run, step: dict[str, Any]) -> None:
@@ -163,7 +188,7 @@ def asked(engine: Engine, run: Run, step: dict[str, Any]) -> None:
             raise Park(f"{step['id']} sent {used} bad diffs for protected files. The last one: {bad}") from bad
         engine.tools.prompt(run.step_agent or run.agent, told)
         return
-    _show(engine, run, step, _record(engine, run, edit))
+    _show(engine, run, step, _record(engine, run, edit), edit.lines)
 
 
 def _record(engine: Engine, run: Run, edit: Edit) -> dict[str, Any]:
@@ -171,9 +196,9 @@ def _record(engine: Engine, run: Run, edit: Edit) -> dict[str, Any]:
     return {"diff": edit.digest, "reasons": edit.reasons, "files": edit.files, "accepts": bool(edit_hooks(edit.files)) and not engine._hooks_in_doubt(run)}
 
 
-def _show(engine: Engine, run: Run, step: dict[str, Any], record: dict[str, Any]) -> None:
+def _show(engine: Engine, run: Run, step: dict[str, Any], record: dict[str, Any], lines: tuple[int, int]) -> None:
     run.edit_shown, run.edit_digest, run.edit_write = record, edit_digest(record), False
-    engine._wait(run, "\n".join([f"{step['id']} asks to change {len(record['reasons'])} protected file{'s' * (len(record['reasons']) != 1)}.", *(f"- `{visible(name)}`: {why}" for name, why in record['reasons'].items())]))
+    engine._wait(run, "\n".join([f"{step['id']} asks to change {len(record['reasons'])} protected file{'s' * (len(record['reasons']) != 1)}. Lines added: {lines[0]}. Lines taken out: {lines[1]}.", *(f"- `{visible(name)}`: {why}" for name, why in record['reasons'].items())]))
     engine._block(run)
 
 
@@ -327,7 +352,7 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
                 if engine._ask_file(run).exists():
                     raise Bad(TWO_ASKS)
                 run.loops.pop(f"{step['id']}=", None)
-                _show(engine, run, step, record)
+                _show(engine, run, step, record, edit.lines)
                 engine.save(run)
                 return "The diff or its files changed after you saw it, so nothing was applied. Read the new one."
         except (Bad, OSError) as bad:
@@ -350,20 +375,20 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
 
 def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable[[Callable[[], Any]], Any]) -> int:
     run, digest = engine.store.find(argv[1]), argv[2] if len(argv) > 2 else ""
-    if engine.person and run.edit_digest and (not digest or sys.stdin.isatty() and sys.stdout.isatty()):  # the board has no terminal of its own, and sends the digest of its card
+    if engine.person and run.edit_digest and (not digest or sys.stdin.isatty()):
         digest = digest or run.edit_digest
         try:
             text = edit_text(run, engine._edit_file(run))
         except (Bad, OSError) as failed:
-            print("\n".join([*edit_card(run), "", UNSHOWN.format(why=failed), "Nothing was applied."]))
+            print(f"{UNSHOWN.format(why=failed)}\nNothing was applied.")
             return 1
         digest = RECHECK if text == CHANGED else digest
-        print("\n".join([*edit_card(run), "", text]))
+        print("\n".join(printed(engine, run, text, shutil.get_terminal_size().columns)))
         try:
-            typed = input(f"\nType `{APPLY}` to apply it: ")
-        except EOFError:
+            typed = input(f"\nThe diff has {len(text.splitlines())} lines. Type `yes` to apply it: " if text != CHANGED else "\nType `yes` to check the new diff: ")
+        except (EOFError, KeyboardInterrupt):
             typed = ""
-        if typed.strip().lower() != APPLY:
+        if typed.strip().lower() not in YESES:
             print("Nothing was applied.")
             return 1
     found: list[str] = []

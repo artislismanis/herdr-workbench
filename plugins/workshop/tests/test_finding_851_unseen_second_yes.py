@@ -1,14 +1,13 @@
-"""A yes on the board after a cut-off never writes text that the board did not show."""
+"""A yes after a cut-off never writes text that the terminal did not show."""
 
 import isolation  # noqa: F401
 import base64
 import contextlib
+import io
 import unittest
 from unittest import mock
 
-from board_fakes import WIDE
 from test_protected_edit import Edits
-from workshop.board import Board
 from workshop.boardview import edit_digest
 from workshop.features import protected_edit
 
@@ -22,14 +21,11 @@ class UnseenSecondYes(Edits):
         (self.kept() / "protected-edit.md").unlink()
 
     def judge(self, path, new):
-        board = Board(self.engine, {"repos": {}}, lambda: self.now)
-        board.reload()
-        run = self.now_run()
-        shown = "\n".join(line.text for line in board.detail(("repo", "DE-1"), WIDE))
-        with contextlib.suppress(KeyError):  # a refusal is as good
-            self.command(run.edit_digest)
+        shown = io.StringIO()
+        with mock.patch("builtins.input", return_value="yes"), contextlib.redirect_stdout(shown), contextlib.suppress(KeyError):  # a refusal is as good
+            protected_edit.command(self.engine, {}, ["apply-edit", "repo/DE-1"], lambda act: act())
         if (self.work / path).exists() and new in self.text(path):
-            self.assertIn(new, shown)
+            self.assertIn(new, shown.getvalue())
 
     def test_the_diff_of_a_write_that_was_cut_off(self):
         self.judge(".claude/settings.json", '"a": 1')

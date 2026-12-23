@@ -1,14 +1,13 @@
 """The card for a stopped run, which the board and the list of decisions both show: docs/reference/board.md."""
 
 import re
-from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from .boardview import edit_card, files_name
+from .boardview import EDIT_HALF, files_name
 from .card import Card, parse, shaped
 from .engine import Engine
-from .engine_base import COMMITTED_SECRET, DATA_WAIT, EDIT_FILE, MERGES, listed_prs, merge_heads
+from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, listed_prs, merge_heads
 from .lead import question, repeated, seen_of, suggestion
 from .review import decisions
 from .store import Run
@@ -80,7 +79,6 @@ class Ask(NamedTuple):
     numbers: tuple[int, ...] = ()  # the agent's own numbers for its rows, which its report cites
     stop: tuple[str, ...] = ()  # the stop it was drawn from, which its run must still be at to send. Empty sends anyway
     wrote: tuple[str, ...] = ()  # your typed words on the cards before this one
-    own: tuple[str, ...] = ()  # what a yes does, in workshop's words, never cut without a row that says so
 
 def numbered(asking: Ask) -> list[int]:
     """The number each row of a card shows and is picked by."""
@@ -88,16 +86,14 @@ def numbered(asking: Ask) -> list[int]:
     return [*asking.numbers, *range(top + 1, top + 1 + len(asking.options) - len(asking.numbers))]
 
 
-def stop_report(engine: Engine, run: Run, shown: Callable[[Run, Path], str] | None = None) -> tuple[str, str]:
+def stop_report(engine: Engine, run: Run) -> tuple[str, str]:
     """What the stopped step wrote, so the reason for stopping needs no second look."""
     if (run.status not in ("parked", "waiting") and run.landed != "dropped") or run.over_budget or run.current is None:  # a budget stop's reason is the spend, which the finished report would hide
         return "", ""
     if run.current.get("proposals"):
         return "proposals.json", engine.proposal(run)
     path = step_file(engine, run)
-    if path is None:
-        return "", ""
-    return path.name, shown(run, path) if shown else path.read_text(encoding="utf-8", errors="replace")
+    return (path.name, path.read_text(encoding="utf-8", errors="replace")) if path else ("", "")
 
 
 def step_file(engine: Engine, run: Run) -> Path | None:
@@ -105,8 +101,6 @@ def step_file(engine: Engine, run: Run) -> Path | None:
     step = run.current
     if step is None:
         return None
-    if run.edit_digest:  # there or not, as `edit_text` gives the diff a yes writes
-        return engine.store.files(run) / EDIT_FILE
     if step.get("proposals"):
         path = engine.store.files(run) / "proposals.json"
     else:
@@ -125,9 +119,10 @@ def listed_heads(engine: Engine, run: Run) -> tuple[str, ...]:
 def cards(engine: Engine, run: Run) -> list[Ask]:
     """One card per decision, each with how it fits in. No brief from the agent means the reason, and the report stays above, because a wall of it here helps nobody."""
     options, typed, command = engine.choices(run)
-    if run.edit_digest:  # its digest is in the command, so a draft never fills the card of another diff
-        lines, theirs = edit_card(run), len(run.reason.splitlines())
-        return [Ask(named(run), lines[0], tuple(lines[1:theirs]), (("Drop it", DROP_IT, ""),), typed, f"{APPLY_EDIT} {run.edit_digest}", own=tuple(lines[theirs:]))]
+    if run.edit_digest:  # the diff and its yes are in a terminal: see features/protected_edit.md
+        asked, *reasons = run.reason.splitlines()
+        rows = ((f"Read the diff and answer in a terminal: `workshop {APPLY_EDIT} {named(run)}`", APPLY_EDIT, ""), ("Drop it", DROP_IT, ""))
+        return [Ask(named(run), asked, (*reasons, *[EDIT_HALF] * run.edit_write), rows, typed, command)]
     merge, own = [], options
     if (engine.store.files(run) / MERGES).exists():
         count = len(listed_prs(engine.store.files(run)))
