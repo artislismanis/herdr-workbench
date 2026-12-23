@@ -1,6 +1,7 @@
 """A repeated read that only shows or picks sends the `ETag` of its last answer, and a 304 brings that answer back for no point. A read that decides asks in full. Only `gh` is faked, as a script on PATH."""
 
 import isolation  # noqa: F401
+import ast
 import json
 import os
 import shutil
@@ -163,6 +164,22 @@ class Etags(unittest.TestCase):
                     tick.start_ready(engine, table)
                     self.assertEqual([call.args[2:] for call in patched["begin"].call_args_list], [("one", key)] if starts else [])
                     patched["save_skipped"].assert_called_once_with({} if starts else {f"one/{key}": "GitHub says it isn't open with the `ai` label."})
+
+    def test_whatever_acts_on_a_ticket_from_a_saved_list_asks_about_it_in_full(self):
+        """A new name here needs a look first: it only shows the list, or it acts on no ticket that GitHub's full answer doesn't back."""
+        lists, callers = ("ready", "backlog", "_backlog", "in_turn"), {}
+        package = Path(etags.__file__).parent
+        for path in package.rglob("*.py"):
+            for function in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(function, ast.FunctionDef):
+                    calls = [(getattr(node.func, "attr", getattr(node.func, "id", "")), node.args) for node in ast.walk(function) if isinstance(node, ast.Call)]
+                    if any(name in lists and (name in ("_backlog", "in_turn") or not args) for name, args in calls):  # `Engine.ready` and the `backlog` that draws the board take one
+                        callers[f"{path.relative_to(package)}:{function.name}"] = {name for name, _ in calls}
+        picks = {name for name, calls in callers.items() if "in_turn" in calls}
+        self.assertEqual(picks, {"tick.py:start_ready", "features/rate.py:_next"})
+        for name in picks:
+            self.assertIn("left_queue", callers[name], name)
+        self.assertEqual(set(callers) - picks, {"tick.py:in_turn", "backlog.py:poll", "followups.py:open_tickets", "doctor.py:source_check", "__main__.py:show_list", "sources.py:backlog", "sources.py:ready", "sources.py:_ready_now", "sources.py:_backlog", "sources.py:_all"})
 
     def test_a_sweep_leaves_a_queued_ticket_alone_whatever_a_saved_answer_says(self):
         self.answer(f"{OPEN}1", [issue(2)])

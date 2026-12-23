@@ -1853,7 +1853,7 @@ def _backlog(source: Any, *, stored: bool) -> list[Item]:
 
 
 def left_queue(source: Any, key: str) -> str:
-    """Why a ticket the list called ready may not start, by what guard read of it, or nothing. features/github_limit.md"""
+    """Why a ticket the list called ready may not start or be rated, by what guard read of it, or nothing. features/github_limit.md"""
     held, labels = owner(source, key)[0], source.guarded.get(key) if isinstance(source, GitHubSource | MultiSource) else None
     if labels is None or not isinstance(held, GitHubSource) or held.label.lower() in (label.lower() for label in labels):
         return ""

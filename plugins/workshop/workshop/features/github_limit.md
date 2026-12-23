@@ -53,7 +53,7 @@ The saved answers are in `~/.local/state/workshop/etags/`, a file for each read.
 
 ## A read that decides asks GitHub in full
 
-An agent can edit a saved answer, as [the deny rules](../../../../docs/reference/safety.md) don't stop a script. A `304` would then turn a red check green. No merge, update or start rests on a saved answer. These reads ask in full, and each call takes a point:
+An agent can edit a saved answer, as [the deny rules](../../../../docs/reference/safety.md) don't stop a script. A `304` would then turn a red check green. No merge, update, start or rating rests on a saved answer. These reads ask in full, and each call takes a point:
 
 - The checks of a commit, apart from those for `workshop focus`
 - The queue, to queue a ticket or check a start by the lead agent
@@ -62,6 +62,8 @@ An agent can edit a saved answer, as [the deny rules](../../../../docs/reference
 - Your login
 
 Before a tick starts a listed ticket, it asks GitHub about it in full. It skips one that is closed or lacks your label. `workshop status` then says why.
+
+A [rating](rate.md) that picks its own ticket makes the same check. It skips such a ticket and gives no reason.
 
 An edited saved answer can still hide a ready ticket, so it doesn't start. Delete the folder to clear that.
 
