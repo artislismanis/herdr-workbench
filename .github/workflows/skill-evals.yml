@@ -53,7 +53,7 @@ jobs:
         if: env.HAS_CREDENTIAL == 'true'
         run: |
           claude plugin eval claude/skills/workshop-config \
-            --runs 1 --ablation none --scaffold --trust-plugin \
+            --runs 3 --ablation none --scaffold --trust-plugin \
             --allow-tools Bash Write Edit \
             --threshold 0.8 --max-cost-usd 5 \
             --no-publish --keep-temp --report eval-report.html \
@@ -63,7 +63,7 @@ jobs:
         if: ${{ !cancelled() && env.HAS_CREDENTIAL == 'true' }}
         run: |
           claude plugin eval claude/skills/operate-workshop \
-            --runs 1 --ablation none --scaffold --trust-plugin \
+            --runs 3 --ablation none --scaffold --trust-plugin \
             --allow-tools Bash Write Edit \
             --threshold 0.8 --max-cost-usd 2 \
             --no-publish --keep-temp --report eval-report-operate.html \
