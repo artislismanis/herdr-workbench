@@ -82,9 +82,10 @@ class Help(unittest.TestCase):
 
     def test_the_launcher_prints_usage_for_the_commands_it_starts_itself(self):
         for name in SHORTCUTS:
-            with self.subTest(name):
-                done = subprocess.run([str(BIN), name, "--help"], input="", capture_output=True, text=True)
-                self.assertEqual((done.returncode, done.stdout.split()[:3]), (0, ["Usage:", "workshop", name]), done.stderr)
+            for flag in ("--help", "-h"):
+                with self.subTest(name=name, flag=flag):
+                    done = subprocess.run([str(BIN), name, flag], input="", capture_output=True, text=True)
+                    self.assertEqual((done.returncode, done.stdout.split()[:3]), (0, ["Usage:", "workshop", name]), done.stderr)
 
     def test_help_after_the_suite_separator_reaches_the_program(self):
         program = self.home / "stand-in"
