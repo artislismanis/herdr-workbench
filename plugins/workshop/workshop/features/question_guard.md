@@ -1,8 +1,10 @@
 ## The question guard
 
-An open question dialog stops the Lead tab until you answer. Runs go on, but nobody clears a stop or merges a PR. A hook in the Lead tab runs `workshop question-guard` before each dialog, and refuses it while a run is live. The refusal says to add the decision to [the list](asks.md#a-question-from-the-lead) with `workshop ask <file>`.
+An open question dialog stops the Lead tab until you answer. Runs go on, but the Lead clears no stop and merges no PR.
 
-A run is live while its status is `running`, so one that is `parked`, `waiting` or `done` doesn't count. With no live run, the dialog opens.
+A hook in the Lead tab runs `workshop question-guard` before each dialog. It refuses the dialog while a run is live. The refusal says to add the decision to [the list of open decisions](asks.md#a-question-from-the-lead) with `workshop ask <file>`.
+
+A run is live while its status is `running`. A `parked`, `waiting` or `done` run doesn't count. With no live run, the dialog opens.
 
 The guard is on by default. To turn it off, set this in `config.toml`:
 
@@ -11,7 +13,7 @@ The guard is on by default. To turn it off, set this in `config.toml`:
 block_questions = false
 ```
 
-The Lead tab alone has this hook. Run agents, talks, workstream leads and your own sessions keep their dialogs.
+The Lead tab alone has this hook. The agents of a run keep their dialogs. So do talks, workstream leads and your own sessions.
 
 ### An error lets the dialog through
 
