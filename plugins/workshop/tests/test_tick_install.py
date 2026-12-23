@@ -179,6 +179,31 @@ class TickInstall(Clone):
         self.assertNotEqual(self.head(self.clone), new)
         self.assertEqual(((self.clone / "mine").read_text(), self.git(self.clone, "status", "--porcelain")), ("edited by a person", "M  mine"))
 
+    def test_a_locked_index_with_a_staged_change_is_still_a_wait(self):
+        for staged in ("mine", "theirs"):
+            with self.subTest(staged=staged):
+                self.fake.commit_checks.side_effect = None
+                self.change(f"Before {staged}", mine=f"1 {staged}", theirs=f"1 {staged}")
+                self.tick()
+                head, lock = self.head(self.clone), self.clone / ".git/index.lock"
+                self.change(theirs=f"2 {staged}")
+
+                def stages(*asked):
+                    (self.clone / staged).write_text("edited by a person")
+                    self.git(self.clone, "add", staged)
+                    lock.write_text("")
+                    return GREEN
+
+                self.fake.commit_checks.side_effect = stages
+                self.tick()
+                self.assertEqual((self.told(), self.failures()), ([], []))
+                self.assertEqual((self.head(self.clone), self.git(self.clone, "status", "--porcelain")), (head, f"M  {staged}"))
+                lock.unlink()
+                self.git(self.clone, "read-tree", "--reset", "-u", "HEAD")
+                self.fake.commit_checks.side_effect = None
+                self.tick()
+                self.assertEqual(self.head(self.clone), self.git(self.clone, "rev-parse", "origin/main"))
+
     def merge_runs(self, merge=None, after_undo=None):
         """A tick whose merge runs `merge` first, and whose undo of it runs `after_undo` last."""
         real = updates.run
