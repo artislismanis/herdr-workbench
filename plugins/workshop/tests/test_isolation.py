@@ -223,7 +223,7 @@ class Isolation(unittest.TestCase):
             first = next((line for line in module.read_text(encoding="utf-8").splitlines() if line.startswith(("import ", "from "))), None)
             if first != "import isolation  # noqa: F401":
                 bad.append(module.name)
-        self.assertEqual(bad, [])
+        self.assertEqual(bad, [], f"import isolation first in: {', '.join(bad)}")
 
     def test_the_import_check_names_every_bad_file(self):
         folder = Path(tempfile.mkdtemp())
