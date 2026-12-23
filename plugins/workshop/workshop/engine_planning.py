@@ -220,7 +220,6 @@ class Planning:
 
     def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool, design: str) -> None:
         """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
-        noted = self.store.files(run) / "parts.json"
         ticket = run.key.removeprefix("prep-")
         filed = self.store.parts(run.repo, ticket)
         title = source.get(run.key).title
@@ -239,7 +238,7 @@ class Planning:
             )
             key = source.add_part(run.key, blocker, name, body)
             keys.append(key)
-            noted.write_text(json.dumps(keys[1:]), encoding="utf-8")
+            self.store.event(run, "part_filed", part=key)
             self._size_part(source, n, key, size, offered)
         blockers = [keys[before - 1] if (before := blocked_by(parts, n)) else "" for n in range(1, len(parts) + 1)]
         if kind := workstreams.split(self.store, run.repo, list(zip(keys, blockers, strict=False)), design, {key: owned[n] for n, key in enumerate(keys, 1) if n in owned}):

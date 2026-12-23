@@ -346,15 +346,20 @@ class Queue(Case):
         self.tickets.labels = lambda key: list(held[key])
         self.tickets.tag = lambda key, label: held[key].append(label)
         self.tickets.untag = lambda key, label: held[key].remove(label)
-        noted = self.engine.store.root / "runs" / "repo--prep-7"
-        noted.mkdir(parents=True, exist_ok=True)
-        (noted / "parts.json").write_text('["8"]', encoding="utf-8")
+        self.engine.store.note("repo", "prep-7", "part_filed", part="8")
         return held
 
     def test_queue_takes_the_parts_split_off_too(self):
         held = self.split("size-l", "risk-high", person=True)
         self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7, repo/8.")
         self.assertEqual(["ai" in held[key] for key in ("7", "8")], [True, True])
+
+    def test_queue_takes_no_ticket_named_in_the_run_folder(self):
+        self.on("size-s", "risk-low", person=True)
+        noted = self.engine.store.root / "runs" / "repo--prep-7"
+        noted.mkdir(parents=True, exist_ok=True)
+        (noted / "parts.json").write_text('["99"]', encoding="utf-8")
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7.")
 
     def test_queue_refuses_a_closed_ticket(self):
         held = self.split("size-s", "risk-low", person=True)

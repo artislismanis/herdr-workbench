@@ -1282,6 +1282,21 @@ class Prepare(unittest.TestCase):
         self.ticket.add_part = lambda original, blocker, title, body: filed.append((original, blocker, title, body)) or "9"
         run = self.engine.resume(run)
         self.assertEqual([(blocker, title) for _, blocker, title, _ in filed], [("7", "Pin the libraries"), ("8", "Explain the policy")])
+        self.assertEqual(self.engine.store.parts("r", "7"), ["8", "9"])
+
+    def test_an_older_split_is_read_from_its_split_event(self):
+        self.engine.store.note("r", "prep-7", "split", parts=["8", "9"])
+        self.assertEqual(self.engine.store.parts("r", "7"), ["8", "9"])
+
+    def test_a_ticket_an_agent_names_in_the_run_folder_is_not_taken_as_a_part(self):
+        _, held = self.labelling()
+        self.lists("S-low")
+        self.ticket.labels = lambda key: held.setdefault(key, [])
+        held["7"], held["99"] = ["size-s", "risk-low"], ["size-l", "risk-low"]
+        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2)
+        (self.engine.store.files(run) / "parts.json").write_text('["99"]', encoding="utf-8")
+        self.agree(self.agree(run), "design", "### How\n\nIn two.\n\nPR: Tests\nPR: Docs | S\nQUEUE: 1\nVERDICT: READY\n")
+        self.assertEqual((held["99"], self.engine.store.parts("r", "7")), (["size-l", "risk-low"], ["8"]))
 
     def refused(self, report):
         """The design talk's yes on `report`: the run, and whether it left the ticket as the requirements talk did."""
@@ -1306,7 +1321,7 @@ class Prepare(unittest.TestCase):
                 self.assertIn(f"PR 1 and PR 2 both own `{shared}`", run.reason)
                 self.assertIn("drop ` | alone` from one of them, then retry", run.reason)
                 self.assertEqual((filed, sized, handed, untouched), ([], [], [], True))
-                self.assertFalse(any((self.engine.store.files(run) / name).exists() for name in ("parts.json", "handoffs.json")))
+                self.assertEqual((self.engine.store.parts("r", "7"), (self.engine.store.files(run) / "handoffs.json").exists()), ([], False))
 
     def test_only_parts_that_can_run_at_once_must_not_share_a_path(self):
         chain = [part(name) for name in ("One", "Two", "Three")]
@@ -1726,9 +1741,7 @@ class Prepare(unittest.TestCase):
         self.ticket.tag = lambda key, label: held[key].append(label)
         self.ticket.untag = lambda key, label: held[key].remove(label)
         self.engine.store.write("queue.json", {"r": ["3", "7"]})
-        noted = self.engine.store.root / "runs" / "r--prep-7"
-        noted.mkdir(parents=True, exist_ok=True)
-        (noted / "parts.json").write_text('["8"]', encoding="utf-8")
+        self.engine.store.note("r", "prep-7", "part_filed", part="8")
         return held
 
     def requeue(self, meanwhile=lambda: None):

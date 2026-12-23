@@ -375,9 +375,9 @@ class Store:
         return path
 
     def parts(self, repo: str, key: str) -> list[str]:
-        """The tickets split off from this one at its sign-off."""
-        noted = self.root / "runs" / f"{repo}--prep-{key}" / "parts.json"
-        return json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
+        """The tickets split off from this one at its sign-off, from the log, as agents can write the run's folder."""
+        logged = [e for e in self.history() if e["type"] in ("part_filed", "split") and e["repo"] == repo and e["key"] == f"prep-{key}"]
+        return list(dict.fromkeys(part for e in logged for part in (e["parts"] if e["type"] == "split" else [e["part"]])))
 
     def exists(self, repo: str, key: str) -> bool:
         return self.path(repo, key).exists()
