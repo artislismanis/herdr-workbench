@@ -1,0 +1,113 @@
+import isolation  # noqa: F401
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from workshop import launch, workstreams  # noqa: E402
+from workshop.engine_base import built_parts  # noqa: E402
+from workshop.features import plan_check  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
+from workshop.store import Run  # noqa: E402
+from fakes import Case  # noqa: E402
+from test_plan_check import repo  # noqa: E402
+
+BEFORE = {"a.py": "def one():\n    return 1\n\n\ndef two():\n    return 2\n"}
+AFTER = {"a.py": "def one():\n    return 3\n\n\ndef two():\n    return 2\n"}
+PIPELINE = {"name": "ticket", "steps": [{"id": "tasks"}, {"id": "implement"}, {"id": "qa"}]}
+HELD = "Waits for DE-0, which has changed `a.py#one` too, until its PR merges."
+
+
+class BuiltParts(Case):
+    """A run that has left implement is counted by what its branch changes, not by its plan."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine.overlap_waits_for = lambda run: "merge"
+
+    def other(self, after=AFTER, step=2, plan=("a.py",), **fields):
+        work = Path(self.root) / "other"
+        repo(work, BEFORE, after)
+        run = Run("repo", "DE-0", "/x", "main", PIPELINE, step=step, worktree=str(work), files_planned=list(plan), files_at=500.0, begun=500.0, **fields)
+        self.engine.store.save(run)
+        return run
+
+    def tasks_ends(self, planned):
+        return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", f"FILES: {planned}\nVERDICT: READY\n")
+
+    def failures(self):
+        return [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed" and e["reason"].startswith("built parts")]
+
+    def test_a_built_run_holds_only_a_run_that_shares_what_it_changed(self):
+        self.other()
+        for planned, reason in (("a.py#two", ""), ("a.py#one", HELD)):
+            with self.subTest(planned=planned):
+                self.assertEqual(self.tasks_ends(planned).reason, reason)
+                self.engine.store.path("repo", "DE-1").unlink()
+
+    def test_a_run_that_has_not_left_implement_counts_by_its_plan(self):
+        self.other(step=1)
+        self.assertEqual(self.tasks_ends("a.py#two").reason, "Waits for DE-0, which plans to change `a.py#two` too, until its PR merges.")
+
+    def test_a_run_sent_back_to_implement_counts_by_its_diff(self):
+        self.other(step=1, ran=["tasks", "implement"])
+        self.assertEqual(self.tasks_ends("a.py#two").reason, "")
+
+    def test_a_held_run_goes_on_once_the_diff_shares_nothing_with_it(self):
+        other = self.other(step=1)
+        run = self.tasks_ends("a.py#two")
+        other.step = 2
+        self.engine.store.save(other)
+        self.now += 61
+        run = self.engine.advance(run)
+        self.assertEqual((run.reason, run.phase), ("", "prompted"))
+
+    def test_a_later_commit_counts(self):
+        other = self.other()
+        self.assertEqual(built_parts(self.engine.store, self.tools, other), ["a.py#one"])
+        repo(Path(other.worktree), {}, {"b.py": "x = 1\n"})
+        self.tools.heads[0] = "moved"
+        self.assertIn("b.py", built_parts(self.engine.store, self.tools, other))
+
+    def test_a_run_that_built_nothing_holds_nothing(self):
+        self.other(after=BEFORE)
+        self.assertEqual(self.tasks_ends("a.py").reason, "")
+
+    def test_the_last_read_counts_once_the_checkout_has_gone(self):
+        other = self.other()
+        built_parts(self.engine.store, self.tools, other)
+        other.worktree = ""
+        self.assertEqual(built_parts(self.engine.store, self.tools, other), ["a.py#one"])
+
+    def test_an_unread_diff_leaves_the_plan_and_is_logged_once(self):
+        self.other()
+
+        def broken(work, base):
+            raise ToolError("no origin/main")
+
+        self.tools.changed_parts = broken
+        run = self.tasks_ends("a.py#two")
+        self.assertIn("plans to change `a.py#two`", run.reason)
+        self.now += 61
+        self.engine.advance(run)
+        self.assertEqual(self.failures(), ["built parts: ToolError('no origin/main')"])
+
+    def test_a_queued_ticket_is_checked_against_the_diff(self):
+        self.other()
+        cfg = {"repos": {"repo": {"overlap_waits_for": "merge"}}}
+        for listed, reason in (("a.py#two", ""), ("a.py#one", HELD)):
+            with self.subTest(listed=listed):
+                workstreams.keep_one(self.engine.store, "repo", "DE-2", [listed])
+                self.assertEqual(launch.overlap_held(self.engine, cfg, "repo", "DE-2", None), reason)
+
+    def test_plan_checked_still_compares_the_plan(self):
+        other = self.other()
+        built_parts(self.engine.store, self.tools, other)
+        plan_check.pr_opened(self.engine, other, Path(other.worktree))
+        [checked] = [e for e in self.engine.store.history() if e["type"] == "plan_checked"]
+        self.assertEqual((checked["planned"], checked["changed"]), (["a.py"], ["a.py#one"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

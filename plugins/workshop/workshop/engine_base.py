@@ -24,6 +24,7 @@ WRAP_UP = "This step has passed its soft limit of {minutes} minutes. Finish what
 STALL_MINUTES = 45  # a working agent with no new commit for this long gets the stalled mark
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 PRIORITY = "priority"  # the label that puts a ticket ahead of file holds
+BUILT = "built_parts.json"  # by run, the head and base last read, its changed parts and the last failed read
 LABELS = "priority.json"  # what each ticket last answered, and when it was asked
 HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
@@ -419,20 +420,56 @@ def files_of(store: Store, run: Run) -> list[str]:
     return [bare(entry) for entry in workstreams.talked(store, run.repo, run.key)] or run.files_planned
 
 
-def sharing(store: Store, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str]]:
-    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`, with that path."""
+def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
+    """The parts changed by the branch of a run that has left `implement`, or None where its plan counts.
+
+    Kept by head and base, as reading a diff is slow and a checkout can go before its run lands.
+    """
+    if "implement" not in run.kept():
+        return None
+    name = f"{run.repo}/{run.key}"
+    known = store.read(BUILT)
+    at, parts, said = known.get(name, ["", None, ""])
+    if not run.worktree and parts is not None:
+        return parts
+    try:
+        if not run.worktree:
+            raise FileNotFoundError("the run has no checkout")
+        now = f"{tools.head(Path(run.worktree))} {run.base}"
+        if now != at:
+            at, parts = now, tools.changed_parts(Path(run.worktree), run.base)
+            store.write(BUILT, known | {name: [at, parts, ""]})
+    except Exception as failed:  # `ast` raises MemoryError on a long enough file
+        if (reason := f"built parts: {failed!r}") != said:  # once, as each tick would log it again
+            store.note(run.repo, run.key, "check_failed", reason=reason)
+            store.write(BUILT, known | {name: ["", parts, reason]})
+        return None
+    return parts
+
+
+def counted(store: Store, tools: Any, run: Run) -> tuple[list[str], bool]:
+    """The list a run shares files by, and whether it's what its branch changes rather than its plan."""
+    built = built_parts(store, tools, run)
+    return (files_of(store, run), False) if built is None else (built, True)
+
+
+def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str, bool]]:
+    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`, with that path and whether it's built."""
     for run in runs:
-        if run.key not in skip and (not run.files_due or run.files_at < before) and (both := shared(ours, files_of(store, run))):
-            yield run, both
+        if run.key in skip or run.files_due and run.files_at >= before:
+            continue
+        theirs, built = counted(store, tools, run)
+        if both := shared(ours, theirs):
+            yield run, both, built
 
 
-def waits_reason(key: str, path: str, until: str) -> str:
-    return f"Waits for {key}, which plans to change `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+def waits_reason(key: str, path: str, built: bool, until: str) -> str:
+    return f"Waits for {key}, which {'has changed' if built else 'plans to change'} `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
 
 
-def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
+def waits_for(store: Store, tools: Any, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
     """Why a delivery with these files waits on the first run `sharing` gives. Nothing where it gives none."""
-    return next((waits_reason(run.key, path, until) for run, path in sharing(store, runs, ours, skip, before)), "")
+    return next((waits_reason(run.key, path, built, until) for run, path, built in sharing(store, tools, runs, ours, skip, before)), "")
 
 
 def has_priority(store: Store, source_for: Callable[[], Any], repo: str, key: str, now: float) -> bool:

@@ -13,7 +13,7 @@ from typing import Any
 
 from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -1227,8 +1227,8 @@ class Steps:
         if all(r.key in stack for r in others):
             return "", ""
         try:
-            ours = files_of(self.store, run)
-            found = list(sharing(self.store, others, ours, stack))
+            ours, _ = counted(self.store, self.tools, run)
+            found = list(sharing(self.store, self.tools, others, ours, stack))
         except STOPS as failed:  # a record that can't be read must not end a tick at any later step
             if due:
                 raise
@@ -1236,12 +1236,12 @@ class Steps:
             return "", ""
         if not found or self._priority(run):
             return "", ""
-        for other, path in found:
+        for other, path, built in found:
             if starting and other.key not in run.waived and self._priority(other):
-                return other.key, waits_reason(other.key, path, until)
+                return other.key, waits_reason(other.key, path, built, until)
         if due:
-            for other, path in sharing(self.store, others, ours, stack, run.files_at):
-                return other.key, waits_reason(other.key, path, until)
+            for other, path, built in sharing(self.store, self.tools, others, ours, stack, run.files_at):
+                return other.key, waits_reason(other.key, path, built, until)
         return "", ""
 
     def _priority(self, run: Run) -> bool:
