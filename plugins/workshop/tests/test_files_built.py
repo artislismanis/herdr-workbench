@@ -116,6 +116,16 @@ class BuiltParts(Case):
         other.worktree = ""
         self.assertEqual(built_parts(self.engine.store, self.tools, other), ["a.py#one"])
 
+    def test_a_run_whose_worktree_the_hourly_look_took_counts_by_its_branch(self):
+        other = self.other(branch="de-0")
+        clone, gone = Path(other.worktree), str(Path(self.root) / "gone")
+        for args in (("branch", "de-0"), ("checkout", "-q", "--detach", "origin/main")):
+            subprocess.run(["git", *args], cwd=clone, check=True, capture_output=True)
+        (clone / "mine.py").write_text("x = 1\n", encoding="utf-8")  # your own edit in the clone
+        other.repo_path, other.worktree, other.tidied_from = str(clone), gone, gone
+        self.real_git()
+        self.assertEqual(built_parts(self.engine.store, self.tools, other), ["a.py#one"])
+
     def real_git(self):
         for name in ("checked_out", "current_branch", "head", "changes", "changed_parts", "changed_lines"):
             fake, real = getattr(self.tools, name), getattr(Tools, name).__get__(self.tools)

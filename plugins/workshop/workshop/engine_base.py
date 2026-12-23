@@ -451,13 +451,20 @@ def delivers(run: Run) -> bool:
     return not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent)
 
 
+def _commits_at(run: Run) -> tuple[Path, list[str]]:
+    """Where to read the commits of a run, and the ref to name there: its checkout, or its branch in the clone once the hourly look took that."""
+    return (Path(run.repo_path), [f"refs/heads/{run.branch}"]) if run.cleared else (Path(run.worktree), [])
+
+
 def unbuilt(tools: Any, run: Run) -> bool:
     """Whether the checkout is on the branch of the run, with no commit past the base and no open edit. Where git can't say, it has code."""
     name = f"{run.repo}/{run.key}"
-    if not run.worktree or run.cleared or name in tools.unread:
+    if not run.worktree or name in tools.unread:
         return False
     try:
-        work = Path(run.worktree)
+        work, tip = _commits_at(run)
+        if tip:  # the look takes no checkout with edits
+            return not tools.ahead(work, run.base, *tip)
         return tools.checked_out(work, run.branch) and not (tools.ahead(work, run.base) or tools.changes(work))
     except (OSError, *STOPS):
         tools.unread.add(name)
@@ -502,16 +509,16 @@ def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
     at, parts, said = last = _last_read(known, run)
     built = None
     try:
-        if run.worktree and not run.cleared:
-            work = Path(run.worktree)
-            if not tools.checked_out(work, run.branch):
+        if run.worktree:
+            work, tip = _commits_at(run)
+            if not tip and not tools.checked_out(work, run.branch):
                 raise ToolError(f"the checkout isn't on {run.branch}")
-            if (now := f"{tools.head(work)} {run.base}") != at:
+            if (now := f"{tools.head(work, *tip)} {run.base}") != at:
                 at, parts, said = now, None, ""
             if parts is None:
                 found = tools.changed_parts(work, run.base, f"refs/heads/{run.branch}" if run.branch else "HEAD")
-                parts = found if found or tools.changed_lines(work, run.base) else None
-            built = None if parts is None or tools.changes(work) else parts
+                parts = found if found or tools.changed_lines(work, run.base, *tip) else None
+            built = None if parts is None or not tip and tools.changes(work) else parts
         elif parts is None:
             raise FileNotFoundError("the run has no checkout")
         else:

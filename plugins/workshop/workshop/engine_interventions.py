@@ -326,11 +326,11 @@ class Interventions:
     def drop(self, run: Run, reason: str = "", person: bool = True) -> Run:
         """End a stopped run. Its worktree, branch and workspace go where they hold no work."""
         self._check(run, "drop")
-        if run.cleared:
-            self._lay_out(run)
         return self._drop(run, reason, person)
 
     def _drop(self, run: Run, reason: str, person: bool) -> Run:
+        if run.cleared:
+            self._lay_out(run)
         run.queued_at, run.queued_prompt = 0.0, ""
         self._rearm(run)
         if person:

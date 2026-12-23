@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_engine_dropping as dropping  # noqa: E402
 from test_engine_dropping import PR, git  # noqa: E402
 from workshop import system, tick  # noqa: E402
+from workshop.engine_base import unbuilt  # noqa: E402
 from workshop.features import leftovers  # noqa: E402
 from workshop.pipeline import STEPS, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -38,7 +39,7 @@ class RealGit(dropping.RealGit):
     def processes_in(self, work, panes=()):
         return [one for one in system.working_in(work, set()) if "can't be read" not in one]  # those are the machine's, and have a test of their own
 
-    def worktree(self, repo, branch, base):
+    def worktree(self, repo, branch, base, hooks=True):
         git(repo, "worktree", "add", "-q", str(self.work), branch)
         return self.work
 
@@ -157,6 +158,60 @@ class ClosedTickets(dropping.OnRealGit):
         run = self.engine.drop(self.left())
         self.assertEqual((self.work.exists(), bool(git(self.repo, "branch", "--list", "workshop/7"))), (True, True))
         self.assertIn("1 commit that isn't on main", self.engine.kept_why(run))
+
+    def hooks_on_the_branch(self):
+        """A setup script and a git hook that only the branch has, each of which leaves a file where it ran."""
+        ran = self.root / "ran"
+        (self.work / ".githooks").mkdir()
+        for name in ("setup.sh", ".githooks/post-checkout"):
+            (self.work / name).write_text(f"#!/bin/sh\necho {name} >> {ran}\n")
+            (self.work / name).chmod(0o755)
+        git(self.work, "add", ".")
+        git(self.work, "commit", "-q", "-m", "hooks")
+        git(self.repo, "config", "core.hooksPath", ".githooks")
+        return ran
+
+    @unittest.skipUnless(shutil.which("wt"), "needs the real wt")
+    def test_the_real_wt_runs_no_code_of_the_branch_for_a_drop(self):
+        ran = self.hooks_on_the_branch()
+        (self.root / "bin" / "wt").unlink()
+        config = self.root / "wt.toml"
+        config.write_text(f'worktree-path = "{self.work}"\npre-start.setup = "sh setup.sh"\n')
+        with mock.patch.dict(os.environ, {"WORKTRUNK_CONFIG_PATH": str(config)}), mock.patch.object(self.tools, "worktree", Tools().worktree):
+            for command in (self.engine.drop, lambda run: self.engine.answer(run, "go")):
+                self.run_7()
+                self.look()
+                self.assertFalse(self.work.exists())
+                self.assertEqual((command(self.left()).landed, self.work.is_dir(), ran.exists()), ("dropped", True, False))
+            git(self.repo, "worktree", "remove", str(self.work))
+            Tools().worktree(self.repo, "workshop/7", "main")
+            self.assertIn("setup.sh", ran.read_text())  # or the hook was never set up
+
+    def test_only_a_drop_asks_wt_for_no_hooks(self):
+        asked = []
+
+        def switch(*args, cwd):
+            asked.append("--no-hooks" in args)
+            git(cwd, "worktree", "add", "-q", str(self.work), "workshop/7")
+            return {"path": str(self.work)}
+
+        with mock.patch("workshop.tools.run_json", side_effect=switch), mock.patch.object(self.tools, "worktree", Tools().worktree):
+            for closed, command in ((False, self.engine.retry), (True, self.engine.drop)):
+                self.run_7()
+                self.source.is_closed = True
+                self.look()
+                self.source.is_closed = closed
+                command(self.left())
+        self.assertEqual(asked, [False, True])
+
+    def test_a_plan_at_a_gate_with_a_commit_still_counts_as_built(self):
+        self.tools.unread = set()
+        for built in (False, True):
+            with self.subTest(built):
+                if built:
+                    git(self.repo, "worktree", "add", "-q", str(self.work), "workshop/7")
+                    self.commit("a")
+                self.assertEqual(unbuilt(self.tools, self.cleared_at("ai-review")), not built)
 
     def test_a_drop_ends_the_run_and_lists_the_branch_where_it_cant_be_checked(self):
         for why, answer in (("no room", {"side_effect": ToolError("no room")}), (f"it's checked out in {self.repo}", {"return_value": self.repo})):

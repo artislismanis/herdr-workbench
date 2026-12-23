@@ -450,7 +450,7 @@ class FakeTools:
         if self.built:
             into.mkdir(parents=True)
 
-    def head(self, work):
+    def head(self, work, ref="HEAD"):
         return self.heads[0]
 
     def follow_pr(self, work, branch, base, to=""):
@@ -492,7 +492,7 @@ class FakeTools:
     def tracked_changes(self, work):
         return list(self.tracked)
 
-    def worktree(self, repo, branch, base):
+    def worktree(self, repo, branch, base, hooks=True):
         self.worktrees, self.made_branch = self.worktrees + 1, branch
         self.work.mkdir(exist_ok=True)
         return self.work
@@ -813,7 +813,7 @@ class FakeTools:
     def planned_parts(self, work, planned):
         return plan_check.planned_parts(work, planned) if (work / ".git").exists() else planned
 
-    def changed_lines(self, work, base):
+    def changed_lines(self, work, base, ref="HEAD"):
         if isinstance(self.diff, Exception):
             raise self.diff
         return list(self.diff)
@@ -825,7 +825,7 @@ class FakeTools:
         self.tracked = []  # committed, so nothing is left in the checkout
         return list(self.held)
 
-    def ahead(self, work, base):
+    def ahead(self, work, base, ref="HEAD"):
         return self.ahead_count
 
     def mark_ready(self, work, pr):

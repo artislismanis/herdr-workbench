@@ -434,10 +434,10 @@ class Landing:
         raise ToolError(why)
 
     def _lay_out(self, run: Run) -> None:
-        """A drop checks the worktree before the branch goes, so one the hourly look took is laid out again. Where it can't be, the run still ends, and its branch stays."""
+        """A drop checks the worktree before the branch goes, so one the hourly look took is laid out again. No hook runs, as nobody asked for the code of the branch to run. Where it can't be, the run still ends, and its branch stays."""
         try:
             if self.tools.has_branch(Path(run.repo_path), run.branch):
-                path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
+                path = self.tools.worktree(Path(run.repo_path), run.branch, run.base, hooks=False)
                 if str(path) != run.worktree:  # wt gives the checkout that has the branch, such as your main one
                     raise ToolError(f"it's checked out in {path}")
         except STOPS as failed:

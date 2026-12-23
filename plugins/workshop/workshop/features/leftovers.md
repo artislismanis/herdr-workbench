@@ -8,7 +8,13 @@ The branch stays, and so do the scratchpads of the agents. The panes of the run 
 
 `workshop retry`, `pass` and `rethink` make the worktree again first. At a `ci` step, `answer` and `approve` do too. Where that fails, the command changes nothing and says why.
 
-`workshop drop` makes it again too, to check it for work. If the check finds none, the worktree and the branch both go. If workshop can't make it, the run ends and the branch stays.
+A drop makes the worktree again too, to check it for work. If it holds none, the worktree and the branch both go. If workshop can't make the worktree, the run ends and the branch stays.
+
+Any command that sets a run going again drops it once its ticket is closed. The same check then applies.
+
+To make a worktree for a drop, workshop runs `wt switch` with `--no-hooks`. A setup hook can run a script an agent wrote, such as `postinstall`. If that worktree stays, it has no packages installed.
+
+Once the hourly look has taken a worktree, workshop reads the commits of the run from its branch. The run then [holds the same files](../../../../docs/reference/commands.md#json-output) as before.
 
 A run at work keeps its worktree. So does one that shares it with another run, or a finished one whose PR hasn't landed. The rest keep theirs for any of these:
 

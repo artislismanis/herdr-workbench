@@ -959,11 +959,11 @@ class Tools:
         settings = ("user.name", "user.email")
         return all(subprocess.run(["git", "config", s], cwd=repo, capture_output=True).returncode == 0 for s in settings)
 
-    def worktree(self, repo: Path, branch: str, base: str) -> Path:
-        # wt, not herdr's own worktree command, so the setup hooks run.
+    def worktree(self, repo: Path, branch: str, base: str, hooks: bool = True) -> Path:
+        # wt, not herdr's own worktree command, so the setup hooks run. They run code of the branch, so a drop leaves them out: features/leftovers.md.
         known = subprocess.run(["git", "rev-parse", "--verify", "--quiet", branch], cwd=repo, capture_output=True)
         args = [branch] if known.returncode == 0 else ["--create", branch, "--base", base]
-        return Path(run_json("wt", "switch", *args, "--no-cd", "--yes", "--format=json", cwd=repo)["path"])
+        return Path(run_json("wt", "switch", *args, "--no-cd", "--yes", *([] if hooks else ["--no-hooks"]), "--format=json", cwd=repo)["path"])
 
     def pr_worktree(self, repo: Path, number: str, base: str) -> tuple[Path, str]:
         """The PR's own branch, which is how hunk-pr-push finds the PR."""
@@ -996,8 +996,8 @@ class Tools:
         run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), cwd=work)
         run("git", "reset", "--keep", tracking_ref(base), cwd=work)
 
-    def head(self, work: Path) -> str:
-        return run("git", "rev-parse", "HEAD", cwd=work, timeout=pack.SECONDS).strip()
+    def head(self, work: Path, ref: str = "HEAD") -> str:
+        return run("git", "rev-parse", ref, cwd=work, timeout=pack.SECONDS).strip()
 
     def contains(self, work: Path, commit: str) -> bool:
         return subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=work, capture_output=True).returncode == 0
@@ -2270,9 +2270,9 @@ class Tools:
             raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout.decode(errors="replace")
 
-    def changed_lines(self, work: Path, base: str) -> list[tuple[str, int | None, int | None]]:
+    def changed_lines(self, work: Path, base: str, ref: str = "HEAD") -> list[tuple[str, int | None, int | None]]:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
-        return _numstat(work, f"origin/{base}...HEAD")
+        return _numstat(work, f"origin/{base}...{ref}")
 
     def changed_parts(self, work: Path, base: str, ref: str = "HEAD") -> list[str]:
         """Each part of a file the branch changes, as `path#name` or a bare path."""
@@ -2318,8 +2318,8 @@ class Tools:
     def read_file(self, path: Path) -> str | None:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 
-    def ahead(self, work: Path, base: str) -> int:
-        return int(run("git", "rev-list", "--count", f"origin/{base}..HEAD", cwd=work, timeout=pack.SECONDS).strip())
+    def ahead(self, work: Path, base: str, ref: str = "HEAD") -> int:
+        return int(run("git", "rev-list", "--count", f"origin/{base}..{ref}", cwd=work, timeout=pack.SECONDS).strip())
 
     def unpushed(self, work: Path, branch: str, tip: str = "HEAD") -> int:
         return int(run("git", "rev-list", "--count", f"origin/{branch}..{tip}", cwd=work).strip())
