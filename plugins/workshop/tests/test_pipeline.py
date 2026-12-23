@@ -428,6 +428,16 @@ class Prompts(unittest.TestCase):
                 (self.mine / name).write_text("Do it our way.\n")
                 self.assertNotIn("ladder", prompt_text(name))
 
+    def test_a_ci_fix_says_when_to_stop_for_a_person(self):
+        for own in (False, True):
+            if own:
+                (self.repo / ".workshop" / "prompts" / "fix-ci.md").write_text("Read the logs our way.\n")
+            text = prompt_text("fix-ci.md", self.repo)
+            self.assertEqual("Read the logs our way." in text, own)
+            for words in ("Change nothing, and end with `VERDICT: NEEDS_YOU`", "outside this branch, such as a base that is already red", "The only fix weakens a check", "auth, secrets or CI config that this branch doesn't already change", "give the failing job, the cause with its log lines, and what a fix would need"):
+                with self.subTest(own=own, words=words):
+                    self.assertIn(words, text)
+
     def test_the_task_list_says_whether_its_a_bug(self):
         (self.mine / "tasks.md").write_text("Plan it.\n")
         self.assertIn("`Bug: yes` or `Bug: no`", prompt_text("tasks.md"))

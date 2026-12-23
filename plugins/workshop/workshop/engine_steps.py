@@ -1106,8 +1106,13 @@ class Steps:
             signed = True
         run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
         # A step sent back for red CI has no verdicts of its own, so the report is read for it.
-        if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI and verdicts(report.read_text(encoding="utf-8"))[-1:] == ["RERUN"]:
+        said = verdicts(report.read_text(encoding="utf-8"))[-1:] if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI else []
+        if said == ["RERUN"]:
             run.rerun_red = self.tools.head(Path(run.worktree))
+        elif said == ["NEEDS_YOU"] and not allowed:
+            step, verdict = step | {"then": blocks()["fix-ci"]["then"]}, "NEEDS_YOU"
+            if run.prompted_with:
+                self._as_before(run, step)
         try:
             if step["id"] == "after-merge":
                 self._open_fix_pr(run, report)
