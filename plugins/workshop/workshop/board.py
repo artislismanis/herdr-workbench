@@ -687,7 +687,7 @@ class Board:
         if not url:
             return "", "This row has no PR to merge."
         number, pr, row = number_of(url), self.saved_pr(url), self.standing().row_of(wanted)
-        landed = run.landed if run and (wanted[0] != "#pr" or not pr) else ""
+        landed = run.landed if run and run.landed in ("merged", "closed", "dropped") and (wanted[0] != "#pr" or not pr) else ""
         state = "merged" if row and row.red else landed or (pr["state"] if pr else "")
         by_hand = f"Merge it with: workshop merge {url}"
         if state == "merged":
