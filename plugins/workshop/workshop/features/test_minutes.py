@@ -16,7 +16,6 @@ LAUNCHERS = {"env", "exec", "nice", "nohup", "npx", "pipx", "poetry", "stdbuf", 
 TAKES_VALUE = {"--with", "--from", "--project", "--directory", "--extra", "--group", "-u", "-s"}
 SUBCOMMANDS = {"bun", "cargo", "dotnet", "go", "gradle", "gradlew", "make", "mvn", "npm", "pnpm", "yarn"}
 KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"}
-HEREDOC = re.compile(r"<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n.*?^[ \t]*\2$", re.MULTILINE | re.DOTALL)
 SEPARATORS = ";&|()\n"
 
 
@@ -27,7 +26,7 @@ def picker(commands: dict[str, Any]) -> Callable[[str], bool]:
         runners |= _named(command, lambda words, program: "{files}" in " ".join(words))
     runners |= _named(commands.get("test"), lambda words, program: "$TEST" in " ".join(words))
     runners |= _named(commands.get("qa"), lambda words, program: "test" in program)  # qa runs lint too
-    runners -= {"", "bash", "sh", "zsh"}  # a shell would make each script a test
+    runners -= {"", "bash", "sh", "zsh", "test", "["}  # a shell would make each script a test, and its `test` checks files
     return lambda command: any((program := _program(words)) in runners or TEST_FILE.fullmatch(program) for words in _calls(command))
 
 
@@ -38,9 +37,12 @@ def _named(command: str | list[str] | None, counts: Callable[[list[str], str], b
 
 def _calls(command: str) -> Iterator[list[str]]:
     """The words of each simple command in a shell line. Text in quotes or a heredoc starts none."""
-    text = HEREDOC.sub(r"\3", command.replace("\\\n", " "))
-    lexer = shlex.shlex(re.sub(r"(?m)^[ \t]*#.*$", "", text), posix=True, punctuation_chars=SEPARATORS)
-    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+    from ..engine_base import HEREDOC  # here, as `workshop update` loads no feature file
+
+    text = HEREDOC.sub(r"\1", command.replace("\\\n", " "))
+    # A comment takes its newline with it, so each line gets a spare.
+    lexer = shlex.shlex(text.replace("\n", "\n\n"), posix=True, punctuation_chars=SEPARATORS)
+    lexer.whitespace, lexer.whitespace_split = " \t\r", True
     try:
         tokens = list(lexer)
     except ValueError:  # an unclosed quote: the shell wouldn't run it either

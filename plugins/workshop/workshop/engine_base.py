@@ -210,7 +210,7 @@ NAMED_TESTS = "Never run the full test suite or a full lint on this machine, wha
 
 OWN_TESTS = (
     "Run a small set of tests. These are the ones you wrote or changed, and any a report says failed. "
-    "Add the tests named after each file you changed. A test that only imports or mentions that file is not in the set. "
+    "Also run the tests named after each file you changed. A test that only imports or mentions that file is not in the set. "
     "Leave the rest to `qa` and CI. Some lines here speak of the tests that cover the change. They mean this set. "
     "A line on how to run a full suite does not ask you to run one."
 )
@@ -221,7 +221,7 @@ def own_tests(commands: dict[str, Any]) -> str:
     if not (touched := commands.get("touched")):
         return OWN_TESTS
     listed = "\n".join(f"- `{pattern}`: `{command}`" for pattern, command in touched.items())
-    return f"{OWN_TESTS}\n\nRun them with these commands, from the repo root. Change only `{{files}}`: put your test files there. Give each command the files that match its pattern:\n\n{listed}"
+    return f"{OWN_TESTS}\n\nRun them with these commands, from the repo root. Change only `{{files}}`: put the test files of this set there. Give each command those that match its pattern:\n\n{listed}"
 
 
 def commit_rules(run: Run, step: dict[str, Any]) -> str:

@@ -2,6 +2,7 @@
 
 import isolation  # noqa: F401
 import json
+import os
 import tempfile
 import unittest
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from workshop.features import test_minutes
 from workshop.pipeline import load
 from workshop.stats import stats, stats_data
 from workshop.store import Store
+from workshop.tools import HUNG
 
 LIMIT = "Run a small set of tests"
 MARKER = "zebra_marker"
@@ -94,6 +96,10 @@ class Timing(unittest.TestCase):
     def test_a_background_call_counts_until_its_notice(self):
         self.assertEqual(self.timed(call(200, "a", "pytest"), result(201, "a", task="t1"), notice(500, "t1")), [(200, 500)])
 
+    def test_a_stopped_background_call_counts_until_the_stop(self):
+        stop = line(300, "user", "stopped", toolUseResult={"task_id": "t1", "task_type": "local_bash"})
+        self.assertEqual(self.timed(call(200, "a", "pytest"), result(201, "a", task="t1"), stop), [(200, 300)])
+
     def test_a_call_still_running_counts_to_the_end_only_if_this_round_began_it(self):
         self.assertEqual(self.timed(call(200, "a", "pytest"), result(201, "a", task="t1")), [(200, 1000)])
         self.assertEqual(self.timed(call(20, "a", "pytest"), result(21, "a", task="t1")), [])
@@ -141,6 +147,25 @@ class Figures(Case):
         self.assertEqual([(e["step"], e["minutes"]) for e in events if e["type"] == "tested"], [("qa", 2.0)])
         self.assertEqual(stats_data(events)["test_minutes_by_step"], {"qa": {"minutes": 2.0, "calls": 1}})
         self.assertIn("  qa: 2.0 min, 1 calls", stats(events))
+
+    def test_a_qa_run_that_never_ends_still_logs_its_minutes(self):
+        del self.commands["touched"]
+        for how, code in (("past its limit", ""), ("hung", str(HUNG))):
+            with self.subTest(how=how):
+                self.now = 1000.0
+                run = self.engine.advance(self.at("qa", restart=True))
+                files = self.engine.store.files(run)
+                (files / "qa.line").write_text("1060", encoding="utf-8")
+                if code:
+                    (files / "qa.exit").write_text(code, encoding="utf-8")
+                    os.utime(files / "qa.exit", (1180, 1180))
+                    self.now = 1500.0
+                else:
+                    self.now = 100000.0
+                before = len(self.engine.store.history())
+                self.engine.advance(run)
+                logged = [(e["step"], e["minutes"]) for e in self.engine.store.history()[before:] if e["type"] == "tested"]
+                self.assertEqual(logged, [("qa", 2.0 if code else 1649.0)])
 
 
 if __name__ == "__main__":

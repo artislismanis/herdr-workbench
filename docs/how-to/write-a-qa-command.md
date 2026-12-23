@@ -44,7 +44,13 @@ A changed test file always runs if a pattern finds it. Up to 30 more run because
 
 If a test only imports something else that uses the file, CI alone runs it. A test that scans every file belongs in `qa`, as nothing links it to the file you changed. In workshop's own repo that is `test_isolation.py`.
 
-The builder runs less than `qa` does, with `touched` set or not. It runs the tests it wrote or changed. It also runs any a report says failed. So too for those named after the files it changed. It leaves the rest to `qa` and CI. This holds for the build and for fixes after `qa`, `proof`, `ai-review` or `security`. `workshop stats` lists [test minutes](../../plugins/workshop/workshop/features/test_minutes.md) by step.
+With `touched` set or not, the builder runs less than `qa` does. It leaves the rest to `qa` and CI. It runs:
+
+- the tests it wrote or changed
+- the tests named after the files it changed
+- any test that a report says failed
+
+This holds for the build and for each fix sent back to it. `workshop stats` lists [test minutes](../../plugins/workshop/workshop/features/test_minutes.md) by step.
 
 With `touched` set, `qa` runs outside the line for full suites. Several can run at once, so cap the workers of each, such as `-n 4`. Keep any command that takes the line itself out of it: here, `LINT_IN_LINE=1 ./lint.sh`.
 
