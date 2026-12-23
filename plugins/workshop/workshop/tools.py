@@ -1719,6 +1719,9 @@ class Tools:
     def denied_calls(self, work: Path, since: float, until: float) -> list[tuple[str, str, str]]:
         return transcripts.denials(transcripts.transcripts(work), since, until)
 
+    def timed_calls(self, work: Path, since: float, until: float, wanted: Callable[[str], bool]) -> list[tuple[float, float]]:
+        return transcripts.timed(transcripts.transcripts(work), since, until, wanted)
+
     def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
         """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
         home = str(Path.home())

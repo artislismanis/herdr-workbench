@@ -208,6 +208,21 @@ NO_PUSH = "Don't push: the person's go decides what leaves this machine."
 FULL_SUITE = "Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper."
 NAMED_TESTS = "Never run the full test suite or a full lint on this machine, whatever else here or in the repo's docs tells you to: CI runs them all on the PR. Where you're told to run the repo's checks, run the test files that cover the change, by name."
 
+OWN_TESTS = (
+    "Run a small set of tests. These are the ones you wrote or changed, and any a report says failed. "
+    "Add the tests named after each file you changed. A test that only imports or mentions that file is not in the set. "
+    "Leave the rest to `qa` and CI. Some lines here speak of the tests that cover the change. They mean this set. "
+    "A line on how to run a full suite does not ask you to run one."
+)
+
+
+def own_tests(commands: dict[str, Any]) -> str:
+    """The builder's limit on tests, with the repo's `touched` commands as the config has them."""
+    if not (touched := commands.get("touched")):
+        return OWN_TESTS
+    listed = "\n".join(f"- `{pattern}`: `{command}`" for pattern, command in touched.items())
+    return f"{OWN_TESTS}\n\nRun them with these commands, from the repo root. Change only `{{files}}`: put your test files there. Give each command the files that match its pattern:\n\n{listed}"
+
 
 def commit_rules(run: Run, step: dict[str, Any]) -> str:
     # Prepare, sweep and after-merge runs have no branch for workshop to deliver.

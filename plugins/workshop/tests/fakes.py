@@ -251,6 +251,9 @@ class FakeTools:
     def denied_commands(self, work):
         return dict(self.denied_text)
 
+    def timed_calls(self, work, since, until, wanted):
+        return []
+
     def denied_calls(self, work, since, until):
         return list(self.denials)
 
