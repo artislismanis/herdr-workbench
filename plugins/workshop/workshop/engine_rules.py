@@ -29,7 +29,7 @@ class Rules:
         if rule is None or step["kind"] == "gate" or step.get("interactive") and rule != QUIET or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:
             return None
         # A question is yours to answer, and left behind it would come back as the new agent's.
-        if rule in (GONE, TIME) and self._ask_file(run).exists():
+        if rule in (GONE, TIME) and self._asks(run):
             return None
         # A command may leave work half done when it's stopped, and only qa is checked for what it changed.
         if rule == TIME and step["kind"] == "command" and step["id"] != "qa":

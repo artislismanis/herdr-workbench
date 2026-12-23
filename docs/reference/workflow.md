@@ -79,6 +79,8 @@ Where a pipeline has the [`evidence` step](pipelines.md#pipelines) and it couldn
 
 The board shows the reason and the report, so you shouldn't need to open the workspace to decide.
 
+A run also stops as `decide` where its agent wants to change `.mcp.json` or a file in a `.claude` folder. You read the diff, then type `apply` or a note: see [Changing a protected file](../../plugins/workshop/workshop/features/protected_edit.md). After several bad diffs in one step it stops as `fix`.
+
 ## Answering
 
 Press `a` on anything stopped for you. A card opens at the bottom with a short brief and the question, the options, and room to write your own. Choose with a number or with up and down, or start typing. `enter` confirms. `tab` moves to the next stopped run, and the card links to the report, diff and run ([keys](board.md#board)). If that run has another question, it follows straight away, unless another card is open. When the run is done, the board tells you and moves to the next thing that needs you, for `a` to pick up. `d` drops the run. An open card stays until you close or answer it. If its run has [moved on](board.md#board), your answer isn't sent. When one answer isn't enough, choose Talk it through: Claude opens beside the run, already briefed on why it stopped, and the run waits until you come back and answer it. `workshop talk <key>` does the same from a terminal.

@@ -33,7 +33,7 @@ PRs waiting for the person's review are not runs, so `needs-you` doesn't list th
 
 Read only, free to run: `status`, `needs-you`, `explain`, `list`, `stats`.
 
-Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
+Acts for the person or speaks for them. Run only on their go: `answer`, `retry`, `rethink`, `pass`, `drop`, `tidy`, `approve`, `reject`, `keep`, `merge`, `merge-listed`, `merge-cancel`, `merge-after`, `claim`, `reset-auto`, `resume`, `start`, `queue`, `apply-edit`, `prepare`, `sweep`, `follow-up`, `pr`, `reply`, `rerequest`, `fix-ci`, `fix-conflict`, `finish`, `review` (it counts as the person's self-review) and `schedule` and `update` (it installs code on this machine).
 
 Spends tokens or changes state without speaking for anyone. Leave these to the timer and the board: `refresh`, `size`, `ci`, `pr-context`, `doctor` (without `--no-launch`), `sample`, `tick`, `advance`.
 
@@ -45,6 +45,7 @@ See `docs/reference/commands.md` in the `herdr-workshop` repo.
 
 - A wait on shared files ends by itself once the other PR opens or merges, as set for the repo. To end it sooner, use `pass`. To end the run, use `drop`.
 - A gate ends with `approve` or `reject`. A stopped step ends with `answer`, `retry`, `pass` or `drop`. `answer` needs an agent step or a stopped `ci` watch. At a round cap, `rethink` works too. `pass` needs an agent, command or proof step, or a stopped `ci` watch.
+- A run that asks to change protected files ends with `apply-edit`, which no session can run for the person. Tell them to press `a` on the board, read the diff and type `apply`. `answer` and `retry` send a note and leave the diff unapplied, even where the note says `apply`.
 - A usage hold shows as `held` on a run. It ends by itself with no command.
 - A `merge-after` order ends when you run `workshop merge-after <repo>/<key>` with no order.
 - A queued ticket skipped for shared files or `max_open_prs` starts by itself once clear.

@@ -1,5 +1,6 @@
 """What the board shows, as plain data. Nothing here touches curses, so tests read it directly."""
 
+import hashlib
 import re
 import textwrap
 import time
@@ -14,7 +15,7 @@ from typing import Any, NamedTuple
 
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
-from .engine_base import BASES, CHECKED, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, SELF_REVIEW_FILES, hidden_notes
+from .engine_base import BASES, CHECKED, EDIT_FILE, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, REFUSED_EDIT, SELF_REVIEW_FILES, hidden_notes
 from .pipeline import shipped
 from .prs import FAILING
 from .review import section
@@ -48,11 +49,15 @@ COLUMN_COLOURS = {"new": "others", "planned": "mine", "designed": "yellow", "que
 COLUMN_GAP = 3
 REVIEW_MARKS = {"APPROVED": ("✓", "green"), "CHANGES_REQUESTED": ("✗", "red")}
 MAX_LINES = 2000
+APPLY = "apply"  # the one word that applies a diff to a protected file
+EDIT_WARNING = ("`apply` puts this whole diff in the worktree. Anything else you type is a note.", "New rights can take effect at once in this run, before the PR is reviewed.")
+# Printable to Python, yet nothing a person can see.
+BLANK = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0000-\U000e0fff]")
 TICKET_LINES = 8  # of the ticket under Needs you. All of it is in brief.md
 FINDINGS = 12  # lines of a stopped step's findings in the detail. The whole report is a click away
 BAD_VERDICTS = ("CHANGES_NEEDED", "BLOCKED", "FAILED")
 COMPANIONS = ("notes.json", "replies.json", "proposals.json")  # what the last agent writes beside its report, round by round
-FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "security-notes.json": "line notes", "ask.md": "the open question", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
+FILE_NOTES = {"replies.json": "draft replies", "proposals.json": "proposals", "proposals-answered.json": "proposals as you answered them", "answers.md": "your answers", "context.md": "others' comments", "feedback.md": "your rejections", "notes.json": "line notes", "security-notes.json": "line notes", "ask.md": "the open question", EDIT_FILE: "a protected file's diff", REFUSED_EDIT: "a diff not applied", "merge-heads.json": "heads to merge", "lead.json": "lead agent's look", "pr.md": "PR text", "ci-live.json": "checks as seen", "copilot-replies-posted.json": "replies posted", "rework-plan.md": "your review's plan", "pr-context.md": "the PR as agents saw it", "onto.md": "the move onto the base"}
 LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It clears within the hour."
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
@@ -128,6 +133,28 @@ def wrapped(text: str, width: int, style: str = "") -> list[Line]:
 def clean(text: str) -> str:
     """Ticket text comes from other people, so nothing in it reaches the terminal as a control."""
     return "".join(c if c.isprintable() else "" if unicodedata.category(c) == "Cf" else " " for c in text)  # GitHub puts zero-width spaces after each slash in a path
+
+
+def visible(text: str) -> str:
+    """The text with a code such as <U+200B> for each character that wouldn't show."""
+    return "".join(c if c in "\n\t" or c.isprintable() and not BLANK.match(c) else f"<U+{ord(c):04X}>" for c in text)
+
+
+def digest_of(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def edit_text(path: Path, digest: str = "") -> str:
+    """The file as a person reads it. With `digest`, only where it is still the file the run stopped with."""
+    raw = b"" if digest and not path.exists() else path.read_bytes()
+    if digest and digest_of(raw) != digest:
+        return "The diff changed after the run stopped, so it is not shown. Type `apply` to have workshop check the new one, which applies nothing."
+    return visible(raw.decode(errors="backslashreplace"))
+
+
+def edit_card(run: Run) -> list[str]:
+    """The ask, then a line for each file with its reason, then what a yes means."""
+    return [*run.reason.splitlines(), *EDIT_WARNING]
 
 
 def width_of(c: str) -> int:
@@ -1000,6 +1027,8 @@ def needs_you(run: Run, report: str, width: int, suggest: str = "") -> list[Line
     lines = [Line([Span("▌ Needs you", "red" if run.status == "parked" else "yellow")])]
     if run.current and run.current["kind"] == "gate":  # the decision needs all of it, here, not a trip to the workspace
         items = [run.reason, "", *(line for line in report.splitlines() if not line.startswith("VERDICT:"))]
+    if run.edit_digest:  # all of it, as nothing a person says yes to may be left out
+        items = [*run.reason.splitlines(), "", *report.splitlines()]
     lines += [plain("  " + part.text) for item in items for part in (wrapped(item, width - 2) or [plain()])]
     return lines + ([plain(), Line([Span("▌ The lead agent suggests", "dim")]), *(plain("  " + part.text) for part in wrapped(suggest, width - 2))] if suggest else [])
 
@@ -1105,7 +1134,7 @@ def branch(staged: bool, in_stage: bool, last: bool) -> str:
 STEP_FILES = {"pr.md": "pr-text", "ci-live.json": "ci", "copilot-replies-posted.json": "copilot", "onto.md": "restack", "security-notes.json": "security", "security-checked.json": "security", "evidence.md": "proof"}  # written by or for that step, beside its report
 TICKET_FILES = ("brief.md", "answers.md", "context.md")  # all that sits with the ticket: the start and what people added
 RUN_FILES = (  # written mid-run: they sit with the step running at their last write
-    "feedback.md", "ask.md", "lead.json", MERGES, MERGE_HEADS, "findings.json", "finding-tests.md", "finding-tests.json", "release.md", "sweep.md",
+    "feedback.md", "ask.md", EDIT_FILE, REFUSED_EDIT, "lead.json", MERGES, MERGE_HEADS, "findings.json", "finding-tests.md", "finding-tests.json", "release.md", "sweep.md",
     "acceptance-tests.md", "fix-conflict.md", "proposals-answered.json", CHECKED, "published.md", PLACES, "links.json", "parts.json", "handoffs.json", "settings.local.changed.json",
     "copilot-replies.json", PR_BODY, "fix-pr.json", "follow-up.md",
     "draft.md", "annotations.md", "talk-settings.json",
@@ -1246,9 +1275,9 @@ def pulse(kind: str, now: float, changed: float = 0.0, tail: tuple[str, ...] = (
     return lines
 
 
-def document(path: str, text: str, width: int) -> list[Line]:
+def document(path: str, text: str, width: int, most: int | None = MAX_LINES) -> list[Line]:
     lines = [plain(path, "dim"), plain()]
-    for line in text.splitlines()[:MAX_LINES]:
+    for line in text.splitlines()[:most]:
         lines += wrapped(line, width) or [plain()]
     return lines
 

@@ -6,7 +6,7 @@ from typing import Any
 
 from . import answers, hidden
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge, files_of, holding, sharing
+from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, drop_merge, files_of, holding, sharing
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks
@@ -26,7 +26,7 @@ class Interventions:
     def answered_in_pane(self, run: Run) -> Run:
         """A person can answer in the agent's pane as well. The agent then clears its question, which is the only sign."""
         step = run.current
-        if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or self._ask_file(run).exists():
+        if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or run.edit_digest or self._ask_file(run).exists():
             return run
         self._intervened(run, "answer")
         self._post(run, "No longer needed: answered in the agent's pane.")
@@ -127,6 +127,7 @@ class Interventions:
 
     def _let_go(self, run: Run, keep: bool = True) -> None:
         self._ask_file(run).unlink(missing_ok=True)
+        self._leave_edit(run)
         self._let_go_of_step(run, keep)
 
     def _cut_off_attempt(self, old: Run, run: Run) -> None:
@@ -135,6 +136,7 @@ class Interventions:
         self._take_out_hidden(old)  # before the folder holding its copies moves
         files = self.store.files(run)
         self._ask_file(run).unlink(missing_ok=True)
+        self._keep_earlier(self._edit_file(run))
         for step in run.pipeline["steps"]:
             report = self._report(run, step)
             self._keep_earlier(report)
@@ -550,6 +552,8 @@ class Interventions:
         if person:
             self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
         asked = run.reason
+        if left := self._leave_edit(run):
+            text = f"{text}\n\n{left}"
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
         self._fresh_rounds(run)
         if guided and not who.startswith("The lead agent"):
@@ -669,6 +673,8 @@ class Interventions:
             return [(step.get("go", "Accept it"), "approve", ""), *data], change, "reject"
         if run.status == "waiting" and step.get("kind") == "ci":
             return [("Push it", "approve", "")], "Say what to change", "reject"
+        if run.status == "waiting" and run.edit_digest:
+            return [], "Type `apply` to apply the diff, or a note for the agent", "retry"
         if run.status == "waiting":
             return [], "Your answer", "retry"
         if self._watching_stopped(run) and MOVED in run.reason:  # running it again would only stop here again
@@ -767,3 +773,14 @@ class Interventions:
 
     def _ask_file(self, run: Run) -> Path:
         return self.store.files(run) / "ask.md"
+
+    def _edit_file(self, run: Run) -> Path:
+        return self.store.files(run) / EDIT_FILE
+
+    def _asks(self, run: Run) -> bool:
+        return self._ask_file(run).exists() or self._edit_file(run).exists()
+
+    def _leave_edit(self, run: Run) -> str:
+        from .features import protected_edit  # here, as workshop update loads no feature file
+
+        return protected_edit.leave(self, run)

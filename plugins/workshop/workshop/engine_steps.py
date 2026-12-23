@@ -306,7 +306,7 @@ class Steps:
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
             shown = self.tools.screen(run.step_pane if run.step_agent else run.pane)
             raise Park(f"Agent {agent} {WAITING}" + (f": {shown}." if shown else ".") + f" It had said blocked for {int(waited // 60)} minutes.")
-        if status == "unknown" and not self._reported(run, step) and not self._ask_file(run).exists() and not self._diagnosed(run, step):
+        if status == "unknown" and not self._reported(run, step) and not self._asks(run) and not self._diagnosed(run, step):
             return  # only the report, or a question, proves a turn ended
         if status == "gone":
             raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
@@ -373,7 +373,7 @@ class Steps:
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
         report = self._report(run, step)
-        if self._ask_file(run).exists() or self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
+        if self._asks(run) or self._diagnosed(run, step) or (report.exists() and (not step.get("verdict") or self._agreed(run, step))):
             self._end_wait(run)
             return False
         if run.resumes_at:
@@ -700,6 +700,7 @@ class Steps:
         run.loops.pop(f"{step['id']}?", None)  # a new round, so a report that disagrees with itself goes back once more
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
         run.loops.pop(f"{step['id']}~", None)  # and what's wrong with what it left is said once more
+        run.loops.pop(f"{step['id']}=", None)  # and its bad diffs are counted afresh
         run.loops.pop(f"{step['id']}^", None)  # and a missing verdict line is asked for once more
         if step["id"] == hidden.STEP and (earlier := self.store.files(run) / hidden.FOLDER).exists():
             shutil.rmtree(earlier)  # an earlier round's tests are for an earlier plan
@@ -796,6 +797,7 @@ class Steps:
             text = self._before_fix(run, step, text)
         if run.commands.get("touched"):
             text = text.replace(FULL_SUITE, NAMED_TESTS)
+        text += f"\n\n{run.edit_told}" if run.edit_told else ""
         run.prompted_with = [run.next_prompt, run.sent_back, str(last or "")]
         run.next_prompt, run.sent_back = "", ""
         # One short typed line: a long paste reaches the agent as pasted text, where a /skill is only words.
@@ -900,6 +902,11 @@ class Steps:
         if run.arms.get(step["id"], {}).get("arm") == "trial" and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
             run.model_refused[step["id"]] = said  # read when the step next starts
         # The agent going quiet only triggers the check. The report decides.
+        if self._edit_file(run).exists():
+            from .features import protected_edit  # here, as workshop update loads no feature file
+
+            protected_edit.asked(self, run, step)
+            return
         ask = self._ask_file(run)
         if ask.exists() and (told := self._card_back(run, step, ask)):
             run.refused_early += [c for c in (self.tools.refused(Path(run.worktree), run.started_at) if run.worktree else []) if c not in run.refused_early]
@@ -945,7 +952,7 @@ class Steps:
             self.tools.prompt(run.step_agent or run.agent, told)
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
-        run.phase = ""
+        run.phase = run.edit_told = ""
         if step["id"] == app_evidence.STEP:
             self._check_left(run, step)
         if not run.reviewing or run.independent:  # a reviewer stays beside hunk to answer for its review, until that's posted
@@ -978,7 +985,7 @@ class Steps:
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
-        self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", **spent)
+        self.store.event(run, "spent", step=step["id"], asked=self._asks(run), launch="trimmed", **spent)
         self._log_hidden_touched(run, step, since, until)
 
     def _log_hidden_touched(self, run: Run, step: dict[str, Any], since: float, until: float) -> None:

@@ -16,12 +16,12 @@ from typing import Any, NamedTuple, Protocol
 from . import hidden
 from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
-from .boardview import ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, edit_card, edit_text, files_name, full_pile, merging_line, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, seen_of, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .engine_base import BASES, COMMITTED_SECRET, DATA_WAIT, MERGES, MERGING, listed_prs, merge_heads
+from .engine_base import BASES, COMMITTED_SECRET, DATA_WAIT, EDIT_FILE, MERGES, MERGING, REFUSED_EDIT, listed_prs, merge_heads
 from .pipeline import RISKS
 from .where import WHERE
 from .prs import FAILING
@@ -85,6 +85,7 @@ SNOOZE_NOW = "snooze"  # kept on the board: it only writes a file
 CHOOSE_STEP = "choose-step"  # and this one, asked after your change at a gate, which it then sends
 SEND_BACK = "send-back"  # a stop's card opens the card of steps, as drop it opens its own
 CHOOSE_BACK = "choose-back"  # which step the card of steps picked, sent as `retry --to`
+APPLY_EDIT = "apply-edit"
 DROP_IT = "drop-it"
 RENEWED = ("re-review", "new commits")
 LINK_KEYS = {"report": (18, "^R"), "diff": (4, "^D"), "run": (7, "^G")}  # control codes, as a letter or digit would type into your answer
@@ -318,7 +319,11 @@ class Board:
 
     def viewed(self, width: int) -> list[Line]:
         try:
-            return document(self.viewing, Path(self.viewing).read_text(encoding="utf-8", errors="replace"), width)
+            path = Path(self.viewing)
+            if path.name.startswith((Path(EDIT_FILE).stem, REFUSED_EDIT)):  # whole, with nothing hidden: see features/protected_edit.md
+                run = next((r for r in self.runs if path == self.store.files(r) / EDIT_FILE), None)
+                return document(self.viewing, edit_text(path, run.edit_digest if run else ""), width, None)
+            return document(self.viewing, path.read_text(encoding="utf-8", errors="replace"), width)
         except OSError as failed:
             return document(self.viewing, str(failed), width)
 
@@ -329,6 +334,8 @@ class Board:
         if run.current.get("proposals"):
             return "proposals.json", self.engine.proposal(run)
         path = self.step_file(run)
+        if path and run.edit_digest:
+            return path.name, edit_text(path, run.edit_digest)
         return (path.name, path.read_text(encoding="utf-8", errors="replace")) if path else ("", "")
 
     def step_file(self, run: Run) -> Path | None:
@@ -336,7 +343,9 @@ class Board:
         step = run.current
         if step is None:
             return None
-        if step.get("proposals"):
+        if run.edit_digest:
+            path = self.store.files(run) / EDIT_FILE
+        elif step.get("proposals"):
             path = self.store.files(run) / "proposals.json"
         else:
             if step["kind"] == "gate":
@@ -800,6 +809,9 @@ class Board:
     def cards(self, run: Run) -> list[Ask]:
         """One card per decision, each with how it fits in. No brief from the agent means the reason, and the report stays above, because a wall of it here helps nobody."""
         options, typed, command = self.engine.choices(run)
+        if run.edit_digest:  # its digest is in the command, so a draft never fills the card of another diff
+            ask, *lines = edit_card(run)
+            return [Ask(named(run), ask, tuple(lines), (("Drop it", DROP_IT, ""),), typed, f"{APPLY_EDIT} {run.edit_digest}")]
         merge, own = [], options
         if (self.store.files(run) / MERGES).exists():
             count = len(listed_prs(self.store.files(run)))
@@ -1022,7 +1034,7 @@ class Board:
         self.record.card, self.looking = self.clock(), False
         self.asking, self.typed = asking, self.drafts.get(asking.key + asking.command, "")
         self.cursor = len(self.typed)
-        self.choice = len(asking.options) if self.typed or all(command == TALK for _, command, _ in asking.options) else 0  # a talk is offered, never the default
+        self.choice = len(asking.options) if self.typed or asking.command.startswith(APPLY_EDIT) or all(command == TALK for _, command, _ in asking.options) else 0  # a talk is offered, never the default
 
     def insert(self, text: str) -> None:
         if self.asking and not self.asking.typed:
@@ -1052,6 +1064,8 @@ class Board:
         elif key in ENTERS:
             typing = self.choice == len(asking.options)
             command, words = (asking.command, self.typed.strip()) if typing else asking.options[self.choice][1:]
+            if typing and command.startswith(APPLY_EDIT):
+                command, words = (APPLY_EDIT, command.split()[1]) if words.lower() == APPLY else ("retry", words)
             if command == SNOOZE_NOW:
                 self.asking = None
                 self.snooze(self.snoozing, words)
@@ -1070,7 +1084,7 @@ class Board:
             if words or not typing:
                 self.drafts.pop(asking.key + asking.command, None)
                 run = next((r for r in self.runs if named(r) == asking.key), None)
-                wrote = (*asking.wrote, words) if typing else asking.wrote
+                wrote = (*asking.wrote, self.typed.strip()) if typing else asking.wrote
                 if command == "reject" and typing and not self.series and run and (card := self.step_ask(run, words)):
                     self.open_from(asking, card._replace(wrote=wrote), typing, command)  # logged once a step is picked, and so sent
                     return

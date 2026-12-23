@@ -38,7 +38,7 @@ class Skill(unittest.TestCase):
     def test_every_command_the_skill_says_acts_is_refused_but_follow_up(self):
         line = next(l for l in SKILL.read_text().splitlines() if l.startswith("Acts for the person"))
         named = set(re.findall(r"`([a-z-]+)`", line.split(":", 1)[1]))
-        self.assertEqual(named - {"follow-up", "reset-auto", "queue"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups"})  # follow-ups is the lead's, and the skill is not changed here
+        self.assertEqual(named - {"follow-up", "reset-auto", "queue", "apply-edit"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups"})  # follow-ups is the lead's, and the skill is not changed here
         for name in named - {"follow-up"}:
             self.assertTrue(refused(deny(), "Bash", typed(name)), name)
 

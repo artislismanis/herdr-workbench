@@ -437,6 +437,9 @@ FLAGGED_DRIVES = ("pane run", "pane send", "agent prompt", *KEPT_DRIVES)  # refu
 BUILD_DRIVES = ("agent start", "agent prompt")  # how a workstream lead sends a change on
 
 
+APPLY_RULES = tuple(f"Bash({wrap}{name} apply-edit*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS)  # for the Lead tab, where no setting lifts them
+
+
 def _unmarked() -> dict[str, tuple[str, ...]]:
     """Each feature command that isn't marked as reading and has no rule of its own, with the ways one can end."""
     try:
@@ -982,7 +985,7 @@ class Tools:
         settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing), token_env(self.lead_token))
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
-        settings["permissions"]["deny"] = [*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep]
+        settings["permissions"]["deny"] = [*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())]
         settings["hooks"] |= LEAD_HOOK if resume else {}
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}

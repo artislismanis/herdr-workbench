@@ -82,6 +82,8 @@ A file in `features/` can hold any of these names:
 
 `workshop answer`: Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that.
 
+`workshop apply-edit`: Applies the [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md). It works from the board and from your own terminal. A Claude session can't run it.
+
 `workshop resume`: Carries on a stopped run at the same step, with no note.
 
 `workshop retry`: Runs a stopped step again. A note, if you give one, guides it. Where a talk has your yes and the write to the ticket failed, a retry with no note finishes that write from the saved report. With a note, the talk goes on, and nothing is written until your next yes.
