@@ -168,6 +168,12 @@ class Checks(Edits):
         self.ask(edit(gone(".claude/a") + added(".claude/a/b.md", "y") + gone(".claude/b/c.md") + added(".claude/b", "y"), ".claude/a", ".claude/a/b.md", ".claude/b/c.md", ".claude/b"))
         self.assertEqual((self.yes()[0], self.text(".claude/a/b.md"), self.text(".claude/b")), (0, "y\n", "y\n"))
 
+    def test_a_file_with_the_name_of_workshops_own_copy_is_refused(self):
+        spare = ".claude/.settings.json.workshop"
+        self.assertIn(f"`{spare}` is in the way", self.why(edit(added(spare, "one") + diff(SETTINGS, "{}", "[]"), spare, SETTINGS)))
+        self.put(spare, "mine\n")
+        self.assertIn(f"`{spare}` is in the way", self.why(edit(diff(SETTINGS, "{}", "[]"), SETTINGS)))
+
     def test_the_repos_attributes_never_alter_what_is_shown_or_applied(self):
         self.git("config", "filter.x.clean", "grep -v hidden")
         self.put(".gitattributes", ".claude/** filter=x\n.mcp.json text eol=crlf\n")
@@ -460,6 +466,31 @@ class CutOff(Edits):
         self.assertIn(f"`{SETTINGS}` may hold part", self.heard())
         self.assertNotIn("no file changed", self.heard())
 
+    def test_a_copy_that_a_kill_left_is_removed_or_named(self):
+        saved, spare = self.now_run(), self.work / ".claude/.settings.json.workshop"
+        spare.write_text("[")
+        self.engine.answer(self.now_run(), "No")
+        self.assertFalse(spare.exists())
+        self.assertIn("no file changed", self.now_run().edit_told)
+        self.engine.save(saved)
+        spare.mkdir()  # which can't be removed as a file
+        self.engine.answer(self.now_run(), "No")
+        self.assertIn("`.claude/.settings.json.workshop` may hold part", self.now_run().edit_told)
+
+    def test_a_second_yes_that_fails_leaves_no_copy_behind(self):
+        spare, real = self.work / ".claude/.settings.json.workshop", Path.replace
+        spare.write_text("[")
+
+        def full(source, target):
+            if Path(target).name == "new.md":
+                raise OSError("disk full")
+            return real(source, target)
+
+        with mock.patch.object(Path, "replace", full):
+            self.assertIn("disk full", self.command(self.digest)[1])
+        self.assertIn("no file changed", self.now_run().edit_told)
+        self.assertFalse(spare.exists())
+
     def test_a_restart_waits_until_it_is_settled(self):
         with self.assertRaisesRegex(Exception, "half in place"):
             self.engine.start("repo", "DE-1", self.root, "main", self.now_run().pipeline, self.source, restart=True)
@@ -574,6 +605,11 @@ class Card(Edits):
             text = "\n".join(line.text for line in lines)
             self.assertIn("+copied in", text)
             self.assertNotIn("copy from", text)
+
+    def test_settings_too_deep_to_read_still_get_a_card(self):
+        run = self.ask(edit(diff(SETTINGS, "{}", "[" * 200_000), SETTINGS))
+        self.assertEqual(run.status, "waiting")
+        self.assertIn("can't be read as settings", "\n".join(edit_card(run)))
 
     def test_visible_keeps_what_shows(self):
         self.assertEqual(visible("é\t漢\r\n\u202e\ufe0f"), "é\t漢<U+000D>\n<U+202E><U+FE0F>")

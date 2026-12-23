@@ -168,7 +168,7 @@ def edit_card(run: Run) -> list[str]:
     lines.append("A yes also accepts these hooks, which run outside the deny list:" if run.edit_shown["accepts"] else "A yes does not accept these hooks, as the checkout already holds hooks you haven't accepted. The run stops over them next:")
     try:
         return [*lines, *(f"- `{visible(event)}`: `{visible(json.dumps(each, ensure_ascii=False))}`" for event, each in json.loads(hooks).items())]
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return [*lines, f"- `{SHARED_SETTINGS}` can't be read as settings, so look for its hooks in the diff"]
 
 

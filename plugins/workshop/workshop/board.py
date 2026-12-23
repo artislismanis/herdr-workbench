@@ -348,9 +348,9 @@ class Board:
         step = run.current
         if step is None:
             return None
-        if run.edit_digest:
-            path = self.store.files(run) / EDIT_FILE
-        elif step.get("proposals"):
+        if run.edit_digest:  # there or not, as `edit_text` gives the diff a yes writes
+            return self.store.files(run) / EDIT_FILE
+        if step.get("proposals"):
             path = self.store.files(run) / "proposals.json"
         else:
             if step["kind"] == "gate":

@@ -31,9 +31,10 @@ Asking for your yes can't stop every write. An agent runs as you. Where Claude C
 
 If workshop stops partway through the write, the run still waits. The card says the edit may be half in place. Type `apply` again to finish it. No tick does that for you.
 
-- The second yes works from the bytes you saw. Each file must hold its old or its new bytes.
+- The second yes works from the bytes you saw. The board has the diff of those bytes, even if `protected-edit.md` has gone. Each file must hold its old or its new bytes.
 - A note, `retry`, `pass` or a drop writes nothing. The log says which files may hold part of the change. Unless you drop the run, the agent hears it too.
 - Workshop refuses a restart at this point. Finish the edit, send a note or drop the run first.
+- Workshop writes each file as `.<name>.workshop` first, then swaps it in. It removes any such copy that a stop left. The log has the name of any copy it can't remove.
 - Where a write fails, workshop puts the old files back. The agent gets the reason.
 - Where the old files can't go back, the run waits with the reason. Clear the cause and type `apply` again.
 
@@ -67,6 +68,7 @@ Workshop checks it with git and asks no model. A bad diff changes nothing and go
 - It makes a link, or goes through a linked folder.
 - It holds binary content, changes nothing or doesn't fit.
 - Another file is in the way of a new one.
+- A file beside one in the diff has the name `.<name>.workshop`. Workshop needs that name for its own copy.
 - A file has no reason, or the agent left an `ask.md` too.
 - The step is a read-only one.
 

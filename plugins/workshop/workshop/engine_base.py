@@ -223,9 +223,9 @@ def hooks_of(text: str) -> str:
     """The hooks in a settings file, in one fixed form, or "" for none. A file that can't be read stands for itself."""
     try:
         found = json.loads(text).get("hooks")
-    except (ValueError, AttributeError):
+        return json.dumps(found, sort_keys=True) if found else ""
+    except (ValueError, AttributeError, RecursionError):
         return text
-    return json.dumps(found, sort_keys=True) if found else ""
 
 
 def template_headings(work: Path) -> list[str]:

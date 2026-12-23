@@ -121,7 +121,8 @@ def _checked(work: Path, raw: bytes, folder: str) -> Edit:
         files[path] = [old, new]
     stays = [path for path, (_, new) in files.items() if new]
     in_way = {found.relative_to(work).as_posix() for path in stays for found in (*(work / path).rglob("*"), *(work / path).parents) if found.is_file()}
-    if in_way := sorted(in_way - (files.keys() - stays)):
+    spares = {spare for path in touched if (spare := _spare(path)) in touched or os.path.lexists(work / spare)}  # a write removes them
+    if in_way := sorted(in_way - (files.keys() - stays) | spares):
         raise Bad(f"{_named(in_way)} is in the way.")
     return Edit(digest_of(raw), {path: reasons[path] for path in paths}, files)
 
@@ -197,6 +198,22 @@ def _holds(work: Path, path: str, contents: list[Any]) -> bool:
         return False
 
 
+def _spare(path: str) -> str:
+    """Where the new bytes of a file go first, so a stop leaves the old bytes or the new, and never a part."""
+    return Path(path).with_name(f".{Path(path).name}.workshop").as_posix()
+
+
+def _cleared(work: Path, path: str) -> bool:
+    """Removes the spare a killed write left beside this file. False where it's still there."""
+    spare = work / _spare(path)
+    try:
+        if protected(path) and not _linked(work, path):
+            spare.unlink(missing_ok=True)
+    except OSError:
+        pass  # the answer below says so
+    return not os.path.lexists(spare)
+
+
 def _write(work: Path, files: dict[str, list[list[Any]]], side: int) -> None:
     """Every file as it was, with 0, or as the diff leaves it, with 1. Safe to run again from any point."""
     if not work.is_dir():
@@ -206,6 +223,8 @@ def _write(work: Path, files: dict[str, list[list[Any]]], side: int) -> None:
             raise Bad(f"{_named([path])} isn't a protected file")
         if _linked(work, path):
             raise Bad(f"{_named([path])} is a link or sits in a linked folder")
+    if stuck := [_spare(path) for path in files if not _cleared(work, path)]:
+        raise Bad(f"{_named(stuck)} is in the way")
     for file in (work / path for path, sides in files.items() if not sides[side]):  # first, as a file can take the place of a folder
         if file.is_file():
             file.unlink()
@@ -220,9 +239,8 @@ def _write(work: Path, files: dict[str, list[list[Any]]], side: int) -> None:
         file, want = work / path, sides[side]
         if want and _contents(file) != want:
             file.parent.mkdir(parents=True, exist_ok=True)
-            spare = file.with_name(f".{file.name}.workshop")  # so a stop leaves the old bytes or the new, and never a part
+            spare = work / _spare(path)
             try:
-                spare.unlink(missing_ok=True)
                 with spare.open("xb") as to:
                     to.write(base64.b64decode(want[1]))
                 spare.chmod(want[0])
@@ -272,14 +290,16 @@ def _logged(engine: Engine, run: Run) -> bool:
 
 
 def _left(run: Run) -> str:
-    """What a yes that was cut off may have changed, in words, or nothing where every file is as it was."""
+    """What a yes that was cut off may have changed, in words, or nothing where every file is as it was. Removes its spares first."""
     if edit_digest(run.edit_shown) != run.edit_digest:
         return "A protected file"
-    return _named([path for path, (old, _) in run.edit_shown["files"].items() if not _holds(Path(run.worktree), path, old)])
+    work, files = Path(run.worktree), run.edit_shown["files"]
+    spares = [_spare(path) for path in files if not _cleared(work, path)]
+    return _named([*(path for path, (old, _) in files.items() if not _holds(work, path, old)), *spares])
 
 
 def leave(engine: Engine, run: Run) -> str:
-    """The run moves on without a yes to its diff, and nothing is written. Returns what the next agent is told, or nothing where there was no diff."""
+    """The run moves on without a yes to its diff, and no file of the diff is written. Returns what the next agent is told, or nothing where there was no diff."""
     if not run.edit_digest and not engine._edit_file(run).exists():
         return ""
     left = _left(run) if run.edit_digest and run.edit_write else ""
