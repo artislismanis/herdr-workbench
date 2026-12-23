@@ -205,6 +205,16 @@ class Validate(unittest.TestCase):
             "fix-conflict": ("sonnet", "medium", "", False),
         })
 
+    def test_a_shared_agent_takes_no_two_advisors(self):
+        def mine(first, second):
+            keys = {"kind": "agent", "prompt": "implement.md", "verdict": ["DONE"]}
+            return {"name": "mine", "steps": [keys | {"id": "a", "stage": "Build"} | first, keys | {"id": "b", "stage": "Build"} | second]}
+
+        validate(mine({"advisor": "opus"}, {}))
+        for other in ("fable", ""):
+            with self.assertRaisesRegex(PipelineError, "same advisor"):
+                validate(mine({"advisor": "opus"}, {"advisor": other}))
+
     def test_the_solo_pipeline_is_ticket_with_one_opus_agent_planning_and_building(self):
         solo, ticket = load("ticket-solo"), load("ticket")
         self.assertEqual([s["id"] for s in solo["steps"]], [s["id"] for s in ticket["steps"]])

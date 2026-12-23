@@ -25,7 +25,7 @@ from . import autoapprove, features, hidden, scanners, updates
 from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
-from .profiles import table
+from .profiles import preparing, table
 from .pipeline import RISKS, SIZES, EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
@@ -422,7 +422,7 @@ def repo_settings(name: str, path: Path) -> Result:
 def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> Iterator[Result]:
     """That each model a step names is yours to use, and that no step names an advisor."""
     named: dict[str, dict[str, None]] = {}
-    advised: dict[tuple[str, str], None] = {}
+    advised: dict[tuple[str, str], dict[str, None]] = {}
     same: dict[str, None] = {}
     for pipeline in [*loaded, {"name": "workshop", "steps": [RESTACK_STEP, AFTER_MERGE_STEP, LIVE_CHECK_STEP]}]:
         for step in pipeline["steps"]:
@@ -431,13 +431,15 @@ def models(loaded: list[dict[str, Any]], launch: bool, token: str = "") -> Itera
             where = f"{pipeline['name']}.{step['id']}"
             trial = step.get("trial", {}).get("model", "")
             if step.get("advisor"):
-                advised[(f"{where} in cell {pipeline['cell']}" if "cell" in pipeline else where, step["advisor"])] = None
+                repos = advised.setdefault((f"{where} in cell {pipeline['cell']}" if "cell" in pipeline else where, step["advisor"]), {})
+                if "repo" in pipeline:
+                    repos[pipeline["repo"]] = None
             for used_model in (step.get("model"), trial):
                 if used_model:
                     named.setdefault(used_model, {})[where] = None
             if trial and trial.removesuffix("[1m]") == step.get("model", "").removesuffix("[1m]"):
                 same[where] = None
-    yield from (Result(f"advisor {where}", True, note=f"warning: advisor is {advisor}. Claude Code turns the advisor off on 5 January 2027, so take the line out") for where, advisor in advised)
+    yield from (Result(f"advisor {where}", True, note=f"warning: advisor is {advisor}{' in ' if repos else ''}{', '.join(repos)}. Claude Code turns the advisor off on 5 January 2027, so take the setting out") for (where, advisor), repos in advised.items())
     yield from (Result(f"trial {where}", True, note="warning: the trial model is the step's own, so both arms run on it and the trial measures nothing") for where in same)
     if not launch:
         yield Result("models", True, note="not probed under --no-launch")
@@ -813,10 +815,13 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], used: list[dict
     named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
     named += [entry["pipeline"] for entry in repo.get("sources", []) if not bad_sources(name, repo) and "pipeline" in entry]
     results.extend(analysis_connectors(name, repo))
-    found, loaded = pipelines(name, path, named)
-    used += loaded
     shown, cells = table_of or profiles(name, repo, path)
-    used += cells
+    # A run loads these too, whatever the repo's config names.
+    named += ["independent-review", "analysis", "fix-conflict"]
+    if shown.ok:
+        named += [talks for size in SIZES for risk in RISKS if (talks := preparing(repo, size, risk)) != "none"]
+    found, loaded = pipelines(name, path, named)
+    used += [pipeline | {"repo": name} for pipeline in loaded + cells]
     results.extend([found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)])
     results.extend(source_checks(name, repo, jira, missing))
     results.extend(rating_labels_made(name, repo, names or {}, missing))

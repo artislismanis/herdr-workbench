@@ -1393,7 +1393,7 @@ class Models(unittest.TestCase):
             found, _ = self.check(load("mine"), launch=False)
         warned = found["advisor mine.pr-text"]
         self.assertTrue(warned.ok)
-        self.assertEqual(warned.note, "warning: advisor is opus. Claude Code turns the advisor off on 5 January 2027, so take the line out")
+        self.assertEqual(warned.note, "warning: advisor is opus. Claude Code turns the advisor off on 5 January 2027, so take the setting out")
 
     def test_a_replaced_cell_that_names_an_advisor_warns_with_its_cell(self):
         repo = {"profiles": {"S-low": {"step": {"implement": {"advisor": "fable"}}}}}
@@ -1414,6 +1414,22 @@ class Models(unittest.TestCase):
         found, probed = self.check(steps(("a", {"model": "opus", "advisor": "made-up"})), answers={"made-up": ToolError("claude failed: no such model")})
         self.assertNotIn("made-up", probed)
         self.assertTrue(all(r.ok for r in found.values()), found)
+
+    def test_one_line_names_every_repo_that_has_the_advisor(self):
+        mine = steps(("a", {"model": "opus", "advisor": "fable"}))
+        found, _ = self.check(mine | {"repo": "r"}, mine | {"repo": "s"}, launch=False)
+        self.assertIn("advisor is fable in r, s.", found["advisor mine.a"].note)
+
+    def test_the_pipelines_a_run_loads_without_being_named_are_checked(self):
+        folder, checkout = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (checkout / ".git").mkdir()
+        for name in ("mine", "fix-conflict", "other"):
+            (folder / f"{name}.toml").write_text('steps = ["pr-text"]\n\n[step.pr-text]\nadvisor = "opus"\n')
+        repo = {"path": str(checkout), "conflict_pipeline": "other", "profiles": {"S-low": {"prepare": "mine"}}}
+        with mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(folder), "WORKSHOP_REPOS": str(Path(tempfile.mkdtemp()))}), mock.patch("workshop.doctor.unresolved", return_value=[]), mock.patch("workshop.doctor._tools", return_value=[]), mock.patch("workshop.doctor._try", return_value=Result("x", True)):
+            found = {r.name: r for r in doctor({"repos": {"r": repo}}, launch=False)}
+        for name in ("mine", "fix-conflict", "other"):
+            self.assertIn("in r.", found[f"advisor {name}.pr-text"].note)
 
 
 class Preflight(unittest.TestCase):
