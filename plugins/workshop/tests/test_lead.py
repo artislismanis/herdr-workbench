@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fakes import Case  # noqa: E402
 
-from workshop import lead  # noqa: E402
+from workshop import lead, stopcards  # noqa: E402
 from workshop.__main__ import keep  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -265,13 +265,41 @@ class LeadOnStops(Lead):
         self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"].startswith("lead_")], ["lead_retried"])
         self.assertNotIn("intervened", [e["type"] for e in self.engine.store.history()])
 
-    def test_it_retries_a_step_once_a_run(self):
+    def test_it_retries_a_step_once_for_a_reason(self):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
         run = lead.look_stopped(self.engine, self.parked(), {})
         self.tools.statuses["ws-fd420d-de-1"] = "gone"
         run = self.engine.advance(run)
         self.assertEqual(run.status, "parked")
-        run.reason = "tasks ran past its time limit. Look at agent ws-fd420d-de-1."  # a new stop, on the step it already retried
+        run.reason = "Agent ws-c2652c-850-implement-12 has gone, so tasks has no report."  # the same kind of reason, in other words
+        lead.look_stopped(self.engine, run, {})
+        self.assertEqual(len(self.calls), 1)
+        card = stopcards.cards(self.engine, run)[0]
+        self.assertIn("The lead agent retried tasks once, and it stopped again for the same reason.", " ".join(card.context))
+
+    def test_another_reason_on_the_step_gets_its_own_retry(self):
+        self.reply = {"retry": True, "note": "", "why": "Gone."}
+        run = lead.look_stopped(self.engine, self.parked(), {})
+        for reason in ("tasks ran past its time limit.", "tasks ran past its time limit again."):
+            self.engine._park(run, reason)
+            run = lead.look_stopped(self.engine, run, {})
+        self.assertEqual((len(self.calls), run.status), (2, "parked"))
+
+    def test_a_record_with_a_bare_step_gives_no_extra_retry(self):
+        run = self.parked()
+        kept = self.engine.store.files(run) / lead.LEAD
+        for question in (run.reason, "", "tasks broke in a way nobody sorted.", "implement ran past its time limit."):
+            kept.write_text(json.dumps({"question": question, "retried": ["tasks"]}), encoding="utf-8")
+            lead.look_stopped(self.engine, run, {})
+            lead.write(self.engine.store.files(run), {"question": "tasks ran past its time limit."})
+            lead.look_stopped(self.engine, run, {})
+        self.assertEqual(self.calls, [])
+
+    def test_the_same_words_at_a_new_stop_hide_the_old_reading(self):
+        self.reply = {"retry": False, "note": "", "why": "The same test fails each time."}
+        run = lead.look_stopped(self.engine, self.parked(), {})
+        self.engine._park(run, run.reason)
+        self.assertEqual(lead.suggestion(self.engine, run), "")
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(len(self.calls), 1)
 
@@ -315,11 +343,13 @@ class LeadOnStops(Lead):
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
 
-    def test_stops_share_the_daily_cap(self):
+    def test_stops_have_a_daily_cap_of_their_own(self):
         run = self.parked()
-        self.engine.store.event(run, "spent", step="lead", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
+        self.engine.store.event(run, "spent", step="lead-stops", usd=5.0, turns=1, model="m", tokens_in=1, tokens_out=1, minutes=0.1)
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(self.calls, [])
+        lead.look_stopped(self.engine, run, {"stops_usd": 6})
+        self.assertEqual(len(self.calls), 1)
 
     def test_a_reply_it_cant_read_leaves_the_stop_with_you(self):
         self.reply = ["not", "an", "object"]

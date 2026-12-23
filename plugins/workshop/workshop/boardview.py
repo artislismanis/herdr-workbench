@@ -357,7 +357,7 @@ def lead_view(events: list[dict[str, Any]], now: float, width: int) -> list[Line
     """What the lead agent did this week: the questions it answered from your decisions, the stops it retried, and those it left you."""
     recent = lambda e, days: now - stamp(e["at"]) < days * 86400  # noqa: E731
     week = [e for e in events if e["type"] in ("lead_answered", "lead_retried", "lead_left") and recent(e, 7)]
-    today = sum(e.get("usd", 0) for e in events if e["type"] == "spent" and e.get("step") == "lead" and recent(e, 1))
+    today = sum(e.get("usd", 0) for e in events if e["type"] == "spent" and e.get("step") in ("lead", "lead-stops") and recent(e, 1))
     if not week and not today:
         return []
     answered, retried = (sum(e["type"] == kind for e in week) for kind in ("lead_answered", "lead_retried"))
