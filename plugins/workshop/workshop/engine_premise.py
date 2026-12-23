@@ -117,7 +117,7 @@ class Premise:
             report.unlink(missing_ok=True)  # only the fix's own report ends the round
             run.started_at = self.clock()
             held = self.store.files(run) / f"held-{key}.md"
-            self.tools.prompt(run.step_agent or run.agent, f"Workshop checked your premise against the output and it holds. Fix it on that premise, following `{held}`, and write `{report}`.")
+            self._new_turn(run, run.step_agent or run.agent, f"Workshop checked your premise against the output and it holds. Fix it on that premise, following `{held}`, and write `{report}`.")
             return True
         if len(output) > SHOWN:  # the command is at the start, and the failure at the end
             output = f"{output[:500]}\n[cut]\n{output[500 - SHOWN:]}"

@@ -1,4 +1,5 @@
 import isolation  # noqa: F401
+import ast
 import json
 import os
 import re
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from workshop import launch, lead, learn, profiles, transcripts  # noqa: E402
 from workshop.card import parse  # noqa: E402
 from workshop.engine_base import MERGE_HEADS, MERGES  # noqa: E402
+from workshop.engine_reviews import blocking_ids  # noqa: E402
 from workshop.merging import merge_listed  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.pipeline import prompt_text  # noqa: E402
@@ -240,10 +242,87 @@ class Review(Case):
         folder.rename(folder.with_name("read"))
         planted.rename(folder)
         run = self.engine.retry(run, "the gross one")
-        self.tools.statuses[run.step_agent] = "idle"
-        run = self.engine.advance(run)
+        run = self.report(run, CLEAN)
         self.assertFalse(run.offered)
         self.assertIn("isn't the one the run started with", run.reason)
+
+    def asked(self, text):
+        """A review that wrote `text`, asked a question and ended its turn."""
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        (self.engine.store.files(run) / "ask.md").write_text("Ask: Which total?\nWhy now: It shows.\nOption 1: The gross one. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        run = self.report(run, text)
+        self.assertEqual(run.status, "waiting")
+        return run
+
+    def test_a_report_planted_between_two_turns_is_never_taken(self):
+        ways = {
+            "retry": lambda run: self.engine.retry(run, "the gross one"),
+            "answer": lambda run: self.engine.answer(run, "the gross one"),
+            "lead": lambda run: self.engine.answer(run, "the gross one", who="The lead agent", person=False),
+        }
+        for name, way in ways.items():
+            with self.subTest(name):
+                self.setUp()
+                run = self.asked(BLOCKED)
+                report = self.engine.store.files(run) / "independent-review.md"
+                report.write_text(CLEAN, encoding="utf-8")
+                run = way(run)
+                self.assertIn("Workshop set your report aside as", self.tools.prompts[-1][1])
+                self.tools.statuses[run.step_agent] = "idle"  # it replies and leaves the file alone
+                run = self.engine.advance(run)
+                self.assertEqual((run.status, run.offered), ("parked", False))
+                self.assertIn("finished without writing independent-review.md", run.reason)
+
+    def test_a_reviewer_sent_back_to_its_report_writes_it_again(self):
+        self.draft()
+        self.tick()
+        (run,) = self.reviews()
+        run = self.report(run, CLEAN.replace("VERDICT: PASS", ""))
+        report = self.engine.store.files(run) / "independent-review.md"
+        self.assertFalse(report.exists())
+        self.assertIn(f"Write `{report}` again in full", self.tools.prompts[-1][1])
+        self.assertTrue(self.report(run, CLEAN).offered)
+
+    def test_a_reviewers_report_is_read_for_a_verdict_in_one_place(self):
+        package = Path(__file__).resolve().parents[1] / "workshop"
+        readers, named, senders = set(), set(), set()
+        for path in package.rglob("*.py"):
+            for function in (n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8"))) if isinstance(n, ast.FunctionDef)):
+                where = f"{path.stem}.{function.name}"
+                nodes = list(ast.walk(function))
+                routed = {id(n) for call in nodes if isinstance(call, ast.Call) and getattr(call.func, "attr", "") == "_new_turn" for argument in call.args for n in ast.walk(argument)}
+                for node in nodes:
+                    if isinstance(node, ast.Constant) and node.value == "independent-review.md":
+                        named.add(where)
+                    if not isinstance(node, ast.Attribute):
+                        continue
+                    if node.attr == "reviewer_report":
+                        readers.add(where)
+                    if node.attr in ("prompt", "tell", "nudge") and getattr(node.value, "attr", "") == "tools" and id(node) not in routed:
+                        senders.add(where)
+        self.assertEqual(readers, {"engine_reviews._finish_independent", "engine_reviews._finish_check", "engine_reviews.end_if_merged", "tick.start_reviews"})
+        self.assertEqual(named, set())  # the path comes from the step, so no code builds its own
+        # A new turn sets the report aside, as `_prompt_agent` does itself. A self-review is the builder's.
+        self.assertEqual(senders, {"engine_steps._new_turn", "engine_steps._prompt_agent", "engine_steps._brief_lead"})
+
+        opened, real = set(), Path.open
+
+        def spy(file, mode="r", *args, **kwargs):
+            if file.name == "independent-review.md" and file.parent != package / "prompts" and "r" in mode:
+                frame = sys._getframe(1)
+                while frame and Path(frame.f_code.co_filename).parent != package:
+                    frame = frame.f_back
+                if frame:
+                    opened.add(frame.f_code.co_name)
+            return real(file, mode, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", spy):
+            self.review(BLOCKED)
+            self.tick()
+        # The others read it to learn whether the turn wrote a verdict, and act on none.
+        self.assertEqual(opened, {"reviewer_report", "_agreed", "_agent_finished", "_verdict_missing"})
 
     def test_the_folder_is_noted_only_where_an_agent_is_given_work(self):
         package = Path(__file__).resolve().parents[1] / "workshop"
@@ -313,7 +392,7 @@ class Review(Case):
     def test_a_pass_with_a_blocking_finding_is_not_offered(self):
         run = self.review(BLOCKED.replace("CHANGES_NEEDED", "PASS"))
         self.assertFalse(run.offered)
-        self.assertEqual(self.engine.blocking(run), ["F1"])
+        self.assertEqual(blocking_ids(self.engine.reviewer_report(run)[0]), ["F1"])
 
     def test_the_lead_agent_never_answers_the_offer(self):
         run = self.review(CLEAN)

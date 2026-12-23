@@ -66,7 +66,7 @@ def deliver(engine: Engine, run: Run, step: dict[str, Any]) -> None:
     try:
         if engine.tools.agent_status(agent) != "working":
             return
-        engine.tools.tell(agent, text)
+        engine._new_turn(run, agent, text, engine.tools.tell)
     except ToolError as failed:
         engine.store.event(run, "check_failed", reason=f"note to {agent}: {failed}")
         return

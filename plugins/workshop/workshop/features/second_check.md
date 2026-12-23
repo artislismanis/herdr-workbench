@@ -52,6 +52,10 @@ A link could hand workshop an older file, so it refuses a report or run folder t
 
 A stopped check records no verdict. All of this goes for an independent review too. A change after its verdict was taken starts no reply run.
 
+Workshop can give a reviewer or checker a new turn in the same step. It sets the report aside first, so an older one never counts.
+
+A merge does not skip this guard for an independent review. [The path of a ticket](../../../../docs/reference/workflow.md) says when you get a card.
+
 ### What gets past
 
 The rules match the text of a command. A change made during the turn passes the time check, and so does a faked transcript. A script can also swap the folder away and back while workshop reads the report. These get past the rules:
@@ -63,6 +67,11 @@ The rules match the text of a command. A change made during the turn passes the 
 - A builder that herdr resumes during an independent review. The two share one local settings file.
 
 The rules also refuse some harmless commands. One is a copy out of the folder. Another has `>` ahead of `--check-` or `--rev-`.
+
+A planted report can also pass where setting it aside does not help:
+
+- You type in the pane of the reviewer. Workshop sets nothing aside for that turn.
+- The reviewer copies the old report back.
 
 ### What it does to the merge
 

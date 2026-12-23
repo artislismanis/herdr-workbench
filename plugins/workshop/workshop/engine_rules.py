@@ -85,7 +85,8 @@ class Rules:
     def _nudge(self, run: Run, step: dict[str, Any], rule: Rule, reason: str) -> None:
         """The same agent, in the same turn: Escape ends the frozen turn, and it carries on from what it has read."""
         agent = run.step_agent or run.agent
-        self.tools.nudge(agent, run.step_pane if run.step_agent else run.pane, NUDGE)
+        pane = run.step_pane if run.step_agent else run.pane
+        self._new_turn(run, agent, NUDGE, lambda name, text: self.tools.nudge(name, pane, text))
         if not step.get("interactive"):
             self._log_spent(run, step)
             run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again
