@@ -218,6 +218,19 @@ class Isolation(unittest.TestCase):
         self.assertEqual(got.stdout.strip(), str(tests.parent / "workshop" / "__init__.py"), got.stderr)
 
     def test_every_test_module_imports_isolation_first(self):
+        bad = []
         for module in sorted(Path(__file__).parent.glob("test_*.py")):
-            first = next(line for line in module.read_text(encoding="utf-8").splitlines() if line.startswith(("import ", "from ")))
-            self.assertEqual(first, "import isolation  # noqa: F401", module.name)
+            first = next((line for line in module.read_text(encoding="utf-8").splitlines() if line.startswith(("import ", "from "))), None)
+            if first != "import isolation  # noqa: F401":
+                bad.append(module.name)
+        self.assertEqual(bad, [], f"import isolation first in: {', '.join(bad)}")
+
+    def test_the_import_check_names_every_bad_file(self):
+        folder = Path(tempfile.mkdtemp())
+        bad = [folder / "test_late.py", folder / "test_none.py"]
+        bad[0].write_text("import os\nimport isolation  # noqa: F401\n")
+        bad[1].write_text("x = 1\n")
+        with mock.patch.object(Path, "glob", return_value=bad), self.assertRaises(AssertionError) as raised:
+            self.test_every_test_module_imports_isolation_first()
+        for module in bad:
+            self.assertIn(module.name, str(raised.exception))

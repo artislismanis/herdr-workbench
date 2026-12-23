@@ -156,8 +156,9 @@ class Rendered(unittest.TestCase):
                     files = engine.store.files(run)
                     (files / RECORD).write_text(json.dumps({"F1": {"test": "test_it", "files": {"tests/test_it.py": ""}}}), encoding="utf-8")
                     run.sent_back = "ai-review"
-                    engine._prompt_agent(run, run.current)
-                    told = "\n\n" + contract_text("fix-finding-tests.md").strip().replace("{list}", f"- F1: put `/case/run/{COPIES}/F1/tests/test_it.py` at `tests/test_it.py`, and make `TEST=test_it` pass.")
+                    with mock.patch.object(engine, "_shown_test", return_value="pytest"):  # a command on the run would change more than what's told
+                        engine._prompt_agent(run, run.current)
+                    told = "\n\n" + contract_text("fix-finding-tests.md").strip().replace("{test}", "pytest").replace("{list}", f"- F1: put `/case/run/{COPIES}/F1/tests/test_it.py` at `tests/test_it.py`, and make `TEST=test_it` pass.")
                     gathered = {"told": told, "values": {"{sender}": "ai-review"}}
                 ours = render.render("implement", Path("/case/run"), "base123", run.branch, pipeline, **gathered)
                 self.same(engine, run, "implement", ours)

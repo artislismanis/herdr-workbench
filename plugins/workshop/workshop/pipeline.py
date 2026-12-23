@@ -31,7 +31,7 @@ ACTING = {
     "workstream": (" on*", " off*", " open*"),
     "cause": " * *",
 }
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "soft_minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -270,8 +270,9 @@ def validate(raw: Any) -> dict[str, Any]:
             _check_prompt(where, step["prompt"])
             if "again" in step:
                 _check_prompt(where, step["again"])
-            if "minutes" in step and not whole(step["minutes"], 1):
-                raise PipelineError(f"{where}: minutes must be 1 or more")
+            for key in ("minutes", "soft_minutes"):
+                if key in step and not whole(step[key], 1):
+                    raise PipelineError(f"{where}: {key} must be 1 or more")
             if not re.fullmatch(r"[a-z0-9-]+\.[a-z]+", step.get("output", "report.md")):
                 raise PipelineError(f"{where}: output is a plain file name, like spec.md")
             if step.get("publish", "pr") not in PUBLISH:
