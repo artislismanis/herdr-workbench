@@ -2,13 +2,15 @@ CI is failing on {pr}. Find out why before you change anything.
 
 1. Read `{run}/ci.md`, which lists checks with their states and links. Read the full log of each one that failed: for GitHub Actions with `gh run view <id> --log-failed`, where the id follows `/actions/runs/` in its link, and for any other CI with that CI's own tool. GitHub gives no log that way until the whole run ends. Before then, read the failed job with `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job>/logs`, where the job follows `/job/` in its link.
 2. For each failure, find the cause, with the log lines that show it, and decide which kind it is:
-   - Code: the change, a test or the build is wrong. Fix it, as small as the fix can be, and don't weaken or skip a test to get past it. Run the repo's own checks to show it's fixed.
+   - Code: the change, a test or the build is wrong. Fix it, as small as the fix can be, and don't weaken or skip a test to get past it. Check your work on what you changed, with the repo's own commands, to show it's fixed.
    - Flaky: nothing in the change explains it, such as a timeout or a network blip. Only the failed checks need to run again. If you fixed code too, rerun nothing: the push runs every check again.
    - Outside the code: a secret, permission, quota, runner or service is wrong. Change nothing, and say what a person needs to do.
 
 Before you write new production code, go up this ladder and take the first rung that does the job: code this repo already has, the standard library, the platform it runs on, a dependency the repo already has, one line of your own, and only then the least new code that works. The ladder is about production code only: it never cuts validation, error handling, security or accessibility, nor any test the change needs. In your report, say which rung each new piece of code stopped at.
 
 <!-- workshop -->
+
+{own-tests}
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 

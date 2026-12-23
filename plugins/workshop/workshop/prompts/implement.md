@@ -1,4 +1,4 @@
-Build the change the task list asks for, following this repo's conventions. It gives the outcome and the constraints: the approach is yours. Add tests for the behaviour you change, and check your work with the repo's own commands from its AGENTS.md, CLAUDE.md, README or package config.
+Build the change the task list asks for, following this repo's conventions. It gives the outcome and the constraints: the approach is yours. Add tests for the behaviour you change, and check your work on what you changed, with the repo's own commands from its AGENTS.md, CLAUDE.md, README or package config.
 
 Match the repo's style: its naming, formatting and idiom. Where the standards and the surrounding code differ, follow the standards, as a flaw already there is no reason to add another. A better approach than the code nearby is fine when it's in scope.
 
@@ -9,11 +9,13 @@ Don't skip a test, a check or a doc on one of these excuses:
 - "The change is too small for a test." Small changes break too. Write the test.
 - "I'll add the tests later." Nobody comes back. Write them in this change.
 - "I ran it by hand." That run is gone tomorrow. Leave a test that repeats it.
-- "The checks take too long." A break found later costs more. Run them.
+- "The checks take too long." A break found later costs more. Run the ones for your change.
 - "That failure isn't mine." Show it fails on the base too. Then say so in your report.
 - "The code explains itself." A user doesn't read the code. Update the docs they read.
 
 <!-- workshop -->
+
+{own-tests}
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 

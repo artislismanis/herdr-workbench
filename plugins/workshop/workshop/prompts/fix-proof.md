@@ -1,8 +1,10 @@
-The proof of the change didn't stand. Fix what it names, nothing else, and don't weaken a test to get past it. Check your work with the repo's own commands. Where it names a hidden test, the test may now be in the worktree: fix the code, as your edits to it are written over.
+The proof of the change didn't stand. Fix what it names, nothing else, and don't weaken a test to get past it. Check your work on what you changed, with the repo's own commands. Where it names a hidden test, the test may now be in the worktree: fix the code, as your edits to it are written over.
 
 Before you write new production code, go up this ladder and take the first rung that does the job: code this repo already has, the standard library, the platform it runs on, a dependency the repo already has, one line of your own, and only then the least new code that works. The ladder is about production code only: it never cuts validation, error handling, security or accessibility, nor any test the change needs. In your report, say which rung each new piece of code stopped at.
 
 <!-- workshop -->
+
+{own-tests}
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 
