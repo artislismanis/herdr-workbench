@@ -504,16 +504,27 @@ def _checks_over(state: Path) -> set[str]:
     return {name for name, run in runs.items() if run.landed and (f"{run.repo}--{run.check_of}" in over if run.check_of else run.pr in prs_over)}
 
 
+def _short_paths(folder: Path) -> list[str]:
+    """Any command that gives a folder by a path from the home folder, or by a relative one from any folder above it."""
+    home = Path.home()
+    starts = ("~", "$HOME", "${HOME}", '$HOME"', '${HOME}"') if folder.is_relative_to(home) else ()
+    return [
+        *(f"Bash(*{start}/{folder.relative_to(home)}*)" for start in starts),
+        *(f"Bash(*{before}{folder.relative_to(above)}*)" for above in folder.parents for before in ("./", " ", ">", "=", '"', "'")),
+    ]
+
+
 def _folder_rules(folder: Path, own: Path) -> list[str]:
     """One run folder, by name, for an agent whose own is `own`. Where that name ends the agent's own or is the same in another state folder, the rules say where it starts."""
-    under, starts = f"/{folder.name}/", [" *"]
+    under, starts, short = f"/{folder.name}/", [" *"], []
     if folder.name == own.name:
-        under, starts = f"{folder}/", [f" *{folder.parent}/"]
+        under, starts, short = f"{folder}/", [f" *{folder.parent}/"], _short_paths(folder)
     elif own.name.endswith(folder.name):
         starts = ["*/", "* ", '*"', "*'"]
     return [
         f"Edit(/{folder}/**)",
         *_check_bash(under),
+        *short,
         *(f"Bash({verb}{start}{folder.name}{end})" for verb in ("rm", "mv") for start in starts for end in ("", '"', "'", " *")),
     ]
 

@@ -93,6 +93,10 @@ The rules match the text of a command. A change made during the turn passes the 
 
 The rules also refuse some harmless commands. One is a copy out of the folder. Another has `>` ahead of `--check-` or `--rev-`. A checker is also refused `env A=1 pytest high x`, as `high` ends in `gh`.
 
+Inside a live check, a checker can share its folder name with a check outside. The rules then refuse that checker any command with a short path to the outside folder, even a read. A short path starts with `~` or `$HOME`, or is relative.
+
+A relative path that gives the shared name is refused for its own folder too. Full paths work for both, to read the outside folder and to write its own.
+
 A planted report can also pass where setting it aside does not help:
 
 - You type in the pane of the reviewer. Workshop sets nothing aside for that turn.

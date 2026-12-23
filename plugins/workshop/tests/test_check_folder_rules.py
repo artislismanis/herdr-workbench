@@ -237,12 +237,16 @@ class Folders(unittest.TestCase):
             self.check = self.checked("DE-1", {"status": "running"})
             for settings in self.checker():
                 self.assertFalse(cant_edit(settings, self.check / "check.md"))
-                for command in writes(self.check / "check.md"):
+                for command in (*writes(self.check / "check.md"), "echo x > ../check.md", "cp a.txt ../check.md"):
                     if not command.startswith(("rm", "mv")):  # refused on all of live-checks, whoever asks
                         self.assertFalse(refused(settings, command), command)
                 self.assertTrue(cant_edit(settings, outside / "check.md"))
-                for command in (f"echo x > {outside}/check.md", f"rm -rf {outside}"):
-                    self.assertTrue(refused(settings, command), command)
+                up = os.path.relpath(outside, self.check / "checkout")
+                homes = [f"{home}/{outside.relative_to(Path.home())}" for home in ("~", "$HOME", "${HOME}", '"$HOME"', '"${HOME}"')]
+                relative = [up, up.replace("runs/", "../workshop/runs/"), up.replace("runs/", "../../state/workshop/runs/"), f"./{outside.name}", outside.name, f"runs/{outside.name}"]
+                for path in (outside, *homes, *relative):
+                    for command in (*writes(f"{path}/check.md"), f"echo x >{path}/check.md", f"dd if=x of={path}/check.md", f"rm -rf {path}", f"mv {path} /tmp/x"):
+                        self.assertTrue(refused(settings, command), command)
 
     def test_a_reviewer_writes_its_own_folder_after_a_builder_that_was_refused_it_by_name(self):
         builder = self.record("check-5", pr="u/9")
