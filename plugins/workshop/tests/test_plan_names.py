@@ -79,6 +79,9 @@ class AfterAPart(unittest.TestCase):
     def test_a_doubtful_word_stays_on_the_list(self):
         self.assertEqual(listed(["src/a.py#two Makefile"]), ["src/a.py", "Makefile"])
 
+    def test_the_mark_of_a_new_field_stays_on_a_well_formed_part_alone(self):
+        self.assertEqual(listed(["`s.py#Run.a+`, s.py#+ s.py#Run.b++ s.go#Run.c+ d+/e+"]), ["s.py#Run.a+", "s.py", "s.py", "s.go", "d+/e+"])
+
     def test_a_quoted_key_with_no_folder_keeps_its_file(self):
         for name in ("a.py", "a.go"):
             with self.subTest(name=name):
@@ -127,31 +130,39 @@ class CheckedNames(Case):
     def test_names_that_are_in_the_file_still_go_on(self):
         self.assertEqual(self.waits("src/a.py#one", "src/a.py#two src/a.py#Board.draw src/a.py#EVENTS.x"), "")
 
-    def test_plans_that_add_to_one_class_or_dict_go_on_unless_the_name_is_the_same(self):
+    def test_plans_that_mark_what_they_add_to_one_class_or_dict_go_on_unless_the_name_is_the_same(self):
         code = "class Run:\n    a: int = 0\n\n    def f(self):\n        pass\n\n\nEVENTS = {\n    \"x\": 1,\n}\n\n\ndef one():\n    pass\n"
         for theirs, ours, shares in (
-            ("s.py#Run.b", "s.py#Run.c", ""),
-            ("s.py#Run.b", "s.py#Run", ""),
-            ("s.py#EVENTS.y", "s.py#EVENTS.z", ""),
-            ("s.py#EVENTS.y", "s.py#EVENTS.x", ""),
-            ("s.py#Run.b", "s.py#Run.b", "s.py#Run.b"),
-            ("s.py#EVENTS.y", "s.py#EVENTS.y", "s.py#EVENTS.y"),
-            ("s.py#Run", "s.py#Run.b", "s.py#Run"),
-            ("s.py#EVENTS", "s.py#EVENTS.y", "s.py#EVENTS"),
-            ("s.py#Run.b s.py#one", "s.py#Run s.py#one", "s.py#one"),
-            ("s.py#Run.a", "s.py#one", "s.py#one"),
-            ("s.py#one.b", "s.py#Run", "s.py#Run"),
-            ("s.py#Gone.b", "s.py#Run", "s.py#Run"),
-            ("s.py#Run.b.c", "s.py#one", "s.py#one"),
+            ("s.py#Run.b+", "s.py#Run.c+", ""),
+            ("s.py#Run.b+", "s.py#Run", ""),
+            ("s.py#EVENTS.y+", "s.py#EVENTS.z+", ""),
+            ("s.py#EVENTS.y+", "s.py#EVENTS.x", ""),
+            ("s.py#Run.b+", "s.py#Run.b+", "s.py#Run.b"),
+            ("s.py#EVENTS.y+", "s.py#EVENTS.y+", "s.py#EVENTS.y"),
+            ("s.py#Run", "s.py#Run.b+", "s.py#Run"),
+            ("s.py#EVENTS", "s.py#EVENTS.y+", "s.py#EVENTS"),
+            ("s.py#Run.b+ s.py#one", "s.py#Run s.py#one", "s.py#one"),
+            ("s.py#Run.b", "s.py#Run", "s.py#Run"),
+            ("s.py#Run.g", "s.py#Run.f", "s.py#Run.f"),
+            ("s.py#EVENTS.y", "s.py#EVENTS.x", "s.py#EVENTS.x"),
+            ("s.py#one", "s.py#Run.b", "s.py#one"),
+            ("s.py#EVENTS.x+", "s.py#EVENTS", "s.py#EVENTS.x"),
+            ("s.py#Run.f+", "s.py#Run", "s.py#Run.f"),
+            ("s.py#Run.a+", "s.py#one", "s.py#one"),
+            ("s.py#one.b+", "s.py#Run", "s.py#Run"),
+            ("s.py#Gone.b+", "s.py#Run", "s.py#Run"),
+            ("s.py#Run.b.c+", "s.py#one", "s.py#one"),
+            ("s.py#two+", "s.py#one", "s.py#one"),
+            ("s.py#Run.b++", "s.py#one", "s.py#one"),
         ):
             with self.subTest(theirs=theirs, ours=ours):
                 run = self.start()
                 work = Path(run.worktree)
                 repo(work, {"s.py": code}, {"s.py": code})
-                self.engine.store.save(Run("repo", "DE-0", "/x", "main", {"name": "ticket", "steps": []}, files_planned=self.tools.planned_parts(work, theirs.split()), files_at=500.0, begun=500.0))
+                self.engine.store.save(Run("repo", "DE-0", "/x", "main", {"name": "ticket", "steps": []}, files_planned=self.tools.planned_parts(work, listed([theirs])), files_at=500.0, begun=500.0))
                 run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"FILES: {ours}\nVERDICT: READY\n")
-                self.assertEqual(run.reason, shares and f"Waits for DE-0, which plans to change `{shares}` too, until its PR opens.")
                 self.engine.store.path("repo", "DE-1").unlink()
+                self.assertEqual(run.reason, shares and f"Waits for DE-0, which plans to change `{shares}` too, until its PR opens.")
 
     def test_a_reader_that_fails_holds_the_file_and_is_logged(self):
         def fails(work, planned):

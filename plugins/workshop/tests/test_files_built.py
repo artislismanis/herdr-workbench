@@ -57,15 +57,16 @@ class BuiltParts(Case):
         added, row = (FIELD, FIELD + "    new: int = 0\n"), (ROW, ROW + "    \"new\": 3,\n")
         for edits, planned, part in (
             ([added], "s.py#Run", ""),
-            ([added], "s.py#Run.mine", ""),
+            ([added], "s.py#Run.mine+", ""),
             ([row], "s.py#EVENTS", ""),
-            ([row], "s.py#EVENTS.mine", ""),
-            ([added], "s.py#Run.new", "s.py#Run.new"),
-            ([row], "s.py#EVENTS.new", "s.py#EVENTS.new"),
+            ([row], "s.py#EVENTS.mine+", ""),
+            ([added], "s.py#Run.new+", "s.py#Run.new"),
+            ([row], "s.py#EVENTS.new+", "s.py#EVENTS.new"),
+            ([added], "s.py#Run.mine", "s.py#Run.new"),
             ([added, ("a: int = 0", "a: int = 1")], "s.py#Run", "s.py#Run"),
-            ([added, ("a: int = 0", "a: int = 1")], "s.py#Run.mine", "s.py#Run"),
-            ([("    a: int", "    c: int")], "s.py#Run.mine", "s.py#Run"),
-            ([(FIELD, "")], "s.py#Run.mine", "s.py#Run"),
+            ([added, ("a: int = 0", "a: int = 1")], "s.py#Run.mine+", "s.py#Run"),
+            ([("    a: int", "    c: int")], "s.py#Run.mine+", "s.py#Run"),
+            ([(FIELD, "")], "s.py#Run.mine+", "s.py#Run"),
             ([row, ("\"x\": 1", "\"x\": 9")], "s.py#EVENTS.x", "s.py#EVENTS.x"),
             ([row, ("\"x\": 1", "\"x\": 9")], "s.py#EVENTS", "s.py#EVENTS.x"),
             ([(ROW, "")], "s.py#EVENTS.y", "s.py#EVENTS.y"),
@@ -81,10 +82,10 @@ class BuiltParts(Case):
                 run = self.start()
                 repo(Path(run.worktree), {"s.py": CODE}, {"s.py": CODE})
                 run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"FILES: {planned}\nVERDICT: READY\n")
-                self.assertEqual(run.reason, part and f"Waits for DE-0, which has changed `{part}` too, until its PR merges.")
                 self.engine.store.path("repo", "DE-1").unlink()
                 shutil.rmtree(Path(self.root) / "other")
                 (self.engine.store.root / "built_parts.json").unlink()
+                self.assertEqual(run.reason, part and f"Waits for DE-0, which has changed `{part}` too, until its PR merges.")
 
     def test_a_run_that_has_not_left_implement_counts_by_its_plan(self):
         self.other(step=1)

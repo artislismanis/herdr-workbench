@@ -191,7 +191,7 @@ def spans_of(tree: pack.Tree, path: str, before: dict[str, set[str]]) -> tuple[l
 def planned_parts(work: Path, planned: list[str]) -> list[str]:
     """The planned list, with the bare path where a part's name is not in its file, or the file is shell that is not plain.
 
-    A name that would be new in a class or top-level dict is marked `NEW` instead. A field the class has already gives the bare path.
+    A name the plan marks `NEW` keeps the mark where it would be new in a class or top-level dict. Else it counts as if it had none.
     """
     tree = pack.Tree(work, "HEAD", (), time.monotonic() + pack.SECONDS)
     names: dict[str, set[str]] = {}
@@ -200,14 +200,14 @@ def planned_parts(work: Path, planned: list[str]) -> list[str]:
     def held(entry: str) -> str:
         if not (found := NAMED_PART.fullmatch(entry)):
             return entry
-        path, name = found.groups()
+        path, name = found[1], found[2].removesuffix(NEW)
         if path not in names:
             read = None if path.lower().endswith(SHELL) and not plain_shell(tree, path) else spans_of(tree, path, {})
             names[path] = {span[2] for span in read[1]} if read else set()
             inside[path] = python_names(tree, path) if read else {}
-        if name in names[path]:
+        if name != found[2] and is_new(name, inside[path]):
             return entry
-        return entry + NEW if is_new(name, inside[path]) else bare(entry)
+        return unmarked(entry) if name in names[path] else path
 
     return [held(entry) for entry in planned]
 
