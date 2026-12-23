@@ -501,6 +501,14 @@ class Restacked(Case):
         self.moved()
         self.assertIn(told, self.sent("implement"))
 
+    def test_what_became_of_a_protected_diff_is_still_told_after_restack(self):
+        self.sent_back(held="usage")
+        self.run.edit_told = "The diff was not applied."
+        self.engine.throttle.held = ""
+        self.run = self.engine.advance(self.run)
+        self.moved()
+        self.assertIn("The diff was not applied.", self.sent("implement"))
+
     def test_the_saved_prompt_waits_until_restack_is_done(self):
         self.sent_back(held="usage")
         self.assertEqual((self.count("restack"), self.saved()), (0, self.SAVED))

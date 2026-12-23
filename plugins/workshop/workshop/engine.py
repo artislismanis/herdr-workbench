@@ -79,6 +79,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         reason = "" if override else source.guard(key, below) if below else source.guard(key)  # type: ignore[call-arg]  # only ticket sources stack
         if reason:
             raise Park(f"{key}: {reason}")
+        if restart and self.store.exists(repo, key):
+            mid = self.store.load(repo, key)
+            if mid.edit_digest and mid.edit_write:
+                raise Park(f"{key} was cut off as it applied the diff you said yes to, so that edit may be half in place. Run `workshop apply-edit {repo}/{key}` to finish it, send a note, or drop the run first.")
         if restart and self.store.exists(repo, key) and (left := self.store.load(repo, key)).proof_laid:
             self._restore_proof(left)  # the new run keeps the worktree
         for name in prompts_of(pipeline):  # before the claim, so a missing prompt costs nothing
