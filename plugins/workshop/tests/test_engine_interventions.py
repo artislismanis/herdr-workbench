@@ -245,8 +245,9 @@ class Interventions(Case):
         again = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
         self.assertIn(run.step_pane, self.tools.closed)
         self.assertNotIn(again.step_pane, (run.step_pane,))
-        for gone in ("ask.md", "tasks.md", "hidden-tests"):
+        for gone in ("ask.md", "tasks.md", "hidden-tests/manifest.json"):
             self.assertFalse((self.kept() / gone).exists(), gone)
+        self.assertTrue((self.kept() / "hidden-tests" / "earlier" / "1" / "manifest.json").exists())
         self.assertTrue((self.kept() / "tasks-1.md").exists())
         self.assertTrue((self.kept() / "answers.md").exists())
         self.assertEqual((again.status, again.current["id"]), ("running", "tasks"))

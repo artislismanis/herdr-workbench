@@ -141,7 +141,7 @@ class Interventions:
             self._keep_earlier(report)
             for suffix in (".exit", ".preflight"):
                 report.with_suffix(suffix).unlink(missing_ok=True)
-        self._keep_earlier(files / hidden.FOLDER)
+        hidden.set_aside(files / hidden.FOLDER)
 
     def _retire_agent(self, run: Run) -> None:
         """Closes the run's own agent where it's mid-turn, so it can't write into the next attempt. The next prompt starts a new one."""

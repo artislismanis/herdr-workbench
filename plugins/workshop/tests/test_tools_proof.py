@@ -19,6 +19,33 @@ FIXED = "def add(a, b):\n    return a + b\n"  # the same size, as a stale byteco
 TEST = "import unittest\nfrom add import add\n\n\nclass Adds(unittest.TestCase):\n    def test_adds(self):\n        self.assertEqual(add(2, 3), 5)\n"
 
 
+class BeforeTheBuild(unittest.TestCase):
+    def test_the_copy_holds_the_code_from_before_the_branch_and_leaves_the_branch_alone(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        work, into = Path(tmp.name) / "wt", Path(tmp.name) / "before"
+        work.mkdir()
+
+        def git(*args):
+            return subprocess.run([*GIT, *args], cwd=work, capture_output=True, text=True, check=True).stdout
+
+        git("init", "-q")
+        (work / "add.py").write_text(BUGGY, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "base")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        Tools().export_before(work, "main", into)
+        self.assertFalse(into.exists())  # nothing built yet
+        (work / "add.py").write_text(FIXED, encoding="utf-8")
+        git("commit", "-qam", "build")
+        (work / "new.py").write_text("x = 1\n", encoding="utf-8")
+        state = git("log", "--all", "--format=%H"), git("status", "--porcelain")
+        Tools().export_before(work, "main", into)
+        self.assertEqual([path.name for path in into.iterdir()], ["add.py"])
+        self.assertEqual((into / "add.py").read_text(encoding="utf-8"), BUGGY)
+        self.assertEqual((git("log", "--all", "--format=%H"), git("status", "--porcelain")), state)
+
+
 class RedToGreen(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

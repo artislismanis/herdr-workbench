@@ -808,8 +808,8 @@ class Steps:
         run.loops.pop(f"{step['id']}%", None)  # and its blocking findings are checked once more
         run.loops.pop(f"{step['id']}~", None)  # and what's wrong with what it left is said once more
         run.loops.pop(f"{step['id']}^", None)  # and a missing verdict line is asked for once more
-        if step["id"] == hidden.STEP and (earlier := self.store.files(run) / hidden.FOLDER).exists():
-            shutil.rmtree(earlier)  # an earlier round's tests are for an earlier plan
+        if step["id"] == hidden.STEP:
+            self._clear_for_writer(run)
         if _sorts_findings(step):
             self._keep_earlier(self.store.files(run) / checked)
         if step.get("publish") == "pr" and not run.on_a_pr and self.keeps_adrs(run):
@@ -869,6 +869,8 @@ class Steps:
         told = self._told_tests(run) if run.sent_back and not step.get("read_only") and _sorts_findings(sender) else ""
         if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
             told += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
+        if step["id"] == hidden.STEP:
+            told += self._writer_notes(run)
         draft = step_prompt(run, step, method, {}, notes=notes, told=told)  # keeps every mark, so only what it asks for is gathered
         tests = self._asked_tests(run) if "{tests}" in draft else ""
         asked = draft + tests
@@ -925,6 +927,23 @@ class Steps:
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running", usage=self.throttle.snapshot())
+
+    def _clear_for_writer(self, run: Run) -> None:
+        files = self.store.files(run)
+        hidden.begin(files / hidden.FOLDER)
+        if (before := files / hidden.BEFORE).exists():
+            shutil.rmtree(before)
+        self.tools.export_before(Path(run.worktree), run.base, before)
+
+    def _writer_notes(self, run: Run) -> str:
+        """What a writer is told where this isn't the first writing."""
+        files = self.store.files(run)
+        said = ""
+        if (before := files / hidden.BEFORE).exists():
+            said += f"\n\nThis branch holds a build, which you must not see. Read the code, and try your tests, only in `{before}`: the repo from before the branch's work. Never read the worktree you start in, its git history or the report of a later step."
+        if kept := hidden.earlier(files / hidden.FOLDER):
+            said += f"\n\nThe last tests are in `{kept[-1]}`. Write the whole set again under `{files / hidden.FOLDER}`, and copy a test unchanged where neither the plan nor a person's note changes its line."
+        return said
 
     def _trial_prompt(self, run: Run, step: dict[str, Any], prompt: str) -> str:
         """The prompt whose text the agent gets: the trial's in place of the step's own, on the trial arm."""
@@ -1144,7 +1163,7 @@ class Steps:
     def _log_hidden_touched(self, run: Run, step: dict[str, Any], since: float, until: float) -> None:
         """A flag for the person where this round's agent reached the hidden tests. Not for their writer, and not once proof has copied them in, as they're meant to be read there."""
         files = self.store.files(run)
-        if step["id"] == hidden.STEP or not hidden.in_pipeline(run.pipeline) or run.hidden_laid or not (files / hidden.FOLDER / hidden.MANIFEST).exists():
+        if step["id"] == hidden.STEP or not hidden.in_pipeline(run.pipeline) or run.hidden_laid or not any((tree.parent / hidden.MANIFEST).exists() for tree in hidden.trees(files / hidden.FOLDER)):
             return
         texts = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
         reached, refused = self.tools.hidden_touched(Path(run.worktree), since, until, files / hidden.FOLDER, hidden.public_text(*texts), run.base)
@@ -1168,6 +1187,8 @@ class Steps:
             return
         if step.get("queues"):
             self._enqueue(run, report.read_text(encoding="utf-8"))
+        if step["id"] == hidden.STEP:
+            self._writer_done(run, verdict)
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
             self._record_findings(run, step, "passed" if verdict == "PASS" else "")
             self._hand_on_tests(run, step, verdict)
@@ -1196,6 +1217,14 @@ class Steps:
             run.step, run.phase = run.step + 1, ""
         else:
             self._follow(run, step, rule, verdict, f"See {report}.")
+
+    def _writer_done(self, run: Run, verdict: str) -> None:
+        files = self.store.files(run)
+        if (before := files / hidden.BEFORE).exists():
+            shutil.rmtree(before)
+        if verdict != "BLOCKED":
+            tasks = files / "tasks.md"
+            hidden.finish(files / hidden.FOLDER, tasks.read_text(encoding="utf-8", errors="replace") if tasks.exists() else "")
 
     def _note_plan(self, run: Run, step: dict[str, Any]) -> None:
         """Read as the tasks step ends, as a later step could rewrite the file to skip the proof or the evidence."""

@@ -183,6 +183,7 @@ class FakeTools:
         self.edited_files = []
         self.changed, self.commits, self.pushes = [], [], 0
         self.commit_fails = False
+        self.built = False  # whether the branch holds a build, so a test writer gets the code from before it
         self.pr = ""
         self.created = 0
         self.ahead_count = 1
@@ -425,6 +426,10 @@ class FakeTools:
 
     def load_threads(self, work):
         self.threads_loaded += 1
+
+    def export_before(self, work, base, into):
+        if self.built:
+            into.mkdir(parents=True)
 
     def head(self, work):
         return self.heads[0]

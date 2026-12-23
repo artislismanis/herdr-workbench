@@ -1683,7 +1683,7 @@ class Tools:
         """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
         home = str(Path.home())
         spots = [str(folder), *(str(folder).replace(home, mark, 1) for mark in ("~", "$HOME", "${HOME}") if str(folder).startswith(home))]
-        codes = {code for path in (folder / hidden.TREE).rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
+        codes = {code for tree in hidden.trees(folder) for path in tree.rglob("*") if path.is_file() for code in hidden.code_lines(path, public)}
         return transcripts.touched(transcripts.transcripts(work), since, until, spots, codes, lambda lines: self._at_base(work, base, lines))
 
     def _at_base(self, work: Path, base: str, lines: set[str]) -> set[str]:
@@ -1794,6 +1794,17 @@ class Tools:
             run("git", "add", "-A", "--", ".", *excludes, cwd=work, env=index)
             run("git", "add", "-u", "--", ".", cwd=work, env=index)
             return run("git", "write-tree", cwd=work, env=index).strip()
+
+    def export_before(self, work: Path, base: str, into: Path) -> None:
+        """Writes the repo as it was before this branch's work into the folder, where the branch or the disk holds any."""
+        fork = self.fork_point(work, base)
+        if self.head(work) == fork and not self.changes(work):
+            return
+        into.mkdir(parents=True)
+        with tempfile.TemporaryDirectory() as folder:
+            index = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+            run("git", "read-tree", fork, cwd=work, env=index)
+            run("git", "checkout-index", "--all", f"--prefix={into}/", cwd=work, env=index)
 
     def base_tree(self, work: Path, base: str, head: str, files: list[str]) -> tuple[str, list[str]]:
         """The base's tree with these files of head's laid over it, and those head doesn't have."""
