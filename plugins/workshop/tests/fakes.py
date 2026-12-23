@@ -35,6 +35,9 @@ class FakeSource:
     def get(self, key):
         return Ticket(key, "Title", "Body")
 
+    def labels(self, key):
+        return []
+
     def claim(self, key):
         self.claimed.append(key)
 
