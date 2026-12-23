@@ -12,10 +12,12 @@ from . import workstreams
 from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COPILOT_MINUTES, FAILED_CHECKS, MERGING, MOVED, PUSHES, Park, RESTACKS, RESTACK_STEP, STOPS, UNMERGED, UPDATES, WATCH, check_lines, ci_state, unfinished
 from .pipeline import load
 from .review import section
-from .rules import FLAKY
+from .rules import FLAKY, OPTIONAL
 from .shell import Limited, Offline, ToolError
 from .store import Run
-from .tools import Conflict, Shadowed, tracking_ref, tracking_refspec
+from .tools import RUN_ID, Conflict, Shadowed, tracking_ref, tracking_refspec
+
+RERUNNABLE = re.compile(r"/actions/runs/\d+|//dev\.azure\.com/.*buildId=\d+")  # a link workshop can rerun, up to the run or build it names
 
 
 class Keeping:
@@ -298,7 +300,17 @@ class Keeping:
             state = "pending"
         if run.rerun_red and self._rerun_red(run, head, checks, deadline):
             return
-        if state == "failed" and self._rerun_flaky(run, step, checks, deadline):
+        late = state == "pending" and self.clock() > deadline and any(c["name"] in run.reran.get(head, []) and unfinished([c]) for c in checks)  # a rerun of an optional check isn't waited for past the limit
+        needed = set(self._required(run)) if (state == "failed" or late) and not run.on_a_pr else set()
+        if needed and not needed & {c["name"] for c in checks if c["state"] in (*FAILED_CHECKS, "SKIPPED")}:  # GitHub merges past a red one, but it can also skip a required one
+            unlisted = sorted(needed - {c["name"] for c in checks})
+            if unlisted or unfinished([c for c in checks if c["name"] in needed]):
+                state = "pending"
+            elif self._rerun_optional(run, step, head, checks, deadline):
+                return
+            else:
+                state = "passed"
+        if state == "failed" and self._rerun_flaky(run, step, head, checks, deadline):
             return
         # A CI fix has checks to wait for. A conflict's may be in a repo with none.
         if state == "none" and (run.resolving or not run.fixing) and self.clock() - run.started_at > CI_NONE:
@@ -316,11 +328,16 @@ class Keeping:
                 raise Park(f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes" + (f": {', '.join(unlisted)}, which {run.base} requires, never started." if unlisted else ".") if state == "pending" else "No checks ran on the fix.")
             return
         verdict = "PASS" if state == "passed" else "FAILED"
+        left = []
         if verdict == "PASS":
             self._fixed(run, head)
+            reran, refused = run.reran.get(head, []), run.refused.get(head, {})
+            note = lambda name: "" if name in reran else f" (not rerun: {refused[name]})" if name in refused else " (not rerun)"
+            left = [f"{'Failed' if c['state'] in FAILED_CHECKS else 'Still rerunning after a failure'}, though {run.base} doesn't require it{note(c['name'])}: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS or c["name"] in reran and unfinished([c])]
+        run.left_red = {head: left} if left else {}
         report = self._report(run, step)
         self._keep_earlier(report)
-        report.write_text(f"{check_lines(checks)}\n\nVERDICT: {verdict}\n", encoding="utf-8")
+        report.write_text("\n\n".join(part for part in (check_lines(checks), "\n".join(f"- {line}" for line in left), f"VERDICT: {verdict}") if part) + "\n", encoding="utf-8")
         self.store.event(run, "step", step=step["id"], state="done", verdict=verdict)
         if verdict == "PASS":
             self._check_passed(run, step["id"])
@@ -334,14 +351,17 @@ class Keeping:
 
     def _unlisted(self, run: Run, checks: list[dict[str, str]]) -> list[str]:
         """The checks the base requires that GitHub doesn't list yet. It adds a job that needs others only once they end, so the rest can all have passed before it."""
+        return sorted(set(self._required(run)) - {c["name"] for c in checks})
+
+    def _required(self, run: Run) -> list[str]:
+        """The checks the base requires, or none where GitHub won't say."""
         try:
-            required = self.tools.required_checks(run.pr, run.base)
+            return self.tools.required_checks(run.pr, run.base)
         except Offline:
             raise
         except STOPS as failed:  # the merge asks again, and waits where it can't tell
             self.store.event(run, "check_failed", reason=f"required checks: {failed}")
             return []
-        return sorted(set(required) - {c["name"] for c in checks})
 
     def _carry_go(self, run: Run) -> None:
         """With `merge` in `[lead] act`, your go on the PR waits through this conflict fix."""
@@ -414,7 +434,7 @@ class Keeping:
         self._start_draft_ci(run, work)
         run.started_at, run.watch_until = self.clock(), 0.0
 
-    def _rerun_flaky(self, run: Run, step: dict[str, Any], checks: list[dict[str, str]], deadline: float) -> bool:
+    def _rerun_flaky(self, run: Run, step: dict[str, Any], head: str, checks: list[dict[str, str]], deadline: float) -> bool:
         """Where only checks the repo knows as flaky failed, they run once more before anyone looks for a cause. Whether the step goes on waiting."""
         red = [c for c in checks if c["state"] in FAILED_CHECKS]
         if run.ruled.get(f"{step['id']}:{FLAKY}") or not {c["name"] for c in red} <= set(self.flaky_for(run)):
@@ -429,13 +449,52 @@ class Keeping:
             self.store.event(run, "check_failed", reason=f"{FLAKY} rule: {failed}")
             return False
         self._count_rule(run, step, FLAKY)
-        self.store.event(run, "rule_retried", step=step["id"], rule=FLAKY, reason=", ".join(c["name"] for c in red))
-        run.started_at = self.clock()  # so the old result doesn't count while the rerun registers
+        self._note_rerun(run, step, head, FLAKY, red)
         return True
+
+    def _rerun_optional(self, run: Run, step: dict[str, Any], head: str, checks: list[dict[str, str]], deadline: float) -> bool:
+        """Each failed check the base doesn't require gets one rerun on each pushed commit, where workshop can ask its CI for one. Whether the step goes on waiting."""
+        if unfinished(checks):  # GitHub won't rerun a workflow that hasn't finished
+            return self.clock() <= deadline
+        builds: dict[str, list[dict[str, str]]] = {}  # apart, so one that GitHub refuses to rerun holds back no other
+        for c in checks:
+            if c["state"] in FAILED_CHECKS and c["name"] not in run.reran.get(head, []) and (found := RERUNNABLE.search(c["link"])) and self._own_run(run, head, c["link"]):
+                builds.setdefault(found[0], []).append(c)
+        waiting = False
+        for red in builds.values():
+            try:
+                self.tools.rerun_checks(Path(run.worktree), [c["link"] for c in red])
+            except Offline:
+                raise
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"{OPTIONAL} rule: {failed}")
+                run.refused = {head: run.refused.get(head, {}) | {c["name"]: " ".join(str(failed).split()) for c in red}}
+                continue
+            self._note_rerun(run, step, head, OPTIONAL, red)
+            waiting = True
+        return waiting
+
+    def _own_run(self, run: Run, head: str, link: str) -> bool:
+        """A commit status takes any link, so an Actions run is rerun only where it's in the PR's repo and on this commit."""
+        if not RUN_ID.search(link):
+            return True
+        try:
+            return self.tools.run_head(run.pr, link) == head
+        except Offline:
+            raise
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"{OPTIONAL} rule: {failed}")
+            return False
+
+    def _note_rerun(self, run: Run, step: dict[str, Any], head: str, rule: str, red: list[dict[str, str]]) -> None:
+        names = [c["name"] for c in red]
+        run.reran = {head: [*run.reran.get(head, []), *names]}
+        self.store.event(run, "rule_retried", step=step["id"], rule=rule, reason=", ".join(names))
+        run.started_at = self.clock()  # so the old result doesn't count while the rerun registers
 
     def _rerun_red(self, run: Run, head: str, checks: list[dict[str, str]], deadline: float) -> bool:
         """The agent can't rerun GitHub Actions or Azure Pipelines, so workshop does. Another CI's checks are the agent's to rerun. Whether the step goes on waiting."""
-        links = [c["link"] for c in checks if c["state"] in FAILED_CHECKS and re.search(r"/actions/runs/|//dev\.azure\.com/.*buildId=", c["link"])]
+        links = [c["link"] for c in checks if c["state"] in FAILED_CHECKS and RERUNNABLE.search(c["link"])]
         if run.rerun_red != head or not links:  # a push since it asked starts the checks afresh
             run.rerun_red = ""
             return False
@@ -589,6 +648,7 @@ class Keeping:
 
     def _start_draft_ci(self, run: Run, work: Path) -> None:
         """Some repos' CI skips drafts. Their ci command starts it, so a draft meets the bar a ready PR does."""
+        run.left_red = {}  # new checks are on their way
         try:
             if (start := run.commands.get("ci")) and self.tools.pr_state(run.pr)["isDraft"]:
                 self.tools.start_ci(start, work, run.branch)

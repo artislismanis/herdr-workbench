@@ -355,6 +355,7 @@ class Reviews:
         if run.replying and run.left_unpushed:
             said = [f"- When it ended: {unpushed_line(run.left_unpushed, run.branch)} {run.push_waits} prefix+shift+u pushes what's left with the replies.", *said]
         said = [*said, *self._security_handover(run)]
+        said = [*said, *(f"- {line}" for lines in run.left_red.values() for line in lines)]
         events = self.store.events(run) if events is None else events
         # From what workshop saw, as an agent's report can leave it out.
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
@@ -405,8 +406,8 @@ class Reviews:
         return self.store.sized(run.repo, run.key)
 
     def _auto_approves(self, run: Run, verdict: str) -> str:
-        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with nothing in the branch that looks like a secret, and no clash fix, rework or warning in the whole run that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
-        if verdict != "passes" or run.on_a_pr or run.clashes:  # no review saw a clash fix
+        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with no red check left by `ci`, with nothing in the branch that looks like a secret, and no clash fix, rework or warning in the whole run that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
+        if verdict != "passes" or run.on_a_pr or run.clashes or run.left_red:  # no review saw a clash fix
             return ""
         events = self.store.events(run)
         claimed = max((n for n, e in enumerate(events) if e["type"] == "claimed"), default=0)

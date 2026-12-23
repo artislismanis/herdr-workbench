@@ -16,7 +16,7 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 
 | Pipeline | Steps |
 |---|---|
-| `ticket` | `tasks`, `implement` by a fresh agent, `qa`, `proof`, `ai-review` by another, `pr-text`, `open-pr`, then `ci`, which waits for green checks on the draft and sends red back to `implement`, and `copilot` when `[review] copilot` is on |
+| `ticket` | `tasks`, `implement` by a fresh agent, `qa`, `proof`, `ai-review` by another, `pr-text`, `open-pr`, then `ci`, which waits for the checks on the draft and sends red back to `implement` ([not every red](#a-red-check-the-base-doesnt-require)), and `copilot` when `[review] copilot` is on |
 | `gated` | The same, with your approval after `tasks` |
 | `ticket-solo` | A trial for small tickets: `ticket`'s steps, with one Opus agent for `tasks` and `implement`, so nothing is lost between planning and building, and fixes go back to it. Both run at `medium` effort. A repo opts in. There's no plan gate, so `gated` has no solo twin |
 | `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
@@ -120,6 +120,18 @@ Every run folder holds a `where.md`, which only workshop writes. It lists the pi
 `pr-text` writes the PR title and description to `pr.md` in the run folder. A fresh agent fills the repo's PR template from the ticket, the builder's report and the review. It uses your own prose style skill, or the repo's where you have none. `open-pr` checks that the title starts with the ticket key and that every `##` heading of the template is there. It sends the text back once with what's missing, and stops the run if it's still wrong. The commit takes the same title, and a later round rewrites the open PR's text. When a design splits a ticket, the ticket takes the name of PR 1, the only PR it builds.
 
 A `command` step runs what the repo sets for that step id under `[repos.<name>.commands]`, with no agent and no tokens. Its output is the report, and a failed `qa` goes back to `implement`. If `implement` then leaves the files as `qa` failed on them, the run stops before `qa` runs again. Fix the cause, then `retry`. A command is a string, or a list of them: each item runs in its own shell from the worktree root, a failure doesn't stop the ones after it, and the step fails at the end, naming each item that failed. A repo without the command skips the step, shown as `SKIPPED`, and `ai-review` runs the repo's checks itself. With [`touched`](../how-to/write-a-qa-command.md#testing-only-what-a-change-touches) set, `qa` runs its own commands, then tests picked for the change. CI runs the full suite. Commands run as you, with your access, so only set them on repos you trust. A `ci` command starts CI on a draft, for a repo whose CI skips drafts, such as `az pipelines run --id 12 --branch "$BRANCH"`, and is one string, not a list. The `ci` step runs it after each push, so the draft reaches you with green checks. A `ci_by_hand` command runs only on `workshop ci`, so a draft stays quiet until you want CI. A `ci_status` command prints the CI runs for `$BRANCH` that GitHub doesn't show, such as Azure runs started by hand, and `workshop pr-context` adds its output. A repo with no checks at all goes on after 10 minutes. With `touched` set, the run stops instead. Where a round of rework moves the branch onto the base, `open-pr` replaces the branch on GitHub. It does that only while the branch still holds the commit workshop pushed last, or one this worktree has been on, such as an agent's own push. A push by anyone else stops the run.
+
+#### A red check the base doesn't require
+
+The base requires the checks that its rulesets or branch protection list. Where only other checks fail, `ci` doesn't send the work back.
+
+It waits for the required ones to pass and the rest to end. Then it reruns the failed ones, once for each pushed commit.
+
+- Where one fails again, the run still finishes. The report of `ci` and the handover name it, with its link.
+- Only GitHub Actions and Azure Pipelines checks can be rerun. An Actions run is rerun only if it is in the repo of the PR and on its commit. A check that can't be rerun is named as not rerun. A refused rerun is named with the reason.
+- At the time limit, the run finishes if each required check has passed. A rerun that has not ended doesn't stop this, and the report names that check.
+- Each red check goes back where the base requires none, or workshop can't read them. So does one beside a skipped required check, as a failed job can skip one.
+- A `fix-ci` or `fix-conflict` run counts every red check, and so does [`workshop merge`](../how-to/deploy.md).
 
 #### A clash at ci
 

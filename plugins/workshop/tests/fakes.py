@@ -278,6 +278,9 @@ class FakeTools:
     def rerun_checks(self, work, links):
         self.reruns.append(links)
 
+    def run_head(self, pr, link):
+        return self.heads[0]
+
     def ask_copilot(self, work, pr):
         self.copilot_asked += 1
         return self.copilot_on
