@@ -256,6 +256,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         """Every change goes through here, so herdr's sidebar shows the run's state as it changes."""
         if not run.takes_word:
             run.blocked_at = 0.0
+        if run.status not in ("parked", "waiting"):
+            run.hold_reason = ""  # features/hold.md
         self.store.save(run)
         try:
             where.write(self.store.files(run), run)  # a convenience copy: the state file above is the record

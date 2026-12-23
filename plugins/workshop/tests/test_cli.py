@@ -901,7 +901,7 @@ class BoundMerge(unittest.TestCase):
                 self.merge(head)
             self.assertNotIsInstance(caught.exception, HeadMoved)
 
-RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since"}
+RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "hold_reason"}
 
 
 class Status(unittest.TestCase):

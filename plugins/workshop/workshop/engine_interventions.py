@@ -26,7 +26,7 @@ class Interventions:
     def answered_in_pane(self, run: Run) -> Run:
         """A person can answer in the agent's pane as well. The agent then clears its question, which is the only sign."""
         step = run.current
-        if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or self._ask_file(run).exists():
+        if run.status != "waiting" or run.hold_reason or run.over_budget or step is None or step["kind"] != "agent" or self._ask_file(run).exists():
             return run
         self._intervened(run, "answer")
         self._post(run, "No longer needed: answered in the agent's pane.")
@@ -39,7 +39,7 @@ class Interventions:
     def answered_prompt(self, run: Run) -> Run:
         """A permission prompt parks the run, and is then answered or blocked in the pane. Once the agent has finished its step, the run goes on by itself."""
         agent = run.step_agent or run.agent
-        if run.status != "parked" or run.phase != "prompted" or not run.reason.startswith(f"Agent {agent} {WAITING}"):
+        if run.status != "parked" or run.hold_reason or run.phase != "prompted" or not run.reason.startswith(f"Agent {agent} {WAITING}"):
             return run
         try:
             if self.tools.agent_status(agent) in ("working", "blocked", "gone"):
@@ -791,6 +791,8 @@ class Interventions:
             lines += [f"Why: {facts['why']}", f"Then: {facts['next']}"]
             if facts["report"]:
                 lines.append(f"Read: {facts['report']}")
+            if run.hold_reason:
+                lines.append(f"On hold: {run.hold_reason}")
         elif run.your_turn:
             lines.append(f"Your turn: it's waiting for you in herdr workspace {run.key}.")
         elif run.on_hold:

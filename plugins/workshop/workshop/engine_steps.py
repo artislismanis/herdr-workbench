@@ -121,13 +121,16 @@ class Steps:
         """Why this round of a step may not use the trial prompt, or nothing where it may. See features/trial.md."""
         if _sorts_findings(step) and "pr-text" not in [s["id"] for s in run.pipeline["steps"][run.index_of(step["id"]) + 1 :]]:
             return "no `pr-text` step comes after the review"
+        why, risks = self.high_risk(run)
+        return why or ("" if any(risks) else "the ticket has no risk rating")
+
+    def high_risk(self, run: Run) -> tuple[str, list[str]]:
+        """Why the run is high-risk, or nothing, with the ratings read to tell."""
         if run.cell.endswith("-high"):
-            return f"the run is in cell {run.cell}"
+            return f"the run is in cell {run.cell}", []
         rated = self.store.rated(run.repo, run.ticket)
         risks = [rated] if rated == "high" else [rated, self.risk_for(run)]  # the ticket is read only where it can matter
-        if "high" in risks:
-            return "the ticket is high risk"
-        return "" if any(risks) else "the ticket has no risk rating"
+        return "the ticket is high risk" if "high" in risks else "", risks
 
     def _leave_light(self, run: Run, step: dict[str, Any], reason: str) -> None:
         """Takes the step off its trial for the rest of the run, which then counts for neither arm."""

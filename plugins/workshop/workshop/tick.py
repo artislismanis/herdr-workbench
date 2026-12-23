@@ -542,6 +542,8 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
             followups.settle(engine, found)
             continue
         run = engine.store.load(repo, key)
+        if lead.set_aside(engine, run):  # asked or held since the look
+            continue
         if kind == "question" and lead.question(run) == found["question"]:
             lead.settle(engine, run, found)
         elif kind == "stop" and lead.still(engine, run, found["seen"]):

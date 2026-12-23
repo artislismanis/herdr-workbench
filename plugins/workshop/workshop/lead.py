@@ -140,10 +140,27 @@ def stopped(run: Run) -> str:
 
 def capped(engine: Engine, run: Run) -> str:
     """The stop at `ai-review`'s round cap, where `fix` in `[lead] act` lets the lead agent send it back."""
+    return run.reason if "fix" in engine.acts and at_cap(run) else ""
+
+
+def at_cap(run: Run) -> bool:
     step = run.current
-    if run.status != "parked" or "fix" not in engine.acts or step is None or step["id"] != "ai-review" or not run.reason.startswith(CAP):
-        return ""
-    return run.reason
+    return run.status == "parked" and step is not None and step["id"] == "ai-review" and run.reason.startswith(CAP)
+
+
+def yours(engine: Engine, run: Run) -> bool:
+    """Whether only you may set this stop going: a decision about it is open, or it is high-risk at the cap."""
+    if run.status not in ("parked", "waiting"):
+        return False
+    if set_aside(engine, run):
+        return True
+    if not at_cap(run):
+        return False
+    try:
+        return bool(engine.high_risk(run)[0])
+    except STOPS as failed:  # unknown isn't low
+        engine.store.event(run, "check_failed", reason=f"restack: {failed}")
+        return True
 
 
 def parks(engine: Engine, run: Run) -> int:
@@ -156,6 +173,13 @@ def still(engine: Engine, run: Run, seen: dict[str, Any]) -> bool:
     if "stop" in seen:
         return capped(engine, run) == seen["question"] and parks(engine, run) == seen["stop"]
     return stopped(run) == seen["question"] and parks(engine, run) == seen["park"]
+
+
+def set_aside(engine: Engine, run: Run) -> bool:
+    """Whether a decision about this stop waits for you: a hold, or an open question that names the run."""
+    from .features.asks import held_up  # here, as asks.py imports files that import this one
+
+    return bool(run.hold_reason) or f"{run.repo}/{run.key}" in held_up(engine.store)
 
 
 def spent_today(engine: Engine, step: str = "lead") -> float:
@@ -242,6 +266,8 @@ def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
 
 def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, Any] | None:
     """The agent's part, which changes no run, so it can run outside the lock."""
+    if set_aside(engine, run):
+        return None
     if capped(engine, run):
         return consult_capped(engine, run, settings)
     reason = stopped(run)
@@ -287,6 +313,12 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
     earlier, stop = seen_of(files), parks(engine, run)
     if settings.get("enabled") is False or earlier.get("after", 0) > engine.clock() or earlier.get("stop") == stop or spent_today(engine, STOPS_SPEND) >= settings.get("stops_usd", STOPS_USD):
         return None
+    try:  # after the cheap checks, as it can read the ticket
+        if engine.high_risk(run)[0]:
+            return None
+    except STOPS as failed:  # unknown isn't low, so the next tick asks again
+        engine.store.event(run, "check_failed", reason=f"lead agent: {failed}")
+        return None
     named = re.search(r"See (\S+?)\.?$", run.reason)
     report = Path(named[1]) if named else files / "ai-review.md"
     text = read(report)
@@ -329,7 +361,7 @@ def resume_at(engine: Engine, run: Run) -> float:
 
 def resume(engine: Engine, run: Run) -> Run:
     """Runs the step again once its reset has passed and the throttle holds no steps. The reset is kept, as the week reads 0% once it has passed."""
-    if not (at := resume_at(engine, run)):
+    if set_aside(engine, run) or not (at := resume_at(engine, run)):
         return run
     files = engine.store.files(run)
     write(files, seen_of(files) | {"resume": {"since": run.started_at, "at": at}})
@@ -381,7 +413,7 @@ def look(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
 def consult(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[str, str] | None:
     """The agent's part, which changes no run, so it can run outside the lock."""
     asked = question(run)
-    if not asked or settings.get("enabled") is False:
+    if not asked or settings.get("enabled") is False or set_aside(engine, run):
         return None
     files = engine.store.files(run)
     earlier = seen_of(files)

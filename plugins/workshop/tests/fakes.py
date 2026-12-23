@@ -19,7 +19,7 @@ from workshop.shell import ToolError  # noqa: E402
 
 Unanswered = getattr(shell, "Unanswered", ToolError)  # the base has no such class: a plain tool failure stands in
 from workshop.sources import MARKER, Ticket  # noqa: E402
-from workshop.store import Store  # noqa: E402
+from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Conflict, Tools  # noqa: E402
 
 
@@ -876,6 +876,15 @@ class FakeTools:
 
     def retarget(self, work, pr, base):
         self.retargeted = (pr, base)
+
+def stacked_on_a_conflict(case, run):
+    """Puts the run on a PR below that has new commits which clash with it."""
+    case.engine.store.save(Run(repo=run.repo, key="DE-0", repo_path=run.repo_path, base="main", pipeline=run.pipeline, branch="workshop/de-0"))
+    run = case.engine.store.load(run.repo, run.key)
+    run.below, run.below_head, run.base, run.phase = "DE-0", "abc123", "workshop/de-0", ""  # restack skips a prompted step
+    case.engine.save(run)
+    case.tools.tips, case.tools.ancestor, case.tools.conflict = {"workshop/de-0": "new"}, False, True
+
 
 class Case(unittest.TestCase):
     writes_notes = False  # set where a test about something else is asked for a design note
