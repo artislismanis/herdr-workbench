@@ -51,6 +51,8 @@ def take_over(engine: Engine, url: str, sha: str | None = None, run: str = "") -
     if not (was and was.get("tick")):
         return None
     if sha is not None and not (names(sha, was["from"]) or names(sha, was["approved"])):
+        if run:  # so the run that listed it is still answered
+            engine.store.write(MERGING, engine.store.read(MERGING) | {url: was | {"run": run}})
         return was
     yours = {key: value for key, value in was.items() if key != "tick" and not (key == "lead" and engine.person)}
     engine.store.write(MERGING, engine.store.read(MERGING) | {url: yours | ({"run": run} if run else {})})

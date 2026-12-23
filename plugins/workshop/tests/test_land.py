@@ -556,6 +556,25 @@ class Lands(Case):
         merge(self.engine, self.cfg(), URL, "a2")
         self.assertNotIn("tick", self.engine.store.read(MERGING).get(URL, {}))
 
+    def test_an_offline_listed_go_at_an_updated_head_still_answers_the_run_that_listed_it(self):
+        self.tick_waits()
+        self.tools.heads, self.tools.ci_head, self.tools.ci = ["a2"], "a2", GREEN
+        self.tools.parents = lambda url, sha: ["a1", "b1"]
+        self.engine.store.write(MERGING, {url: entry | {"base": "b1", "ready": False, "checks": ["ci"]} for url, entry in self.engine.store.read(MERGING).items()})
+        listing = self.other("DE-5", status="waiting", independent=True, offered=True, read_head="a2")
+        folder = self.engine.store.files(listing)
+        (folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")
+        (folder / MERGE_HEADS).write_text(json.dumps({URL: "a2"}), encoding="utf-8")
+        real = self.tools.pr_state
+        self.tools.pr_state = mock.Mock(side_effect=Offline("offline"))
+        merge_listed(self.engine, self.cfg(), listing)
+        entry = self.engine.store.read(MERGING)[URL]
+        self.assertEqual((entry["run"], entry["tick"]), ("repo/DE-5", True))
+        self.tools.pr_state, self.engine.person, self.now = real, False, self.now + 200
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(self.engine, "answer") as answer:
+            finish_merges(self.engine, self.cfg())
+        answer.assert_called_once()
+
     def test_status_says_why_a_ready_pr_with_no_mark_at_its_head_is_left(self):
         for why, mark, said in (("no mark", {}, "it has left draft with no mark from the tick"), ("a push", {"ready": "a0"}, "it was pushed to since the tick marked it ready")):
             with self.subTest(why):
