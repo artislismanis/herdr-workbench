@@ -184,7 +184,7 @@ def review_running(w):
 # By check: the setups that show its line, then those that don't.
 CASES = {
     "top": (
-        [lambda w: (w.top(), w.event("step", 11)), lambda w: w.store.write(focus.TOP, {"item": "r/1"}), lambda w: w.top(status="parked"), lambda w: w.top(status="done", landed="merged"), lambda w: w.run_(), lambda w: w.poll(("9", "queued"))],
+        [lambda w: (w.top(), w.event("step", 11)), lambda w: w.store.write(focus.TOP, {"item": "r/1"}), lambda w: w.top(status="parked"), lambda w: w.top(status="done", landed="merged"), lambda w: w.run_(), lambda w: w.run_(step=GATE, status="waiting"), lambda w: w.poll(("9", "queued"))],
         [lambda w: (w.top(), w.event("step", 1)), lambda w: w.poll(("9", "new"))],
     ),
     "red_base": ([lambda w: w.base.append({"name": "test", "state": "FAILURE"})], [lambda w: w.base.append({"name": "test", "state": "IN_PROGRESS"})]),
@@ -402,10 +402,13 @@ class Unread(World):
                 (self.store.root / "runs" / "r--1.json").unlink()
 
     def test_the_missing_top_item_prints_with_a_ticket_queued_and_the_log_unread(self):
-        (self.store.root / "events.jsonl").write_text("not json\n")
+        self.run_(status="done")
         self.poll(("9", "queued"))
-        self.assertIn("No top item is set", self.said("top"))
-        self.assertIn("events.jsonl", " ".join(self.unread()))
+        for text in ("", "not json\n"):
+            with self.subTest(text=text):
+                (self.store.root / "events.jsonl").write_text(text)
+                self.assertIn("No top item is set", self.said("top"))
+                self.assertIn("events.jsonl", " ".join(self.unread()))
 
     def test_installed_plugins_with_no_list_of_marketplaces_are_unread(self):
         plugin(self, "1.1.0")

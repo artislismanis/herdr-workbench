@@ -198,7 +198,7 @@ def top_of(look: Look) -> tuple[str, Run | None, int | None]:
 def top(look: Look) -> Iterator[str]:
     item, run, minutes = top_of(look)
     if not item:
-        if any(r.status == "running" for r in look.runs) or look.queued():
+        if any(r.status in BUSY for r in look.runs) or look.queued():
             yield "No top item is set: `workshop focus --top <repo>/<key>`"
     elif run and (run.landed == "merged" or run.merged_by):
         yield f"Top item {item} has landed. Set the next: `workshop focus --top <repo>/<key>`"
