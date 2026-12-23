@@ -25,6 +25,7 @@ from ..sources import needs_labels
 from ..store import SNAPSHOT, Run, read_jsonl, run_from, stamp
 from ..tools import owner_repo
 from . import Command
+from .asks import held_up
 
 TOP = "top.json"  # {"item": "repo/key"}. focus.json is the board's
 # Minutes, but for the counts `send_backs`, `rework` and `growing`
@@ -231,9 +232,10 @@ def snoozed(look: Look, run: Run | None, url: str, held: dict[str, dict[str, Any
 def stopped(look: Look) -> Iterator[str | ToolError]:
     aside = yield from put_aside(look, SNOOZED)
     settled = yield from put_aside(look, SETTLED)
+    asked = held_up(look.engine.store)
     for run in look.runs:
         key = ref(run)
-        if run.status != "parked" or run.landed or run.on_data or key in settled or snoozed(look, run, run.pr, aside):
+        if run.status != "parked" or run.landed or run.on_data or run.hold_reason or key in asked or key in settled or snoozed(look, run, run.pr, aside):
             continue
         since = max((stamp(e["at"]) for e in look.of(run, "parked")), default=run.begun)
         if minutes := look.past(since, "stopped"):

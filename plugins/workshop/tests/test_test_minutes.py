@@ -86,7 +86,16 @@ class Prompts(Case):
         texts = {path.name: path.read_text(encoding="utf-8") for path in (Path(engine_base.__file__).parent / "prompts").glob("*.md")}
         others = {"ai-review.md", "ai-review-light.md", "ai-re-review.md", "ai-re-review-light.md", "independent-review.md"}  # they review
         replies = {"reply-pr.md", "reply-replan.md"}  # they make small fixes, and say nothing of a full suite
-        self.assertEqual({name for name, text in texts.items() if "{own-tests}" in text}, {name for name, text in texts.items() if FULL_SUITE in text} - others | replies)
+        self.assertEqual({name for name, text in texts.items() if "{own-tests}" in text}, {name for name, text in texts.items() if FULL_SUITE in text} - others | replies | {"after-merge.md"})
+
+    def test_the_agent_that_fixes_after_a_merge_gets_the_limit_and_the_commands(self):
+        run = self.engine.start("r", "1", self.root, "main", load("ticket"), self.source, commands=self.commands)
+        run.pipeline["steps"].append(dict(engine_base.AFTER_MERGE_STEP))
+        run.step, run.phase, run.pr, run.merged_by = len(run.pipeline["steps"]) - 1, "", "https://github.com/o/r/pull/1", "person"
+        text = self.sent(self.engine.advance(run), "after-merge")
+        self.assertIn(OWN_TESTS, text)
+        self.assertIn("- `tests/*.bats`: `bats {files}`", text)
+        self.assertNotIn("{own-tests}", text)
 
     def test_the_diagnostic_in_place_of_a_fix_has_the_limit(self):
         run = self.at("implement")

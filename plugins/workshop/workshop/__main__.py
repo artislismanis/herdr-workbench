@@ -1,5 +1,5 @@
 # Keep the assignment, as `python -OO` strips a docstring. See `test_usage_without_docstrings.py`.
-__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | stats --by-arm [--json] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
+__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | status [--json] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | rerequest <url> | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | stats [--json | --share [--since <date>]] | stats --by-arm [--json] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | hide-tokens | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
 
 import fcntl
 import json
@@ -54,6 +54,21 @@ SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
 COMMANDS = {"tick": 0, "advance": 0, "start": 2, "status": 0, "needs-you": 0, "explain": 1, "resume": 1, "pr": 1, "reply": 1, "fix-ci": 1, "fix-conflict": 1, "talk": 1, "rerequest": 1, "merge": 1, "merge-listed": 1, "merge-cancel": 1, "merge-after": 1, "claim": 1, "review": 1, "pr-context": 1, "ci": 1, "follow-up": 2, "prepare": 1, "size": 1, "cause": 1, "sample": 0, "update": 0, "sweep": 2, "finish": 0, "approve": 1, "reject": 2, "answer": 2, "keep": 2, "answers": 0, "decisions": 0, "reconcile": 0, "follow-ups": 0, "retry": 1, "rethink": 1, "pass": 1, "drop": 1, "tidy": 1, "list": 0, "doctor": 0, "schedule": 0, "stats": 0, "reset-auto": 2, "refresh": 0, "board": 0, "open-board": 0, "lead": 0, "session-token": 0, "acting-guard": 0, "workstream": 2, "help": 0, "events": 0}
+
+
+def forms(usage: str) -> list[str]:
+    """Each form in a usage line. A ` | ` inside square brackets splits none."""
+    found, word = [], ""
+    for part in usage.removeprefix("Usage: workshop ").split(" | "):
+        word = f"{word} | {part}" if word else part
+        if word.count("[") == word.count("]"):
+            found.append(word)
+            word = ""
+    return found
+
+
+def full_usage(added: dict[str, features.Command]) -> str:
+    return " | ".join([__doc__, *(one.usage for one in added.values())])
 
 
 def merge_asks(words: list[str]) -> list[tuple[str, str]]:
@@ -177,7 +192,8 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
             print(f"{'held':9} {run.repo}/{run.key} {step} {run.reason} Held for {ago(engine.clock() - run.held_since)}.")
             continue
         queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
-        print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
+        aside = f" On hold: {run.hold_reason}" if run.hold_reason else ""
+        print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}{aside}")
     for run in runs:
         if run.status == "done" and not (run.landed or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
             print(f"unlanded {run.repo}/{run.key} {' '.join(why.split())}")
@@ -289,6 +305,15 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
     """
     command = argv[0] if argv else ""
     via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
+    if argv[1:2] in (["--help"], ["-h"]):  # ahead of everything a command does, the hooks and the config included
+        try:
+            added = features.gather("COMMANDS", COMMANDS, "__main__.py") if command != "update" else {}
+        except ToolError as broken:
+            print(f"workshop: {broken}", file=sys.stderr)
+            return 1
+        if own := [form for form in forms(full_usage(added)) if form.split()[0] == command]:
+            print("Usage: workshop " + " | ".join(own))
+            return 0
     as_json = command in JSON_COMMANDS and "--json" in argv[1:]
     if as_json:
         argv = [argv[0], *(word for word in argv[1:] if word != "--json")]
@@ -326,7 +351,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         print(f"workshop: {broken}", file=sys.stderr)
         return 1
     needs = COMMANDS | {name: one.needs for name, one in added.items()}
-    usage = " | ".join([__doc__, *(one.usage for one in added.values())])
+    usage = full_usage(added)
     if command not in needs or len(argv) <= needs[command] or command in ("reject", "retry") and "--to" in argv:
         print(usage, file=sys.stderr)
         return 2
@@ -541,7 +566,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 else:
                     waited(root, lambda: print(followups.decide(engine, cfg, argv[1], argv[2:])))
             case "retry":
-                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=True, where="on the board" if via == "board" else "by retry", to=to))))
+                waited(root, lambda: print(engine.explain(engine.retry(engine.store.find(argv[1]), " ".join(argv[2:]), accept_hooks=engine.person, where="on the board" if via == "board" else "by retry", to=to))))
             case "rethink":
                 waited(root, lambda: print(engine.explain(engine.rethink(engine.store.find(argv[1]), " ".join(argv[2:])))))
             case "pass":

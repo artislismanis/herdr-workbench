@@ -14,8 +14,8 @@ from typing import Any
 
 from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
-from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
+from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, ToolError, Unanswered, on_screen
@@ -121,13 +121,16 @@ class Steps:
         """Why this round of a step may not use the trial prompt, or nothing where it may. See features/trial.md."""
         if _sorts_findings(step) and "pr-text" not in [s["id"] for s in run.pipeline["steps"][run.index_of(step["id"]) + 1 :]]:
             return "no `pr-text` step comes after the review"
+        why, risks = self.high_risk(run)
+        return why or ("" if any(risks) else "the ticket has no risk rating")
+
+    def high_risk(self, run: Run) -> tuple[str, list[str]]:
+        """Why the run is high-risk, or nothing, with the ratings read to tell."""
         if run.cell.endswith("-high"):
-            return f"the run is in cell {run.cell}"
+            return f"the run is in cell {run.cell}", []
         rated = self.store.rated(run.repo, run.ticket)
         risks = [rated] if rated == "high" else [rated, self.risk_for(run)]  # the ticket is read only where it can matter
-        if "high" in risks:
-            return "the ticket is high risk"
-        return "" if any(risks) else "the ticket has no risk rating"
+        return "the ticket is high risk" if "high" in risks else "", risks
 
     def _leave_light(self, run: Run, step: dict[str, Any], reason: str) -> None:
         """Takes the step off its trial for the rest of the run, which then counts for neither arm."""
@@ -350,6 +353,10 @@ class Steps:
             return
         if run.phase == "":
             run.soft_seen = 0.0
+            if run.paired(step):
+                self._route_reviews(run)
+                if run.current != step or run.phase:
+                    return
             if self._unchanged(run, step):
                 return
             if not self._held(run):
@@ -465,7 +472,8 @@ class Steps:
         work = Path(run.worktree)
         run.seen = tree = self.tools.snapshot(work) + (self._report_hash(run) if run.analysing else "")  # an analysis run's work is its report, not the checkout
         tree_then, head = run.passed.get(step["id"], ["", ""])
-        if not head or tree != tree_then or not self.tools.contains(work, head):
+        unread = run.paired(step) and not run.seen_by.get(step["id"])
+        if unread or not head or tree != tree_then or not self.tools.contains(work, head):
             return False
         run.seen = ""  # nothing new was seen, so the record stands
         self.store.event(run, "review_skipped", step=step["id"], head=head)
@@ -727,6 +735,7 @@ class Steps:
         # Cleared either way, so a resume can't take the main agent's life for a command's.
         run.phase, run.preflighting, run.command_pid = "", False, 0
         if done and checked.read_text(encoding="utf-8").strip() == "0":
+            self._park_look_alikes(run)
             self._start_step_command(run, step, report, finished)
             return
         # The report is named, never quoted: the reason goes on the ticket, and a login's output can hold a code or an account.
@@ -850,7 +859,7 @@ class Steps:
             self._keep_disputed(run, step)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
             self._keep_departures(run)
-        if step.get("again") and not run.on_a_pr:
+        if (step.get("again") or run.paired(step)) and not run.on_a_pr:  # a paired read with no tree on record counts as none
             run.checking = run.seen or self.tools.snapshot(work)  # the one _unchanged took, where it did
         self._held_back(run, step)
         revising = step.get("proposes") and run.revised
@@ -868,7 +877,7 @@ class Steps:
             method = f"{prompt_text(self._trial_prompt(run, step, step['prompt']), Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
         if not shipped(asks) or step.get("own"):  # a step of your own: its rules come from its settings
             method += f"\n\n{contract(Path(run.repo_path) if run.repo_path else None, run.repo)}\n\n{self._rules(run, step)}"
-        sender = run.pipeline["steps"][run.index_of(run.sent_back)] if run.sent_back else {}
+        sender = next(iter(self._senders(run)), {})
         notes = self._estimating(run) if step.get("queues") and "section" in step else ""  # only a sign-off splits
         if self._report(run, step).name == "implement.md" and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             notes += workstreams.OTHERS_RELY  # only a build in a workstream is asked what others rely on
@@ -884,6 +893,8 @@ class Steps:
             told += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
         if step["id"] == hidden.STEP:
             told += self._writer_notes(run)
+        if not step.get("read_only"):
+            told += self._also_sent(run)
         draft = step_prompt(run, step, method, {}, notes=notes, told=told)  # keeps every mark, so only what it asks for is gathered
         tests = self._asked_tests(run) if "{tests}" in draft else ""
         asked = draft + tests
@@ -1215,8 +1226,9 @@ class Steps:
             self._writer_done(run, verdict)
         if _sorts_findings(step):  # before the rule is followed, so a stop at the round cap is recorded too
             self._record_findings(run, step, "passed" if verdict == "PASS" else "")
-            self._hand_on_tests(run, step, verdict)
-        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step))
+            if not (run.paired(step) and _is_security(step)):  # it writes no tests, and its PASS would drop those of `ai-review`
+                self._hand_on_tests(run, step, verdict)
+        self.store.event(run, "step", step=step["id"], state="done", verdict=verdict, usage=self.throttle.snapshot(), **self._peak_context(run, step), **({"together": True} if run.paired(step) else {}))
         if step["id"] == "restack" and verdict == "DONE" and (onto := self.store.files(run) / "onto.md").exists():
             self._keep_earlier(onto)  # done once: a rework round passes this step again
         if step.get("read_only") and run.seen:  # only what the reviewer saw, taken when it was prompted
@@ -1233,11 +1245,18 @@ class Steps:
         self._say_standards_changed(run, step)
         self._say_weakened(run, step)
         rule = step.get("then", {}).get(verdict)
+        if run.paired(step):
+            run.reads[step["id"]] = [run.seen_by.get(step["id"], ""), verdict]
+        elif not moves_branch(step):
+            run.reads.pop(step["id"], None)  # this verdict acts now, so an older one holds nothing
         if rule is None:
             run.heed_note = False
             self._check_passed(run, step["id"])
             if step.get("publish") == "ticket":
                 self._post(run, report.read_text(encoding="utf-8"))
+        if run.paired(step):
+            self._route_reviews(run)
+        elif rule is None:
             run.step, run.phase = run.step + 1, ""
         else:
             self._follow(run, step, rule, verdict, f"See {report}.")
@@ -1483,7 +1502,7 @@ class Steps:
     def _last_seen(self, run: Run, step: dict[str, Any]) -> str:
         """The tree a step's last finished round looked at. Security has no other: the tree `ai-review` saw is one it never read."""
         mine = run.seen_by.get(step["id"], "")
-        return mine if mine or step["id"] == "security" else run.reviewed
+        return mine if mine or step["id"] == "security" or run.paired(step) else run.reviewed
 
     def _round(self, run: Run, step: dict[str, Any]) -> int:
         """Which round of a step this is, from the prompts it was sent. A rework round carries on counting."""
@@ -1495,6 +1514,8 @@ class Steps:
         known = ledger.load(path)
         report = self._report(run, step)
         round_, tree = self._round(run, step), run.checking or run.reviewed
+        if how or report.exists():
+            tree = tree or self.tools.snapshot(Path(run.worktree))  # kept in the ledger, and handed to git later
         if report.exists():
             text = report.read_text(encoding="utf-8", errors="replace")
             saved = self.store.files(run) / _review_files(step)[1]
@@ -1502,7 +1523,6 @@ class Steps:
             events = self.store.events(run)
             since = max((i for i, e in enumerate(events) if e["type"] == "step" and e["step"] == step["id"] and e["state"] == "running"), default=0)
             model = next((e.get("model", "") for e in reversed(events[since:]) if e["type"] == "spent" and e["step"] == step["id"] and not e.get("check")), "")
-            tree = tree or self.tools.snapshot(Path(run.worktree))
             ledger.take(known, step["id"], round_, model, tree, findings(text) or [], finding_blocks(text), addressed(text), [d for d in dropped if not d.get("repeat")])
         if how:
             ledger.finish(known, how, reason, round_, tree, step["id"])

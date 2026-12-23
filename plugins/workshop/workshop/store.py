@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .events import check
+from .pipeline import moves_branch, read_together
 
 ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
@@ -32,6 +33,7 @@ class Run:
     status: str = "running"  # running, waiting (for a person, as planned), parked (stopped), done
     reason: str = ""
     held: str = ""  # why the throttle is keeping the next step back
+    hold_reason: str = ""  # why `workshop hold` keeps the tick off this stop
     merge_after: str = ""  # an order you set: its PR merges only once this is true
     worktree: str = ""
     branch: str = ""
@@ -60,6 +62,9 @@ class Run:
     next_prompt: str = ""
     brief_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
+    together: bool = False  # `security` reads before `ai-review` sends anything back. False for a run begun before that
+    reads: dict[str, list[str]] = field(default_factory=dict)  # by reviewer's step id, the [tree, verdict] of its last read, until the findings go back
+    senders: list[str] = field(default_factory=list)  # the steps the last send-back came from, the one in `sent_back` first
     heed_note: bool = False  # you sent the work back to a step you chose, so prompts point at your note until an agent's step passes
     loops: dict[str, int] = field(default_factory=dict)
     arms: dict[str, dict[str, Any]] = field(default_factory=dict)  # by step id, the arm, model and share of its trial
@@ -122,6 +127,7 @@ class Run:
     base_tip: str = ""  # the base's commit when a conflict fix started, which has to be merged in before anything is pushed
     clashes: int = 0  # conflict fixes `ci` has started for this run
     clash_head: str = ""  # the branch's head when the last of those started
+    fix_read: bool = False  # both reviewers have read this conflict fix, so the run skips its steps
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
     below_head: str = ""  # the commit of that PR this branch last moved onto
     counted_pr: str = ""  # the PR whose files outside the plan were counted, so a stop between finding a PR and counting it can't skip it
@@ -257,6 +263,49 @@ class Run:
     def index_of(self, step_id: str) -> int:
         return [s["id"] for s in self.pipeline["steps"]].index(step_id)
 
+    def reviewers(self) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        """The two reviewers this run sends back as one, where it does."""
+        return read_together(self.pipeline["steps"]) if self.together and not self.on_a_pr else None
+
+    def paired(self, step: dict[str, Any]) -> bool:
+        """A step workshop adds is never one of the two, though it may share an `id`."""
+        return not moves_branch(step) and any(step["id"] == one["id"] for one in self.reviewers() or ())
+
+    def read_state(self, step: dict[str, Any], said: str = "") -> str:
+        """`due`, `pending` or `current`, from the record alone. `said` is a verdict `step` hasn't given yet."""
+        tree, verdict = ("", said) if said else self.reads.get(step["id"], ["", ""])
+        if not verdict or not (tree or said):  # never read, and git takes no empty tree
+            return "due"
+        return "pending" if verdict in step.get("then", {}) else "current"
+
+    def after_reviews(self, states: list[tuple[dict[str, Any], str]], said: tuple[str, str] = ("", "")) -> tuple[str, list[dict[str, Any]]]:
+        """`read`, `stop`, `back` or `on`, and the reviewers it's for. `said` is a step and a verdict to ask about. Changes nothing."""
+        due, pending, behind = ([one for one, state in states if state == wanted] for wanted in ("due", "pending", "behind"))
+        stops = []
+        for one in pending:
+            rule = one["then"][said[1] if one["id"] == said[0] else self.reads[one["id"]][1]]
+            if "park" in rule or self.loops.get(one["id"], 0) >= rule.get("max", 0):
+                stops.append(one)
+        # A reviewer left out of a round reads before a stop, or once nothing is left to send back.
+        if reads := due or (behind if stops or not pending else []):
+            return "read", [one for one in reads if one == self.current] or reads  # as after `retry --to security`
+        if stops:
+            return "stop", stops[:1]
+        return ("back", pending) if pending else ("on", [])
+
+    def leaves_out(self, step: dict[str, Any]) -> bool:
+        """Whether the run skips this step before a conflict fix is pushed. `ci` checks the fix first."""
+        return bool(self.base_tip and self.reviewers()) and (step["id"] == "pr-text" or step["kind"] == "draft_pr" or self.fix_read and bool(step.get("clash")))
+
+    def sent_to(self, at: int) -> None:
+        """Stops skipping the steps of a conflict fix, where the run is sent to one."""
+        if self.pipeline["steps"][at].get("clash"):
+            self.fix_read = False
+
+    def sent_by(self, step_id: str) -> list[str]:
+        """Every step that sent work back with `step_id`, which is first."""
+        return self.senders if step_id and self.senders[:1] == [step_id] else [step_id] if step_id else []
+
     def kept(self) -> list[str]:
         """The steps that have run: `ran`, or for a run saved before it was kept, the steps before this one and up to the furthest that sent one back."""
         if self.ran:
@@ -274,7 +323,7 @@ class Run:
             self.reworking = []
 
 
-RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn")
+RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "your_turn")
 
 
 def run_fields(run: Run) -> dict[str, Any]:

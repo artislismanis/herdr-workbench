@@ -353,7 +353,7 @@ class Interventions(Case):
             self.assertEqual(acted(self.engine), [("self-review", "")])
 
 PANE_OFFER = "Auto mode works better when it knows your environment. Takes about a minute.\n\n❯ 1. Yes\n  2. Not now\n  3. Don't show again\n\nEnter to select · Esc to cancel\n\n❯\n  auto mode on"
-FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "step", "files", "why", "next", "report", "choices", "left_alone", "passed_lines", "left_out", "design_note", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
+FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "hold_reason", "step", "files", "why", "next", "report", "choices", "left_alone", "passed_lines", "left_out", "design_note", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
 
 
 class FinishedRuns(Case):
@@ -515,6 +515,15 @@ class PlanningAgain(Case):
         self.assertTrue((self.kept() / "stale-1.tasks.md").exists())
         self.assertFalse((self.kept() / "context.md").exists())
         self.assertEqual(acted(self.engine), [("rethink", "implement")])
+
+    def test_rethink_stops_on_a_tag_before_anything_changes(self):
+        run = self.planned()
+        self.tools.shadow = "The clone has a tag named `origin/main`"
+        with self.assertRaisesRegex(ToolError, "tag named"):
+            self.engine.rethink(run)
+        kept = self.engine.store.load(run.repo, run.key)
+        self.assertEqual((kept.status, kept.current["id"]), (run.status, "implement"))
+        self.assertTrue((self.kept() / "tasks.md").exists())
 
     def test_rethink_without_a_note_points_at_none(self):
         self.engine.rethink(self.planned())
