@@ -259,11 +259,11 @@ class Steps:
         ) if line)
 
     def _agent(self, run: Run, step: dict[str, Any]) -> None:
-        seen, run.soft_seen = run.soft_seen, 0.0  # only a look that finds its agent on the step sets it again
         if run.phase == "finished":  # the agent is done and you said yes: only the write to the ticket is left
             self._agent_finished(run, step)
             return
         if run.phase == "":
+            run.soft_seen = 0.0
             if self._unchanged(run, step):
                 return
             if not self._held(run):
@@ -271,6 +271,7 @@ class Steps:
             return
         agent = run.step_agent or run.agent
         status = self.tools.agent_status(agent)
+        seen, run.soft_seen = run.soft_seen, 0.0  # after the lookup, as no answer from herdr leaves the run as it was
         if status != run.agent_seen:
             run.agent_seen, run.seen_since, run.pane_mark = status, self.clock(), ""
         if step.get("interactive"):
