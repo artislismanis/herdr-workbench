@@ -558,6 +558,7 @@ class Planning:
         if below == old.below or not old.worktree or not Path(old.worktree).is_dir():
             return old.below_head if below == old.below else ""
         work = Path(old.worktree)
+        self.tools.look_alikes(Path(old.repo_path), old.base, base)  # a tag counts 0 commits here, and the reset drops them
         if not self.tools.contains(work, self.tools.tip(work, base)):  # moved by hand already, or by a restart that stopped part way
             if self.tools.own_commits(work, old.below_head or f"origin/{old.base}"):
                 raise Park(f"{old.branch} has commits of its own on {old.base}, so it can't move onto {base} for {below}. Move it by hand, or drop the run and start it again.")
