@@ -1,11 +1,13 @@
 """One full test suite at a time on the machine. See docs/reference/commands.md, "workshop suite"."""
 
 import contextlib
+import fcntl
 import math
 import os
 import re
 import select
 import signal
+import stat
 import sys
 import time
 from collections.abc import Set
@@ -113,6 +115,10 @@ def run(argv: list[str], started: str = "", what: str = "", limit: float = 0) ->
         # Whole or not at all, as a part of the number would read as a time long past.
         Path(f"{started}.new").write_text(str(time.time()), encoding="utf-8")
         os.replace(f"{started}.new", started)
+    for stream in (1, 2):  # else what the suite writes as it is stopped lands on top of the reason
+        with contextlib.suppress(OSError):  # the caller closed it
+            if stat.S_ISREG(os.fstat(stream).st_mode):
+                fcntl.fcntl(stream, fcntl.F_SETFL, fcntl.fcntl(stream, fcntl.F_GETFL) | os.O_APPEND)
     # An exec keeps the ignored signals, and Python ignores these two itself.
     for number in (signal.SIGPIPE, signal.SIGXFSZ):
         signal.signal(number, signal.SIG_DFL)
@@ -201,21 +207,33 @@ def _hung(top: int, suite: int, idle: float, limit: float, others: Set[int], tak
 
 def _stop(top: int, name: str, why: str, reason: str, grace: float, held: int, others: Set[int]) -> None:
     """Stops the suite and what it started, each by a handle on the process, so a reused pid is never hit. Not its group, which can be the caller's."""
-    handles = {}
-    for pid in _tree(top, others):
-        with contextlib.suppress(ProcessLookupError):
-            handles[pid] = os.pidfd_open(pid)
-    tree = _tree(top, others)
-    handles = {pid: handle for pid, handle in handles.items() if pid in tree}
-    folder = os.readlink(f"/proc/{top}/cwd")
-    with contextlib.suppress(OSError):  # the event says it too, where the output is closed or full
-        said = os.open(f"/proc/{top}/fd/2", os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK)
-        os.write(said, f"\nworkshop suite: stopped {name}, as {reason}. It had the line for {held} seconds. Exit code {HUNG}.\n".encode())
-        os.close(said)
-    # The top first, by a signal no program uses, so the caller gets this exit code and not one the program picks as its children die.
-    for pid, handle in handles.items():
-        _signal(handle, signal.SIGRTMAX if pid == top else signal.SIGTERM)
-        _signal(handle, signal.SIGCONT)  # a suspended one gets the signal only once it goes on
+    handles: dict[int, int] = {}
+    until = time.monotonic() + grace
+    try:
+        # Suspended as they are found, so none starts another unseen. A look that finds no new one ends it.
+        while time.monotonic() < until:
+            new = {}
+            for pid in _tree(top, others):
+                if pid not in handles:
+                    with contextlib.suppress(ProcessLookupError):
+                        new[pid] = os.pidfd_open(pid)
+            tree = _tree(top, others)
+            new = {pid: handle for pid, handle in new.items() if pid in tree}
+            if not new:
+                break
+            handles |= new
+            for handle in new.values():
+                _signal(handle, signal.SIGSTOP)
+        folder = os.readlink(f"/proc/{top}/cwd")
+        with contextlib.suppress(OSError):  # the event says it too, where the output is closed or full
+            said = os.open(f"/proc/{top}/fd/2", os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK)
+            os.write(said, f"\nworkshop suite: stopped {name}, as {reason}. It had the line for {held} seconds. Exit code {HUNG}.\n".encode())
+            os.close(said)
+    finally:  # a fault above must not leave the suite suspended, as it would hold the line for good
+        # The top gets a signal no program uses, so the caller gets this exit code and not one the program picks as its children die. It goes on last: a parent that ends before its suspended child can get that child a SIGHUP.
+        for pid, handle in reversed(handles.items()):
+            _signal(handle, signal.SIGRTMAX if pid == top else signal.SIGTERM)
+            _signal(handle, signal.SIGCONT)
     left, deadline = set(handles.values()), time.monotonic() + grace
     while left and (wait := deadline - time.monotonic()) > 0:
         left -= set(select.select(list(left), [], [], wait)[0])

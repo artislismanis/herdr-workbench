@@ -170,6 +170,25 @@ class Hung(unittest.TestCase):
             os.kill(job, signal.SIGKILL)
         self.assertEqual((said.returncode, left), (128 - HUNG, True))
 
+    def test_a_child_with_a_group_of_its_own_still_cleans_up(self):
+        # A SIGHUP, as the kernel sends to a suspended group whose parent ends, would end it with no clean-up.
+        child = "import os, pathlib, signal, sys, time; os.setpgid(0, 0); signal.signal(signal.SIGTERM, lambda *_: (pathlib.Path('tidy').touch(), sys.exit())); pathlib.Path('up').touch(); time.sleep(60)"
+        process = subprocess.Popen([sys.executable, "-c", f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"], cwd=self.work)
+        self.addCleanup(process.kill)
+        until((self.work / "up").exists)
+        send = suite._signal
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(suite, "_signal", lambda *a: (send(*a), time.sleep(0.1))):  # slow, so each has ended before the next is told
+            suite._stop(process.pid, "x", "idle", "x", 5, 0, set())
+        self.assertEqual(process.wait(PATIENCE), 128 - HUNG)
+        self.assertTrue((self.work / "tidy").exists())
+
+    def test_a_fault_in_the_stop_leaves_nothing_suspended(self):
+        process = subprocess.Popen(["sleep", "60"])
+        self.addCleanup(process.kill)
+        with mock.patch.object(suite.os, "readlink", side_effect=PermissionError), self.assertRaises(PermissionError):
+            suite._stop(process.pid, "x", "idle", "x", 5, 0, set())
+        self.assertEqual(process.wait(PATIENCE), 128 - HUNG)
+
     def test_a_suspended_command_gives_the_same_code(self):
         process = self.spawn("import os, signal; os.kill(os.getpid(), signal.SIGSTOP)")
         process.communicate(timeout=PATIENCE)
