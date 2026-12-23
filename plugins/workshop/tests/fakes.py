@@ -597,6 +597,11 @@ class FakeTools:
     def parents(self, url, sha):
         return self.parented.get(sha, [])
 
+    forged = ()  # heads whose files differ from a clean merge of their parents
+
+    def took_base(self, work, url, was, taken, now, base):
+        return now not in self.forged
+
     mergeable = "MERGEABLE"
     reviews_said, comments_said, threads_said = (), (), ()
 

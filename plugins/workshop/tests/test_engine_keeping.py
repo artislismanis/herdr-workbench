@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import answers, lead, merging, rules, tick, transcripts, workstreams  # noqa: E402
+from workshop.tools import Uncompared  # noqa: E402
 from workshop.__main__ import check_approvals, main  # noqa: E402
 from workshop.boardview import Standing  # noqa: E402
 from cli_patch import cli_patch  # noqa: E402
@@ -632,7 +633,8 @@ class FixingConflicts(OnAPr):
 
     def test_a_conflict_resolved_is_checked_pushed_and_watched_until_it_passes(self):
         run = self.start(commands={"qa": "make test"})
-        self.assertIn("git merge origin/main", self.tools.prompts[0][1])
+        self.assertIn("git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main", self.tools.prompts[0][1])
+        self.assertIn("git merge refs/remotes/origin/main", self.tools.prompts[0][1])
         run = self.agent_says(run, "FIXED")
         self.assertEqual((run.current["id"], self.tools.commands, self.tools.pushes), ("qa", ["make test"], 0))
         (self.engine.store.files(run) / "qa.exit").write_text("0\n")
@@ -725,6 +727,7 @@ class FixingConflicts(OnAPr):
                     run = self.engine.accept(run)
                 self.assertEqual((run.status, self.tools.commits, self.tools.pushes), ("parked", [], 0))
                 self.assertIn("origin/main isn't merged into this branch", run.reason)
+                self.assertIn("git merge refs/remotes/origin/main ", run.reason)
                 self.assertEqual(lead.stopped(run), "")
         self.tools.ancestor = True  # merged by hand
         self.assertEqual(self.engine.retry(run).current["id"], "ci")
@@ -877,6 +880,24 @@ class MovedBeforeThePush(OnAPr):
                 self.assertEqual((run.status, run.current["id"], run.phase, *self.sent()), ("running", "ci", "pushed", ["merged1"], 1, []))
                 self.tools.ci = self.GREEN
                 self.assertEqual(self.later(run).label, "green")
+
+    def test_a_forged_update_or_one_that_cant_be_compared_stops_with_nothing_pushed(self):
+        def uncompared(*args):
+            raise Uncompared("no clone")
+
+        for said, forged, took_base in (("which workshop didn't put there", ("merged1",), None), ("no clone", (), uncompared)):
+            with self.subTest(said):
+                self.on("their-branch")
+                run = self.start()
+                self.update()
+                self.tools.forged = forged
+                if took_base:
+                    self.tools.took_base = took_base
+                run = self.agent_says(run, "FIXED")
+                self.assertEqual((run.status, *self.sent()), ("parked", [], 0, []))
+                self.assertIn(said, run.reason)
+                if took_base:  # the go waits, as nothing says the update is forged
+                    self.assertIn(self.URL, self.engine.store.read("merging.json"))
 
     def test_an_update_while_it_waits_at_push_it_is_merged_in_by_your_go(self):
         self.on("their-branch")
@@ -1261,7 +1282,7 @@ class TicketCi(Case):
                 self.setUp()
                 run = self.later(self.clashing(checks))
                 self.assertEqual((run.status, run.current["id"]), ("running", "fix-conflict"))
-                self.assertIn("git merge origin/main", self.tools.prompts[-1][1])
+                self.assertIn("git merge refs/remotes/origin/main", self.tools.prompts[-1][1])
 
     def test_a_fixed_clash_is_checked_pushed_and_waits_for_ci_afresh(self):
         run = self.later(self.clashing())
@@ -2415,7 +2436,7 @@ class Stacked(Case):
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
         self.assertEqual((run.status, run.current["id"]), ("running", "restack"))
-        self.assertIn("git rebase --onto origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
+        self.assertIn("git fetch --no-tags origin +refs/heads/workshop/de-0:refs/remotes/origin/workshop/de-0 && git rebase --onto refs/remotes/origin/workshop/de-0 abc123", (self.kept() / "onto.md").read_text(encoding="utf-8"))
         run = self.engine.advance(run)
         reports, kept = len(self.source.reports), len(self.tools.kept)
         run = self.finish_agent(run, "ws-fd420d-de-1-restack-1", "restack", "VERDICT: DONE\n")
@@ -2501,7 +2522,7 @@ class Stacked(Case):
         self.tools.ancestor, self.tools.conflict = False, True
         run = self.engine.restack(run)
         self.assertEqual(run.status, "parked")
-        self.assertIn("conflict again", run.reason)
+        self.assertIn("conflict again. Run git rebase --onto refs/remotes/origin/workshop/de-0 abc123 in ", run.reason)
 
     def test_a_closed_pr_below_stops_it(self):
         run = self.stacked()
