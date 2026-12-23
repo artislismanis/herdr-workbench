@@ -278,6 +278,20 @@ class Stop(Edits):
         run = self.finish_agent(run, run.agent, "build")
         self.assertEqual((run.current["id"], run.edit_told), ("polish", ""))
 
+    def test_a_yes_typed_in_a_terminal_applies_it_and_is_logged_as_an_answer(self):
+        self.ask()
+        self.engine.environ = {}
+        for typed, code, logged in (("no", 1, []), (" APPLY ", 0, [("apply", "terminal")])):
+            answered = asks.watch(self.engine, {}, self.engine.store, ["apply-edit", "repo/DE-1"], "")
+            with mock.patch("builtins.input", return_value=typed):
+                self.assertEqual(self.command()[0], code)
+            answered(code)
+            self.assertEqual([(e["choice"], e["via"]) for e in self.events("decided")], logged)
+        self.assertEqual((self.text(), len(self.events("protected_edit_applied"))), ('{"a": 1}\n', 1))
+        self.assertIn("Commit that change", self.told())
+        run = self.now_run()
+        self.assertEqual(self.finish_agent(run, run.agent, "build").current["id"], "polish")
+
     def test_each_applied_diff_keeps_its_copy(self):
         self.ask()
         self.yes()
