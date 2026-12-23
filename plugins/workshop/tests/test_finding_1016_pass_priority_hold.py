@@ -13,6 +13,7 @@ from workshop.store import Run  # noqa: E402
 
 class PassPriorityHold(Case):
     def test_a_pass_of_a_priority_wait_does_not_cover_a_run_that_never_held_it(self):
+        self.tools.ahead_count = 0  # no code at the gate
         self.source.labels = lambda asked: ["priority"] if asked == "DE-0" else []
         for key in ("DE-0", "DE-9"):
             self.engine.store.save(Run("repo", key, "/x", "main", {"name": "ticket", "steps": []}, files_planned=["src/a.py"], files_at=500.0, begun=500.0))

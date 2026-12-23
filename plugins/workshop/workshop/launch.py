@@ -627,12 +627,12 @@ def open_prs_held(engine: Engine, cfg: dict[str, Any], name: str) -> str:
     return f"{count} open PRs, at max_open_prs" if count >= limit else ""
 
 def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below: Run | None) -> str:
-    """Why a ticket waits, if a started delivery in its repo plans to change a part it plans to change. The runs below it in its stack hold nothing, as it builds on them."""
+    """Why a ticket waits, if a started delivery in its repo counts a part it plans to change. The runs below it in its stack hold nothing, as it builds on them."""
     until = cfg["repos"][name].get("overlap_waits_for", "pr")
-    if not (runs := holding(engine.store, name, until)) or not (ours := workstreams.talked(engine.store, name, key)):
+    if not (runs := holding(engine.store, name, until, engine.tools)) or not (ours := workstreams.talked(engine.store, name, key)):
         return ""
     under = {below.key, *(layer.key for layer in engine.store.stacked_on(below))} if below else set()
-    if not (found := list(sharing(engine.store, runs, ours, under))):
+    if not (found := list(sharing(engine.store, engine.tools, runs, ours, under))):
         return ""
 
     def first(ticket: str) -> bool:
@@ -640,8 +640,8 @@ def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below
 
     if first(key):
         return ""
-    other, path = next((pair for pair in found if first(pair[0].key)), found[0])
-    return waits_reason(other.key, path, until)
+    other, path, built = next((hit for hit in found if first(hit[0].key)), found[0])
+    return waits_reason(other.key, path, built, until)
 
 def queue_held(cfg: dict[str, Any]) -> dict[str, str]:
     """Makes the move q makes, for a ticket labelled in Jira itself. One it can't move says why under status."""

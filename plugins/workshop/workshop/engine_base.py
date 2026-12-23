@@ -13,7 +13,7 @@ from .pipeline import EFFORT, contract_text
 from .proof import criteria
 from .review import section
 from .shell import ToolError
-from .store import Run, Store
+from .store import Run, Store, read_state
 
 
 STEP_TIMEOUT = 45 * 60
@@ -24,6 +24,7 @@ WRAP_UP = "This step has passed its soft limit of {minutes} minutes. Finish what
 STALL_MINUTES = 45  # a working agent with no new commit for this long gets the stalled mark
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 PRIORITY = "priority"  # the label that puts a ticket ahead of file holds
+BUILT = "built_parts.json"  # by run, its start, the head and base last read, its changed parts and a failed read
 LABELS = "priority.json"  # what each ticket last answered, and when it was asked
 HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
@@ -405,10 +406,17 @@ def delivers(run: Run) -> bool:
     return not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent)
 
 
-def unbuilt(store: Store, run: Run) -> bool:
-    """Whether no agent that can write code has ever been prompted for this ticket. Read from the events, as a run can go back or restart."""
-    writers = {s["id"] for s in run.pipeline["steps"] if s.get("kind") == "agent" and not s.get("read_only")}
-    return not any(e["type"] == "step" and e.get("step") in writers for e in store.events(run))
+def unbuilt(tools: Any, run: Run) -> bool:
+    """Whether the checkout is on the branch of the run, with no commit past the base and no open edit. Where git can't say, it has code."""
+    name = f"{run.repo}/{run.key}"
+    if not run.worktree or name in tools.unread:
+        return False
+    try:
+        work = Path(run.worktree)
+        return tools.checked_out(work, run.branch) and not (tools.ahead(work, run.base) or tools.changes(work))
+    except (OSError, *STOPS):
+        tools.unread.add(name)
+        return False
 
 
 def planned(run: Run) -> bool:
@@ -416,9 +424,9 @@ def planned(run: Run) -> bool:
     return any(s["id"] == "tasks" for s in run.pipeline["steps"][: run.step])
 
 
-def holding(store: Store, repo: str, until: str) -> list[Run]:
+def holding(store: Store, repo: str, until: str, tools: Any) -> list[Run]:
     """The started deliveries in a repo whose files others wait for: not landed, and with `pr`, no PR yet. One at a gate with a plan from tasks and no code yet is left out."""
-    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr) or (r.status == "waiting" and r.current and r.current["kind"] == "gate" and planned(r) and unbuilt(store, r)))]
+    return [r for r in store.all() if r.repo == repo and delivers(r) and not (r.landed or r.merged_by or (until == "pr" and r.pr) or (r.status == "waiting" and r.current and r.current["kind"] == "gate" and planned(r) and unbuilt(tools, r)))]
 
 
 def awaits_files(run: Run) -> bool:
@@ -430,20 +438,75 @@ def files_of(store: Store, run: Run) -> list[str]:
     return [bare(entry) for entry in workstreams.talked(store, run.repo, run.key)] or run.files_planned
 
 
-def sharing(store: Store, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str]]:
-    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`, with that path."""
+def _last_read(known: dict[str, Any], run: Run) -> list[Any]:
+    """The [head and base, parts, failed read] kept for this start of the run, once it has left `implement`."""
+    entry = known.get(f"{run.repo}/{run.key}")
+    kept = isinstance(entry, list) and len(entry) == 4 and entry[0] == run.begun and "implement" in run.kept()
+    return entry[1:] if kept else ["", None, ""]
+
+
+def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
+    """The parts changed by the branch of a run that has left `implement`, or None where its plan counts, as with uncommitted work or no change.
+
+    Kept by the start of the run and its head, as reading a diff is slow and a checkout can go before its run lands.
+    """
+    name = f"{run.repo}/{run.key}"
+    if "implement" not in run.kept() or name in tools.unread:
+        return None
+    known = read_state(store, BUILT)
+    at, parts, said = last = _last_read(known, run)
+    built = None
+    try:
+        if run.worktree:
+            work = Path(run.worktree)
+            if not tools.checked_out(work, run.branch):
+                raise ToolError(f"the checkout isn't on {run.branch}")
+            if (now := f"{tools.head(work)} {run.base}") != at:
+                at, parts, said = now, None, ""
+            if parts is None:
+                found = tools.changed_parts(work, run.base, f"refs/heads/{run.branch}" if run.branch else "HEAD")
+                parts = found if found or tools.changed_lines(work, run.base) else None
+            built = None if parts is None or tools.changes(work) else parts
+        elif parts is None:
+            raise FileNotFoundError("the run has no checkout")
+        else:
+            built = parts
+    except Exception as failed:  # `ast` raises MemoryError on a long enough file
+        tools.unread.add(name)  # a hung git would stall each later look of this tick
+        if not said:  # once for each head, as each tick would log it again
+            said = f"built parts: {failed!r}"
+            store.note(run.repo, run.key, "check_failed", reason=said)
+    if [at, parts, said] != last:
+        store.write(BUILT, known | {name: [run.begun, at, parts, said]})
+    return built
+
+
+def counted(store: Store, tools: Any, run: Run) -> tuple[list[str], bool]:
+    """The list a run shares files by, and whether it's what its branch changes rather than its plan."""
+    built = built_parts(store, tools, run)
+    if built is not None:
+        return built, True
+    _, committed, _ = _last_read(read_state(store, BUILT), run)
+    return files_of(store, run) + (committed or []), False  # committed parts still hold beside the plan
+
+
+def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str, bool]]:
+    """Each of `runs`, not in `skip`, that shares a path with these files and is past its own wait or got its list before `before`, with that path and whether it's built."""
     for run in runs:
-        if run.key not in skip and (not run.files_due or run.files_at < before) and (both := shared(ours, files_of(store, run))):
-            yield run, both
+        if run.key in skip or run.files_due and run.files_at >= before:
+            continue
+        theirs, built = counted(store, tools, run)
+        if both := shared(ours, theirs):
+            yield run, both, built
 
 
-def waits_reason(key: str, path: str, until: str) -> str:
-    return f"Waits for {key}, which plans to change `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+def waits_reason(key: str, path: str, built: bool, until: str) -> str:
+    return f"Waits for {key}, which {'has changed' if built else 'plans to change'} `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
 
 
-def waits_for(store: Store, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
+def waits_for(store: Store, tools: Any, runs: list[Run], ours: list[str], until: str, skip: set[str], before: float = math.inf) -> str:
     """Why a delivery with these files waits on the first run `sharing` gives. Nothing where it gives none."""
-    return next((waits_reason(run.key, path, until) for run, path in sharing(store, runs, ours, skip, before)), "")
+    return next((waits_reason(run.key, path, built, until) for run, path, built in sharing(store, tools, runs, ours, skip, before)), "")
 
 
 def has_priority(store: Store, source_for: Callable[[], Any], repo: str, key: str, now: float) -> bool:
