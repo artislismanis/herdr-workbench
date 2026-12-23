@@ -61,6 +61,7 @@ The hooks of the repo run after the hook of workshop. Workshop adds an `includeI
 An agent runs as you, so it can still get past these checks on purpose:
 
 - It leaves its parent process and cleans its environment at once.
+- It deletes its record and the session file of Claude Code, then leaves the worktree.
 - It rewrites its own record as `talk`, or points `HOME`, `XDG_STATE_HOME` or `WORKSHOP_CONFIG` at its own files.
 - It hands the command to another program, such as another pane, `systemd-run`, `at` or cron.
 - It calls the Python code of workshop and skips the command line.

@@ -4,6 +4,7 @@ import isolation  # noqa: F401
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -59,6 +60,15 @@ class Hook(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0, script)
         self.assertIn(f"refused a push to {branch}", done.stderr)
         self.assertEqual(self.at(branch), self.first, script)
+
+    def test_a_config_locked_for_a_moment_does_not_stop_the_start(self):
+        lock = self.main / ".git" / "config.lock"
+        lock.touch()
+        release = threading.Timer(0.5, lock.unlink)
+        release.start()
+        self.addCleanup(release.join)
+        self.keep()
+        self.assert_refused("git push origin HEAD:main")
 
     def test_a_push_to_a_base_branch_is_refused_however_it_is_typed(self):
         self.keep()
