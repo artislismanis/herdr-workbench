@@ -45,8 +45,8 @@ def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
     return held(session, [Path(environ.get(OUTER_STATE) or root)], [str(event.get("cwd") or "/")], lambda grant: refuses_acting(command, grant))
 
 
-def held(session: str, states: list[Path], cwds: list[str], refuses: Callable[[Iterable[str]], bool]) -> str:
-    """Why this session can't do the act in hand, or nothing. `refuses` says whether the act is refused to a run agent with a given grant. `states` are the state folders to read records in, where records are written first."""
+def held(session: str, states: list[Path], cwds: list[str], refuses: Callable[[Iterable[str]], bool], in_run: Callable[[str], bool] = lambda cwd: True) -> str:
+    """Why this session can't do the act in hand, or nothing. `refuses` says whether the act is refused to a run agent with a given grant. `states` are the state folders to read records in, where records are written first. `in_run` narrows which folders under ~/.herdr/worktrees are run worktrees."""
     records = []
     for root in states:
         try:
@@ -60,7 +60,7 @@ def held(session: str, states: list[Path], cwds: list[str], refuses: Callable[[I
         if folder.is_dir() and not os.access(folder, os.W_OK | os.X_OK) and refuses(()):
             return "Refused: the record of run agents can't be written, so this session can't be told from a run agent."
         worktrees = (Path.home() / ".herdr" / "worktrees").resolve()  # a run agent can move its record, so a session with none in a run worktree is read as one
-        if any(Path(cwd).resolve().is_relative_to(worktrees) for cwd in cwds) and refuses(()):
+        if any(Path(cwd).resolve().is_relative_to(worktrees) and in_run(cwd) for cwd in cwds) and refuses(()):
             return "Refused: no record says this session is yours, and it sits in a run worktree, so it is read as a run agent."
         return ""
     if any(record.get("role") == "run" and refuses(record.get("grant") or ()) for record in records):

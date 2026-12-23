@@ -149,6 +149,22 @@ class NoRecord(Stand):
         self.assert_refused(self.agent(CAUSE))
         self.assert_refused(self.agent(f"cd /tmp && {CAUSE}"))
 
+    def test_one_in_a_folder_of_a_run_worktree_is_refused(self):
+        inner = self.work / "inner"
+        inner.mkdir()
+        self.assert_refused(self.agent(CAUSE, cwd=inner))
+
+    def test_a_run_with_no_worktree_makes_no_folder_a_run_worktree(self):
+        self.store.save(Run(repo="r", key="K-2", repo_path=str(self.home), pipeline={"name": "ticket", "steps": []}, worktree="", branch="workshop/K-2", base="main"))
+        mine = self.work.parent / "mine"
+        mine.mkdir()
+        self.assert_not_refused(self.agent(CAUSE, cwd=mine))
+
+    def test_a_run_file_that_cant_be_read_is_refused_under_the_worktrees_alone(self):
+        self.store.path("r", "K-2").write_text("{")
+        self.assert_refused(self.agent(CAUSE))
+        self.assert_not_refused(self.agent(CAUSE, cwd=self.home))
+
     def test_a_cd_into_a_run_worktree_refuses_no_other_session(self):
         done = self.agent(f"cd {self.work} && {CAUSE}", cwd=self.home)
         self.assertEqual(done.returncode, 0, done.stderr)

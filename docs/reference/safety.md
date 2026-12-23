@@ -52,7 +52,7 @@ Two checks don't read the text of a shell command. So `env git` or a script meet
 
 `workshop` looks at what started it. It reads each parent process for a Claude Code session. It reads `CLAUDE_CODE_SESSION_ID` too. It refuses a run agent each command that acts for you. A step or `[agents] allow` can lift one. The message names the command and the session.
 
-It also refuses a session with no record that started in `~/.herdr/worktrees`. That takes in a session you open there by hand. It takes in `!workshop approve` in the pane of a run agent too. Run those from your own terminal.
+It also refuses some sessions with no record. Those start in a run worktree under `~/.herdr/worktrees`. The refusal takes in a session you open there by hand. It takes in `!workshop approve` in the pane of a run agent too. Run those from your own terminal.
 
 Workshop puts a `pre-push` hook in the worktree of each run, before each agent starts or resumes. The hook refuses a push or a delete of a base branch. That means the base of the run and of each repo in the config. It refuses you too, so push a base branch from the main checkout.
 

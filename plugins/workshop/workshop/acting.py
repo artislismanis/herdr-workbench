@@ -11,6 +11,7 @@ from .launch import config
 from .livecheck import OUTER_STATE
 from .pipeline import state_root
 from .session_token import ID, held
+from .store import Store
 
 
 def refusal(argv: list[str]) -> str:
@@ -30,9 +31,14 @@ def refusal(argv: list[str]) -> str:
     if not acts():
         return ""
     states = list(dict.fromkeys([*([Path(os.environ[OUTER_STATE])] if os.environ.get(OUTER_STATE) else []), state_root()]))
+
+    def in_run(cwd: str) -> bool:
+        trees = [run.worktree for state in states for run in Store(state).all() if run.worktree]  # a blank one would resolve to the current folder
+        return any(Path(cwd).resolve().is_relative_to(Path(tree).resolve()) for tree in trees)
+
     for session, cwd in sessions:
         try:
-            why = held(session, states, [cwd or os.getcwd()], acts)  # where the session sits, as a `cd` of one command moves no session
+            why = held(session, states, [cwd or os.getcwd()], acts, in_run)  # where the session sits, as a `cd` of one command moves no session
         except (OSError, ValueError, AttributeError, TypeError, RuntimeError) as failed:
             why = f"Refused: the check can't tell whose session this is ({failed})."
         if why:
