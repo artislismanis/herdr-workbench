@@ -42,6 +42,18 @@
 # A ticket runs only if you were the last person to change it, because ticket text steers the agent.
 # To run one anyway, add the label <label>-override yourself, or: workshop start <repo> <key> --override
 
+# The limits of `workshop focus`, at their defaults. Most are in minutes. `send_backs`, `rework` and `growing` are counts.
+# [focus]
+# send_backs = 2
+# quiet = 15
+# held = 10
+# stopped = 10
+# top_item = 10
+# slow_step = 30
+# ready = 5
+# rework = 6
+# growing = 6
+
 [repos.my-app]
 path = "~/src/my-app"
 source = "github"

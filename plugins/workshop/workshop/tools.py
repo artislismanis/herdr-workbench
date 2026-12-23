@@ -1351,6 +1351,11 @@ class Tools:
         found = run_json("gh", "pr", "view", url, "--json", "headRefOid,statusCheckRollup")
         return found["headRefOid"], _checks(found)
 
+    def checks_done(self, url: str) -> float:
+        """When the last of the PR's checks finished, or 0 where GitHub gives no time."""
+        found = run_json("gh", "pr", "view", url, "--json", "statusCheckRollup")["statusCheckRollup"] or []
+        return max((stamp(at) for c in found if (at := c.get("completedAt") or c.get("startedAt"))), default=0.0)
+
     def commit_checks(self, repo: str, sha: str) -> list[dict[str, str]]:
         """A commit's checks, check runs and commit statuses alike. GitHub's combined status reads pending for a commit with only check runs, so both are read."""
         runs = run_json("gh", "api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100")["check_runs"]

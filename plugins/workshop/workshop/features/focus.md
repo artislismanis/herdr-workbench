@@ -1,0 +1,59 @@
+## What workshop focus says
+
+`workshop focus` prints only what needs action, worst first, and `Nothing neglected` otherwise. The Lead runs it first at every look. It reads runs, logs, the last poll and GitHub, and changes nothing.
+
+`workshop focus --top <repo>/<key>` sets the top item. The top item is the ticket that matters most. A run agent or a workstream lead can't set it. `--json` prints `top` (`item`, `step` and `minutes`) and `lines` (`check`, `text` and `unread`).
+
+A line that starts `Can't tell` means a read failed. Treat it as unchecked, never as a pass.
+
+These count as failed:
+
+- an empty or wrongly shaped source
+- a missing `board.json` or `events.jsonl`
+- a missing `known_marketplaces.json`, with plugins installed
+
+These are fine: a torn line and having no Claude plugins. A missing `top.json`, `snoozed.json` or `settled.json` counts as empty. So does a missing or empty `events.jsonl` with no saved run.
+
+### The lines, worst first
+
+| Check | It prints when | What to do |
+| --- | --- | --- |
+| `top` | The top item has not moved for longer than `top_item`, has no live run or has landed. With none set, a run is going or waiting, or a ticket is queued | Unblock it, start it or set the next |
+| `red_base` | A base branch has a failed check | Fix it before any merge |
+| `stopped` | A run has been stopped for longer than `stopped`, and isn't snoozed, settled or waiting on data | `workshop retry` with a note |
+| `quiet` | An agent and its helpers have logged nothing for longer than `quiet`. Its run isn't waiting for a usage limit | Read its pane |
+| `double` | Two running runs are on one pull request | Stop one |
+| `clash` | A pull request clashes with its base. No unsent reply, live fix or live build holds it. No run on it is stopped and it isn't snoozed | `workshop fix-conflict` |
+| `held` | A run has been held for a file for longer than `held` | `workshop pass`, if they share little |
+| `not_asked` | A plan waits on the files of another run, so `workshop needs-you` leaves it out | Lift the hold or tell the person |
+| `send_backs` | A running run was sent back `send_backs` times or more | Ship it, change the design or drop it |
+| `growing` | A review sent a run back with `growing` blocking faults or more. You have not answered, retried, passed, rejected, overridden or talked to it since. Your own `retry --to` or `reject --to` counts too | Change the design |
+| `rework` | More than `rework` send-backs in the last hour | Find what they share |
+| `slow_step` | A step that writes code has run for longer than `slow_step`. Its run isn't waiting for a usage limit | Read its pane |
+| `cap` | More runs are going than `max_active` | Start nothing |
+| `load_high` | Load is over the number of cores | Start nothing |
+| `early` | A pull request has a pass while another review or fix of it runs | Wait |
+| `ready` | The pull request has no clash, and an independent review passed its head commit. Checks have been green for longer than `ready` | `workshop merge` at that commit |
+| `not_installed` | Merged commits of workshop aren't installed | `workshop update` |
+| `old_plugins` | A plugin from a repo in your config has a newer version | `claude plugin update` |
+| `unlabelled` | A queued ticket lacks a size or risk label | Add them |
+| `queue` | Queued tickets would take the runs past `max_active` | Check you want them all |
+| `free_slot` | A slot is free, the load is low and nothing is queued | Start the next ticket |
+
+`ready` and `early` count only the independent reviews workshop ran. A check by another agent is not seen.
+
+### Limits
+
+Set any of them in a `[focus]` table. Most limits are in minutes. `send_backs`, `rework` and `growing` are counts.
+
+| Setting | Default |
+| --- | --- |
+| `send_backs` | 2 |
+| `quiet` | 15 |
+| `held` | 10 |
+| `stopped` | 10 |
+| `top_item` | 10 |
+| `slow_step` | 30 |
+| `ready` | 5 |
+| `rework` | 6 |
+| `growing` | 6 |
