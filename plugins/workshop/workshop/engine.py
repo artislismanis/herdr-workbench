@@ -173,6 +173,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             step = run.current
             if step is None:
                 try:
+                    self._make_again(run)
                     if self._reviews_hold(run, step):
                         self.save(run)
                         continue

@@ -56,6 +56,7 @@ class Reviews:
         """Opens the change in hunk with the reviewer's notes on it."""
         if not run.pr and run.status not in ("parked", "waiting"):  # a stopped run's card opens its diff
             raise KeyError(f"{run.key} has no PR to review yet")
+        self._make_again(run)
         self._look_alikes(run)
         work, kept = Path(run.worktree), self.store.files(run)
         if self.tools.review_open(work) and not fresh:  # reloading would drop what's been added since

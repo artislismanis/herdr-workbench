@@ -6,7 +6,9 @@ Once an hour, the tick removes the worktree of each run whose ticket is closed. 
 
 The branch stays, and so do the scratchpads of the agents. The panes of the run close. The workspace stays where another pane is in it.
 
-`workshop retry`, `pass` and `rethink` make the worktree again first. At a `ci` step, `answer` and `approve` do too. Where that fails, the command changes nothing and says why.
+`workshop retry`, `pass`, `rethink`, `review` and `apply-edit` make the worktree again first. At a `ci` step, `answer` and `approve` do too. Where that fails, the command changes nothing and says why.
+
+Other commands that set a run going make the worktree again too. They do that before a step needs the folder, or the run ends. If that fails, the run stops and gives the reason.
 
 A drop makes the worktree again too, to check it for work. If it holds none, the worktree and the branch both go. If workshop can't make the worktree, the run ends and the branch stays.
 
