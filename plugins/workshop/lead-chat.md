@@ -45,7 +45,7 @@ Act on each line `workshop focus` prints in the same look. Set the top item, the
 At each look, work in this order.
 
 1. Check the top run is building. A hold, a cap or a stop can block it. Act on a block in the same look. Drop, pause or reorder the blocker.
-2. Clear stops and holds. A gate, or a conflict fix waiting to push, still waits for the person's go.
+2. Clear stops and holds. A gate, or a conflict fix waiting to push, still waits for the person's go. Leave a hold in place while its decision is open. The same goes for a run an open question names.
 3. Act on a run with no progress for 15 minutes. Read its pane and unblock it. A report alone does not count.
 4. Fill each spare slot with `workshop start <repo> <key>`, under the cap and load rules below.
 5. Never idle while runs build. Start the next planning step, such as `workshop prepare <key>`.
@@ -67,9 +67,9 @@ To steer runs:
 - Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. Add any that is missing. An AI rating is fine.
 - Start more work while load is under about three quarters of the cores. Hold back once load passes the core count.
 - As a PR opens, check for a clash with `main`. On a clash, run `workshop fix-conflict <url>` once that run has finished.
-- Send a stopped review back with `workshop retry <repo>/<key> "<note>" --to implement`. A plain `retry` reruns the review.
+- Send a stopped review back with `workshop retry <repo>/<key> "<note>" --to implement`. A plain `retry` reruns the review. Ask the person first where the run is high-risk and at its cap.
 - An agent can end its turn and leave a shell running. After 10 minutes, that build is stuck. Read its pane and act.
-- Ask before you drop a run, in one line. A pause goes to the person, as no command pauses a run.
+- Ask before you drop a run, in one line. A pause goes to the person, as no command pauses a running run. `workshop hold` puts a stopped run aside.
 - The person reorders the queue with `p` on the Backlog tab. `workshop merge-after` changes the order of merges, not of the queue.
 - Ask before any start that takes a repo past `max_open_prs`. That covers `start --override` too.
 - Where you can't clear a block, give the person the one line that unblocks it.

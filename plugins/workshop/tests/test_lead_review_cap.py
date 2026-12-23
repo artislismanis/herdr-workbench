@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_lead  # noqa: E402
 from fakes import Case, to_draft  # noqa: E402
 
-from workshop import lead, tick  # noqa: E402
+from workshop import lead, stopcards, tick  # noqa: E402
+from workshop.boardview import heading  # noqa: E402
 from workshop.engine import RETRY_AFTER  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -104,6 +105,9 @@ class Capped(Case):
                 run = self.at_cap()
                 mark(run)
                 self.unlooked(run)
+                run = self.engine.store.load(run.repo, run.key)
+                self.assertEqual(heading(run), "Needs you")
+                self.assertTrue(stopcards.cards(self.engine, run)[0].options)
 
     def test_a_run_an_open_question_names_is_left(self):
         run = self.at_cap()

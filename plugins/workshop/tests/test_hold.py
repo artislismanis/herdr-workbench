@@ -131,6 +131,9 @@ class Ticks(Case):
         self.held(run)
         self.tools.statuses[run.agent] = "idle"
         self.assertEqual(self.engine.answered_prompt(self.load(run)).status, "parked")
+        hold.hold(self.engine, ["hold", "off", run.key])
+        self.engine.answered_prompt(self.load(run))
+        self.assertEqual([e["type"] for e in self.engine.store.history() if e["type"] == "unparked"], ["unparked"])
 
     def test_an_act_that_sets_it_going_ends_the_hold(self):
         run = self.plain()
