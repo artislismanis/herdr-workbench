@@ -6,9 +6,9 @@ You read the diff and decide. `.claude/settings.local.json` belongs to workshop.
 
 ### Answer the stop
 
-Press `a` on the run. The card has each file and its reason. It says how many lines go in and out. It holds no diff, and no key on it applies one.
+Press `a` on the run. The card counts [the rights that change](#the-terminal-lists-each-right-that-changes), by label. It has each file and its reason. It gives the number of lines that go in and out. It holds no diff, and no key on it applies one.
 
-Press `enter` on the first row to open a terminal beside the board. You can also run `workshop apply-edit <repo>/<key>` in a terminal of your own. It prints the ticket, the files, the reasons and the whole diff.
+Press `enter` on the first row to open a terminal beside the board. You can also run `workshop apply-edit <repo>/<key>` in a terminal of your own. It prints the ticket, the rights, the files, the reasons and the whole diff.
 
 Type `yes` to put that diff in the worktree. `apply` does the same, and capitals don't matter. Any other word leaves the run as it was, and so does closing the pane.
 
@@ -16,6 +16,46 @@ Type `yes` to put that diff in the worktree. `apply` does the same, and capitals
 - A `yes` or `apply` typed on the card does nothing.
 - `retry`, `pass` and a comment on the ticket never apply the diff. The next agent hears that it wasn't applied.
 - `workshop events` lists your yes as a `decided` event.
+
+### The terminal lists each right that changes
+
+The list is above the diff, one line for each change. Workshop reads it from the bytes a yes writes, by plain code. No model takes part. A line starts with one of these:
+
+| Label | What changed |
+|---|---|
+| `Adds a right:` | An allow rule or an extra folder is new |
+| `Changes the permission mode:` | `defaultMode` is another one |
+| `Takes away a limit:` | A deny rule or an ask rule has gone |
+| `Adds a hook:`, `Changes a hook:`, `Takes away a hook:` | A hook in settings, or all of them by `disableAllHooks` |
+| `Adds an MCP server:`, `Changes an MCP server:`, `Turns on an MCP server:` | A server in `.mcp.json`, or a setting that turns one on |
+| `Sets a command that Claude Code runs:` | A command in settings, such as `statusLine`, or a `!` command in a skill or command file |
+| `Turns on a plugin:` | A plugin in `enabledPlugins` |
+| `Changes the top of a file:` | At the top of a skill, command or agent file, a field on tools, hooks, servers, memory or permission mode |
+| `Adds a script:`, `Changes a script:` | A file in a `.claude` folder that an agent may run |
+| `Changes another setting:` | Any other key in a settings file, and a rule that makes the rights smaller |
+| `Can't read:` | A file workshop can't read for rights |
+
+An agent file with no `tools` field gives its agent every tool. It gets a line where the diff adds the file or takes out that field.
+
+### The list can miss a right
+
+Read the diff as well, even where the list has no change.
+
+- The words of a skill, a rule or an agent file can steer an agent. The list has none of them.
+- The list has the name of a script, and not what it does.
+- Workshop knows a script by its name, its mode or a `#!` line. A hook can run a text file that has none of these.
+- Workshop reads the top of a Markdown file in a plain form alone. A key in quotes or a key given twice there gives `Can't read:`.
+- The files of a plugin, such as `plugin.json`, always give `Can't read:`.
+
+### The PR text names each file a yes changed
+
+The `## Protected files` section has a line for each file, with the reason the agent gave. A reviewer of the PR never saw the stop. A script can change such a file again after your yes. Read the line as a pointer and not as an approval of the file.
+
+- Workshop adds a line the writer of the text left out. It takes out the line once the branch no longer changes that file.
+- Two diffs to one file give one line with both reasons.
+- A push to an open PR by any run adds the files of that run. That holds for a fix and a reply too. The rest of the text stays.
+- Where GitHub refuses the edit, the push stands. The log has the reason, and each tick tries again.
+- A line you take out comes back with the next push.
 
 ### A yes covers rights and hooks too
 

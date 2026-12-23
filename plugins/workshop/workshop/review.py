@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -223,6 +224,23 @@ def with_gaps(text: str, added: list[str]) -> str:
         return text
     ends = "\r\n" if "\r\n" in text else "\n"
     return _into_section(text.replace("\r\n", "\n"), "Known gaps", new, before="how to revert").replace("\n", ends)
+
+
+def with_own_lines(text: str, title: str, stale: Callable[[str], Any], added: list[str]) -> str:
+    """The text of a PR where the section holds these lines in place of the stale ones, and goes once nothing is in it. The rest stays as it was, line endings included."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    marks = headings(lines)
+    if marks is None:  # below a code block left open, no section would show
+        return text if set(added) <= set(lines) else "\n".join([f"## {title}", "", *added, "", text])
+    start = next((number for number, level, words in marks if level == 2 and words.lower() == title.lower()), len(lines))
+    end = next((number for number, level, _ in marks if number > start and level <= 2), len(lines))
+    body = lines[start + 1 : end]
+    if [line.strip() for line in body if stale(line)] == added:
+        return text
+    kept = [line for line in body if not stale(line)]
+    lines[start:end] = [*lines[start : start + 1], *kept] if any(line.strip() for line in kept) else []
+    bare = "\n".join(lines)
+    return (_into_section(bare, title, added, before="how to revert") if added else bare).replace("\n", "\r\n" if "\r\n" in text else "\n")
 
 
 def review_report(text: str) -> dict[str, Any]:

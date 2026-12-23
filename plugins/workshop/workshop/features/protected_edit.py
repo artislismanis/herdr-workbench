@@ -14,9 +14,10 @@ from typing import Any, NamedTuple
 
 from ..boardview import APPLY, digest_of, edit_card, edit_digest, edit_hooks, visible
 from ..engine import Engine
-from ..engine_base import REFUSED_EDIT, Park
-from ..events import Event, Field
-from ..store import Run
+from ..engine_base import REFUSED_EDIT, STOPS, Park
+from ..events import ID, Event, Field
+from ..review import with_own_lines
+from ..store import Run, read_state, stamp
 from . import Command
 
 YES = "A person said yes, and workshop"
@@ -35,6 +36,8 @@ TWO_ASKS = "You also left `ask.md`. Ask one thing at a time."
 YESES = ("yes", APPLY)
 WIDE = re.compile("[\u00a1-\U0010ffff]")  # may take two columns. Terminals disagree on which do, so a row allows two for each: see protected_edit.md
 TAB = "<U+0009>"
+LISTED = "protected-files.json"  # by PR, what its description still lacks
+LINE = re.compile(r"[-*+] `([^`]+)`(?:: .*|)")
 REASON = re.compile(r"[-*] `([^`]+)`:\s*(\S.*)")
 
 
@@ -177,7 +180,7 @@ def printed(engine: Engine, run: Run, text: str, width: int) -> list[str]:
     title = brief.read_text(encoding="utf-8", errors="replace").partition("\n")[0].removeprefix("# ").removeprefix(f"{run.key}: ") if brief.exists() else ""
     lines = text.removesuffix("\n").split("\n")
     wide = len(str(len(lines)))
-    head = [f"{run.repo}/{run.key}  {title}".rstrip(), *edit_card(run)]
+    head = [f"{run.repo}/{run.key}  {title}".rstrip(), *edit_card(run, listed=text != CHANGED)]
     rows = [row for line in head for row in _rows(visible(line).replace("\n", " ").replace("\t", TAB), " " * (wide + 3), width)]
     return [*rows, "", *(row for n, line in enumerate(lines, 1) for row in _rows(line.replace("\t", TAB), f"{n:>{wide}} | ", width))]
 
@@ -309,7 +312,7 @@ def _settle(engine: Engine, run: Run, step: dict[str, Any]) -> str:
     if not _logged(engine, run):
         if hooks:
             engine.store.event(run, "hooks_accepted", hooks=hooks)
-        engine.store.event(run, "protected_edit_applied", step=step["id"], files=list(record["reasons"]), digest=record["diff"])
+        engine.store.event(run, "protected_edit_applied", step=step["id"], files=list(record["reasons"]), digest=record["diff"], reasons=list(record["reasons"].values()), pr=run.pr)
     engine._keep_earlier(engine._edit_file(run))
     run.hooks_accepted += hooks
     _clear(run, APPLIED)
@@ -385,6 +388,90 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
     return "" if told == APPLIED else told
 
 
+def _approved(engine: Engine, run: Run) -> dict[str, list[str]]:
+    """Each file a yes changed, in this run or another on its PR, with the reasons given."""
+    began = {r.key: r.begun for r in engine.store.all() if run.pr and (r.repo, r.pr) == (run.repo, run.pr)} | {run.key: run.begun}
+    found: dict[str, list[str]] = {}
+    for event in engine.store.history():
+        if event["type"] != "protected_edit_applied" or event["repo"] != run.repo:
+            continue
+        if run.pr and event.get("pr") == run.pr or event["key"] in began and stamp(event["at"]) >= int(began[event["key"]]):
+            for path, why in zip(event["files"], event.get("reasons") or [""] * len(event["files"])):
+                found.setdefault(path, []).append(why)
+    return found
+
+
+def _lines(engine: Engine, run: Run) -> dict[str, Any]:
+    """The line of the PR text for each of those files the branch still changes, and every protected file it changes. Nothing where no yes changed any."""
+    if not (approved := _approved(engine, run)):
+        return {}
+    branch = [path for path, _, _ in engine.tools.changed_lines(Path(run.worktree), run.base) if protected(path)]
+    said = {path: "; ".join(why for why in dict.fromkeys(approved[path]) if why).replace("<", "&lt;") for path in branch if path in approved}
+    return {"lines": {visible(path): f"- `{visible(path)}`: {why or 'the reason is missing'}" for path, why in said.items()}, "branch": [visible(path) for path in branch]}
+
+
+def _put(text: str, found: dict[str, Any]) -> str:
+    def stale(line: str) -> bool:
+        path = match[1] if (match := LINE.fullmatch(line.strip())) else ""
+        return protected(path) and (path in found["lines"] or path not in found["branch"])
+
+    return with_own_lines(text, "Protected files", stale, list(found["lines"].values())) if found else text
+
+
+def with_files(engine: Engine, run: Run, body: str) -> str:
+    """A PR text about to be sent, with its protected files. Workshop adds them, so none costs a round of `pr-text`."""
+    text = _put(body, _lines(engine, run))
+    _owe(engine, run.pr, {})
+    return text
+
+
+def _owe(engine: Engine, pr: str, entry: dict[str, Any]) -> None:
+    """Keeps what this PR still lacks, or with nothing forgets it."""
+    owed = read_state(engine.store, LISTED)
+    if entry or pr in owed:
+        engine.store.write(LISTED, {url: one for url, one in (owed | {pr: entry}).items() if one})
+
+
+def list_files(engine: Engine, run: Run) -> None:
+    """Puts them into the description of an open PR after a push. A failure holds nothing up."""
+    try:
+        if run.pr and (found := _lines(engine, run)):
+            _owe(engine, run.pr, {"repo": run.repo, "key": run.key, "found": found})
+            _send(engine, run.pr)
+    except STOPS as failed:
+        engine.store.event(run, "check_failed", reason=f"the protected files of {run.pr}: {failed}")
+
+
+def _send(engine: Engine, pr: str) -> None:
+    entry = read_state(engine.store, LISTED)[pr]
+    if not engine.store.exists(entry["repo"], entry["key"]):
+        _owe(engine, pr, {})
+        return
+    run = engine.store.load(entry["repo"], entry["key"])
+    try:
+        before = engine.tools.pr_state(pr, fresh=True).get("body") or ""  # as it is now, as others edit it too
+        if (body := _put(before, entry["found"])) != before:
+            engine.tools.edit_pr_body(Path(run.worktree or run.repo_path), pr, body)
+    except STOPS as failed:
+        if str(failed) != entry.get("failed"):  # said once, not on each tick
+            engine.store.event(run, "check_failed", reason=f"adding the protected files to {pr}: {failed}")
+        _owe(engine, pr, entry | {"failed": str(failed)})
+        return
+    _owe(engine, pr, {})
+
+
+def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
+    """Tries again what GitHub refused."""
+    for pr in read_state(engine.store, LISTED):
+        _send(engine, pr)
+
+
+def prompt_added(engine: Engine, run: Run, step: dict[str, Any]) -> str:
+    if step["id"] != "pr-text" or not (found := _lines(engine, run)) or not found["lines"]:
+        return ""
+    return "Add a `## Protected files` section to the description, with each line below word for word:\n\n" + "\n".join(found["lines"].values())
+
+
 def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable[[Callable[[], Any]], Any]) -> int:
     run, digest = engine.store.find(argv[1]), argv[2] if len(argv) > 2 else ""
     if engine.person and run.edit_digest and (not digest or sys.stdin.isatty()):
@@ -423,5 +510,6 @@ EVENTS = {
         "2026-12-23",
         "You said yes to an agent's diff to a protected file, and workshop applied it.",
         {"step": Field("the step's id"), "files": Field("the paths it changed"), "digest": Field("the SHA-256 of the file that held the diff")},
+        {"reasons": Field("the agent's reason for each of those paths, in the same order"), "pr": Field("the PR's URL, empty where none was open", mark=ID)},
     ),
 }
