@@ -4,13 +4,11 @@ import unittest
 import test_reviews_clash_push as push
 from fakes import Case
 
-SHARED = push.ClashFixWithBothReviewers
-
-
 class NoToAClashFixBothRead(Case):
     """A no at the go for a conflict fix goes to the fix, also once both reviewers have read it."""
 
     writes_notes = True
+    SHARED = push.ClashFixWithBothReviewers
     RED, GREEN, BATS, PARTLY = SHARED.RED, SHARED.GREEN, SHARED.BATS, SHARED.PARTLY
     start, at_ci, at_partly = SHARED.start, SHARED.at_ci, SHARED.at_partly
     clashing, later, resolved, qa_passes = SHARED.clashing, SHARED.later, SHARED.resolved, SHARED.qa_passes
