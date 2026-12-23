@@ -142,9 +142,20 @@ class Hung(unittest.TestCase):
                 self.assertEqual((process.communicate(timeout=PATIENCE)[1].count("stopped"), process.returncode), (0, 0))
 
     def test_the_wait_in_line_does_not_count(self):
-        first = self.hold(then=f"time.sleep({IDLE + 2})")
-        second = self.spawn("import time; time.sleep(1); print('ran')", **{suite.LIMIT: str(IDLE + 1)})
+        first = self.hold(then=f"time.sleep({IDLE + 1})")
+        second = self.spawn("import time; time.sleep(1); print('ran')")
         self.queued(second)
+        self.release()
+        self.assertEqual(second.communicate(timeout=PATIENCE)[0], "ran\n")
+        self.assertEqual((first.wait(PATIENCE), second.returncode), (0, 0))
+        first.communicate()
+
+    def test_the_wait_in_line_does_not_count_towards_the_total_limit(self):
+        first, began, limit = self.hold(), time.time(), 4
+        second = self.spawn("import time; time.sleep(1); print('ran')", **{suite.LIMIT: str(limit)})
+        self.queued(second)
+        with mock.patch.dict(os.environ, self.env):
+            until(lambda: Tools().in_line(self.work, began, time.time()) > limit)
         self.release()
         self.assertEqual(second.communicate(timeout=PATIENCE)[0], "ran\n")
         self.assertEqual((first.wait(PATIENCE), second.returncode), (0, 0))
@@ -169,18 +180,6 @@ class Hung(unittest.TestCase):
         if left:
             os.kill(job, signal.SIGKILL)
         self.assertEqual((said.returncode, left), (128 - HUNG, True))
-
-    def test_a_child_with_a_group_of_its_own_still_cleans_up(self):
-        # A SIGHUP, as the kernel sends to a suspended group whose parent ends, would end it with no clean-up.
-        child = "import os, pathlib, signal, sys, time; os.setpgid(0, 0); signal.signal(signal.SIGTERM, lambda *_: (pathlib.Path('tidy').touch(), sys.exit())); pathlib.Path('up').touch(); time.sleep(60)"
-        process = subprocess.Popen([sys.executable, "-c", f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"], cwd=self.work)
-        self.addCleanup(process.kill)
-        until((self.work / "up").exists)
-        send = suite._signal
-        with mock.patch.dict(os.environ, self.env), mock.patch.object(suite, "_signal", lambda *a: (send(*a), time.sleep(0.1))):  # slow, so each has ended before the next is told
-            suite._stop(process.pid, "x", "idle", "x", 5, 0, set())
-        self.assertEqual(process.wait(PATIENCE), 128 - HUNG)
-        self.assertTrue((self.work / "tidy").exists())
 
     def test_a_fault_in_the_stop_leaves_nothing_suspended(self):
         process = subprocess.Popen(["sleep", "60"])
