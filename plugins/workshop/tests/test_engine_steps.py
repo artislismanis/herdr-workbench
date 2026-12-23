@@ -1125,7 +1125,7 @@ class PriorityHolds(Case):
     def setUp(self):
         super().setUp()
         self.labelled, self.read = set(), []
-        self.tools.changed_parts = lambda work, base: ["src/a.py"]  # what a run past implement built
+        self.tools.changed_parts = lambda work, base, ref="HEAD": ["src/a.py"]  # what a run past implement built
         self.source.labels = lambda key: self.read.append(key) or (["priority"] if key in self.labelled else [])
         self.engine.overlap_waits_for = lambda run: "merge"
 

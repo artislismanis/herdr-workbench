@@ -109,7 +109,7 @@ class PlanAtAGate(Case):
 
     def test_a_gate_after_the_build_still_holds(self):
         self.tools.ahead_count = 1
-        self.tools.changed_parts = lambda work, base: ["src/a.py"]
+        self.tools.changed_parts = lambda work, base, ref="HEAD": ["src/a.py"]
         first = self.ends(self.planned("DE-1", "tasks", "implement", "approve"), "implement")
         self.assertEqual(self.at(first)[:2], ("waiting", "approve"))
         self.assertEqual(self.planned("DE-2", "tasks", "implement").waits_on, "DE-1")

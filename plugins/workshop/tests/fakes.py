@@ -157,6 +157,7 @@ class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
 
     def __init__(self, root):
+        self.unread = set()
         self.root, self.work = root, root / "wt"
         self.identity = True
         self.statuses = {}
@@ -642,6 +643,7 @@ class FakeTools:
 
     def begin_tick(self):
         self.silent = ""
+        self.unread = set()
 
     def agent_status(self, name):
         if name in self.unanswered:
@@ -761,7 +763,7 @@ class FakeTools:
     def scan(self, work, since):
         return getattr(self, "scans", "")
 
-    def changed_parts(self, work, base):
+    def changed_parts(self, work, base, ref="HEAD"):
         return plan_check.changed(work, base) if (work / ".git").exists() else []  # only a test that makes a repo has parts to read
 
     def planned_parts(self, work, planned):
@@ -799,6 +801,9 @@ class FakeTools:
 
     def current_branch(self, work):
         return getattr(self, "on_branch", getattr(self, "made_branch", ""))
+
+    def checked_out(self, work, branch):
+        return True  # runs share the one checkout here, so it's on each one's branch
 
     branch_kept = True
 

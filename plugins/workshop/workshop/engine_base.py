@@ -13,7 +13,7 @@ from .pipeline import EFFORT, contract_text
 from .proof import criteria
 from .review import section
 from .shell import ToolError
-from .store import Run, Store
+from .store import Run, Store, read_state
 
 
 STEP_TIMEOUT = 45 * 60
@@ -24,7 +24,7 @@ WRAP_UP = "This step has passed its soft limit of {minutes} minutes. Finish what
 STALL_MINUTES = 45  # a working agent with no new commit for this long gets the stalled mark
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 PRIORITY = "priority"  # the label that puts a ticket ahead of file holds
-BUILT = "built_parts.json"  # by run, the head and base last read, its changed parts and the last failed read
+BUILT = "built_parts.json"  # by run, its start, the head and base last read, its changed parts and a failed read
 LABELS = "priority.json"  # what each ticket last answered, and when it was asked
 HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
@@ -407,10 +407,15 @@ def delivers(run: Run) -> bool:
 
 
 def unbuilt(tools: Any, run: Run) -> bool:
-    """Whether the checkout has no commit past the base and no open edit. Where git can't say, it has code."""
+    """Whether the checkout is on the branch of the run, with no commit past the base and no open edit. Where git can't say, it has code."""
+    name = f"{run.repo}/{run.key}"
+    if not run.worktree or name in tools.unread:
+        return False
     try:
-        return bool(run.worktree) and not (tools.ahead(Path(run.worktree), run.base) or tools.changes(Path(run.worktree)))
+        work = Path(run.worktree)
+        return tools.checked_out(work, run.branch) and not (tools.ahead(work, run.base) or tools.changes(work))
     except (OSError, *STOPS):
+        tools.unread.add(name)
         return False
 
 
@@ -433,33 +438,46 @@ def files_of(store: Store, run: Run) -> list[str]:
     return [bare(entry) for entry in workstreams.talked(store, run.repo, run.key)] or run.files_planned
 
 
+def _last_read(known: dict[str, Any], run: Run) -> list[Any]:
+    """The [head and base, parts, failed read] kept for this start of the run, once it has left `implement`."""
+    entry = known.get(f"{run.repo}/{run.key}")
+    kept = isinstance(entry, list) and len(entry) == 4 and entry[0] == run.begun and "implement" in run.kept()
+    return entry[1:] if kept else ["", None, ""]
+
+
 def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
     """The parts changed by the branch of a run that has left `implement`, or None where its plan counts, as with uncommitted work.
 
-    Kept by head and base, as reading a diff is slow and a checkout can go before its run lands.
+    Kept by the start of the run and its head, as reading a diff is slow and a checkout can go before its run lands.
     """
-    if "implement" not in run.kept():
-        return None
     name = f"{run.repo}/{run.key}"
-    known = store.read(BUILT)
-    at, parts, said = known.get(name, ["", None, ""])
-    if not run.worktree and parts is not None:
-        return parts
-    try:
-        if not run.worktree:
-            raise FileNotFoundError("the run has no checkout")
-        now = f"{tools.head(Path(run.worktree))} {run.base}"
-        if now != at:
-            at, parts = now, tools.changed_parts(Path(run.worktree), run.base)
-            store.write(BUILT, known | {name: [at, parts, ""]})
-        if run.worktree and tools.changes(Path(run.worktree)):
-            return None
-    except Exception as failed:  # `ast` raises MemoryError on a long enough file
-        if (reason := f"built parts: {failed!r}") != said:  # once, as each tick would log it again
-            store.note(run.repo, run.key, "check_failed", reason=reason)
-            store.write(BUILT, known | {name: ["", parts, reason]})
+    if "implement" not in run.kept() or name in tools.unread:
         return None
-    return parts
+    known = read_state(store, BUILT)
+    at, parts, said = last = _last_read(known, run)
+    built = None
+    try:
+        if run.worktree:
+            work = Path(run.worktree)
+            if not tools.checked_out(work, run.branch):
+                raise ToolError(f"the checkout isn't on {run.branch}")
+            if (now := f"{tools.head(work)} {run.base}") != at:
+                at, parts, said = now, None, ""
+            if parts is None:
+                parts = tools.changed_parts(work, run.base, f"refs/heads/{run.branch}" if run.branch else "HEAD")
+            built = None if tools.changes(work) else parts
+        elif parts is None:
+            raise FileNotFoundError("the run has no checkout")
+        else:
+            built = parts
+    except Exception as failed:  # `ast` raises MemoryError on a long enough file
+        tools.unread.add(name)  # a hung git would stall each later look of this tick
+        if not said:  # once for each head, as each tick would log it again
+            said = f"built parts: {failed!r}"
+            store.note(run.repo, run.key, "check_failed", reason=said)
+    if [at, parts, said] != last:
+        store.write(BUILT, known | {name: [run.begun, at, parts, said]})
+    return built
 
 
 def counted(store: Store, tools: Any, run: Run) -> tuple[list[str], bool]:
@@ -467,8 +485,8 @@ def counted(store: Store, tools: Any, run: Run) -> tuple[list[str], bool]:
     built = built_parts(store, tools, run)
     if built is not None:
         return built, True
-    last = store.read(BUILT).get(f"{run.repo}/{run.key}", ["", None, ""])[1]  # committed parts still hold beside the plan
-    return files_of(store, run) + (last or []), False
+    _, committed, _ = _last_read(read_state(store, BUILT), run)
+    return files_of(store, run) + (committed or []), False  # committed parts still hold beside the plan
 
 
 def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: set[str], before: float = math.inf) -> Iterator[tuple[Run, str, bool]]:

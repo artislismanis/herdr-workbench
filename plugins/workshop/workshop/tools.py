@@ -789,6 +789,7 @@ class Tools:
         self.agent_token = agent_token
         self.read_token = read_token
         self.lead_token = lead_token
+        self.unread: set[str] = set()  # runs whose checkout or diff couldn't be read this tick
 
     def env_for(self, read_only: bool) -> dict[str, str]:
         return token_vars(self.agent_token, self.read_token, read_only)
@@ -910,7 +911,7 @@ class Tools:
         run("git", "reset", "--keep", f"origin/{base}", cwd=work)
 
     def head(self, work: Path) -> str:
-        return run("git", "rev-parse", "HEAD", cwd=work).strip()
+        return run("git", "rev-parse", "HEAD", cwd=work, timeout=pack.SECONDS).strip()
 
     def contains(self, work: Path, commit: str) -> bool:
         return subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=work, capture_output=True).returncode == 0
@@ -1532,6 +1533,7 @@ class Tools:
         """A tick asks herdr again in full. Called at the start of each, as the board's process lives on."""
         self.silent = ""
         self.asked = False
+        self.unread.clear()
 
     def _asked(self, what: str) -> None:
         """Raises, with no call made, once a lookup this tick got no answer from herdr: a hung one would otherwise cost every run's lookup the full wait."""
@@ -1735,7 +1737,7 @@ class Tools:
         run("herdr", "agent", "prompt", name, text, "--wait", "--until", "working", "--timeout", "60000")
 
     def changes(self, work: Path) -> list[str]:
-        lines = run("git", "status", "--porcelain", "--untracked-files=all", cwd=work).splitlines()
+        lines = run("git", "status", "--porcelain", "--untracked-files=all", cwd=work, timeout=pack.SECONDS).splitlines()
         return sorted(line for line in lines if not any(f"{g}/" in line for g in GENERATED))
 
     def unseen_work(self, work: Path, main: Path) -> str:
@@ -2120,11 +2122,11 @@ class Tools:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
         return _numstat(work, f"origin/{base}...HEAD")
 
-    def changed_parts(self, work: Path, base: str) -> list[str]:
+    def changed_parts(self, work: Path, base: str, ref: str = "HEAD") -> list[str]:
         """Each part of a file the branch changes, as `path#name` or a bare path."""
         from .features.plan_check import changed  # a feature file imports the engine, which imports this
 
-        return changed(work, base)
+        return changed(work, base, ref)
 
     def planned_parts(self, work: Path, planned: list[str]) -> list[str]:
         """The planned list, with the bare path where a part is not in its file."""
@@ -2165,7 +2167,7 @@ class Tools:
         return path.read_text(encoding="utf-8", errors="replace") if path.is_file() else None
 
     def ahead(self, work: Path, base: str) -> int:
-        return int(run("git", "rev-list", "--count", f"origin/{base}..HEAD", cwd=work).strip())
+        return int(run("git", "rev-list", "--count", f"origin/{base}..HEAD", cwd=work, timeout=pack.SECONDS).strip())
 
     def unpushed(self, work: Path, branch: str, tip: str = "HEAD") -> int:
         return int(run("git", "rev-list", "--count", f"origin/{branch}..{tip}", cwd=work).strip())
@@ -2197,7 +2199,10 @@ class Tools:
 
     def current_branch(self, work: Path) -> str:
         """The branch the worktree has checked out, or "" when HEAD is detached."""
-        return run("git", "branch", "--show-current", cwd=work).strip()
+        return run("git", "branch", "--show-current", cwd=work, timeout=pack.SECONDS).strip()
+
+    def checked_out(self, work: Path, branch: str) -> bool:
+        return self.current_branch(work) == branch
 
     def push(self, work: Path, branch: str) -> None:
         run("git", "push", "-u", "origin", branch, cwd=work)

@@ -1,15 +1,19 @@
 import isolation  # noqa: F401
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import launch, workstreams  # noqa: E402
+from workshop import launch, pack, workstreams  # noqa: E402
 from workshop.engine_base import built_parts  # noqa: E402
 from workshop.features import plan_check  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run  # noqa: E402
+from workshop.tools import Tools  # noqa: E402
 from fakes import Case  # noqa: E402
 from test_plan_check import repo  # noqa: E402
 
@@ -96,10 +100,68 @@ class BuiltParts(Case):
         other.worktree = ""
         self.assertEqual(built_parts(self.engine.store, self.tools, other), ["a.py#one"])
 
+    def real_git(self):
+        for name in ("checked_out", "current_branch", "head", "changes", "changed_parts"):
+            fake, real = getattr(self.tools, name), getattr(Tools, name).__get__(self.tools)
+            setattr(self.tools, name, lambda work, *rest, fake=fake, real=real: (real if (Path(work) / ".git").exists() else fake)(work, *rest))
+
+    def test_a_checkout_off_the_branch_of_the_run_counts_by_the_plan(self):
+        other = self.other(plan=("a.py#two",), branch="de-0")
+
+        def git(*args):
+            subprocess.run(["git", *args], cwd=other.worktree, check=True, capture_output=True)
+
+        git("checkout", "-qb", "de-0")
+        self.real_git()
+        for move in (("--detach", "origin/main"), ("-B", "elsewhere", "origin/main")):
+            with self.subTest(move=move):
+                git("checkout", "-q", *move)
+                self.tools.begin_tick()
+                self.assertIsNone(built_parts(self.engine.store, self.tools, other))
+                self.assertIn("plans to change `a.py#two`", self.tasks_ends("a.py#two").reason)
+                self.engine.store.path("repo", "DE-1").unlink()
+        git("checkout", "-q", "de-0")
+        self.tools.begin_tick()
+        self.assertEqual(built_parts(self.engine.store, self.tools, other), ["a.py#one"])
+
+    def test_a_hung_git_call_runs_into_a_limit(self):
+        hung = Path(self.root) / "bin" / "git"
+        hung.parent.mkdir()
+        hung.write_text("#!/bin/sh\nsleep 30\n", encoding="utf-8")
+        hung.chmod(0o755)
+        tools, work = Tools(), Path(self.root)
+        with mock.patch.dict(os.environ, {"PATH": f"{hung.parent}:{os.environ['PATH']}"}), mock.patch.object(pack, "SECONDS", 0.2):
+            for read in (tools.head, tools.changes, tools.current_branch, lambda w: tools.ahead(w, "main")):
+                with self.assertRaisesRegex(ToolError, "ran past"):
+                    read(work)
+
+    def test_a_failed_read_waits_for_the_next_tick(self):
+        other, asked = self.other(), []
+
+        def broken(work, base, ref):
+            asked.append(ref)
+            raise ToolError("no origin/main")
+
+        self.tools.changed_parts = broken
+        for reads in (1, 2):
+            self.tools.begin_tick()
+            for _ in range(3):
+                self.assertIsNone(built_parts(self.engine.store, self.tools, other))
+            self.assertEqual(len(asked), reads)
+
+    def test_a_damaged_file_of_kept_parts_reads_as_empty(self):
+        self.other()
+        cfg = {"repos": {"repo": {"overlap_waits_for": "merge"}}}
+        workstreams.keep_one(self.engine.store, "repo", "DE-2", ["a.py#one"])
+        for text in ("{", "[]", '{"repo/DE-0": 1}'):
+            with self.subTest(text=text):
+                (self.engine.store.root / "built_parts.json").write_text(text, encoding="utf-8")
+                self.assertEqual(launch.overlap_held(self.engine, cfg, "repo", "DE-2", None), HELD)
+
     def test_an_unread_diff_leaves_the_plan_and_is_logged_once(self):
         self.other()
 
-        def broken(work, base):
+        def broken(work, base, ref):
             raise ToolError("no origin/main")
 
         self.tools.changed_parts = broken
