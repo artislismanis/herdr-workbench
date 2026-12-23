@@ -115,7 +115,10 @@ def only_added_to(name: str, before: ast.AST, module: ast.AST) -> bool:
     old, new = ([one for node in tree.body if isinstance(node, ast.ClassDef) and node.name == name for one in (*node.decorator_list, *node.body)] for tree in (before, module))
     had = {one for node in old for one in given(node)}
     kept = [node for node in new if not given(node) or given(node) & had]
-    return bool(old) and [*map(ast.dump, old)] == [*map(ast.dump, kept)]
+    try:
+        return bool(old) and [*map(ast.dump, old)] == [*map(ast.dump, kept)]
+    except RecursionError:
+        return False
 
 
 def python_spans(module: ast.AST, before: ast.AST) -> tuple[list[Span], set[int]]:

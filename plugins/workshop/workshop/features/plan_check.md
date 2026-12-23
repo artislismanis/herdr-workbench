@@ -29,7 +29,7 @@ A method whose name is new to its class gives its own name where both of these a
 - The class is at the top level of the file.
 - The decorators and old members of the class are the same, in the same order. New fields and other new methods are fine.
 
-If not, the new method counts as its class. Then a run that names any part of the class waits.
+If not, the new method counts as its class. Then a run that names any part of the class waits. Where an old member nests too deep for Python to compare, it counts as changed.
 
 Workshop always skips blank lines. Outside any name, it also skips these:
 
