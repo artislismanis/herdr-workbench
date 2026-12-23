@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_asks  # noqa: E402
 from fakes import HOOKS  # noqa: E402
 from test_engine_proof_hidden import STEPS, Hidden  # noqa: E402
-from workshop import hidden, lead  # noqa: E402
+from workshop import answers, hidden, lead  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.engine_base import REVIEW_CALL  # noqa: E402
 from workshop.features import note  # noqa: E402
@@ -214,6 +214,18 @@ class DoneLines(Noted):
         self.finish("VERDICT: READY\n")
         self.assertEqual(self.at(), ("running", "implement"))
         self.assertTrue(SAID in self.prompt("implement") and NEW in self.prompt("implement"))
+
+    def test_the_answers_log_never_takes_the_cut_short_text_as_a_question(self):
+        for flags in ((), ("--stop",)):
+            for stopped in ("", "It broke."):
+                with self.subTest(flags=flags, stopped=stopped):
+                    self.setUp()
+                    run = self.to_implement()
+                    if stopped:
+                        self.engine._park(run, stopped)
+                        self.engine.save(run)
+                    self.leave(*flags, "--done-line", "1", NEW)
+                    self.assertEqual(answers.entries(self.engine.store)[-1]["question"], stopped)
 
     def test_with_no_tests_to_write_the_builder_hears_the_new_line_at_once(self):
         self.to_implement(PLAIN)

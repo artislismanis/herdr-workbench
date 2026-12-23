@@ -198,12 +198,14 @@ def note(engine: Engine, argv: list[str]) -> str:
     engine._note(run, "answers.md", f"A person's note:\n\n{text}")
     engine._new_guidance(run)
     engine.store.event(run, "note_left", step=at, stop=stop, line=int(changed[0]) if changed else 0)
+    was = run.status, run.reason, run.hold_reason
     if going and stop or rewrite:  # note.md, "A note cut short can leave the run stopped"
         then = "Leave it again before you retry, or the build goes on with the old hidden tests." if rewrite else "A retry starts the step again."
         run.status, run.reason, run.hold_reason = "parked", f"{before}The note at {at} was cut short. {then}", HOLD
     engine.save(run)
     if plan:
         (engine.store.files(run) / "tasks.md").write_text(plan, encoding="utf-8")
+    run.status, run.reason, run.hold_reason = was
     if moves:
         try:
             engine._send_back(run, "", hidden.STEP, stopped=True, go=False)
