@@ -12,10 +12,22 @@ Type `apply` to put the diff in the worktree. Capitals and spaces around the wor
 
 New rights can take effect at once in this run, before you review the PR. A yes also accepts the new hooks in the diff. The card lists each one. Where the checkout already holds hooks you haven't accepted, a yes accepts none. The card says so, and the old hooks [stop the run](../../../../docs/reference/safety.md#safety).
 
+The card holds each hook whole. In a short window the reasons from the agent go first. If a hook or warning goes too, a yellow row says so. `apply` still works then, so read the whole diff with `ctrl+r` first.
+
 - `enter` on an empty line sends nothing. No row on the card applies the diff.
 - A character that wouldn't show has a code in its place, such as `<U+200B>`.
 - `workshop apply-edit <key>` does the same in your own terminal. It prints the diff and waits for the word.
 - `retry`, `pass` and a comment on the ticket never apply the diff. The next agent hears that it wasn't applied.
+
+### Workshop takes no yes to a diff it can't show
+
+A full disk can stop workshop from making the diff. The card then gives the reason, and `apply` there changes nothing. `workshop apply-edit` prints the reason and stops.
+
+The run still waits. Clear the cause, then open the card or run the command again. A note and `Drop it` still work on the card.
+
+The diff can also change while the card is open. Workshop then says so in place of the diff. Typing `apply` there checks the new diff and applies nothing.
+
+You then see a good diff, and a bad one goes back to the agent. No file changes, even if the old diff is back by then.
 
 ### A yes comes from you alone
 

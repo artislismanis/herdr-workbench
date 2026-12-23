@@ -27,6 +27,8 @@ NOT_APPLIED = "The diff in `protected-edit.md` was not applied, and no file chan
 PARTLY = "A person said yes to the diff in `protected-edit.md`, but workshop was cut off and never finished it. {left} may hold part of that change. Don't commit or edit that yourself. To finish it or undo it, send a new diff against the files as they are. The old one is in `{path}`."
 STUCK = "The diff you said yes to may be only partly applied, and workshop can't finish it: {why}. Clear that and type `apply` again, or send a note."
 CHANGED = "The diff changed after the run stopped, so it is not shown. Type `apply` to have workshop check the new one, which applies nothing."
+UNSHOWN = "The diff can't be shown, so `apply` is off and the run waits: {why}. Clear that, then open the card or run the command again. A note still works."
+RECHECK = "recheck"  # in place of a digest, by a person who wasn't shown the diff: checks it again and applies nothing
 TWO_ASKS = "You also left `ask.md`. Ask one thing at a time."
 REASON = re.compile(r"[-*] `([^`]+)`:\s*(\S.*)")
 
@@ -137,13 +139,10 @@ def _shown(files: str) -> str:
 
 
 def edit_text(run: Run, path: Path) -> str:
-    """The diff that waits for a yes, made from the bytes a yes writes and never from what the agent wrote."""
+    """The diff that waits for a yes, made from the bytes a yes writes and never from what the agent wrote. Raises Bad or OSError where it can't be made, and no yes counts then."""
     if edit_digest(run.edit_shown) != run.edit_digest or not run.edit_write and not (path.exists() and digest_of(path.read_bytes()) == run.edit_shown["diff"]):
         return CHANGED
-    try:
-        return _shown(json.dumps(run.edit_shown["files"]))
-    except (Bad, OSError) as bad:
-        return f"The diff can't be shown, so don't apply it: {bad}"
+    return _shown(json.dumps(run.edit_shown["files"]))
 
 
 def asked(engine: Engine, run: Run, step: dict[str, Any]) -> None:
@@ -316,9 +315,11 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
         raise KeyError("only a person applies a diff to a protected file: from the board, or a terminal of their own")
     if run.status != "waiting" or not run.edit_digest or run.current is None:
         raise KeyError(f"{run.key} has no diff waiting for your yes")
-    if digest != run.edit_digest:
+    if digest not in (run.edit_digest, RECHECK):
         raise KeyError(f"that yes was for another diff, so nothing was applied. Read the one {run.key} waits on")
     step = run.current
+    if run.edit_write and digest == RECHECK:
+        return STUCK.format(why="its record of that diff has changed")
     if not run.edit_write:
         try:
             edit = check(Path(run.worktree), engine._edit_file(run).read_bytes())
@@ -351,7 +352,13 @@ def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callab
     run, digest = engine.store.find(argv[1]), argv[2] if len(argv) > 2 else ""
     if engine.person and run.edit_digest and (not digest or sys.stdin.isatty() and sys.stdout.isatty()):  # the board has no terminal of its own, and sends the digest of its card
         digest = digest or run.edit_digest
-        print("\n".join([*edit_card(run), "", edit_text(run, engine._edit_file(run))]))
+        try:
+            text = edit_text(run, engine._edit_file(run))
+        except (Bad, OSError) as failed:
+            print("\n".join([*edit_card(run), "", UNSHOWN.format(why=failed), "Nothing was applied."]))
+            return 1
+        digest = RECHECK if text == CHANGED else digest
+        print("\n".join([*edit_card(run), "", text]))
         try:
             typed = input(f"\nType `{APPLY}` to apply it: ")
         except EOFError:
