@@ -678,6 +678,9 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
         return
     skipped: dict[str, str] = queue_held(cfg)
     said, failing = engine.store.read(UNSTARTED), {}
+    from .features import rate  # here, as features/rate.py imports this file
+
+    unread = rate.failures(engine.store)
     turns, broken = in_turn(engine, cfg, skipped)
     looked: dict[str, dict[str, str]] = {name: {} for name in cfg["repos"]}  # what's wrong with each pipeline looked at, or nothing
     for name, source, keys in turns:
@@ -707,8 +710,10 @@ def start_ready(engine: Engine, cfg: dict[str, Any]) -> None:
                     skipped[ticket] = checked[pipeline]
                     continue
                 labels = getattr(source, "guarded", {}).get(key)  # spares a held ticket a read on every tick
+                if labels is None and ticket in unread:  # such as a script's, whose guard reads no labels
+                    labels = source.labels(key)
                 if labels is not None and needs_labels(settings, key) and (why := prepare_source(cfg, name).unrated(labels)):
-                    skipped[ticket] = failing[ticket] = f"{key} {why}"
+                    skipped[ticket] = failing[ticket] = " ".join(filter(None, (f"{key} {why}", unread.get(ticket))))
                     if said.get(ticket) != failing[ticket]:
                         print(f"{name}: {key} didn't start, {failing[ticket]}")
                     continue

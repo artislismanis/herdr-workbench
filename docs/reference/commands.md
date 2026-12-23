@@ -36,6 +36,8 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 ### Starting work
 
+`workshop rate`: Has an AI [add the size or risk label](../../plugins/workshop/workshop/features/rate.md) that a ticket lacks. A tick starts it too.
+
 `workshop tick`: Moves every run on, then starts ready tickets while there's room. Those labelled [`priority`](tickets.md#putting-a-ticket-first) go first. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level). With `install` in `[lead] act`, it [installs a new `main` of workshop](../../plugins/workshop/workshop/features/install.md) last.
 
 `workshop start`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check but not the one for [size and risk labels](tickets.md), and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. A restart sets the old plan aside and writes the brief again from the ticket. It stops an old agent that is mid-turn. It tells the planner to plan afresh. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.

@@ -1253,14 +1253,14 @@ class PrepareSource:
 
     def size(self, key: str) -> str:
         """The size the ticket is labelled, or none where it has no size label or several."""
-        return self._held(key, SIZES, self._size_label)
+        return self._one(key, "size")
 
     def set_size(self, key: str, size: str) -> None:
         self._set(key, size, SIZES, self._size_label)
 
     def risk(self, key: str) -> str:
         """The risk the ticket is labelled, or none, as with size."""
-        return self._held(key, RISKS, self._risk_label)
+        return self._one(key, "risk")
 
     def set_risk(self, key: str, risk: str) -> None:
         self._set(key, risk, RISKS, self._risk_label)
@@ -1270,25 +1270,35 @@ class PrepareSource:
         return self.unrated(self.ticket.labels(self._key(key)), size, risk)
 
     def unrated(self, labels: Sequence[str], size: str = "", risk: str = "") -> str:
-        kinds = (("size", size, SIZES, self._size_label), ("risk", risk, RISKS, self._risk_label))
-        wrong = [kind for kind, chosen, choices, label in kinds if not chosen and sum(label(choice) in labels for choice in choices) != 1]
+        chosen = {"size": size, "risk": risk}
+        wrong = [kind for kind, found in self.held(labels).items() if not chosen[kind] and len(found) != 1]
         return f"needs one size label and one risk label, and has no single {' or '.join(wrong)} label." if wrong else ""
 
     def rating(self, size: str, risk: str) -> list[str]:
         """The labels for a size and a risk, leaving out one that isn't a choice."""
         return [*([self._size_label(size)] if size in SIZES else []), *([self._risk_label(risk)] if risk in RISKS else [])]
 
-    def _held(self, key: str, choices: tuple[str, ...], label: Callable[[str], str]) -> str:
-        found = self.ticket.labels(self._key(key))
-        held = [choice for choice in choices if label(choice) in found]
+    def held(self, labels: Sequence[str]) -> dict[str, list[str]]:
+        """The sizes and the risks these labels name. Case is ignored, as GitHub ignores it."""
+        found = {name.lower() for name in labels}
+        kinds = (("size", SIZES, self._size_label), ("risk", RISKS, self._risk_label))
+        return {kind: [choice for choice in choices if label(choice).lower() in found] for kind, choices, label in kinds}
+
+    def missing(self, labels: Sequence[str]) -> list[str]:
+        """The kinds with no label. None where a kind has two, as adding a label can't fix that."""
+        held = self.held(labels)
+        return [] if any(len(found) > 1 for found in held.values()) else [kind for kind, found in held.items() if not found]
+
+    def _one(self, key: str, kind: str) -> str:
+        held = self.held(self.ticket.labels(self._key(key)))[kind]
         return held[0] if len(held) == 1 else ""
 
     def _set(self, key: str, value: str, choices: tuple[str, ...], label: Callable[[str], str]) -> None:
         ticket = self._key(key)
-        found = self.ticket.labels(ticket)
-        for other in choices:
-            if other != value and label(other) in found:
-                self.ticket.untag(ticket, label(other))
+        others = {label(other).lower() for other in choices if other != value}
+        for name in self.ticket.labels(ticket):
+            if name.lower() in others:
+                self.ticket.untag(ticket, name)
         self.ticket.tag(ticket, label(value))
 
     def analysis(self, key: str) -> bool:

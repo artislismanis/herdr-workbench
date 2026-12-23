@@ -58,7 +58,7 @@ def _by_size(events: list[dict[str, Any]]) -> list[str]:
     blocked, drafted = set(), _drafted(events)
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
-        if e["type"] == "sized":
+        if e["type"] == "sized" and e["key"].startswith("prep-"):
             sizes[ticket] = e["size"]  # the last one, as you can choose again
         elif e["type"] == "spent" and e["key"].startswith("prep-"):
             rounds[ticket].append(e)
