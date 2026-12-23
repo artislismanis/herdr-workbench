@@ -42,13 +42,11 @@ printf %s "$pushed" | "$theirs/$name" "$@"
 def guard_pushes(work: Path, bases: Iterable[str]) -> None:
     """Has git call our hooks in this worktree, and in no other. Raises where it can't."""
     dot_git = work / ".git"
-    if not dot_git.is_file():
-        if dot_git.is_dir():  # a hook here would be on your own pushes from this checkout
-            print(f"workshop: no push hook in {work}, as it isn't a linked worktree.")
-        return
+    if not dot_git.exists():
+        return  # no checkout, so nothing to push from
     gitdir = Path(_git(work, "rev-parse", "--absolute-git-dir"))
     common = Path(_git(work, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    if gitdir == common:
+    if gitdir == common:  # a hook here would be on your own pushes from this checkout
         print(f"workshop: no push hook in {work}, as it isn't a linked worktree.")
         return
     folder = Path(os.environ.get(OUTER_STATE) or state_root()) / "agent-settings" / "hooks" / f"{gitdir.name}-{hashlib.sha256(str(gitdir).encode()).hexdigest()[:8]}"
@@ -57,13 +55,16 @@ def guard_pushes(work: Path, bases: Iterable[str]) -> None:
     try:
         run.mkdir(parents=True, exist_ok=True)
         script = folder / "hook"
-        write_private(script, SCRIPT.replace("REFUSED", refused))
-        script.chmod(0o700)
+        write_private(made := folder / "hook.new", SCRIPT.replace("REFUSED", refused))
+        made.chmod(0o700)
+        made.replace(script)  # in one step, as git skips a hook that isn't there to a push made meanwhile
         theirs = [path for path in _git(work, "config", "--type=path", "--get-all", "core.hooksPath", missing_ok=True).splitlines() if path != str(run)]
         passed = work / theirs[-1] if theirs else common / "hooks"
         for name in (*HOOKS, *(name for name in BUSY_HOOKS if (passed / name).exists())):
-            (run / name).unlink(missing_ok=True)
-            (run / name).symlink_to(script)
+            link = run / name
+            if not link.is_symlink() or link.readlink() != script:
+                link.unlink(missing_ok=True)
+                link.symlink_to(script)
         _git(work, "config", "--file", str(folder / "config"), "core.hooksPath", str(run))
         # Included for this worktree alone, and after the repo's own settings, so it wins over a core.hooksPath there.
         _git(work, "config", "--file", str(common / "config"), "--replace-all", f"includeIf.gitdir:{re.sub(r'([*?\[\\])', r'\\\1', str(gitdir))}.path", str(folder / "config"))

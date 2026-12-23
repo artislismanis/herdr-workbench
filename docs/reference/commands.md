@@ -39,7 +39,7 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop start`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check but not the one for [size and risk labels](tickets.md), and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. A restart sets the old plan aside and writes the brief again from the ticket. It stops an old agent that is mid-turn. It tells the planner to plan afresh. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.
 
-`workshop prepare`: Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog. Yours and the Lead tab's: other agents are denied it, as it rates the ticket as yours. A script still gets past the rule.
+`workshop prepare`: Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog. Yours and the Lead tab's: other agents are denied it, as it rates the ticket as yours. [The command checks this itself](safety.md#checks-where-the-act-happens), so a script is refused too.
 
 `workshop queue`: Adds the delivery label to a ticket, and makes the move in Jira. It holds the Lead tab to [what the repo lets it queue](../../plugins/workshop/workshop/features/without_me.md).
 
