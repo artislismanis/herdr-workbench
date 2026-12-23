@@ -42,24 +42,22 @@ def key_of(engine: Engine, url: str) -> str:
     return next((r.key for r in engine.store.all() if r.pr == url), "merge")
 
 
-def take_over(engine: Engine, url: str, sha: str | None = None, run: str = "") -> dict[str, Any] | None:
-    """Your go replaces a saved merge of the tick at once, before anything can fail. Gives the tick's entry, to put back where the go is refused: features/land.md.
+def end_ticks(engine: Engine, named: dict[str, str | None]) -> None:
+    """A go you give ends the saved merge of the tick where it names the head on GitHub, or with None whatever head is there: features/land.md.
 
-    A go at sha with no run replaces it only where the entry names that commit. A listed one always does, so no saved merge has both "tick" and "run".
+    Every head is read before any merge ends, so a go that can't reach GitHub changes nothing.
     """
-    was = engine.store.read(MERGING).get(url)
-    if not (was and was.get("tick")):
-        return None
-    if sha is not None and not run and not (names(sha, was["from"]) or names(sha, was["approved"])):
-        return was  # merge() may yet take it over, at a head the tick's update made
-    yours = {key: value for key, value in was.items() if key != "tick" and not (key == "lead" and engine.person)}
-    engine.store.write(MERGING, engine.store.read(MERGING) | {url: yours | ({"run": run} if run else {})})
-    return was
-
-
-def put_back(engine: Engine, url: str, was: dict[str, Any] | None) -> None:
-    if was and url in (saved := engine.store.read(MERGING)):
-        engine.store.write(MERGING, saved | {url: was})
+    saved, heads = engine.store.read(MERGING), {}
+    for url in named:
+        if saved.get(url, {}).get("tick"):
+            try:
+                heads[url] = engine.tools.checks(url)[0]
+            except Offline as failed:
+                raise Offline(f"{url}: your go isn't taken, so give it again once GitHub answers. {failed}") from failed
+    for url, head in heads.items():
+        if (sha := named[url]) is None or names(sha, head):
+            drop(engine, url)
+            note_landing(engine, url, "")  # so the next tick looks at it again
 
 
 def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str = "", tries: int = 3, tick: Callable[[str], tuple[str, str]] | None = None) -> str:
@@ -72,28 +70,18 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     tick is given for a merge the tick starts, and is hold() on a head: features/land.md.
     """
     url = url.rstrip("/")
-    was = None if tick else take_over(engine, url, sha or None)
-    try:
-        return _merge(engine, cfg, url, sha, run, tries, tick)
-    except Offline:  # your go stays, and the tick tries it again
-        raise
-    except STOPS:
-        put_back(engine, url, was)
-        raise
-
-
-def _merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str, run: str, tries: int, tick: Callable[[str], tuple[str, str]] | None) -> str:
+    if not tick:
+        end_ticks(engine, {url: sha or None})
     repo = repo_of(cfg, url)[0]
     forget_drop(engine, url)  # this is a new go
     head, checks = engine.tools.checks(url)
     held = engine.store.read(MERGING).get(url)
+    if not tick and held and held.get("tick"):  # your go names another commit, also where the tick's update made the head
+        raise head_moved(engine, repo, url, sha, head)
     updated = bool(held) and head != held["from"] and carries(engine, cfg, url, held, head)
     pending = held if held and (updated or head == held["from"]) else None  # else someone pushed, so this is a new go
     if sha and not names(sha, head) and not (pending and names(sha, pending["approved"])):
         raise head_moved(engine, repo, url, sha, head)
-    if not tick and pending and pending.get("tick"):  # your commit is one the tick's own update made
-        take_over(engine, url)
-        held = pending = engine.store.read(MERGING)[url]
     admin = skips_review(engine, cfg, repo, url, pending)
     if engine.person and pending and pending.get("lead"):  # the go is now yours
         wait_for(engine, url, pending | {"lead": False})
@@ -585,29 +573,34 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
     stopped: dict[str, str] = dict(heads.get("held", {}))  # why each one isn't merged, kept while others are waited for
     moved: dict[str, tuple[str, str]] = {}  # each one's head now, and why it wasn't merged
     waiting: list[str] = []
+    if "held" not in heads:  # a new go, as one carried on from a wait has this
+        try:
+            end_ticks(engine, {url: heads.get(url, "") for url in urls})
+        except Offline:
+            raise
+        except STOPS:  # the loop meets it again, and the run is answered
+            pass
     for url in urls:
-        was = take_over(engine, url, heads.get(url, ""), f"{run.repo}/{run.key}") if url not in stopped else None
         pending = engine.store.read(MERGING).get(url)
+        if pending and pending.get("tick"):  # the tick's own, which this go neither waits on nor ends
+            pending = None
         try:
             if engine.tools.pr_state(url)["state"] != "MERGED":
                 if url in stopped:
                     continue
                 if pending and url != ready:
-                    if not pending["run"]:  # started by M or the tick, and the run must still hear how it ends
+                    if not pending["run"]:  # started by M, and the run must still hear how it ends
                         engine.store.write(MERGING, engine.store.read(MERGING) | {url: pending | {"run": f"{run.repo}/{run.key}"}})
-                    if not was:  # merge() below asks GitHub about one taken from the tick
-                        waiting.append(url)
-                        continue
+                    waiting.append(url)
+                    continue
                 approved, head = heads.get(url, ""), engine.tools.checks(url)[0]
                 if not approved:
                     moved[url] = head, "no commit was recorded when you were asked"
-                    if was:
-                        put_back(engine, url, was)
-                    elif pending:
+                    if pending:
                         drop(engine, url)
                     continue
                 # An approval goes on whatever is there, so a push already made stops before yours does.
-                if head != approved and not (pending and names(approved, pending["approved"]) and carries(engine, cfg, url, pending, head)):
+                if head != approved and not (pending and carries(engine, cfg, url, pending, head)):
                     raise head_moved(engine, repo_of(cfg, url)[0], url, approved, head)
                 if not alone(engine, pending):  # an approval is in your name
                     engine.tools.approve(url, f"{engine.mark}Approved for {run.key} on your go in workshop.")
@@ -622,13 +615,11 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
         except tools.HeadMoved as refusal:
             moved[url] = refusal.head, str(refusal)
         except STOPS as failure:
-            if pending and (isinstance(failure, Offline) or url != ready and not was):  # it's still waiting, and the next tick tries again
+            if pending and (url != ready or isinstance(failure, Offline)):  # it's still waiting, and the next tick tries again
                 waiting.append(url)
                 continue
             stopped[url] = " ".join(str(failure).split())
-        if was and (url in moved or url in stopped):
-            put_back(engine, url, was)
-        elif pending:
+        if pending:
             drop(engine, url)
     done = list(dict.fromkeys(done))
     if waiting:

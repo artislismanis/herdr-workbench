@@ -37,10 +37,13 @@ class ListedGoApprovesWhatYouSaw(test_land.Lands):
         if offline:
             self.tools.checks = mock.Mock(side_effect=Offline("offline"))
         with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(self.engine, "answer"):
-            merge_listed(self.engine, self.cfg(), listing)
-            if offline:  # the next tick finishes the go
+            if offline:  # no go is taken, and the tick goes on with its own
+                with self.assertRaises(Offline):
+                    merge_listed(self.engine, self.cfg(), listing)
                 self.tools.checks, self.engine.person = read, False
                 finish_merges(self.engine, self.cfg())
+            else:
+                merge_listed(self.engine, self.cfg(), listing)
 
 
 for name in [name for name in dir(test_land.Lands) if name.startswith("test_")]:

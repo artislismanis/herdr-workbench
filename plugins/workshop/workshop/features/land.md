@@ -7,6 +7,7 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 - Each check on the PR and on the tip of the base has passed, and none the base requires is missing.
 - At low risk, the head is the commit the run pushed, or an AI review passed on it.
 - At medium or high risk, an AI review passed on that exact commit. That is `ai-review` in a run on the PR, or an independent review.
+- At any risk, the `ai-review` of a reply, CI fix or conflict fix run doesn't count. Such a run reviews its own commits alone.
 - No independent review of that commit says `CHANGES_NEEDED`.
 - Any independent review the run asks for has ended.
 - The PR has no open thread.
@@ -57,8 +58,8 @@ Once the tick has marked a PR ready, you are told of a failed check. You are als
 
 Where GitHub reads a PR as merged, the tick counts its merge as landed. That holds even after an error. Where GitHub can't be read then, the tick records the merge once it can.
 
-You give a go with `M`, `workshop merge` or `merge-listed`. Where a waiting merge of the tick names your commit, your go takes it over at once. The rules on this page then stop holding it.
+You give a go with `M`, `workshop merge` or `merge-listed`. The tick may have a merge of the PR waiting. Your go then reads the head from GitHub first. The saved merge of the tick ends where you named that head, or named no commit. Your go then runs like any other. The rules on this page don't hold it.
 
-The tick may have updated the branch since. A go at the new head then takes over once GitHub confirms that head. A refused go hands the merge back to the tick. A go that has taken over stays yours when GitHub is offline.
+A go at any other commit is refused as moved. It is refused even where the tick itself moved the head. Where GitHub can't be reached, the go isn't taken, so give it again. After either refusal, the merge of the tick waits as before. A go refused later leaves the PR to the next tick. Where the tick had updated the branch, that tick can leave it to the Lead.
 
-`merge-listed` differs in one way. It takes a waiting merge of the tick over at once, at any commit. The run that listed the PR then gets an answer.
+`merge-listed` reads the head of every PR the tick waits on before it ends any of those merges. Where GitHub is offline then, it keeps the list for your next go. Once it takes your go, the run that listed the PRs gets an answer.

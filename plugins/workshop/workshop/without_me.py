@@ -128,7 +128,8 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
                 return "its independent review hasn't ended"
     if any(e["type"] == "passed" and e.get("step") == "ai-review" and e["key"] in {r.key for r in runs} for e in history):
         return "its ai-review was passed by hand"
-    reviewed = said[-1:] == ["PASS"] or any(r.passed.get("ai-review", ["", ""])[1] == head for r in runs)
+    whole = [r for r in runs if not (r.replying or r.fixing)]  # those two review only their own commits
+    reviewed = said[-1:] == ["PASS"] or any(r.passed.get("ai-review", ["", ""])[1] == head for r in whole)
     if reviewed or cell.endswith("-low") and head == left:
         return ""
     return "someone else pushed to it, and no AI review passed on that commit" if cell.endswith("-low") else "no AI review passed on this commit"

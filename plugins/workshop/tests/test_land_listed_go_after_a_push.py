@@ -1,4 +1,4 @@
-"""A listed go given offline, after a push, still answers its run."""
+"""A listed go given offline, after a push, still answers its run once given again."""
 
 import isolation  # noqa: F401
 import json
@@ -6,7 +6,7 @@ import unittest
 
 import test_land
 from workshop.engine_base import MERGE_HEADS, MERGES
-from workshop.merging import finish_merges, merge_listed
+from workshop.merging import merge_listed
 from workshop.shell import Offline
 
 
@@ -18,7 +18,7 @@ class ListedGoAfterAPush(test_land.Lands):
 
         self.tools.mark_ready = ready
         self.tick()
-        lister = self.other("DE-8", pr="", status="running")
+        lister = self.other("DE-8", pr="", status="waiting", independent=True, offered=True, read_head="a2")
         folder = self.engine.store.files(lister)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / MERGES).write_text(f"{test_land.URL}\n", encoding="utf-8")
@@ -30,10 +30,11 @@ class ListedGoAfterAPush(test_land.Lands):
             raise Offline("no network")
 
         self.tools.checks = down
+        with self.assertRaises(Offline):
+            merge_listed(self.engine, self.cfg(), lister)
+        self.tools.checks, self.tools.ci = read, test_land.GREEN
+        self.tools.approve = lambda url, body: None
         merge_listed(self.engine, self.cfg(), lister)
-        self.tools.checks, self.engine.person = read, False
-        self.tools.ci = test_land.GREEN
-        finish_merges(self.engine, self.cfg())
         self.assertFalse((folder / MERGES).exists())
 
 
