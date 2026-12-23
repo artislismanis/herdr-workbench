@@ -1103,7 +1103,7 @@ class SharedFilesAfterTasks(Case):
         run = self.engine.reject(run, "Smaller.")
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "FILES: src/a.py\nVERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
-        self.assertIn("DE-1", waits_for(self.engine.store, self.tools, [run], other.files_planned, "merge", set(), other.files_at))
+        self.assertIn("DE-1", waits_for(self.engine.store, self.tools, [run], other.files_planned, "merge", set(), self.now, [], other.files_at))
 
     def test_it_never_waits_for_a_layer_stacked_on_it(self):
         self.earlier(["src/a.py"], below="DE-1")

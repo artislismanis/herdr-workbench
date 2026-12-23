@@ -40,7 +40,7 @@ REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub re
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", risk_for: Callable[[Run], str] = lambda run: "", note_rounds: int = 2) -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", never_holds_for: Callable[[Run], list[str]] = lambda run: [], risk_for: Callable[[Run], str] = lambda run: "", note_rounds: int = 2) -> None:
         self.tools, self.store, self.throttle, self.clock = tools, store, throttle, clock
         self.source_for: Callable[[Run], Source] = lambda run: self.outlet(run, source_for(run))
         store.clean = self._cleaned  # the one way out for the event log
@@ -53,6 +53,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.budget_stops = budget_stops  # false when the budget only warns
         self.qa_minutes_for = qa_minutes_for  # the repo's time limit for qa, 0 for the step's own
         self.overlap_waits_for = overlap_waits_for  # `merge` or `pr`: how long a run that shares a file with an earlier one waits after tasks
+        self.never_holds_for = never_holds_for
         self.flaky_for = flaky_for  # the repo's checks that get one rerun before the builder looks for a cause
         self.quiet_minutes = quiet_minutes  # how long a working agent's pane may hold still before it's told to carry on
         self.prompt_minutes = prompt_minutes  # how long an agent may sit at a prompt in its pane before the run stops for you
@@ -584,6 +585,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         # Reported once: a parked run waits for a person, it never retries by itself.
         self._end_wait(run)
         run.status, run.reason, run.deadline_from, run.stalled, run.your_turn = "parked", reason, 0.0, False, False
+        run.stopped_at = self.clock()
         run.said_outside = self._outward(run)
         self.store.event(run, "parked", reason=spoken(run.said_outside) or reason, yours=yours)  # a rule can hold the command it denied
         self._tell(run, f"Workshop stopped: {spoken(run.said_outside) or reason}")
@@ -591,7 +593,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._maybe_quarantine(run)
 
     def _wait(self, run: Run, reason: str) -> None:
-        run.status, run.reason, run.deadline_from = "waiting", reason, 0.0
+        run.status, run.reason, run.deadline_from, run.stopped_at = "waiting", reason, 0.0, self.clock()
         run.said_outside = self._outward(run)
         self.store.event(run, "waiting", reason=spoken(run.said_outside) or reason)
         asks = [item["Ask"] for item in decisions(reason)[1] if "Ask" in item]  # the brief is for the card, and the ticket keeps the record

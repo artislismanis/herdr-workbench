@@ -69,6 +69,8 @@ class Run:
     denied_seen: list[str] = field(default_factory=list)  # ids of the denied calls already logged, so none is logged twice
     pr: str = ""
     blocked_at: float = 0.0  # set while a comment on the ticket can unblock it
+    stopped_at: float = 0.0  # when it last stopped for the person
+    left_out: list[dict[str, str]] = field(default_factory=list)  # each shared path that held nothing: the other run, and why
     landed: str = ""  # what became of the PR
     moved: str = ""  # where the ticket last moved to
     opened: bool = False  # the PR has left draft
