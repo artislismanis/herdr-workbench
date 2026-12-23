@@ -137,6 +137,18 @@ class OnTheEngine(Case):
         self.assertEqual(run.counted_pr, run.pr)
         self.assertIn("features/abad.py pr_opened failed: ValueError: boom", [line.get("reason") for line in self.engine.store.history()])
 
+    def test_a_run_hook_that_raises_leaves_the_others_and_the_run_goes_on(self):
+        for hook in ("prompt_added", "turn_ended", "step_finished", "sent_back"):
+            with self.subTest(hook):
+                self.setUp()
+                good = f"CALLS = []\n\ndef {hook}(*args):\n    CALLS.append(1)\n"
+                with added(abad=broken(hook), zgood=good), redirect_stdout(io.StringIO()):
+                    run = self.finish_agent(self.to_verify(), "ws-fd420d-de-1-ai-review-1", "ai-review", "VERDICT: CHANGES_NEEDED\n")
+                    self.assertTrue(features.having(hook)["zgood"].CALLS)
+                self.assertNotEqual(run.status, "parked")
+                self.assertEqual(run.current["id"], "implement")
+                self.assertIn(f"features/abad.py {hook} failed: ValueError: boom", [line.get("reason") for line in self.engine.store.history()])
+
 
 def entries(text):
     """Each usage entry, as ` | ` also splits the flags inside square brackets."""
