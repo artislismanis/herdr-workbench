@@ -175,13 +175,18 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
 
 
 SECOND_CHECK = "second-check.md"  # in the delivery's run folder: features/second_check.md
-SECOND_VERDICTS = "second-checks.json"  # by verdict_key: url, head, verdict, findings and acted, and checking while a check has given none. features/second_check.md
+SECOND_VERDICTS = "second-checks.json"  # by verdict_key: url, head, verdict, findings and acted, and checking while a check has given none. By commit_key: a not safe. features/second_check.md
 
 
 def pr_key(url: str) -> str:
     """Owner, repo and number of a PR link, so each spelling of it gives one key. Nothing for other text."""
     found = re.search(r"([^/]+/[^/]+)/pull/0*([0-9]+)/?$", url)
     return f"{found[1].lower()}#{found[2]}" if found else ""
+
+
+def commit_key(sha: str) -> str:
+    """Where a commit's not safe is kept, whichever PR it's under."""
+    return f"commit:{sha}"
 
 
 def verdict_key(run: Run) -> str:

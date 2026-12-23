@@ -24,7 +24,9 @@ from workshop.tick import start_reviews, warm_watched  # noqa: E402
 from fakes import Case, to_draft  # noqa: E402
 
 URL = "https://github.com/o/r/pull/9"
-GREEN = [{"name": "ci", "state": "SUCCESS", "link": ""}]
+NEXT = "https://github.com/o/r/pull/10"  # opened once URL is closed
+YOURS = "Press M on the board, or run workshop merge in your own terminal"
+GREEN =[{"name": "ci", "state": "SUCCESS", "link": ""}]
 SAFE = "## Findings\n\n## Not tested\n\nThe browser.\n\nVERDICT: SAFE\n"
 NO_VERDICT = "## Findings\n\nVERDICT: SAFE\n"  # nothing untested, so the check stops
 NOT_SAFE = "## Findings\n\n### F1 blocking: the total is wrong\n\nIn `total.py:12`, a zero total divides.\n\n## Not tested\n\nNothing.\n\nVERDICT: NOT_SAFE\n"
@@ -237,7 +239,7 @@ class Verdicts(Checks):
                 self.setUp()
                 self.assertNotEqual(self.checked(text).status, "done")
                 self.assertFalse((self.engine.store.files(self.run_()) / "second-check.md").exists())
-                self.assertIn("hasn't ended", self.held()[1])
+                self.assertRegex(self.held()[1], "hasn't ended|stopped with no verdict")  # an unknown verdict is asked for again
 
     def test_a_report_that_leaves_room_for_doubt_gives_no_verdict(self):
         body = "## Findings\n\n{}## Not tested\n\nNothing.\n\n{}\n"
@@ -382,7 +384,7 @@ class Lands(Checks):
         self.checked(NOT_SAFE)
         with self.assertRaisesRegex(ToolError, "second check says not safe"):
             self.merged()
-        self.assertEqual(self.held(), ("held", "its second check says not safe"))  # the tick's own hold
+        self.assertEqual(self.held(), ("held", f"its second check says not safe. {YOURS}"))  # the tick's own hold
 
     def test_a_merge_with_no_person_stops_at_a_not_safe_lower_in_the_stack(self):
         self.checked(NOT_SAFE)
@@ -464,7 +466,7 @@ class Lands(Checks):
         self.refused()  # opened again
         self.tools.pr = {"state": "MERGED"}
         self.tick()
-        self.assertEqual(self.verdicts(), {})
+        self.assertEqual(self.verdicts(), {"commit:one": {"verdict": "not safe"}})  # the commit stays refused under any PR
 
     def test_a_check_with_no_verdict_holds_a_merge_with_no_person_and_says_why(self):
         def held_because(why):
@@ -525,6 +527,93 @@ class Lands(Checks):
         run.pr = URL
         second_check.pr_opened(self.engine, run, Path(run.worktree))
         self.assertEqual(self.verdicts(), {"o/r#9": old | {"checking": "one"}})
+
+    def open_next(self):
+        """URL is closed, the ticket restarts and the same commit opens a new PR."""
+        self.restart()
+        run = self.run_()
+        run.status, run.step, run.pr = "done", len(run.pipeline["steps"]), NEXT
+        self.tools.pr = {"isDraft": True}
+        self.engine.save(run)
+
+    def move_to_next(self):
+        run = self.run_()
+        run.pr = NEXT
+        self.engine.save(run)
+
+    def test_a_new_pr_at_a_commit_an_old_check_read_gets_its_own_check(self):
+        for name, reopen in (("the ticket restarts", "open_next"), ("the run keeps going", "move_to_next")):
+            with self.subTest(name):
+                self.setUp()
+                self.checked(status="done")
+                getattr(self, reopen)()
+                self.tick()
+                self.assertEqual(len(self.kinds("independent_review")), 2)
+                self.assertEqual(self.verdicts()["o/r#10"]["checking"], "one")
+
+    def test_a_commit_with_a_not_safe_is_refused_under_any_pr_until_a_later_check_of_it_says_safe(self):
+        self.checked(NOT_SAFE, status="done")
+        self.refused(NEXT)  # before anything starts for that PR
+        self.tools.heads, self.tools.ci_head, self.tools.pr = ["two"], "", {"isDraft": False}  # not a draft, so nothing is sent back
+        self.tick()
+        self.report(SAFE)
+        self.refused(NEXT)  # the record of the PR has moved on, and that of the commit has not
+        self.tools.heads = ["one"]
+        self.open_next()
+        self.tick()
+        self.report(SAFE)
+        self.assertEqual(self.merged(NEXT), [(NEXT, "one")])
+        self.assertNotIn("commit:one", self.verdicts())
+
+    def test_a_commit_with_a_not_safe_is_refused_lower_in_another_stack(self):
+        self.checked(NOT_SAFE, status="done")
+        self.tools.below = (NEXT,)
+        with self.assertRaisesRegex(ToolError, "pull/10 waits for you: its second check says not safe"):
+            self.merged("https://github.com/o/r/pull/11")
+
+    def test_a_dropped_check_or_a_failed_start_tells_the_tick_hold_to_press_m(self):
+        gave_none = ("held", f"its second check gave no verdict. {YOURS}")
+        self.delivery(status="done")
+        self.tick()
+        stopped = self.report(NO_VERDICT)
+        self.assertEqual(self.held(), ("held", f"its second check, check-DE-1, stopped with no verdict. {YOURS}"))
+        self.engine.drop(stopped)
+        self.assertEqual(self.held(), gave_none)
+        self.setUp()
+        self.delivery(status="done")
+        with mock.patch("workshop.features.second_check.begin_check", side_effect=ToolError("no room on disk")):
+            self.tick()
+        self.assertEqual(self.held(), gave_none)
+
+    def cut_off(self, keep):
+        path = self.engine.store.root / "second-checks.json"
+        cut = path.read_text(encoding="utf-8")[:keep]
+        path.write_text(cut, encoding="utf-8")
+        return path, cut
+
+    def test_cut_off_records_refuse_merges_say_so_once_and_never_fail_a_tick(self):
+        self.checked(NOT_SAFE, status="done")
+        path, cut = self.cut_off(20)
+        with self.assertRaisesRegex(ToolError, "second-checks.json can't be read"):
+            self.merged()
+        kind, why = self.held()
+        self.assertEqual((kind, "second-checks.json can't be read" in why, YOURS in why), ("held", True, True))
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            for _ in range(2):
+                warm_watched(self.engine, self.cfg)
+                start_reviews(self.engine, self.cfg)
+        self.assertEqual([e["reason"].split(":")[0] for e in self.kinds("check_failed")], ["second-checks.json can't be read"])
+        self.assertEqual(self.tools.notes.count("Workshop: the second checks can't be read"), 1)
+        self.assertEqual((path.read_text(encoding="utf-8"), said.getvalue()), (cut, ""))
+
+    def test_a_check_that_ends_over_cut_off_records_leaves_them_and_fails_nothing(self):
+        self.delivery(status="done")
+        self.tick()
+        path, cut = self.cut_off(1)
+        self.assertEqual(self.report(SAFE).status, "parked")
+        self.tick()
+        self.assertEqual(path.read_text(encoding="utf-8"), cut)
 
     def test_your_own_merge_goes_over_a_not_safe(self):
         self.checked(NOT_SAFE)
@@ -615,6 +704,18 @@ class SendsBack(Checks):
         self.report(NOT_SAFE)
         self.tick()
         self.assertEqual(self.run_().current["id"], "implement")
+
+    def test_a_send_back_ends_a_wait_for_github(self):
+        self.delivery(pr="", status="running")
+        self.tick()
+        self.report(NOT_SAFE)
+        run = self.run_()
+        run.github_until, run.held = self.now + 60, "GitHub's hourly limit holds it."
+        self.engine.save(run)
+        with mock.patch("workshop.engine.github_held", return_value=True):  # else the next step ends the wait itself
+            self.tick()
+        run = self.run_()
+        self.assertEqual((run.current["id"], run.github_until, run.held), ("implement", 0.0, ""))
 
     def test_past_the_rounds_the_run_stops_for_you(self):
         run = self.delivery(status="done")

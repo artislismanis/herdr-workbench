@@ -9,7 +9,7 @@ second_check = ["medium", "high"]
 
 The list takes `medium` and `high`, and anything else is a config error. Left out, it is off. Workshop takes the highest risk the ticket has had.
 
-A check starts once the last review passes and git holds all the work, on a run that is working or done. The last review is `security`, or `ai-review` without it. The run goes on to its PR and CI meanwhile. The check waits for a free slot, as any run does. A run gets one verdict for each commit.
+A check starts once the last review passes and git holds all the work, on a run that is working or done. The last review is `security`, or `ai-review` without it. The run goes on to its PR and CI meanwhile. The check waits for a free slot, as any run does. A run gets one verdict for each commit and PR.
 
 It works in a checkout of its own, which goes when it ends. Its deny list also covers `git push` and `gh` writes. Where `read_only_token_file` is set, it gets that token.
 
@@ -30,13 +30,16 @@ Workshop also records each checked PR in `second-checks.json`, in its state fold
 
 A restarted run has no PR link. Its next check looks one up. Workshop drops the record once that PR merges. A closed PR keeps it, in case you open it again.
 
+Workshop also keeps each `not safe` by commit. A new PR number can't get that commit past the Lead. The `not safe` stays until a later check of that commit says `safe`.
+
+A broken `second-checks.json` stops every new check. Where the check is on, no PR merges without a person. Workshop tells you once and leaves the file for you to fix.
+
 A new commit gets a new check, unless a waiting merge made it by bringing in the base cleanly. The new check reads the lines added since the last check, and says whether each old fault holds. Lines from the base don't count. Where the old commit has left the history, it reads the whole change.
 
 ### What it does to the merge
 
 - The tick merges the PR where the file says `safe` for the reviewed commit. Else it waits, and `workshop status` says why.
-- The record can stop the Lead. The Lead can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check runs, has stopped or did not start. The same goes for a record with no valid verdict. A PR stacked above one of these is held too. Each refusal says why.
-- A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. To merge it yourself, press `M` or run `workshop merge` in your own terminal.
+- The record can stop the Lead. The Lead can't use `workshop merge` or `merge-listed` on a PR with a `not safe`. Nor can it while the check runs, has stopped or did not start. The same goes for a record with no valid verdict. A PR stacked above one of these is held too. Each refusal says why.- A later `safe` lifts that. A new commit, a restart, a drop or a new run doesn't. To merge it yourself, press `M` or run `workshop merge` in your own terminal. After a `not safe` or a stopped check, `workshop status` gives this advice.
 - A `safe` counts as the AI review of that commit, as an independent review does. Every other rule of [landing](land.md) holds.
 - The PR gets no independent review, and so no merge offer. `workshop focus` and the trial figures count the check as an independent review.
 

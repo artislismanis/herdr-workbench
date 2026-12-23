@@ -93,7 +93,7 @@ def merge(engine: Engine, cfg: dict[str, Any], url: str, sha: str = "", run: str
     admin = skips_review(engine, cfg, repo, url, pending)
     from .features import second_check
 
-    if alone(engine, pending) and (why := second_check.refusal(engine, cfg, repo, url)):
+    if alone(engine, pending) and (why := second_check.refusal(engine, cfg, repo, url, head)):
         raise ToolError(why)
     if engine.person and pending and pending.get("lead"):  # the go is now yours
         wait_for(engine, url, pending | {"lead": False})

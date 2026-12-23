@@ -16,7 +16,7 @@ The wait lasts an hour where the reset time is unknown or further off.
 - Comments and moves on GitHub tickets go later. The wait uses up none of their tries.
 - The board says on its bottom line that the limit holds the runs.
 
-A note, a drop or a clash fix can move a run off its step. That run then stops waiting for the limit. Workshop also forgets its held answer and any `ci` command yet to start.
+A note, a drop or a clash fix can move a run off its step. A `not safe` from the [second check](second_check.md) can too. That run then stops waiting for the limit. Workshop also forgets its held answer and any `ci` command yet to start.
 
 ## The log gets the points each hour
 

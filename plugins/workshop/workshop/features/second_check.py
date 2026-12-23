@@ -7,14 +7,17 @@ from pathlib import Path
 from typing import Any
 
 from ..engine import STOPS, Engine, Park
-from ..engine_base import MERGING, SECOND_CHECK, SECOND_VERDICTS, last_verdict, pr_key, second_verdicts, verdict_key
+from ..engine_base import MERGING, SECOND_CHECK, SECOND_VERDICTS, commit_key, last_verdict, pr_key, second_verdicts, verdict_key
 from ..launch import begin_check, no_room
 from ..pipeline import RISKS, PipelineError
-from ..store import Run
+from ..store import Run, read_state
 from ..without_me import landing
 
 RISKS_LISTED = ("medium", "high")
 SENDER = "second-check"  # who a send-back is from, which is no step of the pipeline it goes back into
+BROKEN_SAID = "second-checks-broken.json"  # why the records last couldn't be read, so it's said once
+NOT_SAFE = "its second check says not safe"
+YOURS = "Press M on the board, or run workshop merge in your own terminal"
 
 
 def check_config(cfg: Mapping[str, Any]) -> str:
@@ -45,8 +48,13 @@ def covers(engine: Engine, cfg: Mapping[str, Any], run: Run) -> bool:
 
 def holds(engine: Engine, run: Run, head: str) -> str:
     """Why a merge with no person still waits for the second check of head, or nothing."""
-    if any(r.repo == run.repo and r.check_of == run.key and not r.landed for r in engine.store.all()):
+    if why := _broken(engine):
+        return f"{why}. {YOURS}"
+    if any(r.repo == run.repo and r.check_of == run.key and r.status == "running" and not r.landed for r in engine.store.all()):
         return "its second check hasn't ended"
+    recorded = last_verdict(engine.store, run)
+    if recorded and (why := _against(engine, run.repo, recorded)):
+        return f"{why}. {YOURS}"
     try:
         text = (engine.store.files(run) / SECOND_CHECK).read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -59,29 +67,35 @@ def holds(engine: Engine, run: Run, head: str) -> str:
     if commit[1] != head:
         return "its second check is of another commit"
     if said[1] != "safe":
-        return "its second check says not safe"
+        return NOT_SAFE
     # The builder can write in the run folder, so the file alone proves nothing.
-    recorded = last_verdict(engine.store, run)
-    if recorded.get("checking") or (recorded.get("head"), recorded.get("verdict")) != (head, "safe"):
+    if (recorded.get("head"), recorded.get("verdict")) != (head, "safe"):
         return f"its {SECOND_CHECK} isn't what workshop recorded"
     return ""
 
 
-def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str) -> str:
-    """Why a merge with no person waits on a second check, or nothing. Only a safe lifts it."""
+def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: str) -> str:
+    """Why a merge with no person of url, at head, waits on a second check, or nothing. Only a safe lifts it."""
     if not listed(cfg, name):
         return ""
+    if why := _broken(engine):
+        return f"{url} waits for you: {why}. {YOURS}."
     said = second_verdicts(engine.store)
+    barred = {key for key, record in said.items() if key.startswith(commit_key("")) and record.get("verdict") != "safe"}
     for layer in landing(engine, url):  # GitHub merges the PRs below this one along with it
-        if (record := said.get(pr_key(layer))) is not None and (why := _against(engine, name, record)):
-            return f"{layer} waits for you: {why}. Press M on the board, or run workshop merge in your own terminal."
+        record = said.get(pr_key(layer))
+        why = "" if record is None else _against(engine, name, record)
+        if not why and barred and commit_key(head if pr_key(layer) == pr_key(url) else engine.tools.checks(layer)[0]) in barred:
+            why = NOT_SAFE
+        if why:
+            return f"{layer} waits for you: {why}. {YOURS}."
     return ""
 
 
 def _against(engine: Engine, name: str, record: dict[str, str]) -> str:
     """What a record holds against a merge. Nothing only where the last check ended safe and none has started since."""
     if record.get("verdict") == "not safe":
-        return "its second check says not safe"
+        return NOT_SAFE
     if commit := record.get("checking"):
         check = next((r for r in engine.store.all() if r.repo == name and r.check_of and r.start == commit and not r.landed), None)
         if not check:
@@ -92,12 +106,15 @@ def _against(engine: Engine, name: str, record: dict[str, str]) -> str:
 
 def watched(engine: Engine, cfg: Mapping[str, Any]) -> list[str]:
     """The PRs whose head the tick reads for this, so it can ask in one batch."""
-    judged = [url for record in second_verdicts(engine.store).values() if pr_key(url := record.get("url", ""))]
+    records = {} if _broken(engine) else second_verdicts(engine.store)
+    judged = [url for record in records.values() if pr_key(url := record.get("url", ""))]
     return [*(run.pr for run in engine.store.all() if run.pr and _delivers(run) and covers(engine, cfg, run)), *judged]
 
 
 def pr_opened(engine: Engine, run: Run, work: Path) -> None:
     """A record made before the PR opened moves under the PR."""
+    if _broken(engine):
+        return
     said = second_verdicts(engine.store)
     if early := said.pop(f"{run.repo}/{run.key}", None):
         key = verdict_key(run)
@@ -108,6 +125,10 @@ def pr_opened(engine: Engine, run: Run, work: Path) -> None:
 def tick_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
     """Ends the checks left behind, sends back what one found, and starts those due. A fault costs that run's check alone."""
     _end_stale(engine)
+    why = _broken(engine)
+    _say_once(engine, why)
+    if why:  # nothing can be read, and a write would lose what's there
+        return
     for found in engine.store.all():
         run = engine.store.load(found.repo, found.key)
         try:
@@ -119,6 +140,24 @@ def tick_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
         except (Park, PipelineError, *STOPS) as failed:
             engine.store.event(run, "check_failed", reason=f"second check: {failed}")
     _forget_merged(engine)  # after the send-backs, which tell you of a PR that merged over a not safe
+
+
+def _broken(engine: Engine) -> str:
+    """Why the records can't be read, such as cut-off JSON, or nothing."""
+    try:
+        second_verdicts(engine.store)
+    except (OSError, ValueError) as failed:
+        return f"{SECOND_VERDICTS} can't be read: {failed}"
+    return ""
+
+
+def _say_once(engine: Engine, why: str) -> None:
+    if why == read_state(engine.store, BROKEN_SAID).get("why", ""):
+        return
+    if why:
+        engine.store.note("workshop", "second_check", "check_failed", reason=why)
+        engine.tools.notify("Workshop: the second checks can't be read", f"{why}. No check starts, and no PR lands by itself.")
+    engine.store.write(BROKEN_SAID, {"why": why})
 
 
 def _forget_merged(engine: Engine) -> None:
@@ -163,22 +202,23 @@ def _due(engine: Engine, run: Run) -> str:
 
 
 def _start(engine: Engine, cfg: dict[str, Any], run: Run) -> None:
-    if run.status not in ("running", "done") or not _past_reviews(run) or not (head := _due(engine, run)) or head == run.check_tried:
+    if run.status not in ("running", "done") or not _past_reviews(run) or not (head := _due(engine, run)) or head == run.check_tried == _named(engine, run):
         return
     pending = engine.store.read(MERGING).get(run.pr)
     if pending and head != (pending.get("fixed") or pending["approved"]):  # the waiting merge brought the base in, and its check still holds
         return
     checks = [r for r in engine.store.all() if r.repo == run.repo and r.check_of == run.key]
-    if any(check.start == head and check.landed != "dropped" for check in checks):  # one check a commit, even where a killed tick didn't save that
-        run.check_tried = head
-        engine.save(run)
-        return
     live = [check for check in checks if not check.landed]
     if any(check.status == "running" for check in live) or no_room(engine, cfg):
         return
     if not run.pr:  # a restarted run's branch can have its PR open already: second_check.md
         run.pr = engine.tools.find_pr(Path(run.worktree), run.branch)
         pr_opened(engine, run, Path(run.worktree))
+    # One check a commit, even where a killed tick didn't save that. A check read under an older PR doesn't count.
+    if _named(engine, run) == head and any(check.start == head and check.landed != "dropped" for check in checks):
+        run.check_tried = head
+        engine.save(run)
+        return
     for check in live:  # stopped on an older commit
         engine._drop(check, "The branch has a new commit.", person=False)
     engine.save(run)  # the start reads the run's PR from disk
@@ -192,6 +232,12 @@ def _start(engine: Engine, cfg: dict[str, Any], run: Run) -> None:
         engine.tools.notify(f"Workshop: the second check of {run.key} didn't start", f"{failed} {run.pr}")
     run.check_tried = head  # after the start, so a tick killed during it leaves the commit to the next
     engine.save(run)
+
+
+def _named(engine: Engine, run: Run) -> str:
+    """The commit the record of the run's PR is on: the one a check reads, else the last one judged."""
+    said = last_verdict(engine.store, run)
+    return said.get("checking") or said.get("head", "")
 
 
 def _end_stale(engine: Engine) -> None:
@@ -235,6 +281,7 @@ def _send_back(engine: Engine, run: Run, said: dict[str, str]) -> None:
     engine._restore_proof(run)
     engine._let_go(run, keep=False)
     engine._end_wait(run)
+    engine._end_github_wait(run)
     run.status, run.reason, run.wake_at, run.your_turn = "running", "", 0.0, False
     most = next((s["then"]["CHANGES_NEEDED"]["max"] for s in steps if s["id"] in ("security", "ai-review") and "CHANGES_NEEDED" in s.get("then", {})), 2)
     rule = {"goto": "implement", "max": most, "prompt": "fix-check.md"}

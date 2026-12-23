@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
-from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, hidden_notes, last_verdict, verdict_key
+from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, verdict_key
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
 from .review import check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
@@ -156,7 +156,10 @@ class Reviews:
             faults = f"## Findings\n\n{fault}\n\n" if fault else ""
             (self.store.files(delivery) / SECOND_CHECK).write_text(f"Verdict: {verdict}\nCommit: {run.start}\n\n{faults}## Not tested\n\n{untested or 'The check did not say.'}\n", encoding="utf-8")
             said_of = {"url": delivery.pr, "head": run.start, "verdict": verdict, "findings": fault}
-            self.store.write(SECOND_VERDICTS, self.store.read(SECOND_VERDICTS) | {verdict_key(delivery): said_of})
+            records = self.store.read(SECOND_VERDICTS) | {verdict_key(delivery): said_of, commit_key(run.start): {"verdict": verdict}}
+            if safe:  # lifts an earlier not safe of this commit, under any PR
+                del records[commit_key(run.start)]
+            self.store.write(SECOND_VERDICTS, records)
         self.store.event(run, "independent_verdict", verdict="PASS" if safe else "CHANGES_NEEDED", blocking=list(blocking), head=run.start, delivery=run.check_of)
         self._release(run)
         run.status, run.landed = "done", "reviewed"
