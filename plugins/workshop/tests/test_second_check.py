@@ -4,9 +4,11 @@ import isolation  # noqa: F401
 import contextlib
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -255,6 +257,47 @@ class Verdicts(Checks):
                 self.setUp()
                 self.assertNotEqual(self.checked(body.format(findings, said)).status, "done")
                 self.assertNotIn("verdict", self.verdicts()["o/r#9"])
+
+    def changed_after(self, path):
+        """Ends the turn at the last change to a file, then changes it, with its modified time set back."""
+        self.tools.turn_over = path.stat().st_ctime
+        before = path.stat().st_mtime_ns
+        time.sleep(0.05)  # the change time moves in steps of a few ms
+        path.write_text(SAFE, encoding="utf-8")
+        os.utime(path, ns=(before, before))
+
+    def test_a_report_that_changed_after_the_checker_ended_its_turn_gives_no_verdict(self):
+        for name, changed in (("untouched", False), ("changed", True)):
+            with self.subTest(name):
+                self.setUp()
+                self.delivery()
+                self.tick()
+                (check,) = self.checks()
+                report = self.engine.store.files(check) / "check.md"
+                report.write_text(NOT_SAFE, encoding="utf-8")
+                self.tools.turn_over = report.stat().st_ctime
+                if changed:
+                    self.changed_after(report)
+                self.tools.statuses[check.step_agent] = "idle"
+                check = self.engine.advance(check)
+                if not changed:
+                    self.assertEqual(self.verdicts()["o/r#9"]["verdict"], "not safe")
+                    continue
+                self.assertEqual(check.status, "parked")
+                self.assertIn("changed after its agent ended the turn", check.reason)
+                self.assertNotIn("verdict", self.verdicts()["o/r#9"])
+                self.assertFalse((self.engine.store.files(self.run_()) / "second-check.md").exists())
+
+    def test_where_the_end_of_the_turn_cant_be_read_there_is_no_verdict(self):
+        self.tools.turn_over = 0.0
+        check = self.checked()
+        self.assertIn("can't be read", check.reason)
+        self.assertNotIn("verdict", self.verdicts()["o/r#9"])
+
+    def test_a_safe_with_a_finding_that_needs_you_gives_no_verdict(self):
+        check = self.checked("## Findings\n\n### F1 needs you: which total is right?\n\nIn `total.py:12`.\n\n## Not tested\n\nNothing.\n\nVERDICT: SAFE\n")
+        self.assertEqual(check.status, "parked")
+        self.assertNotIn("verdict", self.verdicts()["o/r#9"])
 
     def test_a_stopped_check_never_carries_on(self):
         for name, act in (
@@ -615,6 +658,48 @@ class Lands(Checks):
         self.tick()
         self.assertEqual(path.read_text(encoding="utf-8"), cut)
 
+    def test_after_a_safe_a_new_push_waits_for_its_own_check(self):
+        self.checked()
+        for url in (URL, NEXT):  # the PR, and one stacked above it
+            with self.subTest(url):
+                self.tools.below = () if url == URL else (URL,)
+                self.tools.heads = ["two"]
+                with self.assertRaisesRegex(ToolError, "pull/9 waits for you: its second check is of another commit"):
+                    self.merged(url, "two")
+        self.engine.person = True
+        self.assertEqual(self.merged(head="two"), [(URL, "two")])
+
+    def test_a_listed_merge_from_the_lead_waits_for_the_check_of_a_new_push(self):
+        self.checked()
+        answer, asked, merged = self.listed_merge("two")
+        self.assertEqual(merged, [])
+        self.assertIn("second check is of another commit", str(answer.call_args_list + asked.call_args_list))
+
+    def test_a_clean_update_from_the_base_keeps_the_safe(self):
+        self.checked()
+        self.engine.store.write(MERGING, {URL: {"approved": "one", "from": "one", "run": "", "lead": True, "ready": "", "branch": "main", "rounds": 1, "since": 0.0, "checks": [], "fixed": "", "fixing": ""}})
+        with mock.patch("workshop.merging.carries", return_value=True):
+            self.assertEqual(self.merged(head="two"), [(URL, "two")])
+
+    def test_records_that_hold_no_records_refuse_merges_and_stay_as_they_are(self):
+        for held in ("[]", "null"):
+            with self.subTest(held):
+                self.setUp()
+                self.delivery(status="done")
+                self.tick()
+                path = self.engine.store.root / "second-checks.json"
+                path.write_text(held, encoding="utf-8")
+                with self.assertRaisesRegex(ToolError, "second-checks.json can't be read"):
+                    self.merged()
+                self.assertIn("second-checks.json can't be read", self.held()[1])
+                self.assertEqual(self.report(SAFE).status, "parked")
+                for _ in range(2):
+                    warm_watched(self.engine, self.cfg)
+                    self.tick()
+                self.assertEqual(self.tools.notes.count("Workshop: the second checks can't be read"), 1)
+                self.assertEqual([e for e in self.kinds("check_failed") if "didn't" in e["reason"]], [])
+                self.assertEqual(path.read_text(encoding="utf-8"), held)
+
     def test_your_own_merge_goes_over_a_not_safe(self):
         self.checked(NOT_SAFE)
         self.engine.person = True
@@ -644,18 +729,22 @@ class Lands(Checks):
             land.tick_ended(self.engine, self.cfg)
         self.assertEqual(merged, [(URL, "one")])
 
-    def test_a_listed_merge_from_the_lead_stops_at_a_not_safe(self):
-        self.checked(NOT_SAFE)
+    def listed_merge(self, head="one"):
         listing = type(self.run_())(**{**self.run_().__dict__, "key": "DE-5", "pr": "", "status": "waiting", "independent": True, "offered": True})
         self.engine.save(listing)
         folder = self.engine.store.files(listing)
         (folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")
-        (folder / MERGE_HEADS).write_text(json.dumps({URL: "one"}), encoding="utf-8")
-        self.github(draft=False)
+        (folder / MERGE_HEADS).write_text(json.dumps({URL: head}), encoding="utf-8")
+        self.github(head, draft=False)
         merged = []
         self.tools.merge = lambda url, admin, sha: merged.append((url, sha))
         with mock.patch("workshop.merging.repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.skips_review", return_value=True), mock.patch("workshop.merging.end_ticks"), mock.patch.object(self.engine, "answer") as answer, mock.patch.object(self.engine, "ask_again") as asked:
             merge_listed(self.engine, self.cfg, listing)
+        return answer, asked, merged
+
+    def test_a_listed_merge_from_the_lead_stops_at_a_not_safe(self):
+        self.checked(NOT_SAFE)
+        answer, asked, merged = self.listed_merge()
         self.assertEqual(merged, [])
         self.assertIn("second check says not safe", str(answer.call_args_list + asked.call_args_list))
 

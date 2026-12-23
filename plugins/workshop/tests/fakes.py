@@ -653,6 +653,11 @@ class FakeTools:
     def background(self, work, since):
         return getattr(self, "pending", set())
 
+    turn_over = float("inf")  # when the last turn ended: as it stands, no report ever changed after it
+
+    def turn_end(self, work, files, since):
+        return self.turn_over
+
     resets = 0.0  # when the limit that cut the last turn off resets
 
     def cut_off(self, work, since):
@@ -734,7 +739,8 @@ class FakeTools:
         self.kinds.append((how, read_only))
         return json.dumps((extra or {}) | ({"env": {"GH_TOKEN": "read" if read_only else "build"}} if self.read_token else {}))
 
-    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl="", launch=None, read_only=False):
+    def keep_settings(self, work, model="", advisor="", before=None, servers=None, base="", effort="", ttl="", launch=None, read_only=False, run_folder=None):
+        self.kept_folders = [*getattr(self, "kept_folders", []), run_folder]
         self.kept_launches.append(launch)
         self.kept.append((before, model, advisor, effort, ttl))
         self.local = self._local("keep", read_only, {"model": model, "effortLevel": effort, "promptCacheTtl": ttl})

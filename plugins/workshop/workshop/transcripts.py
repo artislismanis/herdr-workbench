@@ -44,6 +44,15 @@ def scratchpads(folder: Path, files: Path) -> list[str]:
     return found
 
 
+def turn_end(folder: Path, files: Path, since: float) -> float:
+    """When a session given this run's folder last replied since then, or 0 where none can be read. Another session in the same checkout never counts."""
+    last = 0.0
+    for path in folder.glob("*.jsonl"):
+        if path.stat().st_mtime >= since and any(listed(note, files) for note in snapshots(path)):
+            last = max([last, *(at for at, _ in turns(path) if at >= since)])
+    return last
+
+
 def started(pid: int) -> str:
     """When the process began, in /proc/<pid>/stat's own units, or nothing if there is none."""
     try:

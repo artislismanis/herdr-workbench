@@ -1,7 +1,9 @@
 import isolation  # noqa: F401
 import json
+import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -9,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import launch, lead, learn, profiles  # noqa: E402
+from workshop import launch, lead, learn, profiles, transcripts  # noqa: E402
 from workshop.card import parse  # noqa: E402
 from workshop.engine_base import MERGE_HEADS, MERGES  # noqa: E402
 from workshop.merging import merge_listed  # noqa: E402
@@ -19,7 +21,7 @@ from workshop.tick import advance_all, check_tickets  # noqa: E402
 from workshop.sources import IndependentSource, ReplySource, Ticket  # noqa: E402
 from workshop.tick import start_reviews  # noqa: E402
 from workshop.shell import Limited  # noqa: E402
-from workshop.tools import ToolError  # noqa: E402
+from workshop.tools import ToolError, Tools  # noqa: E402
 from fakes import Case, FakeSource  # noqa: E402
 from test_cli import merging_engine  # noqa: E402
 
@@ -169,6 +171,46 @@ class Review(Case):
         verdict = [e for e in self.engine.store.history() if e["type"] == "independent_verdict"]
         self.assertEqual([(e["verdict"], e["blocking"], e["head"]) for e in verdict], [("PASS", [], run.read_head)])
         self.assertEqual(self.replies, [])
+
+    def changed_after(self, path):
+        """Changes a file after the turn that wrote it, with its modified time set back."""
+        before = path.stat().st_mtime_ns
+        time.sleep(0.05)  # the change time moves in steps of a few ms
+        path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        os.utime(path, ns=(before, before))
+
+    def test_a_report_that_changed_after_the_reviewer_ended_its_turn_is_not_acted_on(self):
+        for text in (CLEAN, BLOCKED):
+            with self.subTest(text):
+                self.setUp()
+                self.draft()
+                self.tick()
+                (run,) = self.reviews()
+                report = self.engine.store.files(run) / "independent-review.md"
+                report.write_text(text, encoding="utf-8")
+                self.tools.turn_over = report.stat().st_ctime
+                self.changed_after(report)
+                self.tools.statuses[run.step_agent] = "idle"
+                run = self.engine.advance(run)
+                self.tick()
+                self.assertEqual((run.status, run.offered, self.replies), ("parked", False, []))
+                self.assertIn("changed after its agent ended the turn", run.reason)
+                self.assertFalse((self.engine.store.files(run) / MERGES).exists())
+                self.engine.retry(run)
+                self.assertFalse(report.exists())  # set aside, so the new reviewer writes its own
+
+    def test_a_report_that_changed_after_its_verdict_was_taken_starts_no_reply(self):
+        run = self.review(BLOCKED)
+        self.changed_after(self.engine.store.files(run) / "independent-review.md")
+        self.tick()
+        self.tick()
+        self.assertEqual(self.replies, [])
+        said = [e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"]
+        self.assertEqual(said, ["Its report changed after the verdict was taken, so no reply starts."])
+
+    def test_a_review_that_ends_writes_the_settings_of_the_delivery_again(self):
+        self.review(CLEAN)  # its leave to write its report was in the file the two share
+        self.assertEqual(self.tools.kept_folders[-1], self.engine.store.files(self.engine.store.load("repo", "DE-1")))
 
     def test_the_offer_closes_without_asking_the_reviewer_again(self):
         run = self.review(CLEAN)
@@ -470,6 +512,21 @@ class Findings(Case):
     def test_a_reply_no_review_started_has_no_findings(self):
         launch.begin_reply(self.engine, self.cfg, URL)
         self.assertEqual(self.brief(), "# reply-9: T\n\nTHE PR BODY\n")
+
+
+class TurnEnd(unittest.TestCase):
+    def test_only_a_reply_of_a_session_given_the_folder_ends_the_turn(self):
+        config, work, files = Path(tempfile.mkdtemp()), Path("/w/t"), Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            sessions = transcripts.transcripts(work)
+            sessions.mkdir(parents=True)
+            for name, added, minute in (("reviewer", [str(files)], 1), ("builder", [], 9)):
+                note = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"additionalWorkingDirectories": added}}}
+                reply = {"type": "assistant", "timestamp": f"2026-01-01T00:0{minute}:00Z", "message": {}}
+                (sessions / f"{name}.jsonl").write_text(f"{json.dumps(note)}\n{json.dumps(reply)}\n", encoding="utf-8")
+            since = transcripts.when({"timestamp": "2026-01-01T00:00:00Z"})
+            self.assertEqual(Tools().turn_end(work, files, since), since + 60)
+            self.assertEqual(Tools().turn_end(work, files, since + 120), 0)  # no reply of its own since then
 
 
 class Offer(unittest.TestCase):

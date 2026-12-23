@@ -477,7 +477,16 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
             engine.store.event(run, "check_failed", reason=f"The independent review didn't start: {failed}")
             engine.tools.notify(f"Workshop: the independent review of {run.key} didn't start", f"{failed} {run.pr}")
     for run in engine.store.all():
-        blocking = engine.blocking(run) if run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed else []
+        if not (run.independent and not run.check_of and run.landed == "reviewed" and not run.offered and not run.handed):
+            continue
+        blocking, found = engine.blocking(run), engine.all_found(run)
+        if engine.report_moved(run):  # asked after the reads, so they can't pick up a later change
+            run.handed = True
+            engine.save(run)
+            why = "Its report changed after the verdict was taken, so no reply starts."
+            engine.store.event(run, "check_failed", reason=why)
+            engine.tools.notify(f"Workshop: the reply to {run.key} didn't start", f"{why} {run.pr}")
+            continue
         if not blocking:
             continue
         if no_room(engine, cfg):
@@ -486,7 +495,7 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
         engine.save(run)
         print(f"{run.repo}: starting a reply on {run.pr} for the independent review's findings")
         try:
-            begin_reply(engine, cfg, run.pr, engine.all_found(run))
+            begin_reply(engine, cfg, run.pr, found)
             engine.store.event(run, "independent_reply", pr=run.pr, findings=blocking)
         except (Park, PipelineError, *STOPS) as failed:
             if limited_by(failed):

@@ -148,6 +148,7 @@ class Run:
     independent: bool = False  # an independent review of a delivery's draft PR, which reads the ticket and the diff alone
     risk: str = ""  # a delivery's risk as it started, where the repo sets `second_check`
     check_of: str = ""  # a second check: the key of the run whose commit it reads
+    judged_at: int = 0  # the change time, in ns, of an independent review's report as its verdict was taken
     check_due: bool = False  # a merge found its PR needs a second check, which its start didn't show
     check_tried: str = ""  # the commit its last second check started on, so each gets one
     offered: bool = False  # its clean verdict was put to you as a merge offer

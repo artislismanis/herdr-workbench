@@ -5,12 +5,15 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
-from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, verdict_key
+from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, second_verdicts, verdict_key
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
 from .review import check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
+
+
+BLOCKS = ("blocking", "needs you")  # the kinds of finding that no clean verdict holds
 
 
 class Reviews:
@@ -84,11 +87,22 @@ class Reviews:
 
     def blocking(self, run: Run) -> list[str]:
         """The ids of an independent review's blocking findings."""
-        return [f["id"] for f in findings(self._independent_report(run)) or [] if f["kind"] in ("blocking", "needs you")]
+        return [f["id"] for f in findings(self._independent_report(run)) or [] if f["kind"] in BLOCKS]
 
     def all_found(self, run: Run) -> str:
         """The whole text of each finding of an independent review, notes too, as its report has them."""
         return "\n\n".join(finding_blocks(self._independent_report(run)).values())
+
+    def report_moved(self, run: Run) -> bool:
+        """Whether the report of an independent review changed since its verdict was taken."""
+        report = self.store.files(run) / "independent-review.md"
+        return bool(run.judged_at) and (not report.exists() or report.stat().st_ctime_ns != run.judged_at)
+
+    def _late_change(self, run: Run, report: Path) -> str:
+        """Why a report, already read, gives no verdict, or nothing: features/second_check.md."""
+        if not (ended := self.tools.turn_end(Path(run.worktree), self.store.files(run), run.started_at)):
+            return "the end of its agent's turn can't be read."
+        return "it changed after its agent ended the turn." if report.exists() and report.stat().st_ctime > ended else ""
 
     def _suite(self, run: Run) -> str:
         """What an independent review is told to run: less where CI passed on the very files it reads."""
@@ -112,10 +126,15 @@ class Reviews:
             self._finish_check(run)
             return
         report, text = self.store.files(run) / "independent-review.md", self._independent_report(run)
+        stamp = report.stat().st_ctime_ns if report.exists() else 0
+        if why := self._late_change(run, report):
+            run.step, run.phase = 0, ""  # a retry runs the review afresh, which sets this report aside
+            raise Park(f"{report} gave no valid verdict: {why}")
         found, said = findings(text), (verdicts(text) or [""])[-1]
         if found is None or not run.read_head:
             raise Park(f"{report} has no readable `## Findings` section, so its verdict isn't acted on.")
-        blocking = self.blocking(run)
+        blocking = [f["id"] for f in found if f["kind"] in BLOCKS]
+        run.judged_at = stamp
         if said != "PASS" and not blocking:
             raise Park(f"{report} says {said or 'nothing'} with no blocking finding.")
         self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED" if blocking else "PASS", blocking=blocking, head=run.read_head)
@@ -124,7 +143,7 @@ class Reviews:
             run.status, run.landed = "done", "reviewed"
             self.save(run)
             return
-        notes = [f"{f['id']}: {f['summary']}" for f in found if f["kind"] != "blocking"]
+        notes = [f"{f['id']}: {f['summary']}" for f in found if f["kind"] not in BLOCKS]
         folder = self.store.files(run)
         (folder / MERGES).write_text(f"{run.pr}\n", encoding="utf-8")
         (folder / MERGE_HEADS).write_text(json.dumps({run.pr: run.read_head}, indent=2), encoding="utf-8")
@@ -143,13 +162,14 @@ class Reviews:
         report = self._report(run, run.pipeline["steps"][-1])
         text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
         said, untested = check_verdict(text), "\n".join(section(text, "not tested")).strip()
-        blocking = {f["id"]: block for f, block in zip(findings(text) or [], finding_blocks(text).values()) if f["kind"] == "blocking"}
+        blocking = {f["id"]: block for f, block in zip(findings(text) or [], finding_blocks(text).values()) if f["kind"] in BLOCKS}
         safe = said == "SAFE"
         why = "" if said else "it needs one verdict line outside code, and a `## Findings` section that holds findings alone."
         if safe and (not untested or blocking):
-            why = "a SAFE needs nothing blocking and a `## Not tested` section."
+            why = "a SAFE needs nothing blocking, no `needs you` and a `## Not tested` section."
         if run.read_head != run.start:  # moved before the agent was first prompted
             why = "its checkout had moved to another commit."
+        why = why or self._late_change(run, report)
         if why:
             run.step, run.phase = 0, ""  # the stop is at the check's step, where retry, answer and pass apply
             raise Park(f"{report} gave no valid verdict: {why}")
@@ -160,7 +180,7 @@ class Reviews:
             faults = f"## Findings\n\n{fault}\n\n" if fault else ""
             (self.store.files(delivery) / SECOND_CHECK).write_text(f"Verdict: {verdict}\nCommit: {run.start}\n\n{faults}## Not tested\n\n{untested or 'The check did not say.'}\n", encoding="utf-8")
             said_of = {"url": delivery.pr, "head": run.start, "verdict": verdict, "findings": fault}
-            records = self.store.read(SECOND_VERDICTS) | {verdict_key(delivery): said_of, commit_key(run.start): {"verdict": verdict}}
+            records = second_verdicts(self.store) | {verdict_key(delivery): said_of, commit_key(run.start): {"verdict": verdict}}
             if safe:  # lifts an earlier not safe of this commit, under any PR
                 del records[commit_key(run.start)]
             self.store.write(SECOND_VERDICTS, records)
