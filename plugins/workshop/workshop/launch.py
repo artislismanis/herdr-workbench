@@ -599,7 +599,7 @@ def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str, key: 
     return below if depth < STACK_DEPTH else None
 
 def running(engine: Engine) -> list[Run]:
-    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at and not r.queued_at]  # a talk waits on you, so it takes no slot
+    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at and not r.queued_at and not r.your_turn]  # a talk waits on you, so it takes no slot
 
 def work_of(cfg: dict[str, Any]) -> Work:
     """Your hours, which any wait on you is counted in."""

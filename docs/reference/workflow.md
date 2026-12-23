@@ -93,6 +93,8 @@ An answer or retry note goes to a live agent even with every slot full. More tha
 
 With every slot full, an answer waits if its step needs a new agent. It also waits if herdr can't say the agent is alive. Workshop keeps it in `answers.md`, and `workshop status` says `answer queued, waiting for a free slot`.
 
+A run that waits on you holds no slot, so the next ready ticket starts. That goes for a question, a stop and a talk that waits for your turn.
+
 A tick with a free slot sends queued answers before it starts new tickets. It sends the oldest first. Until then the row leaves Needs you and says `waiting`.
 
 From the second time one step sends work back, the builder writes a [design note](../../plugins/workshop/workshop/features/design_note.md) first.

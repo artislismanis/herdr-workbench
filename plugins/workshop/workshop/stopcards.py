@@ -8,7 +8,7 @@ from .boardview import files_name
 from .card import Card, parse, shaped
 from .engine import Engine
 from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, listed_prs, merge_heads
-from .lead import question, seen_of, suggestion
+from .lead import question, repeated, seen_of, suggestion
 from .review import decisions
 from .store import Run
 
@@ -135,6 +135,7 @@ def cards(engine: Engine, run: Run) -> list[Ask]:
     fits = [f"Overview: {overview}"] * bool(overview) + [*listed_heads(engine, run)]
     if not (run.current or {}).get("proposals") and not question(run):
         return [stop_card(engine, run, fits, own, merge, typed, command)]
+    fits += again_lines(engine, run)
     if not said:
         return [Ask(named(run), run.reason.splitlines()[0], (*fits, *plain_lines(engine, report)), tuple(options), typed, command)]
     added = [line for line in report.splitlines() if line.startswith(PROPOSAL_LINES)] if (run.current or {}).get("proposals") else []
@@ -147,13 +148,18 @@ def stop_card(engine: Engine, run: Run, fits: list[str], options: list[tuple[str
     reasons = [line for line in run.reason.splitlines() if line.strip()] or [f"{run.key} stopped at {step}."]
     why = [f"Why now: {line}" for line in reasons[1:3]] or [f"Why now: It waits for you at {step}."]
     if reading := suggestion(engine, run):
-        why = [*why[:2], f"Why now: The lead agent: {reading}"]
+        why = [*why[:2], f"Why now: {reading}" if reading == repeated(engine, run) else f"Why now: The lead agent: {reading}"]
     if options == [("Run it again", "retry", "")]:
         options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if engine.targets(run) and not run.hooks_pending and COMMITTED_SECRET not in run.reason else [])]
     mine = [(f"{label} (recommended)" if n == 0 else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
     rows = [*mine[:1], *merge, *mine[1:]]
     rows += [("Drop it", DROP_IT, "")] * bool(rows)
     return Ask(named(run), reasons[0], (*fits, *why, *[USUAL] * bool(options)), tuple(weighed(rows, ACCEPTS_HOOKS if run.hooks_pending else KEEPS_SECRET if COMMITTED_SECRET in run.reason else "")), typed, command, recommended=bool(options))
+
+
+def again_lines(engine: Engine, run: Run) -> list[str]:
+    """The line on the retry, for a card built from a report."""
+    return [f"Why now: {again}"] if (again := repeated(engine, run)) else []
 
 
 def lead_cards(engine: Engine, run: Run, found: list[Card]) -> list[Card]:
@@ -171,7 +177,7 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
     agent = bool(re.match(r"\S+ asks: ", run.reason)) or source is not run.reason  # a question workshop puts itself has lists that run on
     overview, found, problems = parse(source, words=agent)
     options = options if agent else weighed(options)
-    fits = [f"Overview: {overview}"] * bool(overview) + [*listed_heads(engine, run)]
+    fits = [f"Overview: {overview}"] * bool(overview) + [*listed_heads(engine, run), *again_lines(engine, run)]
     if problems:
         title = next((item["Ask"] for item in decisions(source)[1] if "Ask" in item), run.reason.splitlines()[0])
         return [Ask(named(run), title, (*fits, "The card didn't parse, so read the full report above." if report else "The card didn't parse."), tuple(options), typed, command)]

@@ -20,6 +20,10 @@ from .tools import UsageLimit
 LEAD = "lead.json"  # the question the lead agent looked at, and what it said
 MODEL = "claude-opus-5-5"
 DAILY_USD = 5.0
+STOPS_USD = 5.0  # looks at stops have their own, so drafts and questions never use it up
+STOPS_SPEND = "lead-stops"  # the step their spend is logged as
+AGAIN = "The lead agent retried {step} once, and it stopped again for the same reason."
+AGAIN_UNSORTED = "The lead agent retried {step} once, and it stopped again."
 GUIDANCE = 20_000  # characters of each of the repo's AGENTS.md and CLAUDE.md, enough for its rules
 TAIL = 8_000  # characters from the end of a stopped step's report, where the failure is
 PROPOSED = "lead-proposals.json"  # the standing decisions it proposed, and how you answered them
@@ -151,7 +155,7 @@ def still(engine: Engine, run: Run, seen: dict[str, Any]) -> bool:
     """Whether the run is at the stop a look was made at: you may have answered meanwhile."""
     if "stop" in seen:
         return capped(engine, run) == seen["question"] and parks(engine, run) == seen["stop"]
-    return stopped(run) == seen["question"]
+    return stopped(run) == seen["question"] and parks(engine, run) == seen["park"]
 
 
 def spent_today(engine: Engine, step: str = "lead") -> float:
@@ -195,20 +199,43 @@ def parse(text: str) -> dict[str, str]:
 
 def seen_of(files: Path) -> dict[str, Any]:
     try:
-        return json.loads(read(files / LEAD) or "{}")
+        seen = json.loads(read(files / LEAD) or "{}")
     except ValueError:  # a tick killed mid-write before writes were atomic; what it held is only a record
         return {}
+    retried = seen.get("retried", [])
+    for place, one in enumerate(retried):
+        if ":" not in one:  # a bare step: docs/reference/lead-agent.md, The lead agent
+            question = seen.get("question", "")
+            kind = learn._kind(question) if place == len(retried) - 1 and re.search(rf"\b{re.escape(one)}\b", question) else "other"
+            retried[place] = f"{one}:{'*' if kind in ('question', 'other') else kind}"
+    return seen
+
+
+def tried(seen: dict[str, Any], step: str, reason: str) -> bool:
+    """Whether the step has had its one retry for this kind of reason."""
+    return bool({f"{step}:{learn._kind(reason)}", f"{step}:*"} & set(seen.get("retried", [])))
+
+
+def repeated(engine: Engine, run: Run) -> str:
+    """What the card says of a stop after the one retry of its step, or nothing."""
+    step = run.current["id"] if run.current else ""
+    seen = seen_of(engine.store.files(run))
+    if not stopped(run) or not tried(seen, step, run.reason):
+        return ""
+    kind = learn._kind(run.reason)
+    same = kind != "other" and f"{step}:{kind}" in seen.get("retried", [])
+    return (AGAIN if same else AGAIN_UNSORTED).format(step=step)
 
 
 def write(files: Path, seen: dict[str, Any]) -> None:
-    """The steps it has retried, the retries at the cap and the resets a resume ran for outlast each look."""
+    """The steps and reasons it has retried, the retries at the cap and the resets a resume ran for outlast each look."""
     earlier = seen_of(files)
     retried = earlier.get("retried", []) + seen.pop("also_retried", [])
     write_json(files / LEAD, {key: earlier[key] for key in ("resumed", "capped") if key in earlier} | seen | {"retried": retried})
 
 
 def look_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> Run:
-    """One look per stop, and one retry per step a run. What it found shows on the board either way."""
+    """One look per stop, and one retry for each step and kind of reason a run. What it found shows on the board either way."""
     found = consult_stopped(engine, run, settings)
     return settle_stopped(engine, run, found) if found else run
 
@@ -223,12 +250,13 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     files = engine.store.files(run)
     step = run.current["id"] if run.current else ""
     earlier = seen_of(files)
-    if earlier.get("after", 0) > engine.clock() or earlier.get("question") == reason or step in earlier.get("retried", []) or spent_today(engine) >= settings.get("daily_usd", DAILY_USD):
+    stop = parks(engine, run)
+    if earlier.get("after", 0) > engine.clock() or earlier.get("question") == reason or tried(earlier, step, reason) or spent_today(engine, STOPS_SPEND) >= settings.get("stops_usd", STOPS_USD):
         return None
     named = re.search(r"See (\S+?)\.?$", reason)
     report = Path(named[1]) if named else files / f"{step}.md"
     listing = "\n".join(sorted(p.name for p in files.iterdir())) if files.is_dir() else ""
-    seen: dict[str, Any] = {"question": reason, "answer": "", "rule": "", "suggest": ""}
+    seen: dict[str, Any] = {"question": reason, "answer": "", "rule": "", "suggest": "", "park": stop}
     prompt = STOPPED.format(step=step, reason=reason, folder=files, files=listing, report=report, tail=read(report)[-TAIL:] or "None.")
     found = judge_stop(engine, run, settings, step, prompt)
     if found is None:
@@ -241,7 +269,7 @@ def judge_stop(engine: Engine, run: Run, settings: dict[str, Any], step: str, pr
     """What the model made of a stop, empty where the look failed, or None where the usage limit put it off."""
     try:
         reply = engine.tools.claude(prompt, settings.get("model", MODEL), ["Read", "Grep", "Glob"], tags={"repo": run.repo, "ticket": run.key, "step": step})
-        engine.store.event(run, "spent", step="lead", **{k: v for k, v in reply.items() if k != "result"})
+        engine.store.event(run, "spent", step=STOPS_SPEND, **{k: v for k, v in reply.items() if k != "result"})
         found = loads(reply["result"])
         if not isinstance(found, dict):
             raise ValueError("the lead agent gave no object")
@@ -257,7 +285,7 @@ def consult_capped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[s
     """One look for each stop at the cap. The note is built from the report, so no finding the model skips is lost."""
     files = engine.store.files(run)
     earlier, stop = seen_of(files), parks(engine, run)
-    if settings.get("enabled") is False or earlier.get("after", 0) > engine.clock() or earlier.get("stop") == stop or spent_today(engine) >= settings.get("daily_usd", DAILY_USD):
+    if settings.get("enabled") is False or earlier.get("after", 0) > engine.clock() or earlier.get("stop") == stop or spent_today(engine, STOPS_SPEND) >= settings.get("stops_usd", STOPS_USD):
         return None
     named = re.search(r"See (\S+?)\.?$", run.reason)
     report = Path(named[1]) if named else files / "ai-review.md"
@@ -330,7 +358,7 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
         engine.store.event(run, "lead_left", suggest=seen["suggest"])
         return run
     at_cap = "stop" in seen
-    write(files, seen | ({"capped": seen_of(files).get("capped", 0) + 1} if at_cap else {"also_retried": [step]}))
+    write(files, seen | ({"capped": seen_of(files).get("capped", 0) + 1} if at_cap else {"also_retried": [f"{step}:{learn._kind(run.reason)}"]}))
     engine.store.event(run, "lead_retried", step=step, why=seen["suggest"])
     if at_cap:  # the reviewer reads the note as a person's word, so it asks for the fixes alone
         engine.store.event(run, "lead_acted", act="fix", step=step)
@@ -391,8 +419,10 @@ def settle(engine: Engine, run: Run, seen: dict[str, str]) -> Run:
 
 def suggestion(engine: Engine, run: Run) -> str:
     """What the lead agent would answer, for a question it left with you."""
+    if again := repeated(engine, run):
+        return again
     seen = seen_of(engine.store.files(run))
-    current = seen.get("question") == run.reason and seen.get("stop", None) in (None, parks(engine, run))
+    current = seen.get("question") == run.reason and seen.get("stop", seen.get("park")) in (None, parks(engine, run))
     return seen.get("suggest", "") if current else ""
 
 

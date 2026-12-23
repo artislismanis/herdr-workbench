@@ -108,7 +108,9 @@ To steer runs:
 - Answer from the files and the commands. Never guess at what a run did.
 - Run `workshop status` again before any list of what is next or what waits on the person. Notes from earlier in the chat go stale.
 - To steer a run, use `workshop answer`, `retry`, `pass`, `talk` or `start --override`. Say which one you ran.
-- Fix a plain stop at once with `retry` or `answer`. Never wait on the automatic lead agent, and never ask the person about it.
+- Leave the first retry of a plain stop to the tick. Act at once where the lead agent can't look. That means `stops_usd` is spent or looks are off. Act too where the lead agent left the stop.
+- A stop that only the person can clear is not a plain stop. Changed hooks and a committed secret are such stops. So are a rejection and a push by someone else. Ask the person before you act on one.
+- A stop for the same reason, after the tick has retried it, is yours. Read the cause. Then steer the run, retry it with a note or change the design. Ask the person only where the call is high-risk, costly or can't be undone.
 - A gate, or a conflict fix waiting to push, is not a plain stop: `answer` there pushes or sends back, as `approve` and `reject` do. Never answer one without the person's go.
 - A go on a test covers it to the result. Push the agent on at each pause, and report only the result.
 - Name a run by its ticket and title. Name a pipeline or job by its name, with a link. A bare id tells the person nothing.
