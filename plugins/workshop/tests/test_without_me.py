@@ -339,6 +339,60 @@ class Queue(Case):
             begin_prepare(self.engine, self.cfg(None), "repo/7")
         self.assertEqual(self.tickets.held, ["size-s", "risk-low"])
 
+    def split(self, *part, person=False):
+        """Ticket 7 with a part, 8, filed at its sign-off."""
+        self.on("size-s", "risk-low", person=person)
+        held = {"7": self.tickets.held, "8": list(part)}
+        self.tickets.labels = lambda key: list(held[key])
+        self.tickets.tag = lambda key, label: held[key].append(label)
+        self.tickets.untag = lambda key, label: held[key].remove(label)
+        noted = self.engine.store.root / "runs" / "repo--prep-7"
+        noted.mkdir(parents=True, exist_ok=True)
+        (noted / "parts.json").write_text('["8"]', encoding="utf-8")
+        return held
+
+    def test_queue_takes_the_parts_split_off_too(self):
+        held = self.split("size-l", "risk-high", person=True)
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7, repo/8.")
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [True, True])
+
+    def test_the_lead_cant_queue_an_unlisted_part_through_its_parent(self):
+        held = self.split("size-l", "risk-high")
+        with self.assertRaisesRegex(ToolError, "7 waits for you: 8 is L-high"):
+            queue(self.engine, self.cfg(self.TABLE), "repo/7")
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, False])
+
+    def test_a_part_that_wont_queue_takes_the_others_back_out(self):
+        held = self.split("size-s", "risk-low", person=True)
+
+        def move(key, to):
+            if key == "8":
+                raise ToolError("no such move")
+
+        self.tickets.move = move
+        with self.assertRaisesRegex(ToolError, "no such move"):
+            queue(self.engine, self.cfg(None), "repo/7")
+        self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, False])
+
+    def test_a_refusal_names_the_key_that_works_on_the_card(self):
+        for labels, press in ((("designed",), "Press Q on its card on the Backlog tab"), ((), "Press p on the Backlog tab")):
+            with self.subTest(labels=labels):
+                self.on(*labels)
+                with self.assertRaisesRegex(ToolError, f"{press}, or add the delivery label yourself"):
+                    queue(self.engine, self.cfg(self.TABLE), "repo/7")
+
+    def test_the_command_line_gives_the_engine_the_repos_list(self):
+        self.on("size-s", "risk-low")
+        config = self.root / "config.toml"
+        for text, why in (('[repos.repo]\nwithout_me = { queue = ["S-low"] }\n', ""), ("[repos.repo]\n", "repos.repo.without_me allows no queueing")):
+            with self.subTest(text=text):
+                config.write_text(text, encoding="utf-8")
+                handed = {}
+                env = {"WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": str(self.root / "xdg")}
+                with mock.patch.dict(os.environ, env), cli_patch("Engine", side_effect=lambda *_, **kwargs: handed.update(kwargs) or self.engine), contextlib.redirect_stdout(io.StringIO()):
+                    main(["status"])
+                self.assertEqual(handed["off_list_for"](mock.Mock(repo="repo"), ["7"]), why)
+
     def test_a_move_that_fails_leaves_no_label(self):
         self.on("size-s", "risk-low")
         self.tickets.move = mock.Mock(side_effect=ToolError("no such move"))

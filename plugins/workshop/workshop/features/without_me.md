@@ -21,7 +21,9 @@ Each word is a size and a risk, from `S-low` to `L-high`. No word stands for eve
 - `workshop start` on a ticket that isn't queued. The lead can always start one that is in the queue or ran already.
 - `workshop prepare` on a ticket that needs no talk, as it goes straight to the queue.
 
-The `queue` list doesn't hold back a ticket you agreed to queue in a talk. Nor does it hold back one you labelled yourself. The timer builds what is in the queue.
+The `queue` list also holds the `QUEUE:` line of a talk, whoever moves the run on. The agent writes that line, and nothing proves you said yes. A ticket the list leaves out stays `designed`, and a notice says why. Press `Q` on its card on the Backlog tab to queue it. `QUEUE: hold`, `QUEUE: out` and a new place for a queued ticket don't read the list.
+
+A split design is queued whole or not at all, and each of its tickets is checked alone. `workshop queue` and `Q` also queue the tickets split off from the one you name. The list doesn't hold back a ticket you labelled yourself. The timer builds what is in the queue.
 
 ### The guard on the delivery label
 
@@ -64,7 +66,7 @@ Workshop merges a stack it built itself from the bottom, one PR at a time.
 
 A merge or a start is yours where you press a key on the board. It is yours too where you type the command in a terminal. Workshop looks for `CLAUDECODE`, which Claude Code sets in each shell it runs. A command with that mark counts as from the lead. The same goes for one the timer runs. It also goes for one from a script with no terminal, such as a cron job.
 
-Your own merge needs no table, unless workshop fixes a conflict in it first. A separate setting, `merge = "admin"` under `[repos.my-app]`, lets your own merges skip a missing review. It isn't part of the `without_me` table. The Lead tab can't go past the table, even on your word. Press `M` on the board for a merge, or `p` for a ticket. You can also run the command in your own terminal.
+Your own merge needs no table, unless workshop fixes a conflict in it first. A separate setting, `merge = "admin"` under `[repos.my-app]`, lets your own merges skip a missing review. It isn't part of the `without_me` table. The Lead tab can't go past the table, even on your word. Press `M` on the board for a merge, or `Q` on a `designed` card for a ticket. You can also run the command in your own terminal.
 
 ### Limits of the guard
 

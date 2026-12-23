@@ -79,6 +79,7 @@ class Run:
     replied: bool = False  # those went out
     posted: str = ""  # the commit whose review went out
     landed_as: str = ""  # where the queue talk left its ticket, if it moved it
+    unqueued: str = ""  # why its `QUEUE:` line was refused
     until: int = 0  # the step to stop before, for a run that does one stage of its pipeline
     sent: int = 0  # how many replies have, should a send stop halfway
     reviewed: str = ""  # what the last review looked at, a commit on a PR, otherwise a snapshot
@@ -372,6 +373,11 @@ class Store:
         path = self.root / "runs" / f"{run.repo}--{run.key}"
         path.mkdir(exist_ok=True)
         return path
+
+    def parts(self, repo: str, key: str) -> list[str]:
+        """The tickets split off from this one at its sign-off."""
+        noted = self.root / "runs" / f"{repo}--prep-{key}" / "parts.json"
+        return json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
 
     def exists(self, repo: str, key: str) -> bool:
         return self.path(repo, key).exists()

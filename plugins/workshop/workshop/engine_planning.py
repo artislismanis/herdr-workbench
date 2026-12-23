@@ -221,8 +221,8 @@ class Planning:
     def _split(self, run: Run, source: Source, parts: list[tuple[str, str, bool]], owned: dict[int, list[str]], offered: bool, design: str) -> None:
         """One ticket per PR. Each one filed is noted at once, so a write that fails part way resumes without filing it twice, and sizes each again."""
         noted = self.store.files(run) / "parts.json"
-        filed = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []
         ticket = run.key.removeprefix("prep-")
+        filed = self.store.parts(run.repo, ticket)
         title = source.get(run.key).title
         keys = [ticket, *filed]
         for n, (name, size, alone) in list(enumerate(parts, 1))[1:]:
@@ -280,14 +280,18 @@ class Planning:
             return
         ticket, source = run.key.removeprefix("prep-"), self.source_for(run)
         others = self.in_order(run.repo, [key for key in source.queued() if key != ticket])
-        noted = self.store.files(run) / "parts.json"
-        parts = json.loads(noted.read_text(encoding="utf-8")) if noted.exists() else []  # they wait on this one, so they go with it
+        parts = self.store.parts(run.repo, ticket)  # they wait on this one, so they go with it
         others = [key for key in others if key not in parts]
+        run.unqueued = ""
         if found[-1] == "out":
             for key in [run.key, *parts]:
                 source.dequeue(key)
             run.landed_as = "designed"
         else:
+            queued = ticket in source.queued() or source.in_queue(run.key)  # a new place starts no work
+            if not queued and (why := self.off_list_for(run, [ticket, *parts])):
+                run.unqueued, run.landed_as = why, "designed"
+                return
             for key in [run.key, *parts]:
                 source.enqueue(key)
             place = max(int(found[-1]) - 1, 0)

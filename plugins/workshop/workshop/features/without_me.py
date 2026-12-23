@@ -53,16 +53,21 @@ def queue(engine: Engine, cfg: dict[str, Any], ticket: str) -> str:
     source, prep = prepare_source(cfg, name), f"prep-{key}"
     if engine.store.exists(name, key):
         raise ToolError(f"{key} is already in delivery.")
-    if key in source.queued():
+    if key in (queued := source.queued()):
         return f"{key} is already queued."
-    if why := queue_refusal(engine, cfg, name, key):
+    parts = tuple(part for part in engine.store.parts(name, key) if part not in queued and not engine.store.exists(name, part))  # they wait on this one, so they go with it
+    if why := queue_refusal(engine, cfg, name, key, parts=parts):
         raise ToolError(why)
+    tried = []
     try:
-        source.enqueue(prep)
+        for one in (key, *parts):
+            tried.append(one)
+            source.enqueue(f"prep-{one}")
     except Exception:
-        source.dequeue(prep)  # it labels before it moves
+        for one in tried:
+            source.dequeue(f"prep-{one}")  # it labels before it moves
         raise
-    return f"Queued {name}/{key}."
+    return f"Queued {', '.join(f'{name}/{one}' for one in (key, *parts))}."
 
 
 def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> None:

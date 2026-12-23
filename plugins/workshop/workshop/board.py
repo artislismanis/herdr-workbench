@@ -70,6 +70,7 @@ AI_REVIEW_OTHER = ord("A")  # the mode you don't usually use
 CLAIM = ord("m")
 MERGE = ord("M")
 PREPARE = ord("p")
+QUEUE_KEY = ord("Q")
 FIND = ord("/")
 LEAD = ord("L")
 UPDATE_KEY = ord("u")
@@ -519,6 +520,10 @@ class Board:
         if key == CLAIM and (found := self.claimable(lines)):
             self.send("claim", named(found))
             return True
+        if key == QUEUE_KEY and (ticket := self.queueable(lines)):
+            self.send("queue", ticket)
+            self.send("refresh")  # the card moves once the backlog is read again
+            return True
         if key == PREPARE and self.tab == BACKLOG:
             self.ask_to_prepare(self.open or self.selected(lines))
             return True
@@ -701,6 +706,11 @@ class Board:
     def claimable(self, lines: list[Line]) -> Run | None:
         run = self.target(lines)
         return run if run and run.reviewing and not run.claimed and not run.landed else None
+
+    def queueable(self, lines: list[Line]) -> str:
+        """The selected ticket, if it's designed and on the Backlog."""
+        ref = self.open or self.selected(lines)
+        return ref[1] if ref and self.tab == BACKLOG and (item := self.ticket(ref)) and item["column"] == "designed" else ""
 
     def run_actions(self, run: Run | None) -> dict[int, str]:
         """The same two keys wherever a run stops. The box says what an answer does there."""
@@ -1234,6 +1244,7 @@ class Board:
         offers += [("m claim", CLAIM)] * bool(self.claimable(lines))
         offers += [("M merge", MERGE)] * bool(self.mergeable(lines))
         offers += [("p prepare", PREPARE)] * (self.tab == BACKLOG)
+        offers += [("Q queue", QUEUE_KEY)] * bool(self.queueable(lines))
         sleeping = (row := self.standing().row_of(self.open or self.selected(lines))) and row.group in ("Needs you", "Snoozed")
         offers += [("z wake" if row and row.group == "Snoozed" else "z snooze", SNOOZE)] * bool(sleeping)
         offers += [("s hide list" if self.shown else "s list", SHOW)] * (self.tab not in (BACKLOG, USAGE) and not self.open)
