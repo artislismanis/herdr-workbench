@@ -160,7 +160,7 @@ class Board:
         self.failed = False  # a failure stays until a key, so it can be read
         self.unread: list[str] = []  # the messages joined in one that stays
         self.printed: dict[str, tuple[str, ...]] = {}  # typed words a run's card shows until it closes
-        self.drafts: dict[tuple[str, str], str] = {}  # what esc left, for when you come back
+        self.drafts: dict[tuple[str, str, tuple[str, ...]], str] = {}  # what esc left, by run, command and stop
         self.regions: list[tuple[int, int, int, Action]] = []
         self.finding, self.filter = False, ""  # typing a filter, and what the list is narrowed to
         self.phone = False
@@ -747,7 +747,7 @@ class Board:
 
     def moved_on(self, asking: Ask) -> None:
         """Swaps a card whose run has left its stop for the card of the stop it's at now."""
-        self.drafts.pop(asking.key + asking.command, None)
+        self.drafts.pop((asking.key, asking.command, asking.stop), None)
         self.asking, self.series, self.opener = None, False, None
         self.say_moved(asking.key, (*asking.wrote, self.typed.strip()))
         self.draw_current(asking.key)
@@ -893,7 +893,7 @@ class Board:
 
     def begin_note(self, asking: Ask) -> None:
         self.record.card, self.looking, self.takes_enter_at = self.clock(), False, 0.0
-        self.asking, self.typed = asking, self.drafts.get(asking.key + asking.command, "")
+        self.asking, self.typed = asking, self.drafts.get((asking.key, asking.command, asking.stop), "")
         self.cursor = len(self.typed)
         self.choice = len(asking.options) if self.typed or all(command == TALK for _, command, _ in asking.options) else 0  # a talk is offered, never the default
 
@@ -941,7 +941,7 @@ class Board:
                 self.send(TALK, asking.key, stop=asking.stop, log=log)
                 return
             if words or not typing:
-                self.drafts.pop(asking.key + asking.command, None)
+                self.drafts.pop((asking.key, asking.command, asking.stop), None)
                 run = next((r for r in self.runs if named(r) == asking.key), None)
                 wrote = (*asking.wrote, words) if typing else asking.wrote
                 if command == "reject" and typing and not self.series and run and (card := self.step_ask(run, words)):
@@ -1011,9 +1011,9 @@ class Board:
         if run:
             self.record.peeked(run)
         if asking.command == CHOOSE_STEP:  # your words go back into the card they were typed in
-            self.drafts[asking.key + "reject"] = asking.flags[0]
+            self.drafts[asking.key, "reject", asking.stop] = asking.flags[0]
         else:
-            self.drafts[asking.key + asking.command] = self.typed
+            self.drafts[asking.key, asking.command, asking.stop] = self.typed
         if self.series and run:
             self.paused[asking.key] = (asking, self.queue, self.given, asking.stop)
         self.asking, self.series = None, False
