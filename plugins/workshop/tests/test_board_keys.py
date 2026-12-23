@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.backlog import SNAPSHOT  # noqa: E402
-from workshop.board import BACKLOG, DELIVERY, MESSAGE_SECONDS, NOTE_ROWS, NOW, OPERATE, RELEASE_WAIT, REVIEW, USUAL, WHEEL, Ask, Board  # noqa: E402
+from workshop.board import BACKLOG, DELIVERY, MESSAGE_SECONDS, NOTE_ROWS, NOW, OPERATE, RELEASE_WAIT, REVIEW, USUAL, WHEEL, Ask, Board, message_rows  # noqa: E402
 from workshop.boardview import backlog, waiting, columns, deliveries, drill, refs  # noqa: E402
 from workshop.engine import APPROVALS, Engine  # noqa: E402
 from workshop.engine_base import BASES  # noqa: E402
@@ -1025,7 +1025,7 @@ class Keys(unittest.TestCase):
         ):
             with self.subTest(why):
                 self.on_pr(url=self.DRAFT, **fields)
-                self.board.shown = True
+                self.board.shown, self.board.message = True, ""  # the last reason would hide the keys
                 self.assertNotIn("M merge", self.board.footer().text)
                 self.told(why)
 
@@ -1059,12 +1059,63 @@ class Keys(unittest.TestCase):
                 self.assertEqual(self.board.selected(self.board.lines(120)), ("r", "9"))
                 self.told(why)
 
-    def test_a_long_reason_folds_onto_a_narrow_board_whole(self):
-        self.on_pr(url=self.DRAFT, mine=True, state="draft")
+    def test_m_on_a_draft_with_red_or_pending_checks_says_which(self):
+        self.delivered_draft()
+        for checks, which in (("FAILURE", "checks red"), ("ERROR", "checks red"), ("PENDING", "checks pending"), ("EXPECTED", "checks pending")):
+            with self.subTest(checks):
+                self.on_pr(url=self.DRAFT, mine=True, state="draft", checks=checks)
+                self.board.tab, self.board.picked, self.board.message = DELIVERY, ("r", "9"), ""
+                self.assertNotIn("M merge", self.board.footer().text)
+                self.told(f"#9 stays a draft: {which}.")
+
+    def test_the_merge_card_gives_the_ticket_and_its_title(self):
+        self.delivered_draft()
+        (self.store.files(self.store.load("r", "9")) / "brief.md").write_text("# 9: Make it easy to find\n", encoding="utf-8")
+        self.board.tab, self.board.picked = DELIVERY, ("r", "9")
         self.board.press(ord("M"))
-        rows = self.board.note(56)
-        self.assertTrue(all(columns(row.text) <= 56 for row in rows))
-        self.assertIn(self.DRAFT, "".join(row.text for row in rows))
+        self.assertEqual(self.board.asking.context, ("r/9: Make it easy to find",))
+        self.assertIn("r/9: Make it easy to find", "\n".join(row.text for row in self.board.note(120)))
+
+    def test_the_merge_card_of_a_pr_no_run_made_gives_its_title(self):
+        self.on_pr(mine=True, state="approved", title="Fix the typo")
+        self.board.press(ord("M"))
+        self.assertEqual(self.board.asking.context, ("Fix the typo",))
+
+    LONG = "https://github.com/artislismanis/herdr-workshop/pull/1112"
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def test_a_command_to_copy_is_one_row_on_a_narrow_board(self):
+        command = f"workshop merge {self.LONG} {self.SHA}"
+        for said, row in ((f"Check it, then run {command}", command), (f"Check it, then run `{command}`, once.", f"`{command}`"), (f"Merge it with: workshop merge {self.LONG}", f"workshop merge {self.LONG}")):
+            with self.subTest(said):
+                self.assertIn(row, [line.text for line in message_rows(said, 56)])
+
+    def test_a_merge_after_command_is_one_row_too(self):
+        said = "r/5 merges only after: the release Once that's true, clear it with workshop merge-after r/5."
+        self.assertIn("workshop merge-after r/5", [line.text for line in message_rows(said, 40)])
+
+    def test_a_url_in_a_message_is_never_broken(self):
+        self.assertIn(self.LONG, [line.text for line in message_rows(f"{self.LONG} conflicts with main", 40)])
+
+    def test_the_command_in_a_reason_stays_and_is_drawn_and_copied_whole(self):
+        self.on_pr(url=self.LONG, mine=True, state="draft")
+        self.board.press(ord("M"))
+        command = f"workshop merge {self.LONG}"
+        self.board.clock = lambda: 10**10  # long after a message goes
+        self.board.phone = True
+        for cols, spare in ((200, 0), (50, 1)):  # a phone's board on a wide screen, then a screen narrower than the command
+            with self.subTest(cols=cols):
+                screen = Screen(cols)
+                screen.addnstr = mock.Mock()
+                self.board.draw(screen, collections.defaultdict(int))
+                drawn = [call.args for call in screen.addnstr.call_args_list]
+                y, x, _, size, _ = next(args for args in drawn if args[2] == command)
+                self.assertEqual((x, size), (0, len(command)))
+                self.assertTrue(all(args[3] > 0 for args in drawn))  # curses fails on a size of 0
+                self.assertEqual(min(args[0] for args in drawn if args[0] > y and args[2]) - y, 1 + spare)
+                self.tools.copy.reset_mock()
+                self.drag((0, y), (cols - 1, y))
+                self.tools.copy.assert_called_once_with(command)
 
     def test_a_repo_set_to_admin_says_so_before_the_merge(self):
         self.on_pr(mine=True, state="review")

@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from . import hidden, stopcards
 from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
@@ -213,7 +213,7 @@ class Board:
         """What waits on you, settled and put aside, as of now. A settle it finds is kept, so it stays settled when the PR leaves the snapshot."""
         if self.stood and self.framed is not None:
             return self.stood
-        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS, last=self.last, bases=self.bases)
+        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS, last=self.last, bases=self.bases, admin=self.admin)
         if found.fresh or found.lapsed or found.woke:
             unchanged = self.stamp() == self.seen
             found.keep(self.store)
@@ -520,6 +520,7 @@ class Board:
                 self.begin_note(self.merge_ask(url, self.saved_pr(url)["head"]))  # type: ignore[index]
             elif why:
                 self.say(why)
+                self.failed = "workshop merge" in why  # stays until a key, so the command can be copied
             return True
         if key == CLAIM and (found := self.claimable(lines)):
             self.send("claim", named(found))
@@ -708,13 +709,17 @@ class Board:
                 return "", f"No run delivered draft #{number}. {by_hand}"
             if busy := [r for r in on_it if r.on_a_pr and r.status != "done"] + [r for r in made if not self.engine.delivered(r)]:
                 return "", f"#{number} stays a draft until {named(busy[0])} has finished."
+            if held := checks_hold(pr):
+                return "", f"#{number} stays a draft: {held}."
         return url, ""
 
     def merge_ask(self, url: str, head: str, again: bool = False) -> Ask:
         number, admin = number_of(url), " with admin override" if self.admin(url) else ""
         leaves = " It leaves draft first." if (self.saved_pr(url) or {}).get("state") == "draft" else ""
         question = f"#{number} changed since you approved it. Merge it at {head[:7]}{admin}?" if again else f"Merge #{number} at {head[:7]}{admin}?"
-        return Ask(url, question + leaves, (), (("Merge it", "merge", head),), "", "merge")
+        pr, made = self.saved_pr(url) or {}, next((r for r in self.runs if r.pr == url and not r.on_a_pr), None)
+        what = f"{named(made)}: {self.title(made) or pr.get('title', '')}" if made else pr.get("title", "")
+        return Ask(url, question + leaves, (what,) if what else (), (("Merge it", "merge", head),), "", "merge")
 
     def listed_heads(self, run: Run) -> tuple[str, ...]:
         return stopcards.listed_heads(self.engine, run)
@@ -1307,10 +1312,10 @@ class Board:
     def note(self, width: int, height: int | None = None) -> list[Line]:
         """Grows upward as you type, so what you're answering stays in view. A card taller than `height` gives up rows in the order docs/reference/board.md lists."""
         if self.failed and self.message and not self.asking:
-            return [*wrapped(self.message, width, "yellow"), plain(" any key clears this", "dim")]
+            return [*message_rows(self.message, width), plain(" any key clears this", "dim")]
         if self.asking is None:
             line = self.footer(width)
-            return wrapped(line.text, width, "yellow") if self.message and line.text == self.message else fold(line, width)  # a message is one span, which `fold` can't break
+            return message_rows(line.text, width) if self.message and line.text == self.message else fold(line, width)  # a message is one span, which `fold` can't break
         asking, room = self.asking, max(width - 4, 20)
         typing = self.choice == len(asking.options)
         keep = asking.command == "keep"
@@ -1330,7 +1335,7 @@ class Board:
             buttons = [part for kind, _ in asking.links for part in (Span(f" {LINK_KEYS[kind][1]} {kind} ", "button", f"key:{LINK_KEYS[kind][0]}"), Span(" "))]
             ranked += [(5.5, line) for line in fold(Line([Span(" "), *buttons]), width - 1)]
         shown = self.message if self.failed or self.clock() - self.said < MESSAGE_SECONDS else ""
-        ranked += [(0, line) for line in wrapped(shown, width - 1, "yellow") if shown]
+        ranked += [(0, line) for line in message_rows(shown, width - 1)]
         if (typed := you_typed(self.printed.get(asking.key, ()))) not in shown:
             ranked += [(0.1, line) for line in wrapped(typed, width - 1, "yellow")]  # goes before the row you're typing on
         ranked += [(0.5, plain(f" {part.text}")) for line in asking.context if line.startswith(ANSWERS) for part in wrapped(line, room)]
@@ -1432,6 +1437,8 @@ class Board:
         return [(y, x1 if y == top else left, x2 + 1 if y == bottom else right) for y in range(top, bottom + 1)]
 
     def row_text(self, y: int, left: int, right: int) -> str:
+        if right >= self.right:  # a command or URL can run past the edge of the board
+            right = max([right, *(at + columns(text) for at, text in self.painted.get(y, []))])
         cells = [" "] * right
         for at, text in self.painted.get(y, []):
             for letter in text:
@@ -1463,14 +1470,14 @@ class Board:
         self.offset = max(0, min(self.offset, len(lines) - height))
         return lines[self.offset : self.offset + height]
 
-    def put(self, screen: curses.window, y: int, line: Line, styles: dict[str, int], width: int, selected: bool = False, left: int = 0, chosen: tuple[str, str] | None = None) -> None:
+    def put(self, screen: curses.window, y: int, line: Line, styles: dict[str, int], width: int, selected: bool = False, left: int = 0, chosen: tuple[str, str] | None = None, spill: bool = False) -> None:
         x = left
         for span in line.spans:
             text = clean(span.text)
             if x >= width - 1:
                 break
             attr = styles.get(f"row-{span.style}", styles[span.style]) if selected or (chosen and span.action == chosen) else styles[span.style]
-            screen.addnstr(y, x, text, width - 1 - x, attr)
+            screen.addnstr(y, x, text, max(len(text), width - 1 - x) if spill else width - 1 - x, attr)  # curses fails on a size of 0
             self.painted.setdefault(y, []).append((x, text))
             if span.action:
                 self.regions.append((y, x, x + columns(text), span.action))
@@ -1503,7 +1510,8 @@ class Board:
         room = rows - TOP - 4 - len(status)
         if self.asking and self.looking and (self.viewing or self.open):
             room //= 2  # what you opened from the card has to be readable above it
-        foot = self.note(width - 1, room)[-room:]
+        cols = screen.getmaxyx()[1]  # a row longer than the screen wraps onto the ones left blank for it
+        foot = [row for line in self.note(width - 1, room) for row in (line, *[plain()] * ((columns(line.text) - 1) // cols))][-room:]
         height = rows - TOP - 3 - len(status) - len(foot)  # the status line takes the bottom rows, with a gap above it
         panelled = self.panelled(width - 1)
         edge = self.list_width(width - 1) + 1 if panelled else width
@@ -1518,7 +1526,7 @@ class Board:
             for y, line in enumerate(side[self.side : self.side + height], TOP + 2):
                 self.put(screen, y, line, styles, width, left=edge + 2)
         for y, line in enumerate(foot, rows - 1 - len(status) - len(foot)):
-            self.put(screen, y, line, styles, width)
+            self.put(screen, y, line, styles, width, spill=True)
         for y, line in enumerate(status, rows - len(status)):
             self.put(screen, y, line, styles, width)  # under the keys, out of the way of the page
         if self.grab and self.reach:
@@ -1575,6 +1583,18 @@ class Board:
                 self.drain(screen, width - 1)
             elif not self.press(key, width - 1):
                 return
+
+
+# A command to copy, in backticks, before a URL or a `merge-after`: docs/reference/board.md
+COMMAND = re.compile(r"(`workshop [^`]+`|workshop [a-z-]+ https?://\S*[^\s,;.:](?: [0-9a-f]{40})?|workshop merge-after [\w.-]+/[\w-]+)")
+
+
+def message_rows(text: str, width: int) -> list[Line]:
+    """A command gets a row of its own, and neither it nor a URL is broken, so a long row runs past the board."""
+    rows: list[str] = []
+    for i, part in enumerate(COMMAND.split(clean(text))):
+        rows += [part] if i % 2 else textwrap.wrap(part, max(width, 20), break_on_hyphens=False, break_long_words=False)
+    return [plain(row, "yellow") for row in rows]
 
 
 def fold(line: Line, width: int) -> list[Line]:

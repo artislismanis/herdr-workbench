@@ -161,6 +161,32 @@ class Folding(Standing):
         self.assertIn("[reply]", folded)
         self.assertNotIn("r/reply-1100", folded)
 
+    def test_the_row_of_your_pr_says_what_holds_its_merge(self):
+        draft = make("5", "done", pr="u")
+        for fields, held in (
+            ({"state": "draft", "checks": "FAILURE"}, "(checks red, no approval) "),
+            ({"state": "draft", "checks": "PENDING", "reviews": {"ann": "APPROVED"}}, "(checks pending) "),
+            ({"state": "approved", "threads": 2}, "(2 open threads) "),
+        ):
+            with self.subTest(held):
+                self.put(draft, prs=[pr("u", mine=True, **fields)])
+                self.board.tab = DELIVERY if fields["state"] == "draft" else REVIEW
+                self.assertIn(held, joined(self.board.lines(WIDE)))
+
+    def test_a_row_says_a_merge_order_and_a_layer_below(self):
+        self.put(make("5", "done", pr="u", below="4", merge_after="The release."), prs=[pr("u", mine=True, state="draft", reviews={"ann": "APPROVED"})])
+        self.board.tab = DELIVERY
+        self.assertIn("(after 4, merge order) ", joined(self.board.lines(WIDE)))
+
+    def test_a_repo_set_to_admin_and_someone_elses_pr_name_no_approval(self):
+        for fields, admin in (({"mine": True, "state": "draft"}, True), ({"mine": False, "state": "draft", "checks": "FAILURE"}, False)):
+            with self.subTest(admin=admin):
+                self.board.cfg = {"repos": {"u": {"merge": "admin"} if admin else {}}}
+                self.put(make("5", "done", pr="u"), prs=[pr("u", **fields)])
+                for tab in (NOW, DELIVERY):
+                    self.board.tab = tab
+                    self.assertNotIn("(", joined(self.board.lines(WIDE)).replace("(s)", ""))
+
 
 class Numbers(Standing):
     def test_the_filter_finds_a_finished_run_by_either_number_on_every_tab(self):
