@@ -599,6 +599,33 @@ class Lands(Case):
         merge(self.engine, self.cfg(), URL, "a2")
         self.assertNotIn("tick", self.engine.store.read(MERGING).get(URL, {}))
 
+    def test_a_refused_go_at_the_head_the_tick_updated_it_to_puts_the_entry_back(self):
+        self.tick_waits()
+        self.tools.heads, self.tools.ci_head, self.tools.ci = ["a2"], "a2", GREEN
+        self.tools.parents = lambda url, sha: ["a1", "b1"]
+        self.engine.store.write(MERGING, {url: entry | {"base": "b1", "ready": False, "checks": ["ci"]} for url, entry in self.engine.store.read(MERGING).items()})
+        entry, self.now, self.tools.pr["reviewDecision"] = self.engine.store.read(MERGING)[URL], self.now + 200, ""
+        cfg = self.cfg()
+        del cfg["repos"]["repo"]["without_me"]["admin"]
+        with self.assertRaises(ToolError):
+            merge(self.engine, cfg, URL, "a2")
+        self.assertEqual(self.engine.store.read(MERGING)[URL], entry)
+
+    def test_an_offline_listed_go_at_an_older_commit_merges_nothing(self):
+        self.tick_waits()
+        listing = self.other("DE-5", status="waiting", independent=True, offered=True, read_head="a0")
+        folder = self.engine.store.files(listing)
+        (folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")
+        (folder / MERGE_HEADS).write_text(json.dumps({URL: "a0"}), encoding="utf-8")
+        read, self.tools.checks = self.tools.checks, mock.Mock(side_effect=Offline("offline"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            merge_listed(self.engine, self.cfg(), listing)
+        self.tools.checks, self.engine.person, self.tools.ci, self.now = read, False, GREEN, self.now + 200
+        self.tools.approve = mock.Mock()
+        with contextlib.redirect_stdout(io.StringIO()), mock.patch.object(self.engine, "answer") as answer:
+            finish_merges(self.engine, self.cfg())
+        self.assertEqual((self.merged, self.tools.approve.call_count, answer.call_count), ([], 0, 1))
+
     def test_an_offline_listed_go_at_an_updated_head_still_answers_the_run_that_listed_it(self):
         self.tick_waits()
         self.tools.heads, self.tools.ci_head, self.tools.ci = ["a2"], "a2", GREEN
