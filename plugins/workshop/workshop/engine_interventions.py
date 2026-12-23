@@ -676,6 +676,7 @@ class Interventions:
         self.store.event(run, "answered")
         self._move(run, "working")
         try:
+            self._look_alikes(run)
             seen = self.tools.remote_tip(Path(run.worktree), run.branch)  # read first, as a refused call takes a while
             self._take_head(run)
         except (Park, *STOPS) as stop:
