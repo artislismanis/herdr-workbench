@@ -61,13 +61,7 @@ class Rules:
         if rule == TIME and step.get("fresh"):
             self._let_go_of_step(run)
         if step["kind"] == "agent" and run.prompted_with:
-            # As it was prompted before, or a step sent back would lose the findings it was sent back with.
-            # After what can fail, or a stop would leave the earlier report to pass for this go's.
-            *saved, earlier = run.prompted_with
-            if step["id"] != "restack":  # it was prompted with neither, and both still wait for the step after it
-                run.next_prompt, run.sent_back = saved
-            if earlier and not (report := self._report(run, step)).exists():
-                Path(earlier).rename(report)  # where the new prompt finds the round before, as the first one did
+            self._as_before(run, step)  # after what can fail, or a stop would leave the earlier report to pass for this go's
         if rule == CI:
             run.watch_until = self.clock() + WATCH_MORE
         elif rule != GITHUB:  # that tries the same thing again, from where it was
@@ -78,6 +72,14 @@ class Rules:
         self._end_wait(run)
         self._count_rule(run, step, rule.name)
         self.store.event(run, "rule_retried", step=step["id"], rule=rule.name, reason=reason, until=run.watch_until if rule == CI else run.wake_at)
+
+    def _as_before(self, run: Run, step: dict[str, Any]) -> None:
+        """Has the step prompted as it was before, or one sent back would lose the findings it was sent back with."""
+        *saved, earlier = run.prompted_with
+        if step["id"] != "restack":  # it was prompted with neither, and both still wait for the step after it
+            run.next_prompt, run.sent_back = saved
+        if earlier and not (report := self._report(run, step)).exists():
+            Path(earlier).rename(report)  # where the new prompt finds the round before, as the first one did
 
     def _nudge(self, run: Run, step: dict[str, Any], rule: Rule, reason: str) -> None:
         """The same agent, in the same turn: Escape ends the frozen turn, and it carries on from what it has read."""

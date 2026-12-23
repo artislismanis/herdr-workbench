@@ -170,6 +170,7 @@ class Run:
     send_backs: dict[str, int] = field(default_factory=dict)  # by sending step, its send-backs in this attempt, which a retry keeps
     note: dict[str, Any] = field(default_factory=dict)  # the design note the builder owes: features/design_note.md
     noted: dict[str, Any] = field(default_factory=dict)  # the latest design note written, for `explain`
+    guidance: list[dict[str, Any]] = field(default_factory=list)  # each note you left while it ran, and who has read it: features/note.md
     old_reports: list[int] = field(default_factory=list)  # the write times of files set aside at a restart
     premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
     diagnosis: dict[str, str] = field(default_factory=dict)  # by fixing step, its one forced diagnostic: asked, then passed
@@ -253,6 +254,11 @@ class Run:
         return bool(self.sweeping or self.deployed or self.merged_by or self.landed == "merged")
 
     @property
+    def unread_note(self) -> bool:
+        """Whether you left a note that no build step has read."""
+        return any(not one["read"] for one in self.guidance)
+
+    @property
     def on_hold(self) -> bool:
         """Whether a file hold has this run waiting at this moment."""
         return bool(self.status == "running" and self.waits_on and self.wake_at)
@@ -328,7 +334,7 @@ class Run:
             self.reworking = []
 
 
-RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "your_turn")
+RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "unread_note", "your_turn")
 
 
 def run_fields(run: Run) -> dict[str, Any]:
