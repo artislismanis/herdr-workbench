@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, features, hidden, leaks, livecheck, pack, prs, scanners, system, transcripts, workstreams
+from . import cost, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -121,6 +121,7 @@ KILLS = (
 HUNG = 128 + signal.SIGRTMAX  # the exit code a shell gives a suite that workshop stopped for no progress
 HOLD = "import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import hold; sys.exit(hold(sys.argv[1:]))"
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
+RESET_RULE = "Bash(*{} reset-auto*)"
 BASES: list[str] = []  # the base branch of every repo in the config, which no agent or Lead tab pushes to
 # What can come before and after a base in a push. A bare * would take in `feature/main` and `main-fix`.
 BASE_STARTS = (" ", '"', "'", ":", "+", "refs/heads/")
@@ -501,6 +502,17 @@ def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     return any(_glob(pattern, part) for pattern in patterns for part in parts)
 
 
+def refuses_words(words: list[str], grant: Iterable[str] = ()) -> bool:
+    """Whether `workshop` with these words acts for the person in a way `grant` doesn't lift. Matched whole, so a `;` in an argument starts no other command."""
+    line = " ".join(["workshop", *words])
+    if words[0] == "reset-auto":
+        rules = [RESET_RULE.format("workshop")]
+    else:
+        rules = acting_rules(grant, scans=words[0] != "update")  # docs/reference/commands.md: `update` loads no feature file
+    plain = [rule for rule in rules if rule.startswith(("Bash(workshop ", "Bash(*workshop "))]  # a wrapped form would match the words of an argument
+    return any(_glob(rule[len("Bash("):-1], line) for rule in plain if not any(phrase in rule for phrase in AGENT_ALLOW))
+
+
 def _parts(command: str) -> list[str]:
     return [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
 
@@ -606,8 +618,8 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
     resets = [
-        *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
-        *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a script or python3 -c still gets past
+        *(RESET_RULE.format(name) for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
+        *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a first warning: acting.py refuses the command itself
     ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     pushes = _base_pushes((base, *(BASES if bases else ())))
@@ -1663,6 +1675,7 @@ class Tools:
 
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
+        pushes.guard_pushes(work, (base, *BASES))  # before every start and resume, so a run already under way gets it too
         # With both keys the file holds the read-only token for every agent, and the hook gives a builder its own on a resume. A resume of a reading agent gets its token from the hook, so a builder's start no longer takes it.
         env = self.env_for(True) if self.agent_token and self.read_token else self.env_for(read_only) if self.agent_token or self.read_token else None
         return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, True)  # the hook always: it holds the acting guard
