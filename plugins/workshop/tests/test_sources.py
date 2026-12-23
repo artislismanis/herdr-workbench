@@ -12,7 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.sources import PERMISSIONS, GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, noted, prepared, shortened, taken_over, wiki  # noqa: E402
+from workshop.sources import PERMISSIONS, GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, filing, noted, prepared, shortened, taken_over, wiki  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import slug  # noqa: E402
 
@@ -509,6 +509,22 @@ class TicketWrites(unittest.TestCase):
             self.assertEqual(source.add_part("11", "12", "Pin it", "B"), "13")
         self.assertEqual(run.call_args_list[0].args, ("gh", "issue", "create", "--title", "Pin it", "--body", "B", "--label", "designed"))
         self.assertEqual(run.call_args_list[1].args, ("gh", "api", "-X", "POST", "repos/{owner}/{repo}/issues/13/dependencies/blocked_by", "-F", "issue_id=555"))
+
+    def test_a_part_is_told_of_before_a_link_that_fails_and_link_part_links_it(self):
+        source, told = GitHubSource(Path("/repo"), "ai"), []
+        with mock.patch.object(source, "labels", return_value=[]), mock.patch("workshop.sources.run", return_value="https://github.com/o/r/issues/13\n"), mock.patch("workshop.sources.run_json", side_effect=ToolError("refused")), filing(told.append), self.assertRaises(ToolError):
+            source.add_part("11", "12", "Pin it", "B")
+        with mock.patch("workshop.sources.run") as run, mock.patch("workshop.sources.run_json", return_value={"id": 555}):
+            source.link_part("11", "12", "13")
+        self.assertEqual((told, run.call_args.args[4], run.call_count), (["13"], "repos/{owner}/{repo}/issues/13/dependencies/blocked_by", 1))
+
+    def test_jira_link_part_reads_the_originals_sections_again(self):
+        source, calls = self.jira(), []
+        source._call = lambda method, path, body=None: calls.append((method, path)) or {"fields": {"attachment": ["a"]}}
+        with mock.patch.object(source, "_attached", return_value={"design.md": "The design"}), mock.patch.object(source, "attach") as attach:
+            source.link_part("AB-10", "AB-11", "AB-12")
+        attach.assert_called_once_with("AB-12", "design.md", "The design")
+        self.assertEqual(calls, [("GET", "issue/AB-10?fields=attachment"), ("POST", "issueLink")])
 
     def test_a_part_with_no_blocker_is_filed_unlinked(self):
         source, calls = self.jira(), []

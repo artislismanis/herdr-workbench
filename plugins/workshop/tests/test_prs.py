@@ -1,5 +1,7 @@
 import isolation  # noqa: F401
 from datetime import UTC, datetime
+import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -10,6 +12,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop.prs import COMMENTS, classify, fetch, searches  # noqa: E402
 
 ME = "me"
+
+
+def price(query):
+    """GitHub's own sum: the requests each connection would take if full, over 100, and never under 1."""
+    body, _, fragment = query.partition("\nfragment pr on PullRequest ")
+    fragment = re.sub(r"#.*", "", fragment).strip()[1:-1]
+    body = body.replace("...pr", fragment)
+    requests, sizes, size = 0, [1], 1
+    for args, brace in re.findall(r"\(((?:\"(?:\\.|[^\"\\])*\"|[^()\"])*)\)|([{}])", body):
+        if brace == "{":
+            sizes.append(size)
+        elif brace == "}":
+            sizes.pop()
+            size = sizes[-1]
+        elif found := re.search(r"\b(?:first|last): (\d+)", args):
+            requests, size = requests + sizes[-1], sizes[-1] * int(found[1])
+        elif args.startswith("ids:"):
+            size = len(json.loads(args[4:]))
+        if brace == "{":
+            size = sizes[-1]
+    return max(round(requests / 100), 1)
 
 
 def review(who, state, commit="head", kind="User"):
@@ -134,6 +157,24 @@ class Fetch(unittest.TestCase):
         with mock.patch("workshop.prs.run_json", return_value=reply) as call:
             fetch("", 0.0, {"u": 1.0})
         self.assertEqual(sorted(c.args[-1].count("search(") for c in call.call_args_list), [0, 1, 1, 1, 1, 1])
+
+    def test_a_poll_costs_less_than_half_of_the_45_points_it_did(self):
+        sent = []
+
+        def reply(*argv):
+            sent.append(argv[-1].removeprefix("query="))
+            if "nodes(ids:" in sent[-1]:
+                ids = json.loads(re.search(r"nodes\(ids: (\[.*?\])\)", sent[-1])[1])
+                return {"data": {"nodes": [{"id": i, "comments": {"nodes": [{"body": i, "author": None}]}} for i in ids]}}
+            name = re.search(r"(\w+): search", sent[-1])[1]
+            threads = [[{"id": f"{name}-{n}-{t}", "isResolved": False, "path": "a", "line": 1} for t in range(30)] for n in range(25)]  # as full as the queries allow
+            return {"data": {"viewer": {"login": ME}, name: {"nodes": [pr(url=f"{name}-{n}") | {"reviewThreads": {"nodes": of}} for n, of in enumerate(threads)]}}}
+
+        with mock.patch("workshop.prs.run_json", side_effect=reply):
+            found = {p["url"]: p for p in fetch("", 0.0)}
+        self.assertEqual(found["mine-3"]["discussion"][9]["said"], [{"who": "ghost", "text": "mine-3-9"}])
+        self.assertEqual(found["merged_mine-3"]["discussion"][9]["said"], [])  # merged PRs go without first
+        self.assertLess(sum(map(price, sent)), 45 / 2)
 
     def test_a_pr_found_twice_shows_once_and_keeps_the_request(self):
         same = pr("them", reviews=[review(ME, "COMMENTED", "older")])

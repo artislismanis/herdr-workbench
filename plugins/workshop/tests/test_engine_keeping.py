@@ -24,7 +24,7 @@ from workshop.engine import APPROVALS, CI_NONE, CI_SETTLE, RESTACKS, RESTACK_STE
 from workshop.keep import fresh  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.settle import SETTLED  # noqa: E402
-from workshop.shell import Offline, ToolError, on_screen  # noqa: E402
+from workshop.shell import Limited, Offline, ToolError, on_screen  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case, FakeSource, OnAPr, acted, edited, to_draft  # noqa: E402
 
@@ -2175,6 +2175,14 @@ class FlakyChecks(Case):
     def test_red_again_goes_to_the_builder(self):
         run = self.later(self.red())
         self.assertEqual((run.current["id"], len(self.tools.reruns)), ("implement", 1))
+
+    def test_a_rerun_refused_by_githubs_limit_waits(self):
+        rerun, self.tools.rerun_checks = self.tools.rerun_checks, mock.Mock(side_effect=Limited("used up"))
+        run = self.red()
+        self.assertEqual((run.status, run.current["id"], run.github_until, self.checks_failed()), ("running", "ci", self.now, []))
+        self.tools.rerun_checks = rerun
+        run = self.engine.advance(run)
+        self.assertEqual((run.current["id"], self.tools.reruns), ("ci", [[self.RUN]]))
 
     def test_another_failing_check_goes_straight_to_the_builder(self):
         run = self.red({"name": "unit", "state": "FAILURE", "link": self.RUN})

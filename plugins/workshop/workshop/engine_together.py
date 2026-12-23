@@ -29,7 +29,10 @@ class Together:
         if run.step <= last or run.operating or (step and moves_branch(step)) or not Path(run.worktree).is_dir():
             return False
         held = [one for one in steps if one["id"] in run.reads and not moves_branch(one)]
-        return bool(held) and self._act_on_reviews(run, held)
+        if not (held and self._act_on_reviews(run, held)):
+            return False
+        self._end_github_wait(run)
+        return True
 
     def _act_on_reviews(self, run: Run, reviewers: Sequence[dict[str, Any]]) -> bool:
         """Puts the run at a read, a stop or one send-back. `False` where nothing keeps it from going on."""

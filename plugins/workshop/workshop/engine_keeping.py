@@ -13,7 +13,7 @@ from .engine_base import APPROVALS, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COP
 from .pipeline import load
 from .review import section
 from .rules import FLAKY
-from .shell import Offline, ToolError
+from .shell import Limited, Offline, ToolError
 from .store import Run
 from .tools import Conflict, Shadowed, tracking_ref, tracking_refspec
 
@@ -111,7 +111,8 @@ class Keeping:
                 continue
             self._end_wait(review)
             review.status, review.landed, review.reason, review.phase = "done", "dropped", "", ""
-            review.held, review.blocked_at, review.queued_at, review.queued_prompt, review.wake_at = "", 0.0, 0.0, "", 0.0
+            self._end_github_wait(review)
+            review.blocked_at, review.queued_at, review.queued_prompt, review.wake_at = 0.0, 0.0, "", 0.0
             self.store.event(review, "dropped", reason="Another run is changing the PR. The review starts again after it.")
             self.save(review)
             self._release(review)
@@ -211,6 +212,7 @@ class Keeping:
         run.base_tip, run.clash_head, run.clashes = tip, self.tools.head(work), run.clashes + 1
         run.step, run.phase, run.next_prompt, run.sent_back, run.rerun_red, run.qa_failed_tree = start, "", "", "", "", ""
         run.loops.pop("qa", None)  # rounds the build used up aren't this merge's
+        self._end_github_wait(run)
         run.fix_read = False
         if not files:
             try:
@@ -241,6 +243,9 @@ class Keeping:
     def _ci(self, run: Run, step: dict[str, Any]) -> None:
         """Pushes the fix and watches the PR's checks. A draft is yours alone, so its fix goes straight out. Once your team can see the PR, it waits for your go."""
         work = Path(run.worktree)
+        if run.head_owed:  # GitHub's limit held your answer before it was carried out
+            self._take_head(run)
+            return
         if run.phase == "":
             if self.tools.merging(work):  # committing now would stage the conflict markers
                 raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")
@@ -266,6 +271,10 @@ class Keeping:
             self._push_ci(run)
             if alone:
                 self.store.event(run, "lead_acted", act="fix", pr=run.pr)
+            return
+        if run.ci_owed:  # GitHub's limit refused the call just ahead of the command
+            self._start_draft_ci(run, work)
+            run.started_at = self.clock()
             return
         if self.clock() - run.started_at < CI_SETTLE:
             return
@@ -414,6 +423,8 @@ class Keeping:
             return self.clock() <= deadline  # GitHub won't rerun a workflow that hasn't finished, and past the limit it isn't waited for
         try:
             self.tools.rerun_checks(Path(run.worktree), [c["link"] for c in red])
+        except Limited:
+            raise
         except STOPS as failed:
             self.store.event(run, "check_failed", reason=f"{FLAKY} rule: {failed}")
             return False
@@ -487,14 +498,21 @@ class Keeping:
         """The fixes are pushed by now, so each reply can say what changed."""
         work = Path(run.worktree)
         try:
-            answers = {a["thread"]: a["reply"] for a in json.loads(replies.read_text(encoding="utf-8")) if a.get("thread") and a.get("reply")}
+            found = [a for a in json.loads(replies.read_text(encoding="utf-8")) if a.get("thread") and a.get("reply")]
+            answers, posted = {a["thread"]: a["reply"] for a in found}, {a["thread"] for a in found if a.get("posted")}
         except (ValueError, TypeError, KeyError):
-            answers = {}
+            answers, posted = {}, set()
+        threads = self.tools.copilot(work, run.pr, 0)[1]  # before the rename, so a failed read loses no reply
         replies.rename(replies.with_name("copilot-replies-posted.json"))  # a retry never posts twice
         left = []
-        for thread in self.tools.copilot(work, run.pr, 0)[1]:
+        for thread in threads:
             if reply := answers.get(thread["id"]):
-                self.tools.answer_thread(work, run.pr, thread["comment"], thread["id"], self.mark + reply)
+                try:
+                    self.tools.answer_thread(work, run.pr, thread["comment"], thread["id"], "" if thread["id"] in posted else self.mark + reply)
+                except Limited as held:  # what isn't resolved yet goes after the reset
+                    posted |= {thread["id"]} if held.posted else set()
+                    replies.write_text(json.dumps([{"thread": key, "reply": value, "posted": key in posted} for key, value in answers.items()]), encoding="utf-8")
+                    raise
             else:
                 left.append(f"`{thread['path']}:{thread['line']}`")
         if left:
@@ -571,9 +589,15 @@ class Keeping:
 
     def _start_draft_ci(self, run: Run, work: Path) -> None:
         """Some repos' CI skips drafts. Their ci command starts it, so a draft meets the bar a ready PR does."""
-        if (start := run.commands.get("ci")) and self.tools.pr_state(run.pr)["isDraft"]:
-            self.tools.start_ci(start, work, run.branch)
-            self.store.event(run, "ci_started")
+        try:
+            if (start := run.commands.get("ci")) and self.tools.pr_state(run.pr)["isDraft"]:
+                self.tools.start_ci(start, work, run.branch)
+                self.store.event(run, "ci_started")
+        except Limited as held:  # the push is out, so the caller carries on and `_ci` comes back to the command
+            run.ci_owed = True
+            self._wait_for_github(run, held)
+            return
+        run.ci_owed = False
 
     def _push_fix(self, run: Run, work: Path, theirs: bool) -> None:
         """A fix's push counts against its issue on a watched PR, however the fix was started, and says how to undo it."""
