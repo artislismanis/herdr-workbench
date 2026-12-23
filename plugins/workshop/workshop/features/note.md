@@ -29,7 +29,7 @@ With a plan in place, say whether the note changes one of its done lines. A call
 
 A changed line sends a run at or past `acceptance-tests` back there. Workshop first ends the agent or command at work. The build starts once that step passes. Any other run gets the line like a plain note.
 
-## A stopped run stays stopped
+## A note starts no stopped run
 
 Workshop keeps the note and doesn't set the run going. `--stop` adds nothing. A changed done line can move the run to `acceptance-tests`. It waits for you there.
 
