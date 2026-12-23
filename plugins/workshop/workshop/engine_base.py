@@ -189,7 +189,7 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
 
 
 SECOND_CHECK = "second-check.md"  # in the delivery's run folder: features/second_check.md
-SECOND_VERDICTS = "second-checks.json"  # by verdict_key: url, head, verdict, findings and acted, and checking while a check has given none. By commit_key: a not safe. features/second_check.md
+SECOND_VERDICTS = "second-checks.json"  # by verdict_key: url, head, verdict, findings, acted, notes and listed, and checking while a check has given none. By commit_key: a not safe. features/second_check.md
 
 
 def pr_key(url: str) -> str:

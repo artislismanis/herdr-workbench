@@ -332,9 +332,9 @@ class Output(unittest.TestCase):
                 self.assertIn("workshop:", err)
 
     def test_the_usage_lists_both_flags(self):
-        from workshop import __main__
+        from workshop.features.stats import COMMANDS
 
-        self.assertIn("stats [--json | --share [--since <date>]]", __main__.__doc__)
+        self.assertIn("stats [--json | --share [--since <date>]]", COMMANDS["stats"].usage)
 
     def test_no_private_string_reaches_the_file(self):
         real = [{**e, "repo": {"alpha": "zq-acme-app", "beta": "zq-widgets"}.get(e["repo"], e["repo"]), "key": e["key"].replace("1", "ZQ-1").replace("2", "ZQ-2"), **({"pr": "https://zq.example/pull/9"} if "pr" in e else {})} for e in LOG]

@@ -8,7 +8,7 @@ from . import app_evidence, autoapprove, causes, hidden, shadow
 from .engine_base import MERGE_HEADS, MERGES, MERGING, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, second_verdicts, verdict_key
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
-from .review import check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
+from .review import as_notes, check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
 
@@ -232,11 +232,18 @@ class Reviews:
 
     def _finish_check(self, run: Run) -> None:
         """Writes what the second check said into the folder of the run it read, and records it, as only that lands the PR. The tick sends a not safe back."""
-        report = self._report(run, run.pipeline["steps"][-1])
+        from .features import blocking_lines, second_check  # here, as `workshop update` loads no feature file
+
+        step = run.pipeline["steps"][-1]
+        report = self._report(run, step)
         text, late = self.reviewer_report(run)
         said, untested = check_verdict(text), "\n".join(section(text, "not tested")).strip()
-        blocking = {f["id"]: block for f, block in zip(findings(text) or [], finding_blocks(text).values()) if f["kind"] in BLOCKS}
-        safe = said == "SAFE"
+        weighed = said == "NOT_SAFE" and blocking_lines.asked(self, run, step)  # a SAFE with a blocking finding stays unclear
+        lacks = blocking_lines.lacking(text) if weighed else {}
+        text = as_notes(text, lacks) if lacks else text  # never in the report itself, as one that changed gives no verdict
+        found, blocks_of = findings(text) or [], finding_blocks(text)
+        blocking = {f["id"]: blocks_of[f["id"]] for f in found if f["kind"] in BLOCKS}
+        safe = said == "SAFE" or bool(weighed and found and all(f["kind"] == "note" for f in found))
         why = "" if said else "it needs one verdict line outside code, and a `## Findings` section that holds findings alone."
         if safe and (not untested or blocking):
             why = "a SAFE needs nothing blocking, no `needs you` and a `## Not tested` section."
@@ -246,13 +253,19 @@ class Reviews:
         if why:
             run.step, run.phase = 0, ""  # the stop is at the check's step, where retry, answer and pass apply
             raise Park(f"{report} gave no valid verdict: {why}")
+        if lacks:
+            self.store.event(run, "downgraded", step=step["id"], ids=list(lacks), delivery=run.check_of)
         fault = "" if safe else "\n\n".join(blocking.values()) or "\n".join(section(text, "findings")).strip()
         delivery = self.store.load(run.repo, run.check_of) if self.store.exists(run.repo, run.check_of) else None
         if delivery and delivery.begun <= run.begun:
             verdict = "safe" if safe else "not safe"
             faults = f"## Findings\n\n{fault}\n\n" if fault else ""
+            if lacks:
+                faults += "## Turned into notes\n\n" + "\n\n".join(blocks_of[id] for id in lacks) + "\n\n"
+            notes = "\n".join(self._cleaned(run.worktree, {f["id"]: f["summary"] for f in found if f["id"] in lacks}).values())
             (self.store.files(delivery) / SECOND_CHECK).write_text(f"Verdict: {verdict}\nCommit: {run.start}\n\n{faults}## Not tested\n\n{untested or 'The check did not say.'}\n", encoding="utf-8")
-            said_of = {"url": delivery.pr, "head": run.start, "verdict": verdict, "findings": fault}
+            # In one write with the verdict, as the tick can merge on that.
+            said_of = {"url": delivery.pr, "head": run.start, "verdict": verdict, "findings": fault} | second_check.kept_notes(last_verdict(self.store, delivery), notes)
             records = second_verdicts(self.store) | {verdict_key(delivery): said_of, commit_key(run.start): {"verdict": verdict}}
             if safe:  # lifts an earlier not safe of this commit, under any PR
                 del records[commit_key(run.start)]
@@ -261,6 +274,8 @@ class Reviews:
         self._release(run)
         run.status, run.landed = "done", "reviewed"
         self.save(run)
+        if lacks and delivery and delivery.begun <= run.begun:
+            second_check.list_notes(self, delivery)
 
     def _check_again(self, run: Run, what: str = "") -> Run:
         """Ends a stopped check, so the tick starts a new one in a fresh checkout. `what` is what a person did to it."""

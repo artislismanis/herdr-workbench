@@ -8,8 +8,10 @@ from typing import Any
 
 from ..engine import STOPS, Engine, Park
 from ..engine_base import MERGING, SECOND_CHECK, SECOND_VERDICTS, commit_key, last_verdict, pr_key, second_verdicts, verdict_key
+from ..engine_steps import SECURITY_NOTE, left_out
 from ..launch import begin_check, no_room
 from ..pipeline import RISKS, PipelineError
+from ..review import with_gaps
 from ..store import Run, read_state
 from ..without_me import landing
 
@@ -132,7 +134,52 @@ def pr_opened(engine: Engine, run: Run, work: Path) -> None:
     if early := said.pop(f"{run.repo}/{run.key}", None):
         key = verdict_key(run)
         kept = {} if early.get("verdict") else said.get(key, {})  # a check with no verdict yet lifts nothing the PR has against it
-        engine.store.write(SECOND_VERDICTS, said | {key: kept | early | {"url": run.pr}})
+        engine.store.write(SECOND_VERDICTS, said | {key: kept | early | {"url": run.pr} | kept_notes(said.get(key, {}), early.get("notes", ""))})
+
+
+def kept_notes(record: Mapping[str, str], more: str = "") -> dict[str, str]:
+    """What the next record of a PR keeps of this one: the findings turned into notes, a line each, with `more` added, and those the PR text was given."""
+    notes = "\n".join(dict.fromkeys([*record.get("notes", "").splitlines(), *more.splitlines()]))
+    return {name: value for name, value in (("notes", notes), ("listed", record.get("listed", ""))) if value}
+
+
+def _gap_lines(notes: str) -> list[str]:
+    """These notes as lines of the PR text. One about security is only counted, as the repo can be public."""
+    found = notes.splitlines()
+    shown = [f"- {note}" for note in found if not SECURITY_NOTE.match(note)]
+    return shown + left_out(len(found) - len(shown), "second check")
+
+
+def with_notes(engine: Engine, run: Run, body: str) -> str:
+    """A PR text about to be sent, with what the second checks of the run and its PR turned into notes. Workshop adds them, so none costs a round of `pr-text`."""
+    if _broken(engine):  # the tick adds them once it reads again
+        return body
+    said = second_verdicts(engine.store)
+    early = said.get(f"{run.repo}/{run.key}", {}).get("notes", "")
+    return with_gaps(body, _gap_lines(kept_notes(said.get(verdict_key(run), {}), early).get("notes", "")))
+
+
+def list_notes(engine: Engine, run: Run) -> None:
+    """Adds to the PR text the notes it wasn't given yet. A failed edit holds nothing up, and the next tick tries again."""
+    said, key = second_verdicts(engine.store), verdict_key(run)
+    record = said.get(key, {})
+    notes = record.get("notes", "")
+    if not run.pr or notes == record.get("listed", ""):
+        return
+    had, wanted = _gap_lines(record.get("listed", "")), _gap_lines(notes)
+    try:
+        before = body = engine.tools.pr_state(run.pr, fresh=True).get("body") or ""  # as it is now, as others edit it too
+        for stale in set(had) - set(wanted):  # the count of security notes, once it grows
+            body = re.sub(rf"^{re.escape(stale)}\r?\n?", "", body, flags=re.MULTILINE)
+        body = with_gaps(body, [line for line in wanted if line not in had])  # one a person took out stays out
+        if body != before:
+            engine.tools.edit_pr_body(Path(run.worktree or run.repo_path), run.pr, body)
+        done = {"listed": notes, "list_failed": ""}
+    except STOPS as failed:
+        done = {"list_failed": str(failed)}
+        if str(failed) != record.get("list_failed"):  # said once, not on each tick
+            engine.store.event(run, "check_failed", reason=f"adding the notes of the second check to {run.pr}: {failed}")
+    engine.store.write(SECOND_VERDICTS, said | {key: record | done})
 
 
 def tick_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
@@ -146,6 +193,8 @@ def tick_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
         run = engine.store.load(found.repo, found.key)
         try:
             said = last_verdict(engine.store, run)
+            if said.get("notes") != said.get("listed") and not (run.on_a_pr or run.check_of):
+                list_notes(engine, run)
             if said.get("verdict") == "not safe" and not said.get("acted") and not (run.on_a_pr or run.check_of):
                 _send_back(engine, run, said)
             if _delivers(run) and covers(engine, cfg, run):
@@ -178,6 +227,8 @@ def _forget_merged(engine: Engine) -> None:
     over = []
     for key, record in second_verdicts(engine.store).items():
         url = record.get("url", "")
+        if record.get("notes") != record.get("listed"):  # its text still lacks some
+            continue
         try:
             if pr_key(url) and engine.tools.health(url)["state"] == "MERGED":
                 over.append(key)

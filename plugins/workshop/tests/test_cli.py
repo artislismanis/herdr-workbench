@@ -20,6 +20,7 @@ from workshop.__main__ import budget_for, budget_stops_for, main, quarantine_aft
 from workshop.launch import bad_queue  # noqa: E402
 from workshop.doctor import Result  # noqa: E402
 from workshop.engine_base import CI_SETTLE  # noqa: E402
+from workshop.features.status import show_status  # noqa: E402
 from workshop.merging import Updating  # noqa: E402
 from workshop.card import parse  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
@@ -945,7 +946,7 @@ class Status(unittest.TestCase):
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": state}), contextlib.redirect_stdout(io.StringIO()) as out:
             cli.state_root().mkdir(parents=True)
             (cli.state_root() / "skipped.json").write_text('{"r/9": "blocked by #3."}', encoding="utf-8")
-            cli.show_status(engine, {}, as_json=True)
+            show_status(engine, {}, as_json=True)
         shown = json.loads(out.getvalue())
         self.assertEqual(shown["held"], "5h pace")
         self.assertEqual(shown["skipped"], {"r/9": "blocked by #3."})
@@ -961,8 +962,8 @@ class Status(unittest.TestCase):
         engine.throttle.hold_new.return_value = ""
         engine.kept_why.return_value = ""
         engine.qa_waits.return_value = False
-        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": tempfile.mkdtemp()}), mock.patch.multiple(cli, your_pile=mock.Mock(return_value=""), running=mock.Mock(return_value=[])), mock.patch.object(cli.lead, "pending", return_value=[]), mock.patch.object(cli.reconcile, "pending", return_value=[]), mock.patch.object(cli.followups, "waiting", return_value=[]), contextlib.redirect_stdout(io.StringIO()) as out:
-            cli.show_status(engine, {})
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": tempfile.mkdtemp()}), cli_patch_multiple(your_pile=mock.Mock(return_value=""), running=mock.Mock(return_value=[])), mock.patch.object(cli.lead, "pending", return_value=[]), mock.patch.object(cli.reconcile, "pending", return_value=[]), mock.patch.object(cli.followups, "waiting", return_value=[]), contextlib.redirect_stdout(io.StringIO()) as out:
+            show_status(engine, {})
         self.assertEqual(out.getvalue(), "held      r/7 qa Waits for 8. Held for 2h.\n")
 
 

@@ -17,7 +17,7 @@ from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag, form_problems
-from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
+from .review import addressed, as_notes, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
 from .store import Run
 from .tools import HUNG, PREFLIGHT_SECONDS, RunFolder, denied_label, launch_profile
@@ -25,9 +25,15 @@ from .tools import HUNG, PREFLIGHT_SECONDS, RunFolder, denied_label, launch_prof
 
 
 SECURITY_NOTE = re.compile(r"[\W_]*(unconfirmed[\W_]+)?security(?![^\W_])", re.IGNORECASE)
-LEFT_OUT = "left out here. The report of the review holds"
+LEFT_OUT = "left out here. The report of the"
 BLOCKED_AT_TRUST = "is blocked at Claude Code's trust prompt, so it can't start."
 
+
+
+def left_out(held: int, of: str = "review") -> list[str]:
+    """The line of the PR text that stands for this many notes about suspected security faults, or none."""
+    said = "1 note about a suspected security fault is" if held == 1 else f"{held} notes about suspected security faults are"
+    return [f"- {said} {LEFT_OUT} {of} holds {'it' if held == 1 else 'them'}."] if held else []
 
 
 def _kept_verdict(step: dict[str, Any]) -> str:
@@ -1050,10 +1056,7 @@ class Steps:
             listed = [] if _is_security(step) else [f"- {summary}" for summary in notes if not SECURITY_NOTE.match(summary)]
             lines += listed
             held += len(notes) - len(listed)
-        if held:
-            said = "1 note about a suspected security fault is" if held == 1 else f"{held} notes about suspected security faults are"
-            lines.append(f"- {said} {LEFT_OUT} {'it' if held == 1 else 'them'}.")
-        return lines
+        return lines + left_out(held)
 
     def _agent_finished(self, run: Run, step: dict[str, Any]) -> None:
         signed = run.phase == "signed"
@@ -1482,7 +1485,7 @@ class Steps:
         saved = self.store.files(run) / checked_name
         dropped = json.loads(saved.read_text(encoding="utf-8")) if saved.exists() else []
         before = report.read_text(encoding="utf-8", errors="replace")
-        text = drop_findings(before, dropped)  # again, as the reviewer may have written over it
+        text = drop_findings(before, [d for d in dropped if "lacks" not in d])  # again, as the reviewer may have written over it
         told = any(d.get("repeat") for d in dropped)  # about repeats, which is once a round
         if repeats := self._repeats(run, step, text):
             dropped += repeats
@@ -1494,25 +1497,54 @@ class Steps:
         said = review_report(text)
         if said["verdict"] not in step["verdict"]:
             return ""
-        gone = self._drop_handled(run, step, report, text, said["findings"] or [])
+        written = text
+        text, noted = self._turn_into_notes(run, step, text, dropped)  # before the check below, which costs a model call
+        if noted:
+            dropped += noted
+            saved.write_text(json.dumps(dropped), encoding="utf-8")
+            self.store.event(run, "downgraded", step=step["id"], ids=[d["id"] for d in noted])
+        if text != written:
+            report.write_text(text, encoding="utf-8")
+        gone = self._drop_handled(run, step, report, text, findings(text) or [])
         if gone:
             saved.write_text(json.dumps(dropped + gone), encoding="utf-8")
             text = drop_findings(text, gone)
             report.write_text(text, encoding="utf-8")
         if told:
             repeats = []
-        if not (gone or repeats) or (left := findings(text)) is None:  # not the same as none left
+        if (left := findings(text)) is None:  # not the same as none left
             return ""
         wanted = self._called_for(step, left)
+        if any("lacks" in d for d in dropped) and not noted and run.loops.get(f"{step['id']}?") and (said["verdict"], wanted) == ("CHANGES_NEEDED", "PASS"):
+            head, _, tail = text.rpartition("VERDICT: CHANGES_NEEDED")  # told twice by now, and notes alone send nothing back
+            report.write_text(f"{head}VERDICT: PASS{tail}", encoding="utf-8")
+            return ""
+        if not (gone or repeats or noted):
+            return ""
         if any(f["kind"] == "blocking" for f in left) or wanted == "CHANGES_NEEDED" or said["verdict"] == wanted:
             return ""
-        listed = "\n".join(f"- {d['id']}: {d['reason']}" for d in [*repeats, *gone])
-        checked = "Workshop checked your blocking findings against the code and dropped these" if not repeats else "Workshop dropped these findings, as an earlier round settled them or the code already handles them"
-        return (
-            f"{checked}, which are now under `## Checked and dropped` in `{report}`:\n{listed}\n"
-            f"Don't raise them again. With the findings you have left, the verdict is `VERDICT: {wanted}`: write it, with the sections that verdict needs, keep the rest as it is, "
-            f"and take the dropped findings' notes out of `{self.store.files(run) / notes}`."
-        )
+        notes_file = self.store.files(run) / notes
+        about = ""
+        if noted:
+            listed = "\n".join(f"- {d['id']}: {d['lacks']}" for d in noted)
+            about = f"These findings in `{report}` are now a `note`:\n{listed}\nLeave them so. In `{notes_file}`, take the `blocking:` off the start of their text.\n"
+        if repeats or gone:
+            listed = "\n".join(f"- {d['id']}: {d['reason']}" for d in [*repeats, *gone])
+            checked = "Workshop checked your blocking findings against the code and dropped these" if not repeats else "Workshop dropped these findings, as an earlier round settled them or the code already handles them"
+            about += f"{checked}, which are now under `## Checked and dropped` in `{report}`:\n{listed}\nDon't raise them again, and take the dropped findings' notes out of `{notes_file}`.\n"
+        return f"{about}With the findings you have left, the verdict is `VERDICT: {wanted}`: write it, with the sections that verdict needs, and keep the rest as it is."
+
+    def _turn_into_notes(self, run: Run, step: dict[str, Any], text: str, saved: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+        """The report with each blocking finding that doesn't say why it blocks as a note, and those not yet in `saved`. One turned stays so for the round, whatever the reviewer writes over it: features/blocking_lines.md."""
+        from .features import blocking_lines  # here, as `workshop update` loads no feature file
+
+        if not blocking_lines.asked(self, run, step):
+            return text, []
+        held = {(d["id"], d["summary"]): d["lacks"] for d in saved if "lacks" in d}
+        raised = [f for f in findings(text) or [] if f["kind"] == "blocking"]
+        why = blocking_lines.lacking(text) | {f["id"]: held[f["id"], f["summary"]] for f in raised if (f["id"], f["summary"]) in held}
+        noted = [{"id": f["id"], "summary": f["summary"], "lacks": why[f["id"]]} for f in raised if f["id"] in why and (f["id"], f["summary"]) not in held]
+        return as_notes(text, why) if why else text, noted
 
     def _drop_handled(self, run: Run, step: dict[str, Any], report: Path, text: str, found: list[dict[str, str]]) -> list[dict[str, Any]]:
         """The new blocking findings the code already handles, with why. Checked once a round."""
@@ -1588,7 +1620,7 @@ class Steps:
             events = self.store.events(run)
             since = max((i for i, e in enumerate(events) if e["type"] == "step" and e["step"] == step["id"] and e["state"] == "running"), default=0)
             model = next((e.get("model", "") for e in reversed(events[since:]) if e["type"] == "spent" and e["step"] == step["id"] and not e.get("check")), "")
-            ledger.take(known, step["id"], round_, model, tree, findings(text) or [], finding_blocks(text), addressed(text), [d for d in dropped if not d.get("repeat")])
+            ledger.take(known, step["id"], round_, model, tree, findings(text) or [], finding_blocks(text), addressed(text), [d for d in dropped if not d.get("repeat") and "lacks" not in d])
         if how:
             ledger.finish(known, how, reason, round_, tree, step["id"])
         self._log_findings(run, known, theirs)

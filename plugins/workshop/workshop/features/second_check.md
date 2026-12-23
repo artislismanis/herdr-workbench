@@ -11,7 +11,24 @@ The list takes `medium` and `high`, and anything else is a config error. Left ou
 
 A check starts once the last review passes and git holds all the work, on a run that is working or done. The last review is `security`, or `ai-review` without it. The run goes on to its PR and CI meanwhile. The check waits for a free slot, as any run does. A run gets one verdict for each commit and PR.
 
-It works in a checkout of its own, which goes when it ends. Its deny list also covers `git push` and `gh` writes, behind a shell or `env` too. Where `read_only_token_file` is set, it gets that token.
+It works in a checkout of its own, which goes when it ends. Where `read_only_token_file` is set, it gets that token.
+
+### Deny rules of a checker
+
+A checker gets [the deny list of every agent](../../../../docs/reference/safety.md). Workshop also refuses a checker these:
+
+- Each `gh` write. Plain reads still run, such as `gh pr view`, `gh pr diff` and `gh api` on a path.
+- All of `gh` behind `env`, `sh -c`, `bash -c`, `bash -lc`, `zsh -c` or `workshop suite`, reads too.
+- Every `git push`, with one of those in front, a full path or neither.
+- Writes to the folder of another check or independent review, as [Who can write the report](#who-can-write-the-report) says.
+
+In auto mode, Claude Code sends the deny rules of a session to a server. Too long a list stops the checker at its first command. Claude Code does not say what the limit is.
+
+A settings file of 198,320 bytes worked, and one of 339,064 did not. Tests keep a sample checker under 200,000 bytes, inside a live check and outside. Each open check adds to a real one.
+
+To refuse more, write one broad rule and not one for each command.
+
+Inside a live check, broad rules guard the state files of all live checks.
 
 ### What it writes
 
@@ -26,11 +43,22 @@ Commit: <full sha>
 
 The verdict is `safe` or `not safe`. The check stops and writes nothing if its report has no clear verdict. A report needs one verdict line outside code. Its `## Findings` section holds findings alone. A `safe` also needs `## Not tested`, and no finding that blocks or `needs you`.
 
+A finding blocks only where it says [why it blocks](blocking_lines.md). It needs all three of the lines `Reached by:`, `Costs:` and `Caused by:`. Four kinds of fault need none of them, and say so on an `Always blocks:` line. Workshop turns the others into notes, under `## Turned into notes` in `second-check.md`. The report of the checker does not change.
+
+A `NOT_SAFE` with nothing but notes counts as `safe`. One with no finding at all stays `not safe`.
+
 Workshop also records each checked PR in `second-checks.json`, in its state folder. It writes to the record as a check starts, and keeps any old verdict. A new verdict goes in with its commit and faults. The key is the owner, repo and number of the PR. Before the PR opens, the key is the repo and ticket.
 
-A restarted run has no PR link. Its next check looks one up. Workshop drops the record once that PR merges. A closed PR keeps it, in case you open it again.
+A restarted run has no PR link. Its next check looks one up. Workshop drops the record once that PR merges and its text has every note. A closed PR keeps it, in case you open it again.
 
 Workshop also keeps each `not safe` by commit. A new PR number can't get that commit past the Lead. The `not safe` stays until a later check of that commit says `safe`.
+
+The record also holds each finding workshop turned into a note. Workshop adds them to the PR text under `## Known gaps`, once each. It only counts the security ones there. It leaves the rest of the text alone.
+
+- A PR that isn't open yet gets them as it opens.
+- When workshop writes the PR text again, it adds them again. A note you take out stays out until then.
+- A finding the checker filed as a `note` stays in its report alone.
+- Where the edit fails, the verdict still counts. The next tick tries again.
 
 A broken `second-checks.json` stops every new check. One that holds `[]` or `null` is broken too. Where the check is on, no PR merges without a person. Workshop tells you once and leaves the file for you to fix.
 
@@ -39,6 +67,14 @@ A new commit gets a new check, unless a waiting merge made it by bringing in the
 ### Who can write the report
 
 Deny rules let only the checker write in the run folder of its check. That folder holds its checkout and report. The run folder of an [independent review](../../../../docs/reference/workflow.md) is guarded the same way. All agents can still read a report with `Read`.
+
+Most agents get two patterns that match all such folders. For a checker or reviewer, those would match its own folder too. Its rules name each other folder instead.
+
+A builder with `--check-` or `--rev-` in its folder name gets names too. Those always take in the folder of its own check.
+
+Workshop stops naming a folder once its run has ended and its PR is over. A PR is over when it has merged or closed.
+
+Workshop reads that from its saved runs and never asks GitHub. Where no saved run says so, it still names the folder.
 
 [What gets past](#what-gets-past) lists the gaps.
 
@@ -65,10 +101,16 @@ The rules match the text of a command. A change made during the turn passes the 
 - A script, `python3 -c` or a path built from a variable.
 - A relative path from inside the folder.
 - `git` run in the checkout.
-- A checker writing a check folder made after it started. So can a builder with `--check-` or `--rev-` in its folder name, bar its own check.
+- A checker writing a check folder made or used again after it started. So can a builder with `--check-` or `--rev-` in its folder name, bar its own check.
 - A builder that herdr resumes during an independent review. The two share one local settings file.
 
-The rules also refuse some harmless commands. One is a copy out of the folder. Another has `>` ahead of `--check-` or `--rev-`.
+The rules also refuse some harmless commands. One is a copy out of the folder. Another has `>` ahead of `--check-` or `--rev-`. A checker is also refused `env A=1 pytest high x`, as `high` ends in `gh`.
+
+Inside a live check, the rules also refuse a copy of a state file. They refuse a read with `>` ahead of it too, though a plain read runs. Any `config.toml` or `check.json` under `live-checks/` counts as a state file.
+
+Inside a live check, a checker can share its folder name with a check outside. The rules then refuse that checker any command with a short path to the outside folder, even a read. A short path starts with `~` or `$HOME`, or is relative.
+
+A relative path that gives the shared name is refused for its own folder too. Full paths work for both, to read the outside folder and to write its own.
 
 A planted report can also pass where setting it aside does not help:
 
@@ -86,7 +128,7 @@ A planted report can also pass where setting it aside does not help:
 
 ### Not safe
 
-The run goes back to `implement` with the faults. These send-backs have their own count, with the same limit as those of the reviews. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A busy self-review agent holds it only where that agent also builds. Else that agent edits no file in the repo. A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
+The run goes back to `implement` with the faults that block, and without the notes. These send-backs have their own count, with the same limit as those of the reviews. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A busy self-review agent holds it only where that agent also builds. Else that agent edits no file in the repo. A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
 
 The builder can leave the code as it is. No new check then starts, and the PR waits for you. A check you drop leaves its PR waiting too.
 

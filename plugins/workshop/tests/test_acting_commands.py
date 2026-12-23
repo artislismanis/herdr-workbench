@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_one_off_settings import reading  # noqa: E402
 from test_own_folders import refused  # noqa: E402
 from workshop import features, tools  # noqa: E402
 from workshop.__main__ import COMMANDS  # noqa: E402
@@ -21,7 +22,7 @@ from workshop.tools import agent_settings, keep_on_resume, launch_profile  # noq
 
 SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "operate-workshop" / "SKILL.md"
 # Commands that read, or that workshop's timer and the board run, or that only open something. None acts for the person.
-NOT_ACTING = {"tick", "advance", "status", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "stats", "refresh", "board", "open-board", "lead", "session-token", "acting-guard", "reset-auto", "help", "events"}
+NOT_ACTING = {"tick", "advance", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "refresh", "board", "open-board", "lead", "session-token", "acting-guard", "reset-auto", "help", "events"}
 WORDINGS = (("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'), ("cd /w && ", ""))
 EXAMPLE = {"cause": "r/5 flaky", "finish": "", "schedule": "", "update": "", "decisions": "go 1", "digest": "no 2", "reconcile": "apply 3", "workstream": "on r/5", "follow-ups": "file 1", "focus": "--top r/5"}
 
@@ -125,11 +126,9 @@ class Who(unittest.TestCase):
             self.assertEqual(refused(settings["permissions"]["deny"], "Bash", "herdr pane run 1-2 x"), [])
 
     def test_a_one_shot_call_is_refused_them(self):
-        done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
-        with mock.patch("workshop.tools.subprocess.run", return_value=done) as called:
+        with reading() as (_, found):
             tools.Tools().claude("hi", "haiku", [])
-        argv = called.call_args.args[0]
-        self.assertTrue(refused(json.loads(argv[argv.index("--settings") + 1])["permissions"]["deny"], "Bash", "workshop approve r/5"))
+        self.assertTrue(refused(found[-1]["permissions"]["deny"], "Bash", "workshop approve r/5"))
 
     def test_a_resume_leaves_the_acting_commands_to_the_launch_flags(self):
         work = Path(tempfile.mkdtemp())

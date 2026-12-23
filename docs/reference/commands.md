@@ -11,13 +11,13 @@ A run agent is refused each command that acts for you: those under "Acts for the
 
 Commands that act on a run take the lock in the order they asked, `workshop advance` from an agent included. A command that has to wait says on stderr which command holds the lock, the ticket or PR it acts on, and for how long. Where the holder isn't known it says only that workshop is busy. A `workshop refresh` never goes ahead of a command that waits. A tick that finds the lock busy waits its turn for up to 3 minutes, then gives up quietly.
 
-`workshop help` prints the commands and their arguments. `workshop <command> --help` or `-h` prints the forms of that command and does nothing else. It must be the first word after the command. `rerequest <url>` asks for a review again after changes or a lost approval. The notes below add what `help` does not say. A feature keeps its notes beside its file in [`features/`](../../plugins/workshop/workshop/features/).
+`workshop help` prints the commands and their arguments. `workshop <command> --help` or `-h` prints the forms of that command and does nothing else. It must be the first word after the command. `rerequest <url>` asks for a review again after changes or a lost approval. The notes below add what `help` does not say. They leave out each command from a [feature file](#feature-files). Its notes are on the page beside that file, in [`features/`](../../plugins/workshop/workshop/features/).
 
 ### Feature files
 
 A file in `features/` can hold any of these names:
 
-- `COMMANDS` and `EVENTS`: a dict of name to `Command` or `Event`. Mark a command `reads=True` where it changes nothing, or acts for nobody but the agent that runs it. Run agents are [refused](safety.md#safety) the rest.
+- `COMMANDS` and `EVENTS`: a dict of name to `Command` or `Event`. Mark a command `reads=True` where it changes nothing, or acts for nobody but the agent that runs it. Run agents are [refused](safety.md#safety) the rest. Two more marks are off by default, and [the next section](#marks-on-a-feature-command) has them.
 - `check_settings(table)`: checks the config table with the same name as the file. It returns what is wrong, or an empty string.
 - `check_config(cfg)`: the same for the whole config, such as a setting in the table of each repo.
 - `doctor(cfg)`: a list of results, printed after those of workshop.
@@ -34,17 +34,22 @@ A file in `features/` can hold any of these names:
 
 An error in a hook costs that feature alone. This holds for `consult`, `settle`, `tick_ended`, `tick_last`, `pr_opened`, `prompt_added`, `turn_ended`, `step_finished` and `sent_back`. Workshop prints it and logs `check_failed`. For `consult`, `settle`, `tick_ended` and `tick_last`, a repeat of an error is not logged. Workshop logs again when the message differs, or when it comes back after the hook has worked. An error in `doctor` is a failed result, and the rest still print. An error in `check_settings` or `check_config` stops most commands. Workshop prints the file and the error. `workshop doctor` carries on and shows a failed result. A file that won't import still stops `workshop` commands with its name.
 
-### Starting work
+### Marks on a feature command
 
-`workshop rate`: Has an AI [add the size or risk label](../../plugins/workshop/workshop/features/rate.md) that a ticket lacks. A tick starts it too.
+A new command needs its file in `features/` and a page beside it. It needs no edit to `__main__.py` or to this page.
+
+- `json=True`: the command takes `--json`. You can type the flag anywhere after the name. The command gets it as its last word. The flag never counts as one of the words the command needs.
+- `names_run=True`: the first word is a ticket or a PR. The message about the lock then has that word in it. Leave the mark off where a person types free text there.
+
+Without `json=True`, `--json` stays where you typed it, like any other word.
+
+### Starting work
 
 `workshop tick`: Moves every run on, then starts ready tickets while there's room. Those labelled [`priority`](tickets.md#putting-a-ticket-first) go first. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level). With `install` in `[lead] act`, it [installs a new `main` of workshop](../../plugins/workshop/workshop/features/install.md) last.
 
 `workshop start`: Starts the tickets you list now, in the order given. `--override` skips the last-editor check but not the one for [size and risk labels](tickets.md), and `--restart` redoes a ticket that already has a run, in the same worktree and workspace. Both apply to every ticket in the call. A restart sets the old plan aside and writes the brief again from the ticket. It stops an old agent that is mid-turn. It tells the planner to plan afresh. Each ticket takes its own turn at the lock. One that fails is named with its reason, the rest still start, and the command exits 1.
 
 `workshop prepare`: Grills you on a ticket, then writes what you agreed to it. Words create the ticket first: see Backlog. Yours and the Lead tab's: other agents are denied it, as it rates the ticket as yours. [The command checks this too](safety.md#checks-where-the-act-happens), so a run agent can't get past with a script.
-
-`workshop queue`: Adds the delivery label to a ticket, and makes the move in Jira. It queues the tickets split off from it too. It holds the Lead tab to [what the repo lets it queue](../../plugins/workshop/workshop/features/without_me.md).
 
 `workshop follow-up`: Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`, else `S`, `M` or `L`), `risk:` (`low`, `medium` or `high`) and extra `labels:`. Where the repo has [`needs_labels`](tickets.md) on, it needs both a size and a risk. With no `parent:` line, it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token.
 
@@ -60,31 +65,15 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 ### Reading runs
 
-`workshop status`: Every run, plus what is skipped or held. `--json` prints it for scripts.
-
-`workshop test-copy`: Makes a worktree at a commit for an agent to [try a merge in](../../plugins/workshop/workshop/features/leftovers.md#test-copies), and prints its folder.
-
 `workshop explain`: One run in detail.
 
 `workshop list`: The tickets each repo has ready.
-
-`workshop focus`: [What needs action, worst first](../../plugins/workshop/workshop/features/focus.md), or `Nothing neglected`. `--top <repo>/<key>` sets the top item.
-
-`workshop stats`: Tokens, cost, first-pass rates, send-backs, stops, the times you stepped in, the [minutes a slot stood free](../../plugins/workshop/workshop/features/slots.md) and the [clashes the file hold let through](../../plugins/workshop/workshop/features/plan_check.md). It counts [denied calls](../../plugins/workshop/workshop/features/denied.md) too, and [soft limit messages](../../plugins/workshop/workshop/features/soft_limit.md) by step. It lists [test minutes](../../plugins/workshop/workshop/features/test_minutes.md) by step. It compares rounds with and without a [design note](../../plugins/workshop/workshop/features/design_note.md). It covers all runs: see [Cost and trust](cost-and-trust.md). `--by-arm` splits each step on [trial](../../plugins/workshop/workshop/features/trial.md) by arm, and counts the bugs found after the review.
 
 `workshop board`: Draws [the board](board.md). `prefix+shift+b` in herdr opens it in its own workspace.
 
 `workshop finish`: Ends a review from its workspace, on `prefix+shift+u`: see [the board](board.md).
 
 `workshop needs-you`: The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish, and what to do. A settled run, such as a helper waiting on a PR that has merged, is left out. Then each go on a merge that ended without you asking, with its PR and why, until the PR merges or closes or you go again. Then each [red base](../how-to/deploy.md#deploy), with the last merged PR that turned it red. Last comes [each open decision](../../plugins/workshop/workshop/features/asks.md) with its number.
-
-`workshop decide`: Answers [a decision by its number](../../plugins/workshop/workshop/features/asks.md#answering-by-number).
-
-`workshop ask`: Adds [a question from the Lead](../../plugins/workshop/workshop/features/asks.md#a-question-from-the-lead) to the list of open decisions, or drops one.
-
-`workshop question-guard`: The hook that refuses the Lead tab [a question dialog while a run is live](../../plugins/workshop/workshop/features/question_guard.md).
-
-`workshop status`: Lists each finished run that kept its worktree, with why. It lists each dropped run that kept its branch too. It also counts unpushed commits from reply and conflict runs, or says it can't.
 
 `workshop review`: Opens a finished run in hunk, with the reviewer's notes on the diff. A run does this itself when its PR is ready.
 
@@ -102,8 +91,6 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 
 `workshop answer`: Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that.
 
-`workshop apply-edit`: Applies the [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md). It prints the diff in your terminal and asks for a yes. The card on the board opens it for you. Workshop refuses it from a Claude session.
-
 `workshop resume`: Carries on a stopped run at the same step, with no note.
 
 `workshop retry`: Runs a stopped step again. A note, if you give one, guides it. Where a talk has your yes and the write to the ticket failed, a retry with no note finishes that write from the saved report. With a note, the talk goes on, and nothing is written until your next yes. A retry accepts [changed hooks](safety.md#safety) only where it [counts as yours](../../plugins/workshop/workshop/features/without_me.md#how-workshop-knows-a-command-is-yours).
@@ -117,10 +104,6 @@ An error in a hook costs that feature alone. This holds for `consult`, `settle`,
 `workshop drop`: Ends a stopped run. Its worktree, local branch and workspace go, unless they [hold work](workflow.md#answering) or another run uses them.
 
 `workshop tidy`: Tries again to remove the worktree and workspace of a landed or dropped run that kept them, and says why if it still keeps them. A dropped run goes by the same rule as `drop`, its local branch included. A merged run keeps its worktree too for [work `git status` can't see, or a branch outside `workshop/`](workflow.md#answering). If you removed the worktree yourself, it clears it from the run.
-
-`workshop hold`: Puts a stopped run [on hold](../../plugins/workshop/workshop/features/hold.md) with a reason, so the tick leaves it alone. `workshop hold off` ends it.
-
-`workshop note`: [Gives a run at work your guidance](../../plugins/workshop/workshop/features/note.md), and the run carries on. `--stop` ends its step and stops the run instead. Once there is a plan, `--no-done-line` or `--done-line` says whether the note changes a done line.
 
 `workshop cause`: Tags why your latest self-review send-back came back, from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, one or several. A word outside the list counts as `other`. With no cause, a cheap read of your note suggests one and prints the command that confirms it. The send-back never waits on this. `stats` counts the causes.
 
@@ -171,19 +154,17 @@ A `<key>` can also be `repo/key`, as the board names runs, which you need when t
 
 ### JSON output
 
-`status`, `needs-you`, `explain`, `list` and `stats` take `--json`, before or after their other words, and print one JSON object. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
+`needs-you`, `explain` and `list` take `--json`, before or after their other words, and print one JSON object. So do [`status`](../../plugins/workshop/workshop/features/status.md#json-output) and [`stats`](../../plugins/workshop/workshop/features/stats.md#json-output), with their fields on their own pages. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
 
 Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on`, `held_since`, `hold_reason` and `unread_note`.
 
 | Command | Top-level keys | Each entry |
 |---|---|---|
-| `status` | `runs`, `held`, `skipped`, `kept`, `unpushed`, `suite`, `suite_waits`, `copies` | `runs`: the run fields. `skipped`, `kept` and `unpushed`: ticket or run to a line of text. A `kept` line starts with the worktree path, or the branch where no worktree is left. `suite`: the `command` that has the line for full test suites, its `folder`, `run` and `since`, or empty. `suite_waits`: each `qa` that waits in that line, with its `run` and `since`. `behind` is the run or folder that has the line and `command` is what that one runs. Both are empty where nothing has it. `copies`: the folder of each [test copy](../../plugins/workshop/workshop/features/leftovers.md#test-copies) that stays, mapped to the reason |
 | `needs-you` | `decisions`, `runs`, `dropped_merges`, `red_bases` | `decisions`: `number`, `kind` (`stop`, `gate`, `talk`, `draft`, `merge` or `lead`), `ref`, `ask`, `why_now`, `options` (each a `number` and `text`), `recommendation` (`option` and `why`), `holds_up`, `since`, `choice` and `your_key`. `runs`: the run fields, `next` (what to do) and `choices`. `dropped_merges`: `pr` and `why`. `red_bases`: `pr` and `why`, for the last red merge on each base |
 | `explain` | the run fields | Also `files`, `why`, `next`, `report`, `choices`, `left_alone`, `passed_lines` (each a `line` and your `note`), `left_out` (each a `run`, `path` and `why`), `design_note` (`by`, `round` and `text`, or empty: see [design note](../../plugins/workshop/workshop/features/design_note.md)), `pane`, `agent`, `step_pane`, `step_agent`, `events` and `cost` |
 | `list` | `repos` | Per repo: `ready` (keys) and `error` (empty unless a source failed). With [several sources](tickets.md#several-sources), `ready` still lists what the others have |
-| `stats` | `tickets_finished`, `first_pass`, `first_pass_machine`, `cost_per_ticket`, `rounds_per_ticket`, `analysis`, `sent_back`, `send_back_causes`, `send_backs_per_merged`, `interventions`, `retried_by_rule`, `stops`, `by_step`, `by_model`, `by_repo`, `by_ticket`, `merged_without_approval`, `watch_calls`, `findings`, `corrections`, `scores`, `risk_review`, `free_slots`, `denied`, `clashes`, `design_note`, `soft_limit_by_step`, `test_minutes_by_step`, `security_rounds` | `security_rounds`: `before` and `after`, each with `runs`, `rounds` and `per_run`. `after` holds the runs where `security` reads before any work goes back. `rounds` counts the send-backs of `security` alone. `per_run` is null with no runs. `test_minutes_by_step`: step to `minutes` and `calls` ([test minutes](../../plugins/workshop/workshop/features/test_minutes.md)). `design_note`: `with_note` and `without_note`, each `rounds` and `sent_back_again` ([design note](../../plugins/workshop/workshop/features/design_note.md)). `clashes`: `total` and `wrong_list` ([plan check](../../plugins/workshop/workshop/features/plan_check.md)). `denied`: a list of `kind`, `tool`, `step` and `calls`, most first ([denied calls](../../plugins/workshop/workshop/features/denied.md)). `free_slots`: day to `empty`, in minutes, and `held`, a reason to its minutes ([free slots](../../plugins/workshop/workshop/features/slots.md)). `by_*`: name to `rounds`, `tokens_in`, `tokens_out`, `minutes`, `usd`, `unpriced`. `watch_calls`: repo to `ticks`, `calls`, `per_tick`, `fell_back`. `findings`: `by_kind`, `by_model` and `by_month`, each a name to `total`, `fixed`, `dropped`, `disputed`, `accepted`, `open`, `fixed_share`, `noise_share`. `scores`: scorer to `by_repo`, `by_model` (the step model) and `by_week`, each a name to `scored`, `passed`, `pass_share`, `mean_score`. `risk_review`: `rated` and `by_default`, each a rated risk to `compared`, `matched`, `too_low`, `too_high`, and `not_reviewed`, a count of tickets. `send_back_causes`: source (`self-review`, `ai-review`, `copilot`) to cause to count, with `unset` for send-backs with no cause. `send_backs_per_merged`: the Monday of each week of merges, as `YYYY-MM-DD` in UTC, to `merged`, `send_backs` and `per_ticket` (see [Cost and trust](cost-and-trust.md)). `analysis`: `finished` and `cost_per_run`, for runs that ended in a report, which no ticket figure includes |
 
-`choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price. `stats --json` has the headline figures, the findings' outcomes, the scores and the rated risk against review's only. `stats --by-arm --json` has only the figures by arm. Shadow verdicts, outcomes by month, cache writes, setup tokens, peak context, the cost split and prepare cost by size and by sub-topic depth are text only.
+`choices` is `{"options": [{"label", "command", "words"}], "typed": {"label", "command"}}`: the commands that answer a stop. `cost` is `{"rounds": [{"step", "turns", "tokens_in", "tokens_out", "minutes", "usd"}], "total": {...}}`, with `usd` null where a round has no price.
 
 A `decide` run stopped as planned, at a gate, with a question or over its budget (see Cost). A `fix` run stopped because something went wrong. Neither counts towards `max_active`, so agents can keep starting tickets while your pile grows. `max_waiting` stops that: with that many items waiting on you, no new tickets or sweeps start, and the board says `held`. Reviews and replies you start yourself still run. It's off by default.
 

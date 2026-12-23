@@ -15,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import lead, rules, tick, transcripts, workstreams  # noqa: E402
-from workshop.__main__ import show_status  # noqa: E402
+from workshop.features.status import show_status  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
 from workshop.engine_base import waits_for  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402

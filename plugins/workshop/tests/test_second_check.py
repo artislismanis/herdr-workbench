@@ -29,7 +29,7 @@ YOURS = "Press M on the board, or run workshop merge in your own terminal"
 GREEN =[{"name": "ci", "state": "SUCCESS", "link": ""}]
 SAFE = "## Findings\n\n## Not tested\n\nThe browser.\n\nVERDICT: SAFE\n"
 NO_VERDICT = "## Findings\n\nVERDICT: SAFE\n"  # nothing untested, so the check stops
-NOT_SAFE = "## Findings\n\n### F1 blocking: the total is wrong\n\nIn `total.py:12`, a zero total divides.\n\n## Not tested\n\nNothing.\n\nVERDICT: NOT_SAFE\n"
+NOT_SAFE = "## Findings\n\n### F1 blocking: the total is wrong\n\nIn `total.py:12`, a zero total divides.\n\nReached by: an empty basket.\nCosts: the order.\nCaused by: total.py:12\n\n## Not tested\n\nNothing.\n\nVERDICT: NOT_SAFE\n"
 
 
 class Checks(Case):
@@ -873,6 +873,139 @@ class SendsBack(Checks):
         self.tick()
         (check,) = self.checks()
         self.assertEqual((check.landed, check.worktree), ("dropped", ""))
+
+
+class TurnedIntoNotes(Checks):
+    """A blocking finding that doesn't say why it blocks: features/blocking_lines.md."""
+
+    BARE = "### F2 blocking: a race on the file\n\nIn `a.py:3`, two writers meet.\n\n"
+    ONLY = f"## Findings\n\n{BARE}## Not tested\n\nNothing.\n\nVERDICT: NOT_SAFE\n"
+    BOTH = NOT_SAFE.replace("## Not tested", f"{BARE}## Not tested")
+    BODY = "What it does.\r\n\r\n## Known gaps\r\n\r\n- a slow loop\r\n\r\n## How to revert\r\n\r\nRevert.\r\n"
+
+    def live(self, body=BODY):
+        """A PR whose text on GitHub takes each edit, with its first check under way."""
+        self.delivery()
+        self.on_github(body)
+        self.tick()
+
+    def on_github(self, body):
+        self.github()
+        self.tools.pr["body"] = body
+        self.tools.edit_pr_body = lambda work, pr, text: self.tools.pr.update(body=text)
+
+    def body(self):
+        return self.tools.pr["body"]
+
+    def test_notes_alone_are_safe_and_send_nothing_back(self):
+        filed = self.ONLY.replace("blocking", "note")
+        for name, text, ids in (("turned", self.ONLY, [["F2"]]), ("filed", filed, [])):
+            with self.subTest(name):
+                self.setUp()
+                self.live()
+                check = self.report(text)
+                self.assertEqual((check.landed, self.verdicts()["o/r#9"]["verdict"]), ("reviewed", "safe"))
+                self.assertEqual(self.held()[1], "")
+                self.assertEqual([(e["ids"], e["step"], e["delivery"]) for e in self.kinds("downgraded")], [(found, check.pipeline["steps"][0]["id"], "DE-1") for found in ids])
+                self.tick()
+                self.assertEqual(self.kinds("sent_back"), [])
+
+    def test_one_that_still_blocks_goes_back_alone_and_the_other_stays_in_the_report(self):
+        self.live()
+        self.report(self.BOTH)
+        said = self.verdicts()["o/r#9"]
+        self.assertEqual(said["verdict"], "not safe")
+        self.assertIn("### F1 blocking", said["findings"])
+        self.assertNotIn("F2", said["findings"])
+        blocks, _, notes = self.written().partition("## Turned into notes")
+        self.assertNotIn("F2", blocks)
+        self.assertIn("### F2 note: a race on the file\n\nWorkshop turned this from `blocking` into a `note`, as it lacks `Reached by:`, `Costs:`, `Caused by:`.\n\nIn `a.py:3`, two writers meet.", notes)
+        self.tick()
+        self.assertEqual(self.run_().current["id"], "implement")
+
+    def test_an_unclear_report_still_gives_no_verdict(self):
+        for name, text in (("a safe that blocks", self.ONLY.replace("NOT_SAFE", "SAFE")), ("nothing on what wasn't tested", self.ONLY.replace("## Not tested\n\nNothing.\n\n", ""))):
+            with self.subTest(name):
+                self.setUp()
+                self.assertEqual(self.checked(text).status, "parked")
+                self.assertNotIn("verdict", self.verdicts()["o/r#9"])
+                self.assertEqual(self.kinds("downgraded"), [])
+
+    def test_a_not_safe_with_no_finding_or_one_that_needs_you_stays_so(self):
+        for text in ("## Findings\n\n## Not tested\n\nNothing.\n\nVERDICT: NOT_SAFE\n", self.ONLY.replace("blocking", "needs you")):
+            with self.subTest(text):
+                self.setUp()
+                self.checked(text)
+                self.assertEqual(self.verdicts()["o/r#9"]["verdict"], "not safe")
+
+    def test_a_check_sent_the_prompt_from_before_the_rule_turns_nothing_into_a_note(self):
+        self.delivery()
+        self.tick()
+        (check,) = self.checks()
+        (sent,) = self.engine.store.files(check).glob("prompt-*.md")
+        sent.write_text("Check it.\n", encoding="utf-8")
+        self.report(self.ONLY)
+        self.assertEqual(self.verdicts()["o/r#9"]["verdict"], "not safe")
+
+    def test_a_note_joins_the_known_gaps_once_and_the_rest_stays(self):
+        self.live()
+        self.report(self.ONLY)
+        wanted = self.BODY.replace("- a slow loop\r\n\r\n", "- a slow loop\r\n\r\n- a race on the file\r\n\r\n")
+        self.assertEqual(self.body(), wanted)
+        self.tick()
+        self.assertEqual(self.body(), wanted)
+        self.tools.pr["body"] = "Mine now.\n"  # a person's edit, which took it out
+        self.tools.heads, self.tools.ci_head = ["two"], "two"
+        self.tick()
+        self.report(self.ONLY.replace("a race on the file", "a slow start"))
+        self.assertEqual(self.body(), "Mine now.\n\n## Known gaps\n\n- a slow start\n")
+
+    def test_a_failed_edit_keeps_the_verdict_and_is_tried_again(self):
+        self.live()
+        works = self.tools.edit_pr_body
+        self.tools.edit_pr_body = mock.Mock(side_effect=ToolError("no network"))
+        self.report(self.ONLY)
+        self.tick()
+        self.assertEqual((self.verdicts()["o/r#9"]["verdict"], self.body()), ("safe", self.BODY))
+        self.assertEqual(["no network" in e["reason"] for e in self.kinds("check_failed")], [True])  # once, over two tries
+        self.tools.edit_pr_body = works
+        self.tools.health = lambda url: {"state": "MERGED", "head": "one", "draft": False}  # it can merge meanwhile
+        self.tick()
+        self.assertIn("- a race on the file", self.body())
+        self.assertEqual(self.verdicts(), {})
+
+    def test_a_security_fault_with_words_round_its_value_is_not_safe_and_stays_out_of_the_pr_text(self):
+        self.live()
+        self.report(self.ONLY.replace("two writers meet.", "two writers meet.\n\nAlways blocks: security fault"))
+        self.assertEqual((self.verdicts()["o/r#9"]["verdict"], self.kinds("downgraded"), self.body()), ("not safe", [], self.BODY))
+
+    def test_a_note_about_security_is_only_counted(self):
+        self.live("Text.\n")
+        hidden = self.ONLY.replace("a race on the file", "Unconfirmed: Security: a token in the log")
+        self.report(hidden)
+        line = "- 1 note about a suspected security fault is left out here. The report of the second check holds it."
+        self.assertEqual(self.body(), f"Text.\n\n## Known gaps\n\n{line}\n")
+        self.tools.heads, self.tools.ci_head = ["two"], "two"
+        self.tick()
+        self.report(hidden.replace("a token", "a key"))
+        self.assertEqual(self.body(), "Text.\n\n## Known gaps\n\n- 2 notes about suspected security faults are left out here. The report of the second check holds them.\n")
+
+    def test_a_check_that_ended_before_the_pr_opened_is_in_its_text_from_the_start_and_in_a_later_one(self):
+        self.delivery(pr="", status="running")
+        self.tick()
+        self.report(self.ONLY)
+        run = self.run_()
+        run.step = run.index_of(next(s["id"] for s in run.pipeline["steps"] if s["kind"] == "draft_pr"))
+        self.tools.pr = ""
+        self.engine._draft_pr(run)
+        self.engine.save(run)
+        self.assertIn("## Known gaps\n\n- a race on the file\n", self.tools.created_with[1])
+        self.assertEqual(self.kinds("failed"), [])
+        self.on_github(self.tools.created_with[1])
+        before = self.body()
+        self.tick()
+        self.assertEqual(self.body(), before)  # it was there, so it isn't listed twice
+        self.assertIn("\n- a race on the file\n", second_check.with_notes(self.engine, self.run_(), "New text.\n"))
 
 
 class Checkout(unittest.TestCase):

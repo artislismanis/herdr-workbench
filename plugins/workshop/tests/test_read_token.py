@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fakes import Case, to_draft  # noqa: E402
 from test_doctor import answer, done, flag_file  # noqa: E402
+from test_one_off_settings import reading  # noqa: E402
 from workshop import launch  # noqa: E402
 from workshop.doctor import Result, doctor, push_refused, read_token_checks, token_file, token_gap  # noqa: E402
 from workshop.shell import Unanswered  # noqa: E402
@@ -26,6 +27,11 @@ def repo():
     work = Path(tempfile.mkdtemp())
     subprocess.run(["git", "init", "-q", str(work)], check=True)
     return work
+
+
+def own_home():
+    """What a cleared environment must keep, or a one-off call writes in your real state folder."""
+    return {name: os.environ[name] for name in ("HOME", "XDG_STATE_HOME")}
 
 
 def started(tools, work, read_only, before=None):
@@ -99,27 +105,25 @@ class Who(unittest.TestCase):
             typed = called.call_args.args[-1]
             self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS)
         self.assertNotIn(READ, typed)
-        reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
+        own = own_home()
         for tools, writes, wanted in ((Tools(BUILD, READ), False, READS), (Tools(BUILD, READ), True, BUILDS), (Tools("", READ), True, None), (Tools(BUILD), False, BUILDS)):
-            with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}, clear=True):
+            with reading() as (called, _), mock.patch.dict(os.environ, own | {"GH_TOKEN": "yours"}, clear=True):
                 tools.claude("hi", "haiku", ["Read"], writes=writes)
-            env = called.call_args.kwargs["env"]
+            env = {k: v for k, v in called.call_args.kwargs["env"].items() if k not in own}
             self.assertEqual({k: env[k] for k in BUILDS} if wanted else env, wanted or {})
             self.assertNotIn(READ, " ".join(called.call_args.args[0]))
 
     def test_a_one_shot_call_carries_its_tags_in_its_settings_after_yours_and_none_without(self):
-        reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
+        own = own_home()
         tags = {"repo": "r", "ticket": "T-1", "step": "pr text"}
         for yours, given, wanted in (({}, tags, "repo=r,ticket=T-1,step=pr%20text"), ({"env": {"OTEL_RESOURCE_ATTRIBUTES": "host=dev"}}, tags, "host=dev,repo=r,ticket=T-1,step=pr%20text"), ({}, None, None)):
-            with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch("workshop.tools.claude_settings", return_value=yours), mock.patch.dict(os.environ, {}, clear=True):
+            with reading() as (called, found), mock.patch("workshop.tools.claude_settings", return_value=yours), mock.patch.dict(os.environ, own, clear=True):
                 Tools("", "").claude("hi", "haiku", [], tags=given)
-            args = called.call_args.args[0]
-            self.assertEqual(json.loads(args[args.index("--settings") + 1]).get("env", {}).get("OTEL_RESOURCE_ATTRIBUTES"), wanted)
+            self.assertEqual(found[-1].get("env", {}).get("OTEL_RESOURCE_ATTRIBUTES"), wanted)
             self.assertNotIn("OTEL_RESOURCE_ATTRIBUTES", called.call_args.kwargs["env"] or {})
-        with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called, mock.patch("workshop.tools.claude_settings", return_value={}), mock.patch.dict(os.environ, {"OTEL_RESOURCE_ATTRIBUTES": "mine=1"}, clear=True):
+        with reading() as (called, found), mock.patch("workshop.tools.claude_settings", return_value={}), mock.patch.dict(os.environ, own | {"OTEL_RESOURCE_ATTRIBUTES": "mine=1"}, clear=True):
             Tools(BUILD, READ).claude("hi", "haiku", [], writes=True, tags=tags)
-        args = called.call_args.args[0]
-        self.assertEqual(json.loads(args[args.index("--settings") + 1])["env"]["OTEL_RESOURCE_ATTRIBUTES"], "mine=1,repo=r,ticket=T-1,step=pr%20text")
+        self.assertEqual(found[-1]["env"]["OTEL_RESOURCE_ATTRIBUTES"], "mine=1,repo=r,ticket=T-1,step=pr%20text")
         self.assertEqual(called.call_args.kwargs["env"]["GH_TOKEN"], BUILD)
 
     def test_the_copy_of_changed_settings_holds_no_token(self):

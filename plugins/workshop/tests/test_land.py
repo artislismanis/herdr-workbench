@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
-from workshop.__main__ import show_status  # noqa: E402
+from workshop.features.status import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
 from workshop.merging import cancel, finish_merges, give_up, hold, merge, merge_listed  # noqa: E402
 from workshop.shell import Offline, ToolError, Unchanged  # noqa: E402

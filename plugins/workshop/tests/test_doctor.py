@@ -17,6 +17,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from test_one_off_settings import reading  # noqa: E402
 from workshop import transcripts  # noqa: E402
 from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, branch_cleanup, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
@@ -478,12 +479,11 @@ class AgentSettings(unittest.TestCase):
             self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings(prepare=False, acting=False))
 
     def one_call(self, tools):
-        done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
-        with mock.patch("workshop.tools.subprocess.run", return_value=done) as called:
+        with reading() as (called, found):
             Tools().claude("hi", "haiku", tools)
         argv = called.call_args.args[0]
         self.assertLess(argv.index("--settings"), argv.index("--allowedTools"))
-        return json.loads(argv[argv.index("--settings") + 1])
+        return found[-1]
 
     def test_a_single_call_is_denied_too_and_keeps_only_the_connectors_it_names(self):
         self.assertEqual(self.one_call(["Read"]), agent_settings(bases=False))

@@ -10,10 +10,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cli_patch import cli_patch  # noqa: E402
 from fakes import Case, to_draft  # noqa: E402
 
 from workshop import findings, followups  # noqa: E402
-from workshop.__main__ import show_status  # noqa: E402
+from workshop.features.status import show_status  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Item  # noqa: E402
 from workshop.store import Run  # noqa: E402
@@ -145,7 +146,7 @@ class Followups(Case):
         state["drafts"][0]["state"] = "skipped"
         self.store.write(followups.STATE, state)
         self.throttle.hold_new = lambda active: ""
-        with redirect_stdout(io.StringIO()) as out, mock.patch("workshop.__main__.your_pile", return_value=""):
+        with redirect_stdout(io.StringIO()) as out, cli_patch("your_pile", return_value=""):
             show_status(self.engine, {"repos": {}})
         self.assertIn("drafted follow-up tickets: 1", out.getvalue())
 
