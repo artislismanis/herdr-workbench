@@ -26,9 +26,10 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
+from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, spacing, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
+from .spacing import glob as _glob
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 from .store import run_from, stamp
 
@@ -129,6 +130,7 @@ BASES: list[str] = []  # the base branch of every repo in the config, which no a
 BASE_STARTS = (" ", '"', "'", ":", "+", "refs/heads/")
 BASE_ENDS = ("", " *", '"*', "'*", ">*", "<*", "&*")
 LOCAL_SETTINGS = ".claude/settings.local.json"
+LEAD_FLAG = ".claude/settings.flag.json"  # a name the deny list keeps the lead from editing
 SHARED_SETTINGS = ".claude/settings.json"
 ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
 # Files that set the rules for agents, reviews or checks, so a change to one is worth your look first.
@@ -640,9 +642,14 @@ def _flagged(drives: Iterable[str]) -> list[str]:
     return ["".join(gap + word for gap, word in zip(gaps, words)).lstrip() + "*" for words in map(str.split, drives) for gaps in product((" ", " -* "), repeat=len(words)) if " -* " in gaps]
 
 
+def _spacings(command: str) -> tuple[str, ...]:
+    """The command as typed, then with single spaces, then with its joined lines as one too. The second keeps the line breaks, as a comment that ends in a backslash joins nothing."""
+    return command, re.sub(r"[ \t]+", " ", command), spacing.fold(command)
+
+
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
-    forms = (command, re.sub(r"[ \t]+", " ", command))
+    forms = [*_spacings(command), *(map(spacing.fold, spacing.commands(command)) if "\\\n" in command else ())]
     split = (part.strip() for form in forms for part in [*_parts(form), *re.split(r"[&|;()\n]", form)])  # docs/reference/safety.md: both splits, as the finer one cuts through quotes
     parts = {part for part in split if "workshop" in part or "herdr" in part}  # every acting rule names one
     patterns = [rule[len("Bash("):-1] for rule in behind_suite(rule for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW))]
@@ -672,34 +679,18 @@ def denied_label(tool: str, kind: str, command: str, rules: list[str]) -> str:
     """A denied call as its program and rule. Nothing else of the command goes in: the program is named only where the rule that matched names it too. Claude Code doesn't write which rule it was, so it is matched here."""
     if tool != "Bash":
         return f"`{tool}`, denied by {DENIED_BY[kind]}"
-    for part in _parts(command) if kind == "bash_rule" else ():
+    parts = (part for form in reversed(_spacings(command)) for part in _parts(form))
+    for part in parts if kind in ("bash_rule", "guard") else ():
         bare = re.sub(r"""^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+)+""", "", part)
         for rule in rules:
             pattern = re.sub(r":\*$", "*", rule[len("Bash("):-1])
-            if rule.startswith("Bash(") and (_glob(pattern, part) or _glob(pattern, bare)):
+            if rule.startswith("Bash(") and any(_glob(one, text) for one in (pattern, *spacing.patterns(rule)) for text in (part, bare)):
                 name = next(iter(bare.split()), "").rsplit("/", 1)[-1]
                 named = re.fullmatch(r"[\w.+-]+", name) and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", pattern)
                 shown = rule.replace(f"/{Path.home()}", "~").replace(str(Path.home()), "~")
                 who = f"`{name}`" if named else "a program that can't be told"
                 return f"{who}, denied by `{shown}`"
     return f"a Bash command, denied by {DENIED_BY[kind]}"
-
-
-def _glob(pattern: str, text: str) -> bool:
-    """Whether `text` fits `pattern`, where a * takes any text. It takes the first place each piece fits, so the time grows with the text and not with its cube, as a regex with many `.*` does."""
-    first, *rest = pattern.split("*")
-    if not rest:
-        return text == first
-    last = rest.pop()
-    if not text.startswith(first) or len(text) - len(first) < len(last) or not text.endswith(last):
-        return False
-    at, end = len(first), len(text) - len(last)
-    for piece in rest:
-        found = text.find(piece, at, end)
-        if found < 0:
-            return False
-        at = found + len(piece)
-    return True
 
 
 # Besides the writes in DENY and ISSUE_WRITES.
@@ -900,6 +891,13 @@ def with_session_hook(settings: dict[str, Any], on: bool) -> dict[str, Any]:
             kept.append(group)
         hooks[event] = kept
     return {**{k: v for k, v in settings.items() if k != "hooks"}, **({"hooks": {k: v for k, v in hooks.items() if v}} if any(hooks.values()) else {})}
+
+
+def with_guard(settings: dict[str, Any], flag: Path) -> dict[str, Any]:
+    """Settings with the guard on spacing, which reads the deny rules from `flag`, the file these settings go to."""
+    hooks = settings.get("hooks", {})
+    guard = {"matcher": "Bash", "hooks": [{"type": "command", "command": f"{GUARD_HOOK} {shlex.quote(str(flag))}"}]}
+    return settings | {"hooks": hooks | {"PreToolUse": [*hooks.get("PreToolUse", []), guard]}}
 
 
 def token_vars(agent: str, read: str, read_only: bool) -> dict[str, str]:
@@ -1293,6 +1291,7 @@ class Tools:
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = behind_suite([*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())])
         settings["hooks"] |= LEAD_HOOK if resume else {}
+        settings = with_guard(settings, home / LEAD_FLAG)
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
@@ -1302,7 +1301,7 @@ class Tools:
             write_private(home / LOCAL_SETTINGS, text)  # a resume reads it, so it holds the Lead token
         else:
             (home / LOCAL_SETTINGS).write_text(text, encoding="utf-8")
-        flag = settings_file(home / ".claude" / "settings.flag.json", settings)  # a name the deny list keeps the lead from editing
+        flag = settings_file(home / LEAD_FLAG, settings)
         made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", label, "--focus")
         talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
@@ -1941,7 +1940,7 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
+        write_private(flag, json.dumps(with_guard(with_token(settings, self.env_for(read_only)), flag)))
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only, own)
             if wrote:
@@ -2062,7 +2061,9 @@ class Tools:
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
         extra = "".join(f" {part}" for part in self.record_session(True, role="talk"))
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(prepare=False, acting=False), self.env_for(True)))}{extra}", env=clean_env())
+        flag = files / "talk-settings.json"
+        settings = with_guard(with_token(agent_settings(prepare=False, acting=False), self.env_for(True)), flag)
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(flag, settings)}{extra}", env=clean_env())
 
     def _clear_offer(self, name: str) -> None:
         """Closes the offer to teach auto mode, or its dialog, that Claude Code can put over an idle agent. The Enter that ends a prompt would pick `1. Yes` on it and drop the text. Keys go only to an agent that shows one of them."""
@@ -2315,7 +2316,7 @@ class Tools:
         try:
             flag.parent.mkdir(parents=True, exist_ok=True)
             try:
-                write_private(flag, json.dumps(settings))
+                write_private(flag, json.dumps(with_guard(settings, flag)))
                 done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", str(flag), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
             finally:
                 flag.unlink(missing_ok=True)

@@ -15,7 +15,7 @@ At the end of each round, workshop logs a `denied` event for each denied call, s
 | `path_rule` | A deny rule on a path |
 | `auto_mode` | The check of auto mode |
 | `safety_check` | The built-in safety check of Claude Code |
-| `guard` | The acting guard of workshop |
+| `guard` | The acting guard of workshop, or its [guard on spacing](../../../../docs/reference/safety.md#spaces-between-words) |
 
 These aren't denials and aren't counted:
 

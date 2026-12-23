@@ -476,7 +476,7 @@ class AgentSettings(unittest.TestCase):
             Tools().talk("p1", Path(files), "hello")
             argv = shlex.split(called.call_args.args[-1])
             self.assertEqual(argv[:2], ["claude", "hello"])
-            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text()), agent_settings(prepare=False, acting=False))
+            self.assertEqual(json.loads(Path(argv[argv.index("--settings") + 1]).read_text())["permissions"], agent_settings(prepare=False, acting=False)["permissions"])
 
     def one_call(self, tools):
         with reading() as (called, found):
@@ -486,7 +486,7 @@ class AgentSettings(unittest.TestCase):
         return found[-1]
 
     def test_a_single_call_is_denied_too_and_keeps_only_the_connectors_it_names(self):
-        self.assertEqual(self.one_call(["Read"]), agent_settings(bases=False))
+        self.assertEqual(self.one_call(["Read"])["permissions"], agent_settings(bases=False)["permissions"])
         chat = self.one_call(["mcp__slack__search"])
         self.assertIn("Bash(git push --force*)", chat["permissions"]["deny"])
         self.assertNotIn("mcp__*", chat["permissions"]["deny"])
