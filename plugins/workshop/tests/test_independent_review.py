@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import ast
+import io
 import json
 import os
 import re
@@ -307,22 +308,46 @@ class Review(Case):
         # A new turn sets the report aside, as `_prompt_agent` does itself. A self-review is the builder's.
         self.assertEqual(senders, {"engine_steps._new_turn", "engine_steps._prompt_agent", "engine_steps._brief_lead"})
 
-        opened, real = set(), Path.open
+        opened, real = set(), io.open
 
-        def spy(file, mode="r", *args, **kwargs):
-            if file.name == "independent-review.md" and file.parent != package / "prompts" and "r" in mode:
+        def spy(file, *args, **kwargs):
+            name, mode = os.path.basename(str(file)), args[0] if args else kwargs.get("mode", "r")
+            if name.startswith("independent-review") and name.endswith(".md") and Path(file).parent != package / "prompts" and "r" in mode:
                 frame = sys._getframe(1)
-                while frame and Path(frame.f_code.co_filename).parent != package:
+                while frame and package not in Path(frame.f_code.co_filename).parents:
                     frame = frame.f_back
                 if frame:
                     opened.add(frame.f_code.co_name)
-            return real(file, mode, *args, **kwargs)
+            return real(file, *args, **kwargs)
 
-        with mock.patch.object(Path, "open", spy):
-            self.review(BLOCKED)
-            self.tick()
+        with mock.patch("io.open", spy), mock.patch("builtins.open", spy):  # `Path.open` goes through the first
+            self.walk_the_paths()
         # The others read it to learn whether the turn wrote a verdict, and act on none.
         self.assertEqual(opened, {"reviewer_report", "_agreed", "_agent_finished", "_verdict_missing"})
+
+    def walk_the_paths(self):
+        """Takes reviews down each way to their report: a turn that ends, `retry`, `answer` and a merge."""
+        self.review(BLOCKED)
+        self.tick()
+        self.setUp()
+        self.engine.retry(self.review("VERDICT: PASS\n"))
+        ways = (
+            lambda run: self.engine.retry(run, "the gross one"),
+            lambda run: self.engine.answer(run, "the gross one"),
+            lambda run: self.engine.answer(run, "the gross one", who="The lead agent", person=False),
+        )
+        for way in ways:
+            self.setUp()
+            run = way(self.asked(BLOCKED))
+            self.assertTrue(self.report(run, CLEAN).offered)
+        for set_aside in (False, True):
+            self.setUp()
+            run = self.asked(BLOCKED)
+            if set_aside:
+                run = self.engine.answer(run, "the gross one")
+            self.tools.statuses[run.step_agent] = "idle"
+            self.tools.pr = {"state": "MERGED"}
+            self.assertTrue(self.engine.end_if_merged(run).found_late)
 
     def test_the_folder_is_noted_only_where_an_agent_is_given_work(self):
         package = Path(__file__).resolve().parents[1] / "workshop"
