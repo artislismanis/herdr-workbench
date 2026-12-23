@@ -23,9 +23,9 @@ Each word is a size and a risk, from `S-low` to `L-high`. No word stands for eve
 
 The `queue` list also limits the `QUEUE:` line of a talk, whoever moves the run on. The agent writes that line, and nothing proves you said yes. A ticket the list leaves out stays `designed`, and a notice says why. Press `Q` on its card on the Backlog tab to queue it. The list doesn't limit `QUEUE: hold`, `QUEUE: out` or moving a queued ticket.
 
-A talk, `workshop queue` and `Q` also take the tickets split off at sign-off. They skip split tickets that are closed or already in delivery. A split ticket you labelled yourself is not rated.
+A talk, `workshop queue` and `Q` also take the tickets split off at sign-off. They skip split tickets that are closed or already in delivery. A talk doesn't rate a split ticket you labelled yourself. The lead's `workshop queue` rates each ticket that isn't in the queue, labelled or not.
 
-The rest must each pass the list, or none of them gets the delivery label. The list does not rate your own `workshop queue` or `Q`. In a talk, a queued ticket moves even so, and a notice names those refused.
+Each rated ticket must pass the list, or none of them gets the delivery label. The list does not rate your own `workshop queue` or `Q`. In a talk, a queued ticket moves even so, and a notice names those refused.
 
 ### The guard on the delivery label
 

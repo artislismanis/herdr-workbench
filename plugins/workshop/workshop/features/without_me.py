@@ -53,12 +53,14 @@ def queue(engine: Engine, cfg: dict[str, Any], ticket: str) -> str:
     source, prep = prepare_source(cfg, name), f"prep-{key}"
     if engine.store.exists(name, key):
         raise ToolError(f"{key} is already in delivery.")
-    if key in source.queued():
+    queued = source.queued()
+    if key in queued:
         return f"{key} is already queued."
     taken, new = engine.takes(source, name, key)
     if key not in taken:
         raise ToolError(f"{key} is closed, so nothing was queued.")
-    if new and (why := queue_refusal(engine, cfg, name, key, keys=tuple(new))):
+    unqueued = tuple(one for one in taken if one not in queued)  # a label alone is no pass for the lead
+    if why := queue_refusal(engine, cfg, name, key, keys=unqueued):
         raise ToolError(why)
     engine.put_in_queue(source, taken, new)
     return f"Queued {', '.join(f'{name}/{one}' for one in taken)}."

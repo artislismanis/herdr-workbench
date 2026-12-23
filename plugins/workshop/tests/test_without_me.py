@@ -369,6 +369,23 @@ class Queue(Case):
             queue(self.engine, self.cfg(self.TABLE), "repo/7")
         self.assertEqual(["ai" in held[key] for key in ("7", "8")], [False, False])
 
+    def test_the_lead_cant_queue_a_parent_with_an_unlisted_labelled_part_outside_the_queue(self):
+        held = self.split("size-l", "risk-high", "ai")
+        moved = []
+        self.tickets.ready = lambda: []
+        self.tickets.move = lambda key, to: moved.append(key)
+        with self.assertRaisesRegex(ToolError, "7 waits for you: 8 is L-high"):
+            queue(self.engine, self.cfg(self.TABLE), "repo/7")
+        self.assertEqual((moved, "ai" in held["7"]), ([], False))
+
+    def test_queue_leaves_a_part_in_delivery_alone(self):
+        held = self.split("size-s", "risk-low", person=True)
+        moved = []
+        self.tickets.move = lambda key, to: moved.append(key)
+        self.engine.store.path("repo", "8").write_text("{}", encoding="utf-8")
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7.")
+        self.assertEqual((moved, "ai" in held["8"]), (["7"], False))
+
     def test_a_part_that_wont_queue_takes_the_others_back_out(self):
         held = self.split("size-s", "risk-low", person=True)
 

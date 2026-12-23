@@ -274,7 +274,7 @@ class Planning:
         return "\n".join(f"{place}. {key}: {titles.get(key, '')}" for place, key in enumerate(keys, 1)) or NOTHING_QUEUED
 
     def takes(self, source: Source, repo: str, ticket: str) -> tuple[list[str], list[str]]:
-        """The tickets a queueing takes: this one and its split parts that are open and have no run. Then those of them new to the queue, the only ones it rates and labels."""
+        """The tickets a queueing takes: this one and its split parts that are open and have no run. Then those of them with no delivery label, which it labels and takes back off after a failed move."""
         queued = source.queued()
         taken = [one for one in (ticket, *self.store.parts(repo, ticket)) if not source.closed(f"prep-{one}") and not self.store.exists(repo, one)]
         return taken, [one for one in taken if one not in queued and not source.in_queue(f"prep-{one}")]
