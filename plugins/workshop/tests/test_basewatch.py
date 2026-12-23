@@ -31,7 +31,7 @@ from workshop.store import Store  # noqa: E402
 from workshop.throttle import DAYS  # noqa: E402
 
 ONE, TWO = "https://github.com/o/r/pull/1", "https://github.com/o/r/pull/2"
-CFG = {"repos": {"r": {"merge": "admin"}}}
+CFG = {"repos": {"r": {"merge": "admin", "path": "/clone"}}}
 
 
 def check(state):
@@ -520,7 +520,7 @@ class Stop(Base):
         self.engine.tools.update_branch.assert_not_called()
 
     def test_a_stacked_pr_waits_after_an_update_for_a_check_the_foot_requires(self):
-        cfg = {"repos": {"r": {"merge": "admin", "commands": {"touched": {"a": "b"}}}}}
+        cfg = {"repos": {"r": CFG["repos"]["r"] | {"commands": {"touched": {"a": "b"}}}}}
         tools, found = self.engine.tools, ran(ci="SUCCESS")
         self.engine.store.write(MERGING, {TWO: {"approved": "old", "from": "old", "base": "base", "branch": "layer1", "checks": ["ci"], "since": self.now - CI_SETTLE, "rounds": 1, "run": ""}})
         tools.parents.return_value = ["old", "base"]

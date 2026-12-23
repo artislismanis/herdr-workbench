@@ -14,7 +14,7 @@ from typing import Any
 
 from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
 from .proof import bug_flag
 from .review import addressed, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
@@ -621,10 +621,14 @@ class Steps:
                 if not hung:  # else it is stopped already
                     self.tools.stop_command(run.command_pid)
                 run.phase, run.command_pid = "", 0
+                if qa:
+                    self._log_qa_tests(run, since, finished)
                 what = "process died without an exit code" if gone and not hung else "ran past its time limit"
                 raise Park(f"{step['id']} {what}{self._also_changed(run, step, report)}. See {report}.")
             return
         run.phase, run.command_pid = "", 0
+        if qa:
+            self._log_qa_tests(run, self._line_taken(run, report), finished)
         if run.reviewing and self.tools.tracked_changes(Path(run.worktree)):
             raise Park(f"{step['id']} changed tracked files, and a review only posts from a clean checkout. Restore them in {run.worktree}, then pass or retry.")
         verdict = "PASS" if finished.read_text(encoding="utf-8").strip() == "0" else "FAILED"
@@ -680,6 +684,14 @@ class Steps:
         except ValueError:  # still waiting
             return None
         return max(taken, run.started_at)
+
+    def _log_qa_tests(self, run: Run, since: float | None, finished: Path) -> None:
+        """qa's own run, from when it left the line. It ends when its exit code was written, as a tick can come late."""
+        from .features import test_minutes  # here, as `workshop update` loads no feature file
+
+        if since is not None:
+            until = min(self.clock(), finished.stat().st_mtime) if finished.exists() else self.clock()
+            test_minutes.record(self, run, "qa", [(since, until)])
 
     def _time_limit(self, run: Run, step: dict[str, Any]) -> float:
         """In seconds. The repo's qa_minutes beats the qa step's own, and is read as it is now, so raising it reaches a run already going."""
@@ -902,6 +914,8 @@ class Steps:
             fills["{publishers}"] = ", ".join(f"`{name}`" for name in self.publishers) or "none, so list none"
         if "{topic" in asked:
             fills |= self._topic_fills(run, step)
+        if "{own-tests}" in asked:  # after the others, so a mark in a command stays as written
+            fills["{own-tests}"] = own_tests(run.commands)
         if step["id"] == app_evidence.STEP:  # last, so a mark in a done line stays as written
             fills["{criteria}"] = "\n".join(f"{number}. {line}" for number, line in enumerate(wanted, 1))
         if prompt == RETHINK:  # last, as what a reviewer wrote may hold a mark
@@ -1159,6 +1173,9 @@ class Steps:
             spent.pop("setup_tokens", None)
         self.store.event(run, "spent", step=step["id"], asked=self._ask_file(run).exists(), launch="trimmed", round=run.rounds, **spent)
         self._log_hidden_touched(run, step, since, until)
+        from .features import test_minutes  # here, as `workshop update` loads no feature file
+
+        test_minutes.record(self, run, step["id"], self.tools.timed_calls(Path(run.worktree), since, until, test_minutes.picker(run.commands)))
         new = [found for found in self.tools.denied_calls(Path(run.worktree), since, until) if found[0] not in run.denied_seen]
         commands, rules = (self.tools.denied_commands(Path(run.worktree)), self._deny_rules(run)) if new else ({}, [])
         for call, tool, kind in new:

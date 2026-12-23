@@ -123,10 +123,10 @@ class Keeping:
     def _resolve(self, run: Run, onto: str, moved: tuple[str, str, str, bool]) -> None:
         """A fresh agent resolves the conflict, as a step slotted in before whatever's next."""
         if sum(s["id"] == "restack" for s in run.pipeline["steps"]) >= RESTACKS:
-            self._park(run, f"Moving onto {onto} hit a conflict again. Run git rebase --onto origin/{onto} {run.below_head} in {run.worktree}.")
+            self._park(run, f"Moving onto {onto} hit a conflict again. Run git rebase --onto refs/remotes/origin/{onto} {run.below_head} in {run.worktree}.")
             self.save(run)
             return
-        (self.store.files(run) / "onto.md").write_text(f"git fetch origin {onto} && git rebase --onto origin/{onto} {run.below_head}\n", encoding="utf-8")
+        (self.store.files(run) / "onto.md").write_text(f"git fetch --no-tags origin +refs/heads/{onto}:refs/remotes/origin/{onto} && git rebase --onto refs/remotes/origin/{onto} {run.below_head}\n", encoding="utf-8")
         run.pipeline["steps"].insert(run.step, dict(RESTACK_STEP))
         run.status, run.phase = "running", ""
         self.store.event(run, "conflict", onto=onto, below=moved[0], was=moved[1], now=moved[2], merged=moved[3])
@@ -228,7 +228,7 @@ class Keeping:
                 raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")
             if run.base_tip and not self.tools.contains(work, run.base_tip):  # said FIXED or passed by hand, the PR would still conflict
                 again = ", or drop this run and run workshop fix-conflict again" if run.resolving else ""
-                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge origin/{run.base} in {work} and commit it, then retry{again}.")
+                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge refs/remotes/origin/{run.base} in {work} and commit it, then retry{again}.")
             if run.clash_head and not self.tools.contains(work, run.clash_head):
                 raise Park(f"A conflict needs your call: the fix rewrote the history of {run.branch}, so nothing was pushed. Check the branch still has all its work. Then run git merge -s ours {run.clash_head} in {work} and retry.")
             what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.base_tip else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
@@ -255,7 +255,7 @@ class Keeping:
         head, checks = health["head"], health["checks"]
         self._note_checks(run, checks)
         if head != (ours := self.tools.head(work)):
-            if not self._workshops_update(run.pr, head, lambda sha: sha == ours):
+            if not self._workshops_update(run, head, lambda sha: sha == ours):
                 raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.")
             self._move_to(run, work, head)
             return
@@ -329,7 +329,7 @@ class Keeping:
         run.start = start
 
     def _seen(self, run: Run, start: str, seen: str) -> bool:
-        return bool(start) and (self._workshops_update(run.pr, start, lambda sha: sha == seen) or self._workshops_update(run.pr, seen, lambda sha: sha == start))
+        return bool(start) and (self._workshops_update(run, start, lambda sha: sha == seen) or self._workshops_update(run, seen, lambda sha: sha == start))
 
     def _fixed(self, run: Run, head: str) -> None:
         """The go that waited for this fix moves to the head it pushed, once that head passed its checks. The tick merges it from there. A go given after the fix began ends where you didn't see its start."""
@@ -352,11 +352,11 @@ class Keeping:
         except STOPS:
             return True
 
-    def _workshops_update(self, url: str, head: str, reached: Callable[[str], bool]) -> bool:
-        """Whether only workshop's own updates sit between head and a commit reached accepts: each commit between has as parents exactly the head workshop updated and the base it merged in."""
-        made = self.store.read(UPDATES).get(url, [])
+    def _workshops_update(self, run: Run, head: str, reached: Callable[[str], bool]) -> bool:
+        """Whether only workshop's own updates sit between head and a commit reached accepts: each commit between has as parents exactly the head workshop updated and the base it merged in, and no files of its own."""
+        made = self.store.read(UPDATES).get(run.pr, [])
         while not reached(head):
-            if not made or (parents := self.tools.parents(url, head)) not in made:
+            if not made or (parents := self.tools.parents(run.pr, head)) not in made or not self.tools.took_base(Path(run.worktree), run.pr, *parents, head, run.base):
                 return False
             head = parents[0]
         return True
@@ -366,7 +366,7 @@ class Keeping:
         tip = self.tools.remote_tip(work, run.branch)
         if not tip or self.tools.contains(work, tip):
             return
-        if not (theirs or self._workshops_update(run.pr, tip, partial(self.tools.contains, work))):
+        if not (theirs or self._workshops_update(run, tip, partial(self.tools.contains, work))):
             if tip == run.pushed or self.tools.made_here(work, tip):
                 return  # the fix rewrote its own history, which _push settles
             raise Park(f"The PR's head is {tip[:7]}, which workshop didn't put there, so {MOVED}. Nothing was pushed. Look before going on.")

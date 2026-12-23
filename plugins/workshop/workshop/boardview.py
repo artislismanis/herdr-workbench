@@ -357,7 +357,7 @@ def lead_view(events: list[dict[str, Any]], now: float, width: int) -> list[Line
     """What the lead agent did this week: the questions it answered from your decisions, the stops it retried, and those it left you."""
     recent = lambda e, days: now - stamp(e["at"]) < days * 86400  # noqa: E731
     week = [e for e in events if e["type"] in ("lead_answered", "lead_retried", "lead_left") and recent(e, 7)]
-    today = sum(e.get("usd", 0) for e in events if e["type"] == "spent" and e.get("step") == "lead" and recent(e, 1))
+    today = sum(e.get("usd", 0) for e in events if e["type"] == "spent" and e.get("step") in ("lead", "lead-stops") and recent(e, 1))
     if not week and not today:
         return []
     answered, retried = (sum(e["type"] == kind for e in week) for kind in ("lead_answered", "lead_retried"))
@@ -1001,7 +1001,8 @@ def needs_you(run: Run, report: str, width: int, suggest: str = "") -> list[Line
     if run.current and run.current["kind"] == "gate":  # the decision needs all of it, here, not a trip to the workspace
         items = [run.reason, "", *(line for line in report.splitlines() if not line.startswith("VERDICT:"))]
     lines += [plain("  " + part.text) for item in items for part in (wrapped(item, width - 2) or [plain()])]
-    return lines + ([plain(), Line([Span("▌ The lead agent suggests", "dim")]), *(plain("  " + part.text) for part in wrapped(suggest, width - 2))] if suggest else [])
+    head = [] if suggest.startswith("The lead agent ") else [Line([Span("▌ The lead agent suggests", "dim")])]  # the retry line names it, and suggests nothing
+    return lines + ([plain(), *head, *(plain("  " + part.text) for part in wrapped(suggest, width - 2))] if suggest else [])
 
 
 def ticket_context(brief: str, width: int) -> list[Line]:

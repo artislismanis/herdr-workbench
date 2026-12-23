@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, features, hidden, leaks, livecheck, pack, prs, scanners, system, transcripts, workstreams
+from . import cost, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -47,6 +47,7 @@ LINE_WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ -s "$5" ] &&
 # Running a repo's checks leaves these behind, even where it doesn't ignore them.
 USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
+COMPARE_TIMEOUT = 60
 # 100 reviews, as each reply you make to a thread is a review too.
 APPROVAL_REVIEWS = "reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } }"
 APPROVALS_QUERY = f"query($url: URI!) {{ resource(url: $url) {{ ... on PullRequest {{ author {{ login }} {APPROVAL_REVIEWS} }} }} }}"
@@ -121,6 +122,7 @@ KILLS = (
 HUNG = 128 + signal.SIGRTMAX  # the exit code a shell gives a suite that workshop stopped for no progress
 HOLD = "import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import hold; sys.exit(hold(sys.argv[1:]))"
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
+RESET_RULE = "Bash(*{} reset-auto*)"
 BASES: list[str] = []  # the base branch of every repo in the config, which no agent or Lead tab pushes to
 # What can come before and after a base in a push. A bare * would take in `feature/main` and `main-fix`.
 BASE_STARTS = (" ", '"', "'", ":", "+", "refs/heads/")
@@ -158,6 +160,14 @@ LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees")  # with its state fold
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
 
+
+
+def tracking_ref(branch: str) -> str:
+    return f"refs/remotes/origin/{branch}"
+
+
+def tracking_refspec(branch: str) -> str:
+    return f"+refs/heads/{branch}:{tracking_ref(branch)}"
 
 
 def last_pane(layout: dict[str, Any], pane: str) -> str:
@@ -240,6 +250,10 @@ class HeadMoved(ToolError):
     def __init__(self, url: str, approved: str, head: str) -> None:
         super().__init__(f"#{url.rstrip('/').rsplit('/', 1)[-1]} changed since you approved it: it's at {head} now, not {approved[:7]}.")
         self.url, self.approved, self.head = url, approved, head
+
+
+class Uncompared(ToolError):
+    """git couldn't compare the files of an update with a clean merge, so it's neither taken nor refused."""
 
 
 class MergeConflict(ToolError):
@@ -501,6 +515,17 @@ def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     return any(_glob(pattern, part) for pattern in patterns for part in parts)
 
 
+def refuses_words(words: list[str], grant: Iterable[str] = ()) -> bool:
+    """Whether `workshop` with these words acts for the person in a way `grant` doesn't lift. Matched whole, so a `;` in an argument starts no other command."""
+    line = " ".join(["workshop", *words])
+    if words[0] == "reset-auto":
+        rules = [RESET_RULE.format("workshop")]
+    else:
+        rules = acting_rules(grant, scans=words[0] != "update")  # docs/reference/commands.md: `update` loads no feature file
+    plain = [rule for rule in rules if rule.startswith(("Bash(workshop ", "Bash(*workshop "))]  # a wrapped form would match the words of an argument
+    return any(_glob(rule[len("Bash("):-1], line) for rule in plain if not any(phrase in rule for phrase in AGENT_ALLOW))
+
+
 def _parts(command: str) -> list[str]:
     return [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
 
@@ -606,8 +631,8 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
     resets = [
-        *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
-        *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a script or python3 -c still gets past
+        *(RESET_RULE.format(name) for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
+        *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a first warning: acting.py refuses the command itself
     ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     pushes = _base_pushes((base, *(BASES if bases else ())))
@@ -950,8 +975,8 @@ class Tools:
         return int(run("git", "rev-list", "--count", f"{since}..HEAD", cwd=work))
 
     def reset_onto(self, work: Path, base: str) -> None:
-        run("git", "fetch", "origin", base, cwd=work)
-        run("git", "reset", "--keep", f"origin/{base}", cwd=work)
+        run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), cwd=work)
+        run("git", "reset", "--keep", tracking_ref(base), cwd=work)
 
     def head(self, work: Path) -> str:
         return run("git", "rev-parse", "HEAD", cwd=work, timeout=pack.SECONDS).strip()
@@ -1663,6 +1688,7 @@ class Tools:
 
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
+        pushes.guard_pushes(work, (base, *BASES))  # before every start and resume, so a run already under way gets it too
         # With both keys the file holds the read-only token for every agent, and the hook gives a builder its own on a resume. A resume of a reading agent gets its token from the hook, so a builder's start no longer takes it.
         env = self.env_for(True) if self.agent_token and self.read_token else self.env_for(read_only) if self.agent_token or self.read_token else None
         return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, True)  # the hook always: it holds the acting guard
@@ -1722,6 +1748,9 @@ class Tools:
 
     def denied_calls(self, work: Path, since: float, until: float) -> list[tuple[str, str, str]]:
         return transcripts.denials(transcripts.transcripts(work), since, until)
+
+    def timed_calls(self, work: Path, since: float, until: float, wanted: Callable[[str], bool]) -> list[tuple[float, float]]:
+        return transcripts.timed(transcripts.transcripts(work), since, until, wanted)
 
     def hidden_touched(self, work: Path, since: float, until: float, folder: Path, public: str, base: str) -> tuple[list[str], list[str]]:
         """What an agent's sessions in this checkout did in this window that reached the hidden tests in this folder: the calls that got through, and those the settings refused."""
@@ -2283,8 +2312,8 @@ class Tools:
         return commit in run("git", "log", "--walk-reflogs", "--format=%H", "HEAD", "--", cwd=work).split()
 
     def tip(self, work: Path, branch: str) -> str:
-        run("git", "fetch", "origin", branch, cwd=work)
-        return run("git", "rev-parse", f"origin/{branch}", cwd=work).strip()
+        run("git", "fetch", "--no-tags", "origin", tracking_refspec(branch), cwd=work)
+        return run("git", "rev-parse", tracking_ref(branch), cwd=work).strip()
 
     def same_work(self, work: Path, was: str, now: str, base: str, sat: tuple[str, ...] = ()) -> bool:
         """Whether a branch at `now` is what `was` becomes once it sits on what `now` sits on: its old work replayed there gives the files of `now`. A move, or taking in what it sat on, passes; more work, an edit put elsewhere, or a conflict doesn't. What a commit sat on is the nearest of the merge base with the base and the `sat` commits that are its ancestors. The base is fetched first, as a look may run before anything else has. Needs git 2.40 for `--merge-base`."""
@@ -2299,19 +2328,26 @@ class Tools:
         return replayed.returncode == 0 and replayed.stdout.split()[0] == run("git", "rev-parse", f"{now}^{{tree}}", cwd=work).strip()
 
     def took_base(self, work: Path, url: str, was: str, taken: str, now: str, base: str) -> bool:
-        """Whether `now` is `was` with `taken`, a commit of the base, merged in and nothing else: its files are those of a clean merge of the two. A look git can't answer says no. A failed fetch raises, so it's tried again."""
-        run("git", "fetch", "-q", "origin", base, f"pull/{url.rstrip('/').rsplit('/', 1)[-1]}/head", cwd=work)
+        """Whether `now` is `was` with `taken`, a commit of the base, merged in and nothing else: its files are those of a clean merge of the two. Raises Uncompared where git can't tell."""
         try:
-            if subprocess.run(["git", "merge-base", "--is-ancestor", taken, f"origin/{base}"], cwd=work, capture_output=True).returncode != 0:
+            run("git", "fetch", "-q", "--no-tags", "origin", tracking_refspec(base), f"refs/pull/{url.rstrip('/').rsplit('/', 1)[-1]}/head", cwd=work, timeout=COMPARE_TIMEOUT)
+            # `^{tree}`, as a whole sha resolves even where the clone lacks the commit
+            *_, made = [run("git", "rev-parse", "--verify", f"{sha}^{{tree}}", cwd=work).strip() for sha in (was, taken, now)]
+            on_base = subprocess.run(["git", "merge-base", "--is-ancestor", taken, tracking_ref(base)], cwd=work, capture_output=True, text=True)
+            if on_base.returncode == 1:
                 return False
+            if on_base.returncode != 0:
+                raise ToolError(on_base.stderr.strip())
             merged = subprocess.run(["git", "merge-tree", "--write-tree", was, taken], cwd=work, capture_output=True, text=True)
-            return merged.returncode == 0 and merged.stdout.split()[0] == run("git", "rev-parse", f"{now}^{{tree}}", cwd=work).strip()
-        except ToolError:
-            return False
+            if merged.returncode not in (0, 1):  # 1 is a conflict
+                raise ToolError(merged.stderr.strip())
+        except (ToolError, OSError) as failed:
+            raise Uncompared(f"the files of {now[:7]} on {url} can't be compared: {failed}") from failed
+        return merged.returncode == 0 and merged.stdout.split()[0] == made
 
     def move_onto(self, work: Path, base: str, old: str) -> None:
         """The commits after old, replayed onto the base. A conflict leaves the branch as it was."""
-        if subprocess.run(["git", "rebase", "--onto", f"origin/{base}", old], cwd=work, capture_output=True).returncode != 0:
+        if subprocess.run(["git", "rebase", "--onto", tracking_ref(base), old], cwd=work, capture_output=True).returncode != 0:
             subprocess.run(["git", "rebase", "--abort"], cwd=work, capture_output=True)
             raise Conflict(f"moving onto {base} hit a conflict")
 

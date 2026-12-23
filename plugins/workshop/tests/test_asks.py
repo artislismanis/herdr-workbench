@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -315,6 +316,17 @@ class Listed(unittest.TestCase):
         self.stop("1")
         _, out, _ = self.run_main("needs-you")
         self.assertRegex(out, r"(?m)^  1\. The verify step failed\.\n     Holds up: Only this run waits\.\n     Recommendation: 1\. Run it again.*\n     Age: \d+s$")
+
+    def test_each_kind_of_decision_has_its_age(self):
+        self.stop("1")
+        self.stop("2", status="waiting", step=1, reason="plan needs your approval.")
+        self.pr()
+        self.store.write("follow-ups.json", {"since": "2026-11-01T00:00:00Z", "drafts": [{"number": 4, "repo": "r", "key": "1", "state": "waiting", "finding": "f", "title": "Trim the log", "problem": "It grows.", "where": "", "fix": "Trim it.", "test": "One.", "size": "S"}]})
+        (self.tmp / "card.md").write_text(LEAD, encoding="utf-8")
+        self.run_main("ask", str(self.tmp / "card.md"))
+        self.assertEqual(sorted(one["kind"] for one in self.listed()), ["draft", "gate", "lead", "merge", "stop"])
+        _, out, _ = self.run_main("needs-you")
+        self.assertEqual(len(re.findall(r"(?m)^     Age: \d+[smhd]", out)), 5, out)
 
     def test_a_dropped_merge_stays_when_the_merge_fails(self):
         self.store.write("dropped-merges.json", {PR: {"why": "its run went back to work", "run": "", "told": True}})

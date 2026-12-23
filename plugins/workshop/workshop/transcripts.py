@@ -47,7 +47,7 @@ def scratchpads(folder: Path, files: Path) -> list[str]:
 def started(pid: int) -> str:
     """When the process began, in /proc/<pid>/stat's own units, or nothing if there is none."""
     try:
-        return (Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split())[19]  # the name in front of it can hold spaces
+        return (Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[1].split())[19]  # the name in front of it can hold spaces
     except (OSError, IndexError):
         return ""
 
@@ -143,6 +143,42 @@ def _denied(folder: Path, since: float, until: float) -> Iterator[tuple[str, str
                     kind = next((kind for kind, wording in DENIALS.items() if wording.match(said)), "")
                     if kind and (at := when(entry)) is not None and since <= at <= until:
                         yield call, tools[call], kind, commands.get(call, "")
+
+
+def timed(folder: Path, since: float, until: float, wanted: Callable[[str], bool]) -> list[tuple[float, float]]:
+    """When each Bash call that `wanted` picks ran inside this window, in the session's transcripts and its subagents'. A call sent to the background ends at its task's notice or stop. A refused call never ran."""
+    began: dict[str, float] = {}
+    ended: dict[str, float] = {}
+    tasks: dict[str, str] = {}  # by call
+    done: dict[str, float] = {}  # by task
+    for path in folder.glob("**/*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        for entry in entries(path):
+            if (at := when(entry)) is None:
+                continue
+            result = fields(entry.get("toolUseResult")) if entry.get("type") == "user" else {}
+            told = TASK_ID.search(notice(entry))
+            if task := told[1] if told else result.get("task_id") if "task_type" in result else "":
+                done[str(task)] = min(at, done.get(str(task), at))
+            for block in blocks(entry):
+                if block.get("type") == "tool_use" and block.get("name") == "Bash" and wanted(str(fields(block.get("input")).get("command", ""))):
+                    began.setdefault(str(block.get("id")), at)
+                elif block.get("type") == "tool_result" and (call := str(block.get("tool_use_id"))) in began:
+                    if block.get("is_error") and any(wording.match(_result_text(block.get("content"))) for wording in DENIALS.values()):
+                        del began[call]
+                        continue
+                    ended.setdefault(call, at)
+                    if task := result.get("backgroundTaskId"):
+                        tasks[call] = str(task)
+    spans = []
+    for call, start in began.items():
+        end = done.get(tasks[call]) if call in tasks else ended.get(call)
+        if end is None:  # still running. From an earlier round, its end was lost, and it would fill each round after
+            end = until if start >= since else since
+        if (end := min(end, until)) > (start := max(start, since)):
+            spans.append((start, end))
+    return spans
 
 
 def _result_text(content: object) -> str:
