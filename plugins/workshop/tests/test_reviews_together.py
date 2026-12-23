@@ -493,6 +493,14 @@ class Restacked(Case):
         for name in SAW:
             self.assertNotIn(f"{name}.md", self.sent("restack"))
 
+    def test_only_the_step_after_restack_is_told_of_the_finding_tests(self):
+        told = "\n\nMake the failing tests of the reviewers pass."
+        self.engine._told_tests = lambda run: told
+        self.sent_back()
+        self.assertNotIn(told, self.sent("restack"))
+        self.moved()
+        self.assertIn(told, self.sent("implement"))
+
     def test_the_saved_prompt_waits_until_restack_is_done(self):
         self.sent_back(held="usage")
         self.assertEqual((self.count("restack"), self.saved()), (0, self.SAVED))
