@@ -33,13 +33,9 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 
 ### Send back only the faults that matter
 
-`ai-review-light.md` and `ai-re-review-light.md` send work back only for these faults:
+`ai-review-light.md` and `ai-re-review-light.md` send work back only for a finding that says [why it blocks](blocking_lines.md). Workshop turns a finding without those lines into a `note`.
 
-- A done line of the ticket that isn't met.
-- Something that works at the base and breaks with the change.
-- A security problem, lost or corrupt data, or a test that tests nothing.
-
-Other faults are a `note`, unless they are `needs you` or `pre-existing`. The PR text lists the open notes of each review on a trial prompt under `## Known gaps`. A note about a suspected security fault stays out of the PR text. So does every open note of a `security` step on a trial prompt. The text gives only the number of such notes.
+Other faults are a `note` too, unless they are `needs you` or `pre-existing`. The PR text lists the open notes of each review on a trial prompt under `## Known gaps`. A note about a suspected security fault stays out of the PR text. So does every open note of a `security` step on a trial prompt. The text gives only the number of such notes.
 
 For the PR text, workshop reads the notes of its own `security` step. It also reads those of a step with `prompt = "ai-review.md"` that lists `NEEDS_YOU` in its `verdict`. Any other review keeps its notes in its report.
 
@@ -57,7 +53,7 @@ If you have that file, add the `trial` line under `[step.ai-review]`. Add that h
 
 The `trial` arm reads the light files. An `ai-review.md` of your own reaches only the `main` arm.
 
-After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The second check is the independent review, or [the one workshop starts](second_check.md). It must also find no more serious faults for each PR. That check still calls every reproduced fault `blocking`, and it never reads the PR text. Expect its count to run high on the `trial` arm. Read its `independent-review.md` reports to judge how serious each fault is.
+After a week, run `workshop stats --by-arm`. Keep the light files if they save rounds for each run. The second check is the independent review, or [the one workshop starts](second_check.md). It must also find no more serious faults for each PR. That check blocks by [the same rule](blocking_lines.md) on both arms. It never reads the PR text, so it can count a fault that the light review filed as a `note`. Read its `independent-review.md` reports to judge how serious each fault is.
 
 ### Read the result
 

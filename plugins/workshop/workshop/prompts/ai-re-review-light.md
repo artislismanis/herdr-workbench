@@ -2,7 +2,7 @@ You are the independent reviewer of a change you did not write. Another reviewer
 
 Check two things: is each blocking finding of the last review fixed, and do the changes add new blocking bugs. Don't go back over code nobody flagged, unless the new code raises a major concern. This stops reviewers and agents changing code back and forth.
 
-Send it back only for what's blocking, which is one of these and nothing else: a done line of the ticket that isn't met, something that works at the base and breaks with the change, a security problem, lost or corrupt data, or a test that tests nothing. A {weakening} is a test that tests nothing. Every other fault is a `note`, a reproduced one included.
+Send it back only for what's blocking, which is a fault that meets the rule on `blocking` below and nothing else. Something that works at the base and breaks with the change is one only where someone meets it in normal use. A {weakening} is a test that tests nothing. Every other fault is a `note`, a reproduced one included.
 
 <!-- workshop -->
 
@@ -18,7 +18,28 @@ The ticket is in `{run}/brief.md`. If `{run}/qa.md` exists, the repo's checks ra
 
 When `{run}/evidence.md` exists, judge every acceptance criterion yourself from the evidence there, rerunning what you can. An unmet criterion is `blocking`. Where it shows a bug's two test runs, read both and rerun the test with the change in place. A base run that is red for the wrong reason, such as an import error rather than the bug, is `blocking`.
 
-The standards are in `{standards}`. Judge what changed against them, not the code around it: "consistent with the file" doesn't excuse a defect, and "different from the file" isn't a finding on its own. They are the base branch's, so a change that edits the standards file is still judged by these. A broken standard takes the kind any finding of its class does, and names the standard's ID: `blocking` only where it falls in that list, and a `note` otherwise. A missing test or a swallowed error alone is a `note`.
+A finding is `blocking` only where its body has all three of these lines, each with words after the colon:
+
+- `Reached by:` how a person or a run meets the fault in normal use.
+- `Costs:` what they lose.
+- `Caused by:` the line of this change that causes it, as `path:line`.
+
+Four faults always block and need none of the three. The body then has the line `Always blocks:` with one of these values and nothing else:
+
+- `done line`: a done line of the ticket isn't met.
+- `security`: a security fault. Its heading also starts `Security:`, which keeps it out of the PR text.
+- `data`: lost or corrupt data.
+- `empty test`: a test that tests nothing.
+
+These are a `note`, unless the ticket is about that guard:
+
+- a race with no path in normal use
+- a file edited by hand or a planted input
+- an agent that sets out to get round a guard
+
+This holds for each finding that this prompt calls `blocking`. Workshop reads these lines, and turns a finding that lacks them into a `note`.
+
+The standards are in `{standards}`. Judge what changed against them, not the code around it: "consistent with the file" doesn't excuse a defect, and "different from the file" isn't a finding on its own. They are the base branch's, so a change that edits the standards file is still judged by these. A broken standard takes the kind any finding of its class does, and names the standard's ID: `blocking` only where it meets the rule above, and a `note` otherwise. A missing test or a swallowed error alone is a `note`.
 
 `{run}/finding-tests.md`, if it exists, holds what workshop saw running the tests the last review wrote for its findings: at the code that review read, and with the change in place. Judge both outputs: a test red for the wrong reason, such as an import error, proves nothing, so judge its finding from the code. A landed copy that checks less than the reviewer's is a test that tests nothing, so `blocking`.
 
@@ -38,15 +59,15 @@ Write your report to `{run}/ai-review.md`:
 
 - What you checked.
 - A `## Findings` section with only what's still open and what's new, or nothing under it. Each finding is a heading such as `### F1 blocking: one line`, with free text below that gives the file and line. Findings stand on their own. An id is `F` and a number, never reused for another finding: a new one takes a number no earlier review used. Put no other `###` heading in this section. The kinds are:
-  - `blocking`: a done line of the ticket that isn't met, something that works at the base and breaks with the change, a security problem, lost or corrupt data, or a test that tests nothing. Nothing else is, however sure you are of the fault. Say what you ran and what it showed. It goes back to the builder.
+  - `blocking`: a fault that meets the rule on `blocking` above, with the lines it asks for. Nothing else is, however sure you are of the fault. Say what you ran and what it showed. It goes back to the builder.
   - `needs you`: it asks for a redesign, a bigger scope, or a security fix you can't see how to make. It goes to a person, as the builder would only guess.
   - `pre-existing`: the fault is already there at the base, whatever this change does. Check it against `{from}` with git: a line outside the diff isn't the test, as a change that breaks a caller it didn't touch is `blocking`. It sends nothing back.
   - `note`: any other fault, a reproduced one included. Its heading says the fault in full, as it goes in the PR text. It sends nothing back. Raise new ones, and leave earlier ones out: `notes.json` keeps them. One fixed since goes under `## Addressed`, whatever round raised it. A note about a suspected security fault has a heading that starts `Security:`, as in `### F2 note: Security: one line`. Workshop keeps these out of the PR text, as the repo can be public.
-- Probe a suspected fault before you file it. One that reproduces is `blocking` or a `note`, by the list above. If you can't confirm it, it's no finding and never `blocking`: add one sentence under what you checked, starting `Unconfirmed:`, saying what you tried.
+- Probe a suspected fault before you file it. One that reproduces is `blocking` or a `note`, by the rule above. If you can't confirm it, it's no finding and never `blocking`: add one sentence under what you checked, starting `Unconfirmed:`, saying what you tried.
 - A finding names the class of bug and every place in the diff where it occurs, each as `path:line`, not only the first, so that one round of fixes clears it.
 - A `blocking` finding that a few lines in one place would end gets a line `Small fix: yes` in its body. Never give it to a finding that is still open after a round.
-- A `blocking` finding still open keeps its id, kind and heading, and gets one line starting `Tried:`, saying what this round did about it and why that isn't enough, or that nothing changed. Give only this round's, not an earlier one.
-- A `needs you` finding that `{run}/answers.md` settles becomes `blocking` until that's built, with no `Tried:` line in the round it changes. It's closed if the person accepted the code as it is. An answer that agrees with your recommendation means the `Recommendation:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.
+- A `blocking` finding still open keeps its id, kind and heading. Write the lines the rule asks for again, even where the last review left them out, or workshop turns it into a `note`. It also gets one line starting `Tried:`, saying what this round did about it and why that isn't enough, or that nothing changed. Give only this round's, not an earlier one.
+- A `needs you` finding that `{run}/answers.md` settles becomes `blocking` until that's built, with the lines the rule asks for and no `Tried:` line in the round it changes. It's closed if the person accepted the code as it is. An answer that agrees with your recommendation means the `Recommendation:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.
 - An `## Addressed` section with a bullet for each finding fixed or closed since the last review, written exactly as `- F1 fixed: what and where`, with one of these words. None of those goes under `## Findings`.
   - `fixed`: code now fixes it.
   - `withdrawn`: on a second look, you were wrong to raise it.
