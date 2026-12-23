@@ -1,0 +1,1044 @@
+{
+  "title": "Delivery over time",
+  "uid": "workshop-delivery",
+  "schemaVersion": 39,
+  "timezone": "utc",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "refresh": "",
+  "tags": [
+    "workshop"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "host",
+        "label": "host",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": {
+          "label": "host",
+          "stream": "{service_name=\"claude-code\"}",
+          "type": 1
+        },
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "sort": 1
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Merges to herdr-workshop",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "enable": true,
+        "iconColor": "blue",
+        "expr": "{service_name=\"workshop\"} | type=\"merged\" | host=~\"$host\" | repo=\"herdr-workshop\"",
+        "titleFormat": "Merged {{ticket}}",
+        "target": {
+          "refId": "A",
+          "expr": "{service_name=\"workshop\"} | type=\"merged\" | host=~\"$host\" | repo=\"herdr-workshop\"",
+          "queryType": "range"
+        }
+      },
+      {
+        "name": "New models",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "enable": true,
+        "iconColor": "orange",
+        "expr": "{service_name=\"workshop\"} | type=\"new_model\" | host=~\"$host\"",
+        "titleFormat": "{{step}}: {{model}}",
+        "target": {
+          "refId": "A",
+          "expr": "{service_name=\"workshop\"} | type=\"new_model\" | host=~\"$host\"",
+          "queryType": "range"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Are we faster?",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "title": "Hours from start to merge",
+      "description": "The median ticket, by the day it merged",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "min_over_time({service_name=\"workshop\"} | type=\"claimed\" | host=~\"$host\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` | unwrap ts [30d]) by (repo, ticket) or label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "min_over_time({service_name=\"workshop\"} | type=\"merged\" | host=~\"$host\" | merged_at!=\"\" | unwrap merged_at [$__range]) by (repo, ticket) or label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "WITH t AS (SELECT FLOOR(B.__value__ / 86400) * 86400 AS d, (B.__value__ - A.__value__) / 3600.0 AS hours FROM B JOIN A ON A.repo = B.repo AND A.ticket = B.ticket WHERE B.repo <> '-'), r AS (SELECT d, hours, ROW_NUMBER() OVER (PARTITION BY d ORDER BY hours) AS n, COUNT(*) OVER (PARTITION BY d) AS c FROM t) SELECT d * 1000 AS `time`, AVG(hours) AS `Median hours` FROM r WHERE n IN (FLOOR((c + 1) / 2.0), CEIL((c + 1) / 2.0)) GROUP BY d ORDER BY d"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "h",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "barAlignment": 1,
+            "fillOpacity": 80
+          },
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {},
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 3,
+      "title": "Merges",
+      "description": "Tickets merged each day",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "min_over_time({service_name=\"workshop\"} | type=\"merged\" | host=~\"$host\" | merged_at!=\"\" | unwrap merged_at [$__range]) by (repo, ticket) or label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT FLOOR(A.__value__ / 86400) * 86400 * 1000 AS `time`, COUNT(*) AS `Merges` FROM A WHERE repo <> '-' GROUP BY FLOOR(A.__value__ / 86400) * 86400 ORDER BY `time`"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "barAlignment": 1,
+            "fillOpacity": 80
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "gridPos": {
+        "x": 12,
+        "y": 1,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 4,
+      "title": "Where does the time go?",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 5,
+      "title": "Median minutes by step",
+      "description": "The median agent round of each step",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "quantile_over_time(0.5, {service_name=\"workshop\"} | type=\"spent\" | host=~\"$host\" | check=\"\" | launch!=\"\" | label_format d=`{{ mul (div (__timestamp__ | unixEpoch | int) 86400) 86400 }}` | unwrap minutes [$__range]) by (d, step) or label_replace(label_replace(vector(0), \"d\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT d * 1000 AS `time`, step, __value__ AS `Minutes` FROM A WHERE step <> '-' ORDER BY `time`"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "step"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always",
+            "pointSize": 8
+          },
+          "decimals": 2,
+          "displayName": "${__field.labels.step}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 6,
+      "title": "Agent rounds by step",
+      "description": "How many rounds each median rests on",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (d, step) (count_over_time({service_name=\"workshop\"} | type=\"spent\" | host=~\"$host\" | check=\"\" | launch!=\"\" | label_format d=`{{ mul (div (__timestamp__ | unixEpoch | int) 86400) 86400 }}` [$__range])) or label_replace(label_replace(vector(0), \"d\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT d * 1000 AS `time`, step, __value__ AS `Rounds` FROM A WHERE step <> '-' ORDER BY `time`"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "step"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "barAlignment": 1,
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "displayName": "${__field.labels.step}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 7,
+      "title": "Minutes held or stopped",
+      "description": "Time a run waited, by the day the wait began",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo, ticket, type, ts) (count_over_time({service_name=\"workshop\"} | type=~\"parked|waiting|intervened|answered|approved|rejected|retried|resumed|passed|unparked|dropped|claimed|landed\" | host=~\"$host\" | what!=\"talk\" | what!=\"self-review\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` [$__range])) or label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"type\", \"-\", \"\", \"\"), \"ts\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo, ticket, ts) (count_over_time({service_name=\"workshop\"} | type=\"held\" | host=~\"$host\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` [30d])) or label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"ts\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "WITH e AS (SELECT repo, ticket, ts * 1 AS t, CASE WHEN type IN ('parked', 'waiting') THEN 1 ELSE 0 END AS stop FROM A WHERE repo <> '-'), h AS (SELECT repo, ticket, ts * 1 AS t FROM B WHERE repo <> '-'), latest AS (SELECT MAX(t) AS t FROM (SELECT t FROM e UNION ALL SELECT t FROM h) AS every), s AS (SELECT stop, t, LEAD(t) OVER (PARTITION BY repo, ticket ORDER BY t, stop) AS next_t FROM e), p AS (SELECT t, LEAD(t) OVER (PARTITION BY repo, ticket ORDER BY t) AS next_t, ROW_NUMBER() OVER (PARTITION BY repo, ticket ORDER BY t) AS n FROM h), spans AS (SELECT 'Stopped' AS kind, t, next_t FROM s WHERE stop = 1 UNION ALL SELECT 'Held' AS kind, t, next_t FROM p WHERE n % 2 = 1) SELECT FLOOR(spans.t / 86400) * 86400 * 1000 AS `time`, kind, SUM(COALESCE(next_t, latest.t) - spans.t) / 60.0 AS `Minutes` FROM spans CROSS JOIN latest GROUP BY FLOOR(spans.t / 86400) * 86400 * 1000, kind ORDER BY `time`"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "kind"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "barAlignment": 1,
+            "fillOpacity": 80,
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "displayName": "${__field.labels.kind}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 24,
+        "h": 8
+      }
+    },
+    {
+      "id": 8,
+      "title": "Is the quality holding?",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 9,
+      "title": "Reviews that sent work back",
+      "description": "The share of review rounds, by step and model",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo, ticket, step, model, ts) (count_over_time({service_name=\"workshop\"} | type=\"spent\" | host=~\"$host\" | check=\"\" | launch!=\"\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` [$__range])) or label_replace(label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\"), \"model\", \"-\", \"\", \"\"), \"ts\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo, ticket, step, verdict, ts) (count_over_time({service_name=\"workshop\"} | type=\"step\" | host=~\"$host\" | state=\"done\" | verdict=~\"PASS|CHANGES_NEEDED|SAFE|NOT_SAFE|NOT_SHOWN\" | label_format ts=`{{ __timestamp__ | unixEpoch }}` [$__range])) or label_replace(label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\"), \"verdict\", \"-\", \"\", \"\"), \"ts\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "WITH r AS (SELECT repo, ticket, step, model, ts * 1 AS t FROM A WHERE repo <> '-' AND step IN (SELECT step FROM B)), sent AS (SELECT DISTINCT repo, ticket, step, t FROM (SELECT r.repo, r.ticket, r.step, MAX(r.t) AS t FROM B JOIN r ON r.repo = B.repo AND r.ticket = B.ticket AND r.step = B.step AND r.t <= B.ts * 1 WHERE B.verdict IN ('CHANGES_NEEDED', 'NOT_SAFE', 'NOT_SHOWN') GROUP BY r.repo, r.ticket, r.step, B.ts) AS matched) SELECT FLOOR(r.t / 86400) * 86400 * 1000 AS `time`, CONCAT(r.step, ' ', r.model) AS series, COUNT(sent.t) * 1.0 / COUNT(*) AS `Share` FROM r LEFT JOIN sent ON sent.repo = r.repo AND sent.ticket = r.ticket AND sent.step = r.step AND sent.t = r.t GROUP BY FLOOR(r.t / 86400) * 86400 * 1000, CONCAT(r.step, ' ', r.model) ORDER BY `time`"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "series"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always",
+            "pointSize": 8
+          },
+          "displayName": "${__field.labels.series}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 10,
+      "title": "Rounds per merged ticket",
+      "description": "How often a step sent a merged ticket back",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "min_over_time({service_name=\"workshop\"} | type=\"merged\" | host=~\"$host\" | merged_at!=\"\" | unwrap merged_at [$__range]) by (repo, ticket) or label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo, ticket) (count_over_time({service_name=\"workshop\"} | type=\"sent_back\" | host=~\"$host\" | verdict!=\"REJECTED\" [30d])) or label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT FLOOR(A.__value__ / 86400) * 86400 * 1000 AS `time`, SUM(COALESCE(B.__value__, 0)) * 1.0 / COUNT(*) AS `Rounds` FROM A LEFT JOIN B ON B.repo = A.repo AND B.ticket = A.ticket WHERE A.repo <> '-' GROUP BY FLOOR(A.__value__ / 86400) * 86400 ORDER BY `time`"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "barAlignment": 1,
+            "fillOpacity": 80
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {},
+      "gridPos": {
+        "x": 12,
+        "y": 27,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 11,
+      "title": "What does it cost?",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 12,
+      "title": "Spend per merged ticket",
+      "description": "All a merged ticket spent, by the day it merged",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "min_over_time({service_name=\"workshop\"} | type=\"merged\" | host=~\"$host\" | merged_at!=\"\" | unwrap merged_at [$__range]) by (repo, ticket) or label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repo, ticket) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | ticket!=\"\" | ticket!~\"(ci|conflict|pr|reply|rev)-[0-9]+\" | unwrap cost_usd [30d])) or label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT FLOOR(A.__value__ / 86400) * 86400 * 1000 AS `time`, SUM(B.__value__) / COUNT(*) AS `Spend` FROM A JOIN B ON B.repo = A.repo AND B.ticket = A.ticket WHERE A.repo <> '-' GROUP BY FLOOR(A.__value__ / 86400) * 86400 ORDER BY `time`"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "barAlignment": 1,
+            "fillOpacity": 80
+          },
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {},
+      "gridPos": {
+        "x": 0,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 13,
+      "title": "Spend per review",
+      "description": "The spend of a review step over its rounds",
+      "type": "timeseries",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (d, step) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | label_format d=`{{ mul (div (__timestamp__ | unixEpoch | int) 86400) 86400 }}` | unwrap cost_usd [$__range])) or label_replace(label_replace(vector(0), \"d\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (d, step) (count_over_time({service_name=\"workshop\"} | type=\"spent\" | host=~\"$host\" | check=\"\" | launch!=\"\" | label_format d=`{{ mul (div (__timestamp__ | unixEpoch | int) 86400) 86400 }}` [$__range])) or label_replace(label_replace(vector(0), \"d\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (step) (count_over_time({service_name=\"workshop\"} | type=\"step\" | host=~\"$host\" | state=\"done\" | verdict=~\"PASS|CHANGES_NEEDED|SAFE|NOT_SAFE|NOT_SHOWN\" [$__range])) or label_replace(vector(0), \"step\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT B.d * 1000 AS `time`, B.step, A.__value__ / B.__value__ AS `Spend` FROM B JOIN A ON A.step = B.step AND A.d = B.d WHERE B.step <> '-' AND B.step IN (SELECT step FROM C) ORDER BY `time`"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "convertFieldType",
+          "options": {
+            "conversions": [
+              {
+                "targetField": "time",
+                "destinationType": "time"
+              }
+            ]
+          }
+        },
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "step"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always",
+            "pointSize": 8
+          },
+          "decimals": 2,
+          "displayName": "${__field.labels.step}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "gridPos": {
+        "x": 12,
+        "y": 36,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 14,
+      "title": "Slowest and dearest steps",
+      "description": "Which steps to open and read",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(10, max_over_time({service_name=\"workshop\"} | type=\"spent\" | host=~\"$host\" | check=\"\" | launch!=\"\" | label_format session_id=`{{ if .session_id }}{{ .session_id }}{{ else }}-{{ end }}`,host=`{{ if .host }}{{ .host }}{{ else }}-{{ end }}` | label_format ts=`{{ __timestamp__ | unixEpoch }}` | unwrap minutes [$__range]) by (repo, ticket, step, host, session_id, ts)) or label_replace(label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\"), \"host\", \"-\", \"\", \"\"), \"session_id\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "topk(10, sum by (repo, ticket, step, host, session_id) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | step!=\"\" | role!=\"lead\" | label_format session_id=`{{ if .session_id }}{{ .session_id }}{{ else }}-{{ end }}`,host=`{{ if .host }}{{ .host }}{{ else }}-{{ end }}` | unwrap cost_usd [$__range]))) or label_replace(label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\"), \"host\", \"-\", \"\", \"\"), \"session_id\", \"-\", \"\", \"\")",
+          "queryType": "instant",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT 'Slowest' AS `List`, repo, ticket, step, host, __value__ AS `Minutes`, CAST(NULL AS DECIMAL(20, 4)) AS `Spend`, session_id, CASE WHEN session_id = '-' THEN '' ELSE CONCAT('claude --resume ', session_id) END AS `Resume` FROM A WHERE repo <> '-' UNION ALL SELECT 'Dearest' AS `List`, repo, ticket, step, host, CAST(NULL AS DECIMAL(20, 4)) AS `Minutes`, __value__ AS `Spend`, session_id, CASE WHEN session_id = '-' THEN '' ELSE CONCAT('claude --resume ', session_id) END AS `Resume` FROM B WHERE repo <> '-' ORDER BY `List` DESC, `Minutes` DESC, `Spend` DESC"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "minWidth": 80
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Spend"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Minutes"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Resume"
+            },
+            "properties": [
+              {
+                "id": "custom.minWidth",
+                "value": 420
+              }
+            ]
+          }
+        ]
+      },
+      "options": {},
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 14
+      }
+    },
+    {
+      "id": 15,
+      "title": "What changed?",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 58,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 16,
+      "title": "Merges to herdr-workshop",
+      "description": "When workshop itself changed",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | type=\"merged\" | host=~\"$host\" | repo=\"herdr-workshop\" | line_format `{{ .ticket }}`",
+          "queryType": "range",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "sortOrder": "Descending"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 12,
+        "h": 8
+      }
+    },
+    {
+      "id": 17,
+      "title": "New models",
+      "description": "When a step changed model",
+      "type": "logs",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | type=\"new_model\" | host=~\"$host\" | line_format `{{ .step }}: {{ .model }}`",
+          "queryType": "range",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "sortOrder": "Descending"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 59,
+        "w": 12,
+        "h": 8
+      }
+    }
+  ]
+}

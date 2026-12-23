@@ -1,0 +1,218 @@
+import isolation  # noqa: F401
+import json
+import re
+import unittest
+from pathlib import Path
+
+from test_dashboard import balanced, run_sql
+
+ROOT = Path(__file__).resolve().parents[3]
+DASHBOARD = ROOT / "telemetry" / "delivery-dashboard.json"
+SPEND = ROOT / "telemetry" / "claude-code-dashboard.json"
+DOC = ROOT / "docs" / "how-to" / "see-delivery-over-time.md"
+QUESTIONS = ["Are we faster?", "Where does the time go?", "Is the quality holding?", "What does it cost?", "What changed?"]
+FILTER = re.compile(r'\| (\w+)(=~|!=|!~|=)"([^"]*)"')
+DAY = 86400
+
+
+def dashboard():
+    return json.loads(DASHBOARD.read_text(encoding="utf-8"))
+
+
+def panels():
+    return {p["title"]: p for p in dashboard()["panels"] if p["type"] != "row"}
+
+
+def queries():
+    """Every LogQL query, those behind the marks included."""
+    return [t["expr"] for p in panels().values() for t in p["targets"] if "expr" in t] + [a["expr"] for a in dashboard()["annotations"]["list"]]
+
+
+def passes(expr, event):
+    """Whether the query's label filters keep this made-up event. A label it lacks reads as empty, as in Loki."""
+    for name, op, wanted in FILTER.findall(expr):
+        found = str(event.get(name, "")).lower() if isinstance(event.get(name), bool) else str(event.get(name, ""))
+        hit = bool(re.fullmatch(".*" if wanted == "$host" else wanted, found)) if "~" in op else found == wanted
+        if hit == op.startswith("!"):
+            return False
+    return True
+
+
+def frame(expr, events, value=lambda found: len(found)):
+    """What Loki gives SQL for a query: one row for each value of its `by` labels, and the placeholder row."""
+    labels = [name.strip() for name in re.search(r"by \(([^)]*)\)", expr).group(1).split(",")]
+    series = {}
+    for event in events:
+        if passes(expr, event):
+            series.setdefault(tuple(event.get(name, "") for name in labels), []).append(event)
+    placeholder = (*("-" for _ in labels), 0)
+    return (*labels, "__value__"), [*((*key, value(found)) for key, found in series.items()), placeholder]
+
+
+def figures(title, *values):
+    """A panel's SQL over the made-up events given to each of its queries."""
+    *inputs, last = panels()[title]["targets"]
+    frames = {}
+    for target, found in zip(inputs, values, strict=True):
+        frames[target["refId"]] = found if isinstance(found, tuple) else frame(target["expr"], found)
+    return run_sql(last["expression"], **frames)
+
+
+def tickets(*rows):
+    return ("repo", "ticket", "__value__"), [*(("r", str(ticket), value) for ticket, value in rows), ("-", "-", 0)]
+
+
+def event(type, ticket, ts, **more):
+    return {"type": type, "repo": "r", "ticket": str(ticket), "ts": ts, **more}
+
+
+class Shape(unittest.TestCase):
+    def test_title_uid_and_one_row_for_each_question(self):
+        found = dashboard()
+        self.assertEqual((found["title"], found["uid"]), ("Delivery over time", "workshop-delivery"))
+        self.assertNotEqual(found["uid"], json.loads(SPEND.read_text(encoding="utf-8"))["uid"])
+        self.assertEqual([p["title"] for p in found["panels"] if p["type"] == "row"], QUESTIONS)
+
+    def test_the_host_picker_is_the_one_of_the_spend_dashboard(self):
+        self.assertEqual(dashboard()["templating"], json.loads(SPEND.read_text(encoding="utf-8"))["templating"])
+
+    def test_every_query_filters_on_host_and_balances(self):
+        for query in queries():
+            with self.subTest(query=query):
+                self.assertIn('| host=~"$host"', query)
+                self.assertTrue(balanced(query))
+
+    def test_both_marks_are_set_for_every_chart_and_come_from_log_lines(self):
+        marks = dashboard()["annotations"]["list"]
+        self.assertEqual([m["name"] for m in marks], ["Merges to herdr-workshop", "New models"])
+        self.assertIn('type="merged" | host=~"$host" | repo="herdr-workshop"', marks[0]["expr"])
+        self.assertIn('type="new_model"', marks[1]["expr"])
+        for m in marks:
+            self.assertTrue(m["enable"])
+            self.assertNotIn("filter", m)  # which would leave some charts out
+            self.assertTrue(m["expr"].startswith("{"), m["expr"])
+            self.assertEqual(m["target"]["expr"], m["expr"])
+
+    def test_no_query_reads_dollars_from_workshops_events(self):
+        for query in queries():
+            self.assertNotRegex(query, r"unwrap usd\b")
+            if "unwrap cost_usd" in query:
+                self.assertIn('{service_name="claude-code"} | event_name="api_request"', query)
+        for p in panels().values():
+            for t in p["targets"]:
+                self.assertNotRegex(t.get("expression", ""), r"\busd\b")
+
+
+class Faster(unittest.TestCase):
+    def test_median_hours_and_merges_by_day_of_merge_with_odd_and_even_counts(self):
+        hour, later = 3600, DAY + 3600
+        claims = tickets((1, 0), (2, 0), (3, 0), (4, DAY), (5, DAY), (6, DAY), (7, DAY), (8, 0))
+        merges = tickets((1, hour), (2, 9 * hour), (3, 2 * hour), (4, later), (5, later + 3 * hour), (6, later + hour), (7, later + 8 * hour))
+        self.assertEqual(figures("Hours from start to merge", claims, merges), [{"time": 0, "Median hours": 2}, {"time": DAY * 1000, "Median hours": 3}])
+        self.assertEqual(figures("Merges", merges), [{"time": 0, "Merges": 3}, {"time": DAY * 1000, "Merges": 4}])
+
+    def test_start_is_the_first_claim_and_merge_is_merged_at(self):
+        claims, merges = [t["expr"] for t in panels()["Hours from start to merge"]["targets"][:2]]
+        self.assertIn("min_over_time(", claims)
+        self.assertIn('type="claimed"', claims)
+        self.assertIn("unwrap ts [30d]", claims)
+        self.assertIn("unwrap merged_at", merges)
+
+
+class Time(unittest.TestCase):
+    def test_each_step_has_its_median_minutes_by_day_without_your_own_time(self):
+        query = panels()["Median minutes by step"]["targets"][0]["expr"]
+        self.assertIn("quantile_over_time(0.5, ", query)
+        self.assertIn("by (d, step)", query)
+        round_ = {"type": "spent", "launch": "trimmed"}
+        self.assertTrue(passes(query, round_))
+        self.assertFalse(passes(query, {"type": "spent", "step": "self-review"}))  # it has no launch profile
+        self.assertFalse(passes(query, round_ | {"check": True}))
+
+    def test_stops_and_holds_by_the_day_they_began(self):
+        moves = [
+            *(event("parked", 1, 100), event("board_ask", 1, 200), event("intervened", 1, 300, what="talk"), event("retried", 1, 700)),
+            *(event("waiting", 1, 1000), event("intervened", 1, 1300, what="pass")),
+            event("waiting", 2, DAY + 100),  # still stopped, so it runs to the last event
+            event("claimed", 3, DAY + 1900),
+        ]
+        held = [event("held", 4, 500), event("held", 4, 1100)]
+        self.assertEqual(
+            figures("Minutes held or stopped", moves, held),
+            [{"time": 0, "kind": "Held", "Minutes": 10}, {"time": 0, "kind": "Stopped", "Minutes": 15}, {"time": DAY * 1000, "kind": "Stopped", "Minutes": 30}],
+        )
+
+    def test_a_hold_with_no_end_yet_runs_to_the_last_event(self):
+        held = [event("held", 4, 0), event("held", 4, 60), event("held", 4, 600)]
+        self.assertEqual(figures("Minutes held or stopped", [event("claimed", 3, 900)], held), [{"time": 0, "kind": "Held", "Minutes": 6}])
+
+
+class Quality(unittest.TestCase):
+    def test_the_share_of_rounds_that_sent_work_back_by_step_and_model(self):
+        def round_(ticket, ts, model, **more):
+            return event("spent", ticket, ts, step="ai-review", model=model, launch="trimmed", **more)
+
+        def end(ticket, ts, verdict, step="ai-review"):
+            return event("step", ticket, ts, step=step, state="done", verdict=verdict)
+
+        rounds = [
+            round_(1, 100, "sonnet"),
+            round_(1, 101, "haiku", check=True),  # a check call is no second review
+            round_(2, 200, "sonnet"),
+            round_(2, 900, "opus"),
+            event("spent", 1, 300, step="implement", model="sonnet", launch="trimmed"),
+        ]
+        ends = [end(1, 102, "CHANGES_NEEDED"), end(2, 260, "PASS"), end(2, 960, "CHANGES_NEEDED"), end(1, 301, "REJECTED", "implement")]
+        self.assertEqual(
+            figures("Reviews that sent work back", rounds, ends),
+            [{"time": 0, "series": "ai-review opus", "Share": 1}, {"time": 0, "series": "ai-review sonnet", "Share": 0.5}],
+        )
+
+    def test_rounds_per_merged_ticket_leave_out_your_own_rejection(self):
+        sent = [event("sent_back", 1, 10, verdict="CHANGES_NEEDED"), event("sent_back", 1, 20, verdict="FAILED"), event("sent_back", 1, 30, verdict="REJECTED"), event("sent_back", 9, 40, verdict="FAILED")]
+        self.assertEqual(figures("Rounds per merged ticket", tickets((1, 100), (2, 200)), sent), [{"time": 0, "Rounds": 1}])
+
+
+class Cost(unittest.TestCase):
+    def test_spend_per_merged_ticket_and_none_from_a_run_on_a_pr(self):
+        self.assertEqual(figures("Spend per merged ticket", tickets((1, 100), (2, 200)), tickets((1, 3.0), (2, 1.0), (9, 50.0))), [{"time": 0, "Spend": 2}])
+        spend = panels()["Spend per merged ticket"]["targets"][1]["expr"]
+        self.assertFalse(passes(spend, {"event_name": "api_request", "service_name": "claude-code", "ticket": "rev-12"}))
+
+    def test_spend_per_review_counts_a_check_in_the_spend_and_not_in_the_reviews(self):
+        by_day = ("d", "step", "__value__")
+        spend = by_day, [(0, "ai-review", 3.0), (0, "implement", 9.0), ("-", "-", 0)]
+        rounds = by_day, [(0, "ai-review", 2), (0, "implement", 1), ("-", "-", 0)]
+        reviews = ("step", "__value__"), [("ai-review", 2), ("-", 0)]
+        self.assertEqual(figures("Spend per review", spend, rounds, reviews), [{"time": 0, "step": "ai-review", "Spend": 1.5}])
+        self.assertIn('check=""', panels()["Spend per review"]["targets"][1]["expr"])
+        self.assertNotIn("check", panels()["Spend per review"]["targets"][0]["expr"])
+
+
+class Top(unittest.TestCase):
+    def test_each_row_has_a_line_that_resumes_its_own_session(self):
+        columns = ("repo", "ticket", "step", "host", "session_id", "__value__")
+        placeholder = ("-", "-", "-", "-", "-", 0)
+        slow = columns, [("r", "1", "implement", "box", "-", 9), ("r", "2", "qa", "box", "abc", 12), placeholder]
+        dear = columns, [("r", "3", "ai-review", "nas", "def", 4.5), placeholder]
+        rows = figures("Slowest and dearest steps", slow, dear)
+        self.assertEqual(
+            [(row["List"], row["ticket"], row["host"], row["Minutes"], row["Spend"], row["session_id"], row["Resume"]) for row in rows],
+            [("Slowest", "2", "box", 12, None, "abc", "claude --resume abc"), ("Slowest", "1", "box", 9, None, "-", ""), ("Dearest", "3", "nas", None, 4.5, "def", "claude --resume def")],
+        )
+        for target in panels()["Slowest and dearest steps"]["targets"][:2]:
+            self.assertIn("by (repo, ticket, step, host, session_id", target["expr"])
+
+
+class Page(unittest.TestCase):
+    def test_the_page_names_each_panel_and_what_the_figures_leave_out(self):
+        page = DOC.read_text(encoding="utf-8")
+        for title in panels():
+            with self.subTest(panel=title):
+                self.assertIn(f"**{title}**", page)
+        for said in ("delivery-dashboard.json", "files_held", "max_query_series"):
+            self.assertIn(said, page)
+
+
+if __name__ == "__main__":
+    unittest.main()
