@@ -17,6 +17,7 @@ TREE = "tree"  # the test files, each at the path it takes in the worktree
 EARLIER = "earlier"  # the finished sets before the newest, numbered from 1, inside `FOLDER` so its deny rules cover them
 UNFINISHED = "unfinished"  # there while a writer's set isn't done
 PLAN = "plan.md"  # the plan a finished set was written from
+STOP_REASON = "stop-reason.md"  # the latest stop's reason in full, where the ticket gets a shorter one
 BEFORE = f"{FOLDER}/before-build"  # the repo before the branch's work, for a writer after a build. It may try tests there, so the deny rules must cover it
 # A file tool's rules don't bind the shell, and each part of a compound command is matched alone, so a full path would miss a relative one after `cd`.
 BASH_RULE = f"Bash(*{FOLDER}*)"
@@ -30,6 +31,12 @@ def in_pipeline(pipeline: dict[str, Any]) -> bool:
 def deny_rules(folder: Path) -> list[str]:
     """Edit covers every tool that writes a file, so the tests can't be changed either. The Bash rule refuses any command that names the folder. `-*` covers a set a restart renamed `hidden-tests-<n>`."""
     return [*(f"{tool}(/{folder}{end}/**)" for tool in ("Read", "Edit") for end in ("", "-*")), BASH_RULE]
+
+
+def withhold(folder: Path, reason: str, short: str) -> str:
+    """Keeps a reason that names a hidden test where the builder is refused it. Returns what may be said on the ticket."""
+    (folder / STOP_REASON).write_text(f"{reason}\n", encoding="utf-8")
+    return f"{short} The full reason is in `{FOLDER}/{STOP_REASON}` in the run's folder."
 
 
 def is_rule(rule: str) -> bool:

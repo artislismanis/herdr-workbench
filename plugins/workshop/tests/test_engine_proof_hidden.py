@@ -126,7 +126,7 @@ class Proved(Hidden):
         self.tools.held = {"tests/test_lock.py": fixed}
         run = self.build(run)
         self.assertEqual((run.status, run.current["id"], self.tools.commands, run.hidden_laid), ("parked", "proof", [], []))
-        self.assertIn("committed files differ from them: tests/test_lock.py.", run.reason)
+        self.assertIn("committed files differ from them: tests/test_lock.py.", self.file("hidden-tests/stop-reason.md"))
         self.assertNotIn(CODE.strip(), run.reason)
         self.assertEqual(self.copy().read_text(encoding="utf-8"), fixed)
         self.assertFalse(self.copy("test_stays.py").exists())
@@ -141,7 +141,7 @@ class Proved(Hidden):
         self.engine.save(run)
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.current["id"], run.hidden_laid), ("parked", "proof", []))
-        self.assertIn("edited since proof laid its copies: tests/test_lock.py.", run.reason)
+        self.assertIn("edited since proof laid its copies: tests/test_lock.py.", self.file("hidden-tests/stop-reason.md"))
         self.assertNotIn(CODE.strip(), run.reason)
         self.assertEqual(self.copy().read_text(encoding="utf-8"), edited)
         self.assertFalse(self.copy("test_stays.py").exists())
@@ -177,7 +177,7 @@ class Proved(Hidden):
         self.copy("test_stays.py").write_text("the builder's", encoding="utf-8")
         run = self.build(run)
         self.assertEqual((run.status, run.current["id"], self.tools.commands), ("parked", "proof", []))
-        self.assertIn("tests/test_stays.py. Nothing was overwritten.", run.reason)
+        self.assertIn("tests/test_stays.py. Nothing was overwritten.", self.file("hidden-tests/stop-reason.md"))
         self.assertEqual(self.copy("test_stays.py").read_text(encoding="utf-8"), "the builder's")
         self.assertFalse(self.copy().exists())
         self.copy("test_stays.py").unlink()
@@ -188,7 +188,7 @@ class Proved(Hidden):
         (self.tools.work / "tests").write_text("a file", encoding="utf-8")
         run = self.build(run)
         self.assertEqual(run.status, "parked")
-        self.assertIn("put there: tests.", run.reason)
+        self.assertIn("put there: tests.", self.file("hidden-tests/stop-reason.md"))
 
     def test_the_tests_are_pinned_and_a_reload_carries_on(self):
         run = self.to_proof()

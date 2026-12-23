@@ -1,0 +1,89 @@
+"""A stop's reason is posted on the ticket, which the builder reads, so it names no hidden test."""
+
+import isolation  # noqa: F401
+import shutil
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from test_engine_proof_hidden import CODE, ENTRIES, STEPS, TASKS, Hidden  # noqa: E402
+from workshop.pipeline import expand, validate  # noqa: E402
+
+SECRETS = ("tests/test_", "test_lock", "test_stays", "test_locks", "hidden-tests/tree")
+
+
+class Withheld:
+    def assert_withheld(self, run, *full):
+        self.assertEqual(run.status, "parked")
+        posted = "\n".join([run.reason, *self.source.reports, *(str(e.get("reason", "")) for e in self.engine.store.events(run) if e["type"] == "parked")])
+        for secret in SECRETS:
+            self.assertNotIn(secret, posted)
+        self.assertIn(run.reason, "\n".join(self.source.reports))
+        self.assertIn("`hidden-tests/stop-reason.md`", run.reason)
+        kept = (self.kept() / "hidden-tests" / "stop-reason.md").read_text(encoding="utf-8")
+        for part in full:
+            self.assertIn(part, kept)
+
+
+class Writer(Withheld, Hidden):
+    def stopped(self, entries, report="VERDICT: READY\n"):
+        run = self.engine.start("repo", "DE-1", self.root, "main", validate(expand({"steps": STEPS}, "x")), self.source)
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks", TASKS)
+        self.write_tests(entries)
+        for _ in range(2):  # told once, then stopped
+            run = self.finish_agent(run, run.step_agent, "acceptance-tests", report)
+        return run
+
+    def test_a_quoted_file_is_not_named_on_the_ticket(self):
+        run = self.stopped(ENTRIES, f"{CODE}\n\nVERDICT: READY\n")
+        self.assert_withheld(run, "The report holds a line of `tree/tests/test_lock.py`.")
+
+    def test_a_missing_file_is_not_named_on_the_ticket(self):
+        run = self.stopped([ENTRIES[0] | {"files": ["tests/test_gone.py"]}, *ENTRIES[1:]])
+        self.assert_withheld(run, '"tests/test_gone.py" isn\'t a file under')
+
+    def test_a_bad_entry_is_not_printed_on_the_ticket(self):
+        run = self.stopped([{"line": 9, "files": ["tests/test_lock.py"], "test": "tests/test_lock.py::test_locks"}, *ENTRIES])
+        self.assert_withheld(run, "tests/test_lock.py::test_locks")
+
+
+class Proof(Withheld, Hidden):
+    def test_committed_files_that_differ_are_not_named_on_the_ticket(self):
+        run = self.to_implement()
+        self.copy().parent.mkdir(parents=True)
+        self.copy().write_text("theirs", encoding="utf-8")
+        self.tools.held = {"tests/test_lock.py": "theirs"}
+        self.assert_withheld(self.build(run), "committed files differ from them: tests/test_lock.py.")
+
+    def test_files_in_the_way_are_not_named_on_the_ticket(self):
+        run = self.to_implement()
+        self.copy().parent.mkdir(parents=True)
+        self.copy().write_text("theirs", encoding="utf-8")
+        self.assert_withheld(self.build(run), "proof didn't put there: tests/test_lock.py.")
+
+    def test_edited_copies_are_not_named_on_the_ticket(self):
+        run = self.to_proof()
+        self.copy().write_text("edited", encoding="utf-8")
+        run.phase = ""
+        self.engine.save(run)
+        self.assert_withheld(self.engine.advance(run), "edited since proof laid its copies: tests/test_lock.py.")
+
+    def test_a_changed_copy_is_not_named_on_the_ticket(self):
+        run = self.to_proof()
+        with mock.patch.object(self.tools, "proof_snapshot", return_value="other"), mock.patch.object(self.tools, "touched", return_value=["tests/test_lock.py"]):
+            run = self.ran(run, "hidden-0", 0)
+        self.assert_withheld(run, "changed files, which would land in the PR: tests/test_lock.py.")
+        self.assertIn("changed files, which would land in the PR", run.reason)
+
+    def test_a_failed_copy_does_not_name_its_path_on_the_ticket(self):
+        run = self.to_implement()
+        with mock.patch.object(shutil, "copyfile", side_effect=OSError("no room: 'hidden-tests/tree/tests/test_lock.py'")):
+            run = self.build(run)
+        self.assert_withheld(run, "no room")
+
+
+if __name__ == "__main__":
+    unittest.main()

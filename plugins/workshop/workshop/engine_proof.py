@@ -11,7 +11,7 @@ from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
 from .pipeline import REPO_STANDARDS
 from .proof import criteria, regression, resolved, table_problems, weakened, weakenings
 from .review import section, with_needs_you
-from .shell import Offline
+from .shell import Offline, ToolError
 from .store import Run
 
 EVIDENCE = "evidence.md"  # what the reviewer judges from: never the builder's own pass or fail
@@ -46,6 +46,7 @@ class Proof:
         try:
             act()
         except (Park, Offline, *STOPS) as stop:
+            laid = list(run.hidden_laid)
             # Back to the change's files before anyone is asked, as a pass or a drop would leave them as they are.
             try:
                 if run.command_pid:
@@ -55,8 +56,20 @@ class Proof:
                 self._restore_proof(run)
                 self._take_out_hidden(run)
             except STOPS as failed:
-                raise Park(f"{stop}\n\nThe worktree still holds the base's files, as putting them back failed: {failed}. {self._how_to_restore(run)}") from failed
+                full = f"{stop}\n\nThe worktree still holds the base's files, as putting them back failed: {failed}. {self._how_to_restore(run)}"
+                if self._names_hidden(full, laid):
+                    full = self._withhold(run, full, f"The worktree still holds the base's files, as putting them back failed. {self._how_to_restore(run)}")
+                raise Park(full) from failed
+            # A file error quotes its path, and a park's reason is withheld where it's raised.
+            if not isinstance(stop, Park) and self._names_hidden(str(stop), laid):
+                raise ToolError(self._withhold(run, str(stop), "A hidden test's file couldn't be used.")) from stop
             raise
+
+    def _names_hidden(self, text: str, laid: list[str]) -> bool:
+        return f"{hidden.FOLDER}/{hidden.TREE}" in text or any(name in text for name in laid)
+
+    def _withhold(self, run: Run, reason: str, short: str) -> str:
+        return hidden.withhold(self.store.files(run) / hidden.FOLDER, reason, short)
 
     def _restore_proof(self, run: Run) -> None:
         """Puts the change's files back where a base run left the base's."""
@@ -88,7 +101,9 @@ class Proof:
         run.hidden_red = []  # before any stop, or a pass would take an earlier round's
         self._restore_proof(run)  # a tick that died partway may have left the base's files
         if left := self._take_out_hidden(run):  # and its copies
-            raise Park(f"The hidden tests go where files were edited since proof laid its copies: {', '.join(left)}. Nothing was overwritten or removed. Commit or move them in {run.worktree}, then retry, or pass proof by hand, which runs no hidden test.")
+            short = "The hidden tests go where files were edited since proof laid its copies."
+            then = f"Commit or move them in {run.worktree}, then retry, or pass proof by hand, which runs no hidden test."
+            raise Park(self._withhold(run, f"{short[:-1]}: {', '.join(left)}. Nothing was overwritten or removed. {then}", f"{short} Nothing was overwritten or removed."))
         self._keep_earlier(self._report(run, step))
         (self.store.files(run) / EVIDENCE).unlink(missing_ok=True)
         text = self._built(run)
@@ -145,10 +160,14 @@ class Proof:
         same, differs = self.tools.committed(work, folder / hidden.TREE, paths)
         if differs:
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
-            raise Park(f"The hidden tests go where committed files differ from them: {', '.join(differs)}. Nothing was overwritten. Rename the file in {work} and commit it, then retry. Or send the tests back with `retry --to {hidden.STEP}`, or pass proof by hand, which runs no hidden test.")
+            short = "The hidden tests go where committed files differ from them."
+            then = f"Rename the file in {work} and commit it, then retry. Or send the tests back with `retry --to {hidden.STEP}`, or pass proof by hand, which runs no hidden test."
+            raise Park(self._withhold(run, f"{short[:-1]}: {', '.join(differs)}. Nothing was overwritten. {then}", f"{short} Nothing was overwritten."))
         if kept := hidden.in_the_way(work, paths, [*run.hidden_laid, *same]):
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
-            raise Park(f"The hidden tests go where files are that proof didn't put there: {', '.join(kept)}. Nothing was overwritten. Move or rename them in {work}, then retry, or pass proof by hand, which runs no hidden test.")
+            short = "The hidden tests go where files are that proof didn't put there."
+            then = f"Move or rename them in {work}, then retry, or pass proof by hand, which runs no hidden test."
+            raise Park(self._withhold(run, f"{short[:-1]}: {', '.join(kept)}. Nothing was overwritten. {then}", f"{short} Nothing was overwritten."))
         run.hidden_laid = sorted({*run.hidden_laid, *paths})
         self.save(run)  # before a file is written, so a tick killed here doesn't take its own copies for someone else's
         hidden.lay(folder, work, paths)
@@ -266,10 +285,12 @@ class Proof:
         now = self.tools.proof_snapshot(work)
         if now != run.proof_tree:
             touched = ", ".join(self.tools.touched(work, run.proof_tree, now))
-            raise Park(
+            full = (
                 f"The proof's {side} run {CHANGED}: {touched}. The files before it are tree {run.proof_tree}, and now {now}. "
                 f"`git diff {run.proof_tree} {now}` shows the changes, `git show {run.proof_tree}:<path> > <path>` restores a file, and delete one that's new."
             )
+            # A changed file can be a laid test, or one a run wrote under its name.
+            raise Park(self._withhold(run, full, f"The proof's {side} run {CHANGED}.") if run.hidden_laid else full)
         return result
 
     def _proof_ran(self, run: Run, step: dict[str, Any]) -> None:
