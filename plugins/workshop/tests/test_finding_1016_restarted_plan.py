@@ -18,7 +18,7 @@ class RestartedPlan(Case):
         self.tools.statuses[run.step_agent or run.agent] = "idle"
         return self.engine.advance(run)
 
-    def test_a_restart_on_a_fresh_checkout_holds_nothing_at_its_gate(self):
+    def test_a_restart_on_a_fresh_checkout_still_holds_at_its_gate(self):
         self.tools.ahead_count = 0
         run = self.engine.approve(self.planned(self.begin("DE-1", "tasks", "approve", "implement")))
         run = self.engine.drop(self.park_gone(run))
@@ -26,7 +26,7 @@ class RestartedPlan(Case):
         first = self.planned(self.begin("DE-1", "tasks", "approve", "implement", restart=True))
         self.assertEqual((first.status, first.current["id"]), ("waiting", "approve"))
         second = self.planned(self.begin("DE-2", "tasks", "implement"))
-        self.assertEqual(second.waits_on, "")
+        self.assertEqual(second.waits_on, "DE-1")
 
 
 if __name__ == "__main__":

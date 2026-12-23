@@ -404,11 +404,9 @@ def delivers(run: Run) -> bool:
 
 
 def unbuilt(store: Store, run: Run) -> bool:
-    """Whether no agent that can write code has been prompted. Read from the events, as a run can go back to a step before its build."""
+    """Whether no agent that can write code has ever been prompted for this ticket. Read from the events, as a run can go back or restart."""
     writers = {s["id"] for s in run.pipeline["steps"] if s.get("kind") == "agent" and not s.get("read_only")}
-    events = store.events(run)
-    since = max((n for n, e in enumerate(events) if e["type"] == "tidied"), default=0)  # a removed checkout took its code
-    return not any(e["type"] == "step" and e.get("step") in writers for e in events[since:])
+    return not any(e["type"] == "step" and e.get("step") in writers for e in store.events(run))
 
 
 def planned(run: Run) -> bool:
