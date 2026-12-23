@@ -1,23 +1,11 @@
 """An apply that fails or is cut off partway never leaves a protected file changed while the agent and the log say it wasn't."""
 
 import isolation  # noqa: F401
-import subprocess
 import unittest
 from unittest import mock
 
 from test_protected_edit import SETTINGS, Edits, added, diff, edit
 from workshop.__main__ import advance_all
-
-REAL = subprocess.run
-LOOKS = ("--check", "--numstat", "--cached")
-
-
-def cut_off(args, *more, **kwargs):
-    """git writes the files, then workshop is stopped, as by ctrl+c or a shutdown."""
-    done = REAL(args, *more, **kwargs)
-    if args[0] == "git" and "apply" in args and not any(look in args for look in LOOKS):
-        raise KeyboardInterrupt
-    return done
 
 
 class HalfApplied(Edits):
@@ -34,7 +22,7 @@ class HalfApplied(Edits):
 
     def test_a_yes_cut_off_after_the_write_is_not_reported_as_unapplied(self):
         digest = self.ask().edit_digest
-        with mock.patch("subprocess.run", cut_off), self.assertRaises(KeyboardInterrupt):
+        with mock.patch.object(self.engine.store, "event", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.command(digest)
         self.assertEqual(self.text(), '{"a": 1}\n')
         try:

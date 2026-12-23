@@ -25,6 +25,8 @@ class Interventions:
 
     def answered_in_pane(self, run: Run) -> Run:
         """A person can answer in the agent's pane as well. The agent then clears its question, which is the only sign."""
+        if run.edit_write:
+            return self._finish_edit(run)
         step = run.current
         if run.status != "waiting" or run.over_budget or step is None or step["kind"] != "agent" or run.edit_digest or self._ask_file(run).exists():
             return run
@@ -55,6 +57,8 @@ class Interventions:
             source = self.source_for(run)
             if source.closed(run.key):
                 return self.drop(run, "The ticket was closed.", person=False)
+            if run.edit_write:  # advance_all finishes it first
+                return run
             comments = [c for c in source.comments(run.key, run.blocked_at) if not self._split_quote(c.text)[1].startswith(self.mark)]
             guidance = [c.text for c in comments if c.mine]
             if not guidance:
@@ -94,6 +98,8 @@ class Interventions:
         if run.status not in ("parked", "waiting") and not timed and not queued and not (word == "drop" and run.your_turn):
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
+        if word != "drop":
+            self._refuse_mid_edit(run)
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
         if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and _on_files(run)) and not self._watching_stopped(run):
@@ -546,6 +552,7 @@ class Interventions:
             return self._watch_on(run, text)
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
             raise KeyError(f"{run.key} isn't waiting for an answer")
+        self._refuse_mid_edit(run)
         if self._is_question(run) and not replied:
             self._post(run, f"No longer needed: answered {where}.")
         self._rearm(run)
@@ -784,3 +791,18 @@ class Interventions:
         from .features import protected_edit  # here, as workshop update loads no feature file
 
         return protected_edit.leave(self, run)
+
+    def _refuse_mid_edit(self, run: Run) -> None:
+        if run.edit_write:
+            raise KeyError(f"{run.key} is in the middle of applying the diff you said yes to. The next tick finishes it, or `workshop apply-edit {run.key}` does now")
+
+    def _finish_edit(self, run: Run) -> Run:
+        """A yes that was cut off. A fault here stays with this run, and the next look tries again."""
+        from .features import protected_edit  # here, as workshop update loads no feature file
+
+        try:
+            protected_edit.finish(self, run)
+            return run
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"protected edit: {failed}")
+            return self.store.load(run.repo, run.key)

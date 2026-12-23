@@ -1,6 +1,7 @@
 """An agent's diff to a protected file: checked, shown to a person whole, and applied only on their yes. See protected_edit.md."""
 
 import base64
+import hashlib
 import os
 import re
 import stat
@@ -13,9 +14,10 @@ from typing import Any, NamedTuple
 
 from ..boardview import APPLY, digest_of, edit_card, edit_text, visible
 from ..engine import Engine
-from ..engine_base import REFUSED_EDIT, STOPS, Park
+from ..engine_base import REFUSED_EDIT, Park, hooks_of
 from ..events import Event, Field
 from ..store import Run
+from ..tools import SHARED_SETTINGS
 from . import Command
 
 YES = "A person said yes, and workshop"
@@ -24,7 +26,7 @@ NOT_APPLIED = "The diff in `protected-edit.md` was not applied, and no file chan
 TWO_ASKS = "You also left `ask.md`. Ask one thing at a time."
 REASON = re.compile(r"[-*] `([^`]+)`:\s*(\S.*)")
 # The person's own git config must not alter what is applied: see protected_edit.md.
-PLAIN = ("-c", "apply.whitespace=nowarn", "-c", "apply.ignoreWhitespace=no", "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "-c", "core.attributesFile=/dev/null")
+PLAIN = ("-c", "apply.whitespace=nowarn", "-c", "apply.ignoreWhitespace=no")
 
 
 class Bad(Exception):
@@ -34,7 +36,7 @@ class Bad(Exception):
 class Edit(NamedTuple):
     digest: str
     reasons: dict[str, str]  # by path
-    touched: list[str]  # those paths, and the old name of each rename or copy
+    files: dict[str, list[list[Any]]]  # those paths, and the old name of each rename or copy: each file as it is and as the diff leaves it, as `_contents` gives them
 
 
 def protected(path: str) -> bool:
@@ -82,19 +84,29 @@ def check(work: Path, raw: bytes) -> Edit:
             raise Bad(f"{_named([path])} is a link or sits in a linked folder.")
     if missing := [path for path in paths if path not in reasons]:
         raise Bad(f"It has no reason for {_named(missing)}. Write one line for each file above the diff: - `path`: reason.")
-    _git(work, "apply", "--check", stdin=raw)
-    with tempfile.TemporaryDirectory() as folder:  # git works out the result in an index of its own, so its modes can be read before a file changes
+    files = {path: [_contents(work / path)] * 2 for path in touched}
+    with tempfile.TemporaryDirectory() as folder:  # git works out the result in an index of its own, from the bytes as they are: see protected_edit.md
         index = f"{folder}/index"
-        _git(work, "update-index", "--add", "-z", "--stdin", stdin=b"\0".join(os.fsencode(path) for path in touched if (work / path).is_file()), index=index)
+        held = [f"{_mode(old)} {_git(work, 'hash-object', '-w', '--no-filters', '--stdin', stdin=base64.b64decode(old[1])).strip()}\t{path}\0" for path, (old, _) in files.items() if old]
+        _git(work, "update-index", "-z", "--index-info", stdin=os.fsencode("".join(held)), index=index)
         before = _git(work, "write-tree", index=index).strip()
         _git(work, "apply", "--cached", stdin=raw, index=index)
         after = _git(work, "write-tree", index=index).strip()
-    changed = [header.split() for header in _git(work, "diff-tree", "-r", "-z", "--no-renames", before, after).split("\0")[:-1:2]]  # a header, then its path
-    if not changed:
+    changed = _git(work, "diff-tree", "-r", "-z", "--no-renames", before, after).split("\0")
+    if not changed[0]:
         raise Bad("It changes nothing.")
-    if any(mode in ("120000", "160000") for _, mode, *_ in changed):
-        raise Bad("It makes a link.")
-    return Edit(digest_of(raw), {path: reasons[path] for path in paths}, touched)
+    for header, path in zip(changed[::2], changed[1::2]):
+        _, mode, _, blob, _ = header.split()
+        if mode in ("120000", "160000"):
+            raise Bad("It makes a link.")
+        old = files[path][0]
+        new = [] if mode == "000000" else [old[0] if old and _mode(old) == mode else int(mode[-3:], 8), base64.b64encode(os.fsencode(_git(work, "cat-file", "blob", blob))).decode()]
+        files[path] = [old, new]
+    stays = [path for path, (_, new) in files.items() if new]
+    in_way = {found.relative_to(work).as_posix() for path in stays for found in (*(work / path).rglob("*"), *(work / path).parents) if found.is_file()}
+    if in_way := sorted(in_way - (files.keys() - stays)):
+        raise Bad(f"{_named(in_way)} is in the way.")
+    return Edit(digest_of(raw), {path: reasons[path] for path in paths}, files)
 
 
 def asked(engine: Engine, run: Run, step: dict[str, Any]) -> None:
@@ -129,34 +141,91 @@ def _set_aside(engine: Engine, run: Run) -> Path:
     return path.replace(path.with_name(REFUSED_EDIT)) if path.exists() else path.with_name(REFUSED_EDIT)
 
 
-def _put_back(run: Run) -> None:
-    """The files as they were before a write that failed or was cut off."""
-    work = Path(run.worktree)
-    for path, old in run.edit_undo.items() if work.is_dir() else ():
-        file = work / path
-        try:
-            if _linked(work, path):
-                raise Bad("it is a link or sits in a linked folder")
-            if _contents(file) == old:
-                continue
-            file.unlink(missing_ok=True)
-            if old:
-                file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_bytes(base64.b64decode(old[1]))
-                file.chmod(old[0])
-        except (Bad, OSError) as failed:
-            raise Park(f"The diff was only partly applied, and workshop couldn't put {_named([path])} back: {failed}. Clear that, then answer again.") from failed
-    run.edit_undo = {}
-
-
 def _contents(file: Path) -> list[Any]:
     """The mode and the bytes of a file, or nothing where there is none."""
     return [stat.S_IMODE(file.stat().st_mode), base64.b64encode(file.read_bytes()).decode()] if file.is_file() else []
 
 
+def _mode(contents: list[Any]) -> str:
+    return "100755" if contents[0] & stat.S_IXUSR else "100644"
+
+
+def _write(work: Path, files: dict[str, list[list[Any]]], side: int) -> None:
+    """Every file as it was, with 0, or as the diff leaves it, with 1. Safe to run again from any point."""
+    if not work.is_dir():
+        raise Bad("the worktree has gone")
+    for path in files:
+        if _linked(work, path):
+            raise Bad(f"{_named([path])} is a link or sits in a linked folder")
+    for file in (work / path for path, sides in files.items() if not sides[side]):  # first, as a file can take the place of a folder
+        if file.is_file():
+            file.unlink()
+        for folder in file.parents:
+            try:
+                folder.rmdir()
+            except FileNotFoundError:
+                continue
+            except OSError:  # it holds something
+                break
+    for path, sides in files.items():
+        file, want = work / path, sides[side]
+        if want and _contents(file) != want:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.unlink(missing_ok=True)
+            file.write_bytes(base64.b64decode(want[1]))
+            file.chmod(want[0])
+        if _contents(file)[1:] != want[1:]:
+            raise Bad(f"{_named([path])} doesn't hold what was written")
+
+
+def _settle(engine: Engine, run: Run) -> str:
+    """Writes the files of a yes from its record, and returns what the agent is told. Raises Park where they can be neither written nor put back."""
+    record, work = run.edit_write, Path(run.worktree)
+    try:
+        _write(work, record["files"], 1)
+    except (Bad, OSError) as failed:
+        try:
+            if work.is_dir():
+                _write(work, record["files"], 0)
+        except (Bad, OSError) as stuck:
+            raise Park(f"The diff you said yes to is only partly applied, and workshop can neither finish it nor put the files back: {stuck}. Clear that, and it goes on by itself.") from stuck
+        run.edit_digest, run.edit_write, run.edit_told = "", {}, NOT_APPLIED.format(path=_set_aside(engine, run))
+        return f"Nothing was applied: {failed}. {run.edit_told}"
+    if _logged(engine, run) == record["logged"]:
+        if record["hooks"]:
+            engine.store.event(run, "hooks_accepted", hooks=record["hooks"])
+        engine.store.event(run, "protected_edit_applied", step=record["step"], files=record["named"], digest=record["digest"])
+    engine._keep_earlier(engine._edit_file(run))
+    run.hooks_accepted += record["hooks"]
+    run.edit_digest, run.edit_write, run.edit_told = "", {}, APPLIED
+    return APPLIED
+
+
+def _logged(engine: Engine, run: Run) -> int:
+    return sum(event["type"] == "protected_edit_applied" for event in engine.store.events(run))
+
+
+def finish(engine: Engine, run: Run) -> str:
+    """Does what is left of a yes, from its record alone. The record is cleared by the save after the agent hears. Returns why the diff isn't applied, or nothing."""
+    try:
+        told = _settle(engine, run)
+    except Park as stuck:
+        if run.reason != str(stuck):  # said once, however many looks find it so
+            engine._wait(run, str(stuck))
+            engine.save(run)
+        return str(stuck)
+    engine.answer(run, told, who=YES, guided=False, where="with workshop apply-edit")
+    return "" if told == APPLIED else told
+
+
 def leave(engine: Engine, run: Run) -> str:
     """The run moves on with its diff unapplied. Returns what the next agent is told, or nothing where there was no diff."""
-    _put_back(run)
+    if run.edit_write:  # only a run that ends comes here in the middle of a yes
+        try:
+            return _settle(engine, run)
+        except Park as stuck:
+            engine.store.event(run, "check_failed", reason=str(stuck))
+            run.edit_write = {}
     if not run.edit_digest and not engine._edit_file(run).exists():
         return ""
     run.edit_digest, run.edit_told = "", NOT_APPLIED.format(path=_set_aside(engine, run))
@@ -171,11 +240,11 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
         raise KeyError(f"{run.key} has no diff waiting for your yes")
     if digest != run.edit_digest:
         raise KeyError(f"that yes was for another diff, so nothing was applied. Read the one {run.key} waits on")
-    step, work, path = run.current, Path(run.worktree), engine._edit_file(run)
-    _put_back(run)  # a yes that was cut off starts again from the files it found
+    if run.edit_write:
+        return finish(engine, run)
+    step = run.current
     try:
-        raw = path.read_bytes()
-        edit = check(work, raw)
+        edit = check(Path(run.worktree), engine._edit_file(run).read_bytes())
         if edit.digest != digest:
             if engine._ask_file(run).exists():
                 raise Bad(TWO_ASKS)
@@ -183,31 +252,20 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
             _show(engine, run, step, edit)
             engine.save(run)
             return "The diff changed after you saw it, so nothing was applied. Read the new one."
-        hooked = engine._hooks_in_doubt(run)  # asked first, so a yes never covers hooks a script wrote
-        run.edit_undo = {name: _contents(work / name) for name in edit.touched}
-        engine.save(run)  # git writes one file at a time, so a stop partway can be put right
-        _git(work, "apply", stdin=raw)
     except (Bad, OSError) as bad:
         leave(engine, run)
         engine.answer(run, f"Nothing was applied: {bad} {run.edit_told}", who=YES, guided=False, where="with workshop apply-edit")
         return f"Nothing was applied, and the agent was told why: {bad}"
-    engine._keep_earlier(path)
-    run.edit_digest, run.edit_told, run.edit_undo = "", APPLIED, {}
-    added = [] if hooked else _new_hooks(engine, run)
-    run.hooks_accepted += added
-    engine.save(run)  # before the log and the agent hear, so a crash can't ask again for what is in the worktree
-    engine.store.event(run, "protected_edit_applied", step=step["id"], files=list(edit.reasons), digest=digest)
-    if added:
-        engine.store.event(run, "hooks_accepted", hooks=added)
-    engine.answer(run, APPLIED, who=YES, guided=False, where="with workshop apply-edit")
-    return ""
+    hooks = [] if engine._hooks_in_doubt(run) else _new_hooks(edit)  # a yes never covers hooks a script wrote
+    run.edit_write = {"step": step["id"], "digest": digest, "named": list(edit.reasons), "files": edit.files, "hooks": hooks, "logged": _logged(engine, run)}
+    engine.save(run)  # before any file changes, so a stop partway is finished from here
+    return finish(engine, run)
 
 
-def _new_hooks(engine: Engine, run: Run) -> list[str]:
-    try:
-        return list(engine._untrusted_hooks(run))
-    except STOPS:
-        return []  # the guard says why when the next agent starts
+def _new_hooks(edit: Edit) -> list[str]:
+    """The fingerprint of the hooks the diff brings, as `_untrusted_hooks` gives it."""
+    old, new = (hooks_of(base64.b64decode(side[1]).decode(errors="replace")) if side else "" for side in edit.files.get(SHARED_SETTINGS, [[], []]))
+    return [hashlib.sha256(new.encode()).hexdigest()] if new and new != old else []
 
 
 def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable[[Callable[[], Any]], Any]) -> int:

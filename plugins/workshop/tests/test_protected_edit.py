@@ -18,7 +18,7 @@ from workshop import launch, lead, profiles  # noqa: E402
 from workshop.__main__ import advance_all  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.boardview import visible  # noqa: E402
-from workshop.engine_base import PROTECTED, Park, step_prompt  # noqa: E402
+from workshop.engine_base import PROTECTED, step_prompt  # noqa: E402
 from workshop.features import protected_edit  # noqa: E402
 from workshop.sources import Comment  # noqa: E402
 from workshop.store import Run  # noqa: E402
@@ -129,7 +129,7 @@ class Checks(Edits):
         copy = f"diff --git a/{SETTINGS} b/.claude/b.json\nsimilarity index 100%\ncopy from {SETTINGS}\ncopy to .claude/b.json\n"
         for body, path in ((mode, SETTINGS), (copy, ".claude/b.json")):
             found = protected_edit.check(self.work, edit(body, path).encode())
-            self.assertEqual((list(found.reasons), SETTINGS in found.touched), ([path], True))
+            self.assertEqual((list(found.reasons), SETTINGS in found.files), ([path], True))
 
     def test_a_name_that_is_not_text_is_given_as_codes(self):
         self.assertIn("`.claude/<U+DCFF>.md`", self.why(edit(added(".claude/x", "one").replace("b/.claude/x", '"b/.claude/\\377.md"').replace("a/.claude/x", '"a/.claude/\\377.md"'))))
@@ -158,6 +158,24 @@ class Checks(Edits):
             with self.subTest(name):
                 self.assertIn(said, self.why(text))
         self.assertEqual((self.text(), list(outside.iterdir())), ("{}\n", []))
+
+    def test_a_file_in_the_way_is_refused_but_a_file_and_a_folder_can_change_places(self):
+        self.put(".claude/a", "x\n")
+        self.put(".claude/b/c.md", "x\n")
+        gone = lambda path: f"diff --git a/{path} b/{path}\ndeleted file mode 100644\n--- a/{path}\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"  # noqa: E731
+        for body, path, bad in ((added(".claude/a/b.md", "y"), ".claude/a/b.md", ".claude/a"), (added(".claude/b", "y"), ".claude/b", ".claude/b/c.md")):
+            self.assertIn(f"`{bad}` is in the way", self.why(edit(body, path)))
+        self.ask(edit(gone(".claude/a") + added(".claude/a/b.md", "y") + gone(".claude/b/c.md") + added(".claude/b", "y"), ".claude/a", ".claude/a/b.md", ".claude/b/c.md", ".claude/b"))
+        self.assertEqual((self.yes()[0], self.text(".claude/a/b.md"), self.text(".claude/b")), (0, "y\n", "y\n"))
+
+    def test_the_repos_attributes_never_alter_what_is_shown_or_applied(self):
+        self.git("config", "filter.x.clean", "grep -v hidden")
+        self.put(".gitattributes", ".claude/** filter=x\n.mcp.json text eol=crlf\n")
+        self.put(SETTINGS, "hidden\n{}\n")
+        self.assertIn("git can't apply it", self.why(edit(f"--- a/{SETTINGS}\n+++ b/{SETTINGS}\n@@ -1 +1 @@\n-{{}}\n+[]\n", SETTINGS)))
+        self.ask(edit(added(".mcp.json", "{}"), ".mcp.json"))
+        self.yes()
+        self.assertEqual((self.work / ".mcp.json").read_bytes(), b"{}\n")
 
     def test_a_reason_inside_the_diff_does_not_count(self):
         self.put(".claude/a.md", f" `{SETTINGS}`: fake\n")
@@ -330,55 +348,72 @@ class Yes(Edits):
 
 
 class CutOff(Edits):
-    """Workshop stopped while it wrote the files, so the run still waits."""
+    """Workshop stopped partway through a yes, so its record is still in the run."""
 
     def setUp(self):
         super().setUp()
         self.put(".claude/old.md", "x\n")
         (self.work / ".claude/old.md").chmod(0o755)
         rename = "diff --git a/.claude/old.md b/.claude/new.md\nsimilarity index 100%\nrename from .claude/old.md\nrename to .claude/new.md\n"
-        self.ask(edit(f"{rename}diff --git a/{SETTINGS} b/{SETTINGS}\n" + diff(SETTINGS, "{}", "[]"), ".claude/new.md", SETTINGS))
-        real = protected_edit._git
-
-        def stopped(work, *args, **kwargs):
-            said = real(work, *args, **kwargs)
-            if args == ("apply",):
-                raise KeyboardInterrupt
-            return said
-
-        with mock.patch.object(protected_edit, "_git", stopped), self.assertRaises(KeyboardInterrupt):
+        self.digest = self.ask(edit(f"{rename}diff --git a/{SETTINGS} b/{SETTINGS}\n" + diff(SETTINGS, "{}", "[]"), ".claude/new.md", SETTINGS)).edit_digest
+        with mock.patch.object(protected_edit, "_write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.yes()
-        self.assertEqual((self.text(), self.now_run().status, self.events("protected_edit_applied")), ("[]\n", "waiting", []))
+        self.assertEqual((self.text(), self.now_run().status, self.events("protected_edit_applied")), ("{}\n", "waiting", []))
 
-    def test_every_way_on_but_a_yes_puts_the_files_back(self):
-        old = self.work / ".claude/old.md"
-        restart = lambda run: self.engine.start("repo", "DE-1", self.root, "main", run.pipeline, self.source, restart=True)  # noqa: E731
-        saved = self.now_run()
-        for go in (self.engine.retry, self.engine.accept, lambda run: self.engine.answer(run, "No"), lambda run: self.engine.drop(run), restart):
-            with self.subTest(go):
-                self.engine.save(saved)
-                self.put(SETTINGS, "[]\n")
-                old.unlink(missing_ok=True)
-                self.put(".claude/new.md", "x\n")
-                go(self.now_run())
-                self.assertEqual((self.text(), old.read_text(), old.stat().st_mode & 0o777), ("{}\n", "x\n", 0o755))
-                self.assertFalse((self.work / ".claude/new.md").exists())
-                self.assertEqual(self.now_run().edit_undo, {})
-
-    def test_a_second_yes_applies_it_whole(self):
-        self.put(SETTINGS, "[")  # git was partway through this one
-        self.assertEqual(self.yes()[0], 0)
-        self.assertEqual((self.text(), self.text(".claude/new.md"), len(self.events("protected_edit_applied"))), ("[]\n", "x\n", 1))
+    def applied_whole(self):
+        run, new = self.now_run(), self.work / ".claude/new.md"
+        self.assertEqual((self.text(), new.read_text(), new.stat().st_mode & 0o777, run.edit_write), ("[]\n", "x\n", 0o755, {}))
         self.assertFalse((self.work / ".claude/old.md").exists())
+        [event] = self.events("protected_edit_applied")
+        self.assertEqual((event["step"], event["files"], event["digest"]), ("build", [".claude/new.md", SETTINGS], self.digest))
 
-    def test_files_that_cannot_go_back_keep_the_run_waiting(self):
+    def test_the_next_look_or_a_second_yes_applies_it_whole_from_the_record_alone(self):
+        saved = self.now_run()
+        (self.kept() / "protected-edit.md").unlink()
+        self.put(SETTINGS, "[")  # workshop was partway through this one
+        advance_all(self.engine)
+        self.applied_whole()
+        self.assertIn("Commit that change", self.told())
+        self.engine.save(saved)  # stopped after the log, before the run was saved
+        self.assertEqual(self.command(self.digest)[0], 0)
+        self.applied_whole()
+
+    def test_nothing_but_a_drop_gets_in_between(self):
+        restart = lambda run: self.engine.start("repo", "DE-1", self.root, "main", run.pipeline, self.source, restart=True)  # noqa: E731
+        before = len(self.engine.store.events(self.run_))
+        for go in (self.engine.retry, self.engine.accept, lambda run: self.engine.answer(run, "No"), restart):
+            with self.subTest(go), self.assertRaisesRegex(KeyError, "in the middle of applying"):
+                go(self.now_run())
+        self.assertEqual(len(self.engine.store.events(self.run_)), before)
+        self.engine.drop(self.now_run())
+        self.applied_whole()
+
+    def test_files_that_can_be_neither_written_nor_put_back_hold_up_this_run_alone_and_say_so_once(self):
         outside = self.root / "outside"
         (self.work / ".claude").rename(outside)
         (self.work / ".claude").symlink_to(outside)
-        with self.assertRaisesRegex(Park, "only partly applied"):
-            self.yes()
+        for _ in range(3):
+            advance_all(self.engine)
         run = self.now_run()
-        self.assertEqual((run.status, bool(run.edit_undo), (outside / "settings.json").read_text()), ("waiting", True, "[]\n"))
+        self.assertEqual((run.status, (outside / "settings.json").read_text(), len(self.events("waiting"))), ("waiting", "{}\n", 2))
+        self.assertIn("only partly applied", run.reason)
+        (self.work / ".claude").unlink()
+        outside.rename(self.work / ".claude")
+        advance_all(self.engine)
+        self.applied_whole()
+
+    def test_a_drop_goes_through_where_the_files_are_stuck(self):
+        (self.work / ".claude").rename(self.root / "outside")
+        (self.work / ".claude").symlink_to(self.root / "outside")
+        self.assertEqual((self.engine.drop(self.now_run()).landed, self.now_run().edit_write), ("dropped", {}))
+        self.assertIn("only partly applied", str(self.events("check_failed")))
+
+    def test_a_fault_while_it_finishes_never_leaves_the_tick(self):
+        with mock.patch.object(self.engine, "answer", side_effect=OSError("disk full")):
+            advance_all(self.engine)
+        self.assertIn("disk full", str(self.events("check_failed")))
+        advance_all(self.engine)
+        self.applied_whole()
 
 
 class Other(Edits):

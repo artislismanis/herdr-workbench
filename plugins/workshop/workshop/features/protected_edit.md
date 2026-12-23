@@ -25,19 +25,23 @@ Your yes is for the diff you saw. At the stop, workshop keeps a hash of `protect
 
 Workshop also checks the fit again before it applies the diff. A diff that fails goes back to the agent with the reason.
 
-### Workshop puts the files back after a failed write
+### Workshop finishes a yes after a stop
 
-Git writes one file at a time, and a write can fail or stop partway. Workshop keeps the old files in its record of the run before it writes.
+Before a file changes, workshop saves what it needs in its record of the run. That is each file, before and after, and the hooks in the diff. It then works from that record alone.
 
-- Where a write fails, workshop puts them back and the agent gets the reason.
-- If workshop stops partway, the run still waits for you. Type `apply` again to apply the whole diff. A note, `retry`, `pass` or a drop puts the old files back.
-- Where a file can't go back, the run waits. The error has the path. Clear the cause, then answer again.
+- If workshop stops partway, the next tick finishes the job. Type `apply` again to finish it at once.
+- Until then the run takes no note, `retry`, `pass` or restart. A drop finishes the job first.
+- Where a write fails, workshop puts the old files back. The agent gets the reason.
+- Where the old files can't go back, this run waits. Your other runs go on. The reason has the path. Clear the cause, and the next tick finishes the job.
+- You can drop a run that waits like this. Its files stay partly changed, and the log has the reason.
 
-### Your git config can't change the diff
+### Your git setup can't change the diff
 
-Workshop turns off settings such as `apply.whitespace` when it applies the diff.
+A git filter or attribute can change a file as git reads or writes it. An agent can set one. Workshop works out the new bytes in an index of its own, with no filter. It writes those bytes itself, then checks that each file holds them.
 
-Workshop asks git for the names of the files twice. The second time, the diff is reversed. That gives the old name of a rename or a copy.
+Workshop also turns off settings such as `apply.whitespace`.
+
+Workshop asks git for the names of the files twice. The second time, it reverses the diff. That gives the old name of a rename or a copy.
 
 ### The format of the diff
 
@@ -60,6 +64,7 @@ Workshop checks it with git and asks no model. A bad diff changes nothing and go
 - It touches a file that isn't protected. Both names of a rename or a copy count.
 - It makes a link, or goes through a linked folder.
 - It holds binary content, changes nothing or doesn't fit.
+- Another file is in the way of a new one.
 - A file has no reason, or the agent left an `ask.md` too.
 - The step is a read-only one.
 
