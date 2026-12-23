@@ -22,7 +22,7 @@ from workshop import risk  # noqa: E402
 from workshop.__main__ import bad_commands, bad_liveness, bad_watch, flaky_for, locked, main, qa_minutes_for, repo_of, review_settings, waited  # noqa: E402
 from workshop.engine import Park  # noqa: E402
 from workshop.engine_base import Outlet  # noqa: E402
-from workshop.launch import adrs_for, budget_for, needs_labels_for, risk_for  # noqa: E402
+from workshop.launch import adrs_for, budget_for, needs_labels_for, risk_for, running  # noqa: E402
 from workshop.pipeline import PipelineError, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import MarkdownSource, PrepareSource, Ticket  # noqa: E402
@@ -344,7 +344,7 @@ class Preparing(unittest.TestCase):
 
     def test_preparing_never_takes_a_delivery_slot(self):
         self.engine.store.all.return_value = [mock.Mock(status="running", preparing=True), mock.Mock(status="running", preparing=False, wake_at=0.0, queued_at=0.0, your_turn=False)]
-        self.assertEqual(len(cli.running(self.engine)), 1)
+        self.assertEqual(len(running(self.engine)), 1)
 
     def test_a_ticket_being_prepared_isnt_started(self):
         self.engine.store.exists.return_value = True

@@ -417,7 +417,7 @@ def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callab
     return 0
 
 
-COMMANDS = {"apply-edit": Command("apply-edit <[repo/]key> [<digest>]", 1, command)}
+COMMANDS = {"apply-edit": Command("apply-edit <[repo/]key> [<digest>]", 1, command, names_run=True)}
 EVENTS = {
     "protected_edit_applied": Event(
         "2026-12-23",

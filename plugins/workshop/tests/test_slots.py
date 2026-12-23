@@ -18,6 +18,7 @@ from test_engine import FakeTools
 from workshop import __main__ as cli
 from workshop.backlog import poll
 from workshop.features import slots
+from workshop.features.status import show_status
 from workshop.launch import bad_queue, no_room, running
 from workshop.shell import ToolError
 from workshop.sources import Item
@@ -126,7 +127,7 @@ class Slots(unittest.TestCase):
             self.assertEqual(self.start(), [])
             out = io.StringIO()
             with cli_patch("state_root", return_value=self.store.root), mock.patch.object(cli.lead, "pending", return_value=[]), mock.patch.object(cli.reconcile, "pending", return_value=[]), mock.patch.object(cli.followups, "waiting", return_value=[]), contextlib.redirect_stdout(out):
-                cli.show_status(self.engine, self.cfg)
+                show_status(self.engine, self.cfg)
         self.assertEqual(out.getvalue().count("held     new tickets: The load on this machine is 14.5, above max_load of 14."), 1)
 
     def test_max_load_must_be_a_whole_number(self):

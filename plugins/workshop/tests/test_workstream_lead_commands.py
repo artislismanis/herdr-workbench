@@ -19,7 +19,8 @@ SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]
 MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
 
 REFUSED = ("follow-up", "tick", "advance", "reset-auto", "ci", "size", "sample", "refresh", "doctor", "lead", "pr-context", "open-board", "session-token")
-RUN = ("status", "needs-you", "explain", "list", "answers", "stats", "board", "acting-guard", "help", "events")
+RUN = ("needs-you", "explain", "list", "answers", "board", "acting-guard", "help", "events")
+RUN_FROM_FEATURES = ("status", "stats")  # test_acting_commands.py holds every feature command to a mark or a rule
 
 
 class Commands(unittest.TestCase):
@@ -41,7 +42,7 @@ class Commands(unittest.TestCase):
 
     def test_the_reads_still_run(self):
         for deny in self.denies:
-            self.assertEqual([c for c in RUN if refused(deny, "Bash", f"workshop {c}")], [])
+            self.assertEqual([c for c in RUN + RUN_FROM_FEATURES if refused(deny, "Bash", f"workshop {c}")], [])
 
 
 if __name__ == "__main__":

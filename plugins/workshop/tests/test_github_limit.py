@@ -15,13 +15,13 @@ import test_engine_planning
 import test_land
 from fakes import Case, to_draft
 from test_github_limit_parks import GH
-from workshop import __main__ as cli
 from workshop import shell, sources
 from workshop.board import Board
 from workshop.engine_base import MOVED
 from workshop.engine_keeping import UPDATES
 from workshop.features import note
 from workshop.features.github_limit import Meter, clock_time
+from workshop.features.status import show_status
 from workshop.merging import finish_merges
 from workshop.pipeline import load
 from workshop.sources import Ticket
@@ -151,9 +151,9 @@ class Waits(FakeGitHub, Case):
         run = self.start()
         said, listed = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(said):
-            cli.show_status(self.engine, {"repos": {}})
+            show_status(self.engine, {"repos": {}})
         with contextlib.redirect_stdout(listed):
-            cli.show_status(self.engine, {"repos": {}}, True)
+            show_status(self.engine, {"repos": {}}, True)
         self.assertIn(run.held, said.getvalue())
         self.assertIn("GitHub's hourly limit holds it, until ", run.held)
         self.assertEqual(json.loads(listed.getvalue())["runs"][0]["held"], run.held)
@@ -226,7 +226,7 @@ class TickWithNoCommandLine(FakeGitHub, Case):
             self.held_tick()
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
-            cli.show_status(self.engine, {"repos": {}})
+            show_status(self.engine, {"repos": {}})
         self.assertIn(f"GitHub's hourly limit holds it, until {clock_time(RESET)} at the latest.", said.getvalue())
         self.assertEqual(self.engine.store.load(run.repo, run.key).github_until, RESET)
 

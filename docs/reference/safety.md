@@ -47,7 +47,7 @@ The acting guard splits a command at `&&`, `||`, `&`, `|`, `;`, `(`, `)` and new
 
 A run agent is also refused each command from a [feature file](commands.md#feature-files) that lacks `reads=True`. A broken feature file stops all those commands from running, whatever its import raises. The guard then adds no rule for them, as failing there would block every Bash call that names `workshop`.
 
-The deny list of a [second check](../../plugins/workshop/workshop/features/second_check.md) also covers `git push` and `gh` writes. That holds behind `env`, `sh -c`, `bash -c`, `bash -lc` and `zsh -c` too. Behind those, every `gh api` is refused, reads too. A workstream lead has the same rules. Where `read_only_token_file` is set, the checker gets that token, as each read-only step does.
+The deny list of a [second check](../../plugins/workshop/workshop/features/second_check.md) also covers `git push` and `gh` writes. Behind `env`, `sh -c`, `bash -c`, `bash -lc`, `zsh -c` and `workshop suite`, all of `gh` is refused, reads too. `git push` is refused there as well. A workstream lead has the same rules, but `git push` behind `workshop suite` gets past them. Where `read_only_token_file` is set, the checker gets that token, as each read-only step does.
 
 Deny rules keep other agents from writing the report of a check. Workshop also [refuses a changed or swapped report](../../plugins/workshop/workshop/features/second_check.md#workshop-refuses-a-changed-or-swapped-report). [What gets past](../../plugins/workshop/workshop/features/second_check.md#what-gets-past) lists the gaps.
 
