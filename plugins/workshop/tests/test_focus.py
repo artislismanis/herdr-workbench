@@ -14,21 +14,24 @@ from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
+from functools import partial
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_lead_never_builds import section  # noqa: E402
-from workshop import features  # noqa: E402
+from workshop import features, tools  # noqa: E402
+from test_own_folders import refused  # noqa: E402
+from workshop.engine import Engine  # noqa: E402
 from workshop.features import focus  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import SNAPSHOT, Run, Store  # noqa: E402
-from workshop.tools import lead_brief  # noqa: E402
+from workshop.tools import agent_settings, lead_brief  # noqa: E402
 
 PLUGIN = Path(__file__).resolve().parents[1]
 NOW = 1_800_000_000.0
 PR = "https://github.com/o/r/pull/7"
-STEPS = [{"id": "tasks", "kind": "agent", "read_only": True}, {"id": "approve", "kind": "gate"}, {"id": "implement", "kind": "agent"}, {"id": "ci", "kind": "ci"}, {"id": "talk", "kind": "agent", "interactive": True}]
+STEPS = [{"id": "tasks", "kind": "agent", "read_only": True}, {"id": "approve", "kind": "gate"}, {"id": "implement", "kind": "agent"}, {"id": "ci", "kind": "ci"}, {"id": "talk", "kind": "agent", "interactive": True}, {"id": "security", "kind": "agent", "prompt": "security.md", "verdict": ["PASS", "CHANGES_NEEDED"]}]
 TASKS, GATE, IMPLEMENT, CI, TALK = range(5)
 
 
@@ -52,8 +55,9 @@ class World(unittest.TestCase):
         self.store = Store(self.root / "state")
         self.health = {"state": "OPEN", "mergeable": "MERGEABLE", "head": "abc", "checks": [{"name": "test", "state": "SUCCESS"}]}
         self.base, self.done_at, self.missing, self.load = [], ago(30), [], 0.0
-        tools = SimpleNamespace(health=lambda url: dict(self.health), commit_checks=lambda slug, ref: self.base, checks_done=lambda url: self.done_at)
-        self.engine = SimpleNamespace(store=self.store, tools=tools, clock=lambda: NOW)
+        fake = SimpleNamespace(health=lambda url: dict(self.health), commit_checks=lambda slug, ref: self.base, checks_done=lambda url: self.done_at)
+        self.engine = SimpleNamespace(store=self.store, tools=fake, clock=lambda: NOW, _numbered=partial(Engine._numbered, None))
+        self.engine._report = partial(Engine._report, self.engine)
         self.cfg = {"max_active": 2, "repos": {"r": {"path": str(self.root / "repo"), "needs_labels": False}}}
         for patch in (
             mock.patch.object(focus, "github_repo", lambda path: "o/r"),
@@ -125,6 +129,21 @@ class World(unittest.TestCase):
         return self.run_(**fields)
 
 
+def reviewed(w, *reports, **fields):
+    """A run that security sent back, with these reports, the earlier rounds first."""
+    files = w.store.files(w.run_(**fields))
+    for n, text in enumerate(reports, 1):
+        files.joinpath("security.md" if n == len(reports) else f"security-{n}.md").write_text(text)
+    w.sent_back(1, by="security")
+
+
+def snoozed(w, entry):
+    w.poll(prs=[{"url": PR, "state": "open", "head": "abc"}])
+    w.run_(status="parked", pr=PR, reason="why")
+    w.event("parked", 11)
+    w.store.write("snoozed.json", {PR: entry})
+
+
 def quiet(w, minutes, helper=None):
     run = w.run_(worktree=str(w.root / "work"), started_at=ago(60), pane="1-2")
     w.log(run, minutes)
@@ -183,6 +202,8 @@ CASES = {
             lambda w: (w.run_(status="parked", on_data=True), w.event("parked", 11)),
             lambda w: (w.run_(status="parked"), w.event("parked", 11), w.store.write("settled.json", {"r/1": NOW})),
             lambda w: (w.run_(status="parked"), w.event("parked", 11), w.store.write("snoozed.json", {"r/1": {"until": NOW + 60}})),
+            lambda w: snoozed(w, {"until": NOW + 60, "change": ""}),
+            lambda w: snoozed(w, {"until": 0, "change": "open|abc|parked|implement|why"}),
         ],
     ),
     "quiet": (
@@ -199,10 +220,12 @@ CASES = {
     "small_diff": ([lambda w: w.diff(3), lambda w: w.diff(0)], [lambda w: w.diff(21), lambda w: w.diff(0, commit=False)]),
     "send_backs": ([lambda w: (w.run_(), w.sent_back(2))], [lambda w: (w.run_(), w.sent_back(1)), lambda w: (w.run_(begun=ago(2)), w.sent_back(2, minutes=5))]),
     "growing": (
-        [lambda w: (w.store.files(w.run_()).joinpath("ai-review.md").write_text(report(6)), w.sent_back(1))],
+        [lambda w: reviewed(w, report(6)), lambda w: reviewed(w, report(6), "half written", step=5)],
         [
-            lambda w: (w.store.files(w.run_()).joinpath("ai-review.md").write_text(report(5)), w.sent_back(1)),
-            lambda w: (w.store.files(w.run_()).joinpath("ai-review.md").write_text(report(6)), w.sent_back(1), w.event("intervened", 1, what="answer", step="implement")),
+            lambda w: reviewed(w, report(5)),
+            lambda w: reviewed(w, report(6), report(0)),
+            lambda w: (reviewed(w, report(6)), w.event("intervened", 1, what="answer", step="implement")),
+            lambda w: (w.run_(), w.sent_back(1, by="qa")),
         ],
     ),
     "rework": ([lambda w: w.sent_back(7)], [lambda w: w.sent_back(6), lambda w: w.sent_back(7, minutes=61)]),
@@ -212,11 +235,12 @@ CASES = {
     ),
     "cap": ([lambda w: [w.run_(key) for key in "123"]], [lambda w: [w.run_(key) for key in "12"]]),
     "load_high": ([lambda w: setattr(w, "load", 8.5)], [lambda w: setattr(w, "load", 8.0)]),
-    "early": ([review_running], [passed]),
+    "early": ([review_running, lambda w: (passed(w), w.pr_run(status="running", step=IMPLEMENT))], [passed, lambda w: (passed(w), w.pr_run(status="running"))]),
     "ready": (
         [passed],
         [
             review_running,
+            lambda w: (passed(w), w.pr_run(status="running", step=IMPLEMENT)),
             lambda w: passed(w, verdict="CHANGES_NEEDED"),
             lambda w: passed(w, head="old"),
             lambda w: (passed(w), w.verdict(8, "CHANGES_NEEDED")),
@@ -298,6 +322,14 @@ class Command(World):
             with self.subTest(argv), self.assertRaises(ToolError):
                 self.printed(*argv)
 
+    def test_a_report_that_cannot_be_read_is_said_to_be_unread(self):
+        for reports in (("no findings section",), ()):
+            with self.subTest(reports):
+                self.doCleanups()
+                self.setUp()
+                reviewed(self, *reports)
+                self.assertEqual([line["unread"] for line in self.lines() if line["check"] == "growing"], [True])
+
     def test_each_outside_read_that_fails_says_so_and_the_rest_still_print(self):
         def fail(*a, **_):
             raise ToolError("no answer")
@@ -331,6 +363,23 @@ class Command(World):
                 unread = [line for line in lines if line["unread"] and line["check"] == check]
                 self.assertTrue(unread and unread[0]["text"].startswith("Can't tell"), lines)
                 self.assertTrue(check == "not_installed" or any(line["check"] == "not_installed" for line in lines))
+
+
+class Who(unittest.TestCase):
+    def test_a_workstream_lead_may_read_and_not_set_the_top_item(self):
+        deny = agent_settings(acting=False, changes_nothing=True)["permissions"]["deny"]
+        for command in ("workshop focus", "workshop focus --json"):
+            self.assertEqual(refused(deny, "Bash", command), [], command)
+        for command in ("workshop focus --top r/5", "workshop focus --json --top r/5"):
+            self.assertTrue(refused(deny, "Bash", command), command)
+
+
+class ChecksDone(unittest.TestCase):
+    def test_it_takes_the_latest_time_of_a_check_run_or_a_status(self):
+        cases = (([{"completedAt": "2026-01-01T00:00:00Z"}, {"startedAt": "2026-01-01T00:01:00Z"}], 1_767_225_660.0), ([{"completedAt": None}], 0.0), ([], 0.0), (None, 0.0))
+        for checks, wanted in cases:
+            with self.subTest(checks=checks), mock.patch.object(tools, "run_json", return_value={"statusCheckRollup": checks}):
+                self.assertEqual(tools.Tools().checks_done(PR), wanted)
 
 
 class Settings(unittest.TestCase):

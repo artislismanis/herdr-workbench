@@ -26,7 +26,7 @@ A line that starts `Can't tell` means a read failed, so treat it as unchecked, n
 | `cap` | More runs are going than `max_active` | Start nothing |
 | `load_high` | Load is over the number of cores | Start nothing |
 | `early` | A pull request has a pass while another review or fix of it runs | Wait |
-| `ready` | An independent review passed this very commit, and checks have been green past `ready` | `workshop merge` |
+| `ready` | An independent review passed the commit at its head, and checks have been green past `ready` | `workshop merge` |
 | `not_installed` | Merged commits of workshop aren't installed | `workshop update` |
 | `old_plugins` | A plugin from a repo in your config has a newer version | `claude plugin update` |
 | `unlabelled` | A queued ticket lacks a size or risk label | Add them |

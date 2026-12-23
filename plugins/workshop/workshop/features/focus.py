@@ -4,6 +4,7 @@ import json
 import os
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import suppress
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from ..backlog import github_repo
 from ..basewatch import BASE_RED
 from ..boardview import change_of
 from ..engine import Engine
-from ..engine_base import STOPS, bare, ci_state, delivers, files_of, sharing
+from ..engine_base import STOPS, _sorts_findings, bare, ci_state, delivers, files_of, sharing
 from ..launch import being_prepared, prepare_source, running
 from ..pipeline import whole
 from ..review import findings
@@ -129,7 +130,8 @@ class Look:
         return stamp(latest["at"]) if latest and (latest["verdict"], latest["head"]) == ("PASS", head) else 0.0
 
     def checking(self, url: str) -> bool:
-        return any(run.status == "running" and (run.independent or run.reviewing or run.replying or run.fixing or run.resolving) for run in self.on(url))
+        """Whether a review or a fix of the PR still runs, the run's own rework among them."""
+        return any(run.status == "running" and (run.independent or run.reviewing or run.replying or run.fixing or run.resolving or delivers(run) and step_of(run)["kind"] not in ("ci", "copilot")) for run in self.on(url))
 
 
 def top_of(look: Look) -> tuple[str, Run | None, int | None]:
@@ -155,17 +157,28 @@ def top(look: Look) -> Iterator[str]:
 
 
 def red_base(look: Look) -> Iterator[str]:
-    for name, slug in look.slugs.items():
-        base = look.cfg["repos"][name].get("base", "main")
-        if red := sorted({c["name"] for c in look.engine.tools.commit_checks(slug, base) if c["state"] in BASE_RED}):
+    bases = {name: look.cfg["repos"][name].get("base", "main") for name in look.slugs}
+    reads = {name: look.pool.submit(look.engine.tools.commit_checks, look.slugs[name], base) for name, base in bases.items()}
+    for name, base in bases.items():
+        if red := sorted({c["name"] for c in reads[name].result() if c["state"] in BASE_RED}):
             yield f"{name}: `{base}` is red: {', '.join(red)}"
+
+
+def snoozed(look: Look, run: Run, held: dict[str, dict[str, Any]]) -> bool:
+    """The board snoozes a run with a PR under the PR's URL, and any other under its own name."""
+    if (key := ref(run)) in held and asleep(held[key], change_of(run), look.now):
+        return True
+    if run.pr not in held:
+        return False
+    pr = next((item for item in look.snapshot.get("prs", {}).get("items", []) if item["url"] == run.pr), {})
+    return asleep(held[run.pr], f"{pr.get('state')}|{pr.get('head')}|{change_of(run)}", look.now)
 
 
 def stopped(look: Look) -> Iterator[str]:
     hold = load(look.engine.store)
     for run in look.runs:
         key = ref(run)
-        if run.status != "parked" or run.landed or run.on_data or key in hold.settled or key in hold.snoozed and asleep(hold.snoozed[key], change_of(run), look.now):
+        if run.status != "parked" or run.landed or run.on_data or key in hold.settled or snoozed(look, run, hold.snoozed):
             continue
         since = max((stamp(e["at"]) for e in look.of(run, "parked")), default=run.begun)
         if minutes := look.past(since, "stopped"):
@@ -236,17 +249,25 @@ def send_backs(look: Look) -> Iterator[str]:
 
 
 def growing(look: Look) -> Iterator[str]:
+    unread = []
     for run in look.runs:
         if run.landed or not (sent := look.of(run, "sent_back")):
             continue
-        by, at, files = sent[-1]["by"], sent[-1]["at"], look.engine.store.files(run)
-        reports = [path for name in (by, f"{by}-re-review", by.replace("-review", "-re-review")) if (path := files / f"{name}.md").exists()]
-        if not reports or any(e["what"] in STEERS and e["at"] >= at for e in look.of(run, "intervened")):
+        by, at = sent[-1]["by"], sent[-1]["at"]
+        step = next((s for s in run.pipeline["steps"] if s["id"] == by), None)
+        if not (step and _sorts_findings(step)) or any(e["what"] in STEERS and e["at"] >= at for e in look.of(run, "intervened")):
             continue
-        report = max(reports, key=lambda path: path.stat().st_mtime).read_text(encoding="utf-8", errors="replace")
-        count = sum(f["kind"] in ("blocking", "needs you") for f in findings(report) or [])
-        if count >= max(look.limits["growing"], 1):
+        report = look.engine._report(run, step)
+        earlier = look.engine._numbered(report)
+        if earlier and (step_of(run)["id"] == by or not report.exists()):  # a new round is writing over it
+            report = earlier[max(earlier)]
+        found = findings(report.read_text(encoding="utf-8", errors="replace")) if report.exists() else None
+        if found is None:
+            unread.append(f"{ref(run)}, as {report.name} has no findings to read")
+        elif (count := sum(f["kind"] in ("blocking", "needs you") for f in found)) >= max(look.limits["growing"], 1):
             yield f"{ref(run)}: {by} sent it back with {count} blocking faults. Change the design, don't patch each one"
+    if unread:
+        raise ToolError("; ".join(unread))
 
 
 def rework(look: Look) -> Iterator[str]:
@@ -369,6 +390,9 @@ def report(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
     # A pool of its own for PR reads, as checks waiting on them would fill a shared one.
     with ThreadPoolExecutor(8) as reads, ThreadPoolExecutor(len(CHECKS)) as checks:
         look = Look(engine, cfg, reads)
+        for shared in ("runs", "going", "events", "snapshot", "slugs"):  # once, not once in each thread that asks first
+            with suppress(*STOPS):  # each check that asks for it reads again, and says it can't tell
+                getattr(look, shared)
         lines = [line for found in checks.map(lambda pair: one(look, *pair), CHECKS) for line in found]
         try:
             item, run, minutes = top_of(look)
