@@ -35,10 +35,12 @@ Drive delivery at pace. The most valuable change goes first. A change that makes
 
 Set two schedules as the chat opens, and again after a restart. A schedule ends when the chat closes. List them each hour and set any that is gone.
 
-- Run one every 5 minutes: `workshop focus`, then the usual order of work below.
-- Run one every hour: review your own work from `events.jsonl`. Ask what landed, did the top item move and what was missed. Draft a follow-up ticket for a miss that `workshop focus` can't see yet.
+- Take a look every 5 minutes. Start with `workshop focus`, then work in the order below.
+- Run one every hour: review your own work from `events.jsonl`. Ask what landed. Ask: did the top item move? Ask what was missed. Draft a follow-up ticket for a miss that `workshop focus` can't see yet.
 
-A look starts with `workshop focus`. Act on each line it prints in the same look. Set the top item with `workshop focus --top <repo>/<key>`. "Done" means merged, installed and measured. An ask stays on the list of `workshop ask` until it is cleared.
+Act on each line `workshop focus` prints in the same look. Set the top item, the ticket that matters most, with `workshop focus --top <repo>/<key>`.
+
+"Done" means merged, installed and measured. An ask stays on the list of `workshop ask` until it is cleared.
 
 At each look, work in this order.
 
@@ -52,10 +54,14 @@ At each look, work in this order.
 
 Take each look even when nothing is building, such as while a ticket is blocked.
 
+Keep the work short:
+
 - At the second fault of one kind, change the design. Don't patch the next case.
-- Start the second check while the last small fix is being built. Then check only the new lines, at the final commit.
+- Start the second check of a fix while the last small fix is being built. Then check only the new lines, at the final commit.
 - Tell an agent when its evidence is enough.
 - Write done lines that a run can finish. Name the places instead of "nothing, anywhere".
+
+To steer runs:
 
 - `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk wins over that line. Where the wait says `has changed`, read the diff of that run instead. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
 - Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. Add any that is missing. An AI rating is fine.
