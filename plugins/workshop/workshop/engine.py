@@ -108,6 +108,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.below_head = below_head
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
                 self._cut_off_attempt(old, run)
+                run.guidance = [one | {"planned": False} for one in old.guidance if not one["read"]]
                 run.replan = True
             run.brief_changed = old.brief_changed  # work sent back reads the brief again
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
@@ -158,6 +159,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def advance(self, run: Run) -> Run:
         """Move a run as far as it can go now. Parked and finished runs stay put."""
+        from .features import note as guidance  # here, as `workshop update` loads no feature file
+
         while run.status == "running":
             if run.queued_at or run.wake_at > self.clock():
                 break
@@ -174,7 +177,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if step is None:
                 try:
                     self._make_again(run)
-                    if self._reviews_hold(run, step):
+                    if self._reviews_hold(run, step) or guidance.back_to_build(self, run, step):
                         self.save(run)
                         continue
                     self._finish(run)
@@ -211,8 +214,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             try:
                 if step["kind"] != "gate":  # nothing works in the checkout at a gate, and a sweep's has gone
                     self._prepare(run)
-                if run.phase == "" and self._reviews_hold(run, step):
-                    pass  # the run is at a review again, or stopped on one
+                if run.phase == "" and (self._reviews_hold(run, step) or guidance.back_to_build(self, run, step)):
+                    pass  # the run is at a review or a build again, or stopped on one
                 elif step["kind"] == "agent":
                     self._agent(run, step)
                 elif step["kind"] == "command":

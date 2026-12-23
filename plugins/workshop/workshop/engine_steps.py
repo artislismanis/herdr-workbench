@@ -348,6 +348,8 @@ class Steps:
         ) if line)
 
     def _agent(self, run: Run, step: dict[str, Any]) -> None:
+        from .features import note as guidance  # here, as `workshop update` loads no feature file
+
         if run.phase == "finished":  # the agent is done and you said yes: only the write to the ticket is left
             self._agent_finished(run, step)
             return
@@ -387,6 +389,7 @@ class Steps:
             if self.clock() - run.started_at > limit:
                 raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
             if said == "working":  # one waiting on its own background work holds still by design
+                guidance.deliver(self, run, step)
                 self._quiet(run, agent)
                 self._stall(run, step)
             self._wrap_up(run, step, agent, said, seen)
@@ -795,6 +798,8 @@ class Steps:
         return run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
+        from .features import note as guidance  # here, as `workshop update` loads no feature file
+
         work = Path(run.worktree)
         # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
         gone, status = False, ""
@@ -954,6 +959,7 @@ class Steps:
         skill = first if SKILL_LINE.fullmatch(first) else ""
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
+        guidance.got(run, step, text)
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running", usage=self.throttle.snapshot())
 
@@ -1092,6 +1098,8 @@ class Steps:
         return self.tools.changes(work) != run.baseline
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
+        from .features import note as guidance  # here, as `workshop update` loads no feature file
+
         self._log_spent(run, step)
         run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
         if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}) and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
@@ -1142,6 +1150,7 @@ class Steps:
             if told := self._feature_hook(run, name, "turn_ended", partial(module.turn_ended, self, run, step)):
                 run.started_at = self.clock()
                 self.tools.prompt(run.step_agent or run.agent, told)
+                guidance.got(run, step, told)
                 return
         wrong, told, _ = self._left_problems(run, step)
         if wrong and not run.loops.get(f"{step['id']}~"):

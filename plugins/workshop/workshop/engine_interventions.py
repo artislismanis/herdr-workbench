@@ -147,9 +147,9 @@ class Interventions:
                 report.with_suffix(suffix).unlink(missing_ok=True)
         hidden.set_aside(files / hidden.FOLDER)
 
-    def _retire_agent(self, run: Run) -> None:
-        """Closes the run's own agent where it's mid-turn, so it can't write into the next attempt. The next prompt starts a new one."""
-        if run.pane and run.worktree and Path(run.worktree).is_dir() and self.tools.pane_agent_active(run.pane):
+    def _retire_agent(self, run: Run, always: bool = False) -> None:
+        """Closes the run's own agent where it's mid-turn, or `always`, so it can't write into the next attempt. The next prompt starts a new one."""
+        if run.pane and run.worktree and Path(run.worktree).is_dir() and (always or self.tools.pane_agent_active(run.pane)):
             old, run.pane = run.pane, self.tools.split(run.pane, Path(run.worktree))  # the new pane first, as the last pane closing takes the workspace
             self.tools.close_pane(old)
 
@@ -493,7 +493,7 @@ class Interventions:
         self.save(run)
         return self.advance(run)
 
-    def _send_back(self, run: Run, note: str, to: str, stopped: bool = False, accept_hooks: bool = False, prompt: str = "", what: str = "retry") -> Run:
+    def _send_back(self, run: Run, note: str, to: str, stopped: bool = False, accept_hooks: bool = False, prompt: str = "", what: str = "retry", go: bool = True) -> Run:
         """A rejection to a step you chose, at a gate or in self-review, or a retry of a stopped run to an earlier step. What the steps after it wrote is set aside, so nothing takes it as current."""
         gate = None if stopped or self.delivered(run) else self._at_gate(run)
         if gate and gate.get("proposals"):
@@ -565,6 +565,8 @@ class Interventions:
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
         run.sent_to(at)
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
+        if not go:  # features/note.md, "A note cut short can leave the run stopped"
+            return run
         self.save(run)
         return self.advance(run)
 
