@@ -96,6 +96,10 @@ def back_to_draft(engine: Engine, url: str) -> str:
         engine.tools.mark_draft(None, url)
     except STOPS as failed:
         return f" It couldn't be put back to draft: {failed}"
+    for run in engine.store.all():
+        if run.pr == url and engine.delivered(run) and run.opened:  # a tick saw it out of draft, and its review starts only on a draft
+            run.opened = False
+            engine.save(run)
     return ""
 
 
@@ -691,7 +695,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
         engine.ask_again(run, brief)
         return brief
     failed += [f"{url}: {why}" for url, (_, why) in moved.items()]
-    (folder / MERGES).unlink()
+    (folder / MERGES).unlink(missing_ok=True)  # a tick that saw the merge first has closed the offer
     (folder / MERGE_HEADS).unlink(missing_ok=True)
     text = "\n".join([f"Approved and merged: {', '.join(done) or 'none'}.", *([f"Not merged: {'; '.join(failed)}"] if failed else [])])
     engine.answer(run, text, who="Workshop, on the person's go,", where="with merge-listed")

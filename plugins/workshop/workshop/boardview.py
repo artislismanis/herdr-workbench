@@ -713,7 +713,7 @@ class Standing:
     def stale(self, run: Run) -> bool:
         """An ask on a PR that merged without workshop handling it: a helper's, or a delivery's that never saw the merge."""
         pr = self.prs.get(run.pr)
-        return bool(pr and pr["state"] == "merged" and not run.merged_by and not run.operating and not run.preparing and run.status != "running")
+        return bool(pr and pr["state"] == "merged" and not run.merged_by and not run.found_late and not run.operating and not run.preparing and run.status != "running")
 
     def quiet(self, run: Run, hours: float) -> bool:
         """Done, with no open PR, and nothing new for `hours`. What waits on a person never goes this way."""

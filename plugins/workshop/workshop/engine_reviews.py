@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
-from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, verdict_key
+from .engine_base import MERGE_HEADS, MERGES, MERGING, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, verdict_key
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
 from .review import check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
@@ -120,6 +120,9 @@ class Reviews:
             raise Park(f"{report} says {said or 'nothing'} with no blocking finding.")
         self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED" if blocking else "PASS", blocking=blocking, head=run.read_head)
         self._release(run)
+        if blocking and self._pr_merged(run):
+            self.card_late(run)
+            return
         if blocking:
             run.status, run.landed = "done", "reviewed"
             self.save(run)
@@ -136,6 +139,58 @@ class Reviews:
             f"Option 1: Approve and merge it at {run.read_head[:7]}.",
             "Option 2: Leave it unmerged, and say what to change.",
             "Recommendation: 1, as the review is clean.",
+        ]))
+
+    def _pr_merged(self, run: Run) -> bool:
+        """A failed read says no, so nothing ends on it."""
+        try:
+            return bool(self.tools.pr_state(run.pr)["state"] == "MERGED")
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=f"reading whether {run.pr} merged: {failed}")
+            return False
+
+    def end_if_merged(self, run: Run) -> Run:
+        """Ends an independent review whose PR has merged. One that found something blocking goes to you instead."""
+        # A go that waits on this run's offer closes the offer itself, once it has said how the merge went.
+        if not run.ends_on_merge or self.store.read(MERGING).get(run.pr, {}).get("run") == f"{run.repo}/{run.key}" or not self._pr_merged(run):
+            return run
+        run.queued_at, run.queued_prompt, run.wake_at = 0.0, "", 0.0
+        report = self.store.files(run) / "independent-review.md"
+        earlier = report.exists() and report.stat().st_mtime_ns in run.old_reports
+        said = [] if earlier else verdicts(self._independent_report(run))
+        blocking = [] if earlier else self.blocking(run)
+        if not blocking and said[-1:] != ["CHANGES_NEEDED"]:
+            self._end_with_pr(run, "merged")
+            for name in (MERGES, MERGE_HEADS):
+                (self.store.files(run) / name).unlink(missing_ok=True)
+            return run
+        try:
+            if run.status == "running" and not said and self.tools.agent_status(run.step_agent or run.agent) == "working":
+                return run  # still writing its report
+            self._let_go(run, keep=False)
+            self._end_wait(run)
+            self._end_github_wait(run)
+            run.blocked_at, run.phase = 0.0, ""
+            self._release(run)
+            self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED", blocking=blocking, head=run.read_head)
+            self.card_late(run)
+        except STOPS as failed:  # the next tick tries again
+            self.store.event(run, "check_failed", reason=str(failed))
+        return run
+
+    def card_late(self, run: Run) -> None:
+        """Puts what an independent review found to you, as no reply run can start on a merged PR."""
+        report = self.store.files(run) / "independent-review.md"
+        blocking = self.blocking(run)
+        found = [f"{f['id']}: {f['summary']}" for f in findings(self._independent_report(run)) or [] if f["id"] in blocking]
+        run.landed, run.offered, run.found_late = "", True, True
+        self.ask_again(run, "\n".join([
+            f"Ask: {run.pr} merged with a fault its review found. Will you fix it?",
+            f"Why now: {'; '.join(found) or 'The review asks for changes'}.",
+            f"Why now: The full report is in {report}. No reply can start on a merged PR.",
+            "Option 1: Yes. You open a ticket for the fix, as workshop opens none.",
+            "Option 2: No. The code stays as it merged.",
+            "Recommendation: 1, as the review calls it blocking.",
         ]))
 
     def _finish_check(self, run: Run) -> None:
