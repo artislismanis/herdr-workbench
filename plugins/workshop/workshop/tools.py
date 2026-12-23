@@ -369,6 +369,10 @@ def _strays(work: Path, tree: str, paths: list[str]) -> list[tuple[str, str]]:
     return found
 
 
+def _session_records() -> Path:
+    return Path(os.environ.get(livecheck.OUTER_STATE) or state_root()) / "agent-settings" / "sessions"  # a resume runs the hook on the outer state
+
+
 def _numstat(work: Path, *revisions: str) -> list[tuple[str, int | None, int | None]]:
     done = subprocess.run(["git", "diff", "--numstat", "-z", "--no-renames", *revisions, "--"], cwd=work, capture_output=True)
     if done.returncode != 0:
@@ -944,7 +948,7 @@ class Tools:
         if not kind and not own and not role:
             return []
         session = str(uuid.uuid4())
-        folder = Path(os.environ.get(livecheck.OUTER_STATE) or state_root()) / "agent-settings" / "sessions"  # a resume runs the hook on the outer state
+        folder = _session_records()
         folder.mkdir(parents=True, exist_ok=True)
         if kind:
             write_private(folder / session, kind)
@@ -1895,7 +1899,7 @@ class Tools:
         return sorted(names) if sessions else None
 
     def turn_end(self, work: Path, files: Path, since: float) -> float:
-        return transcripts.turn_end(transcripts.transcripts(work), files, since)
+        return transcripts.turn_end(transcripts.transcripts(work), files, since, _session_records())
 
     def refused(self, work: Path, since: float) -> list[str]:
         return transcripts.refused(transcripts.transcripts(work), since)

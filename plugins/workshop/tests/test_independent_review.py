@@ -640,15 +640,18 @@ class Findings(Case):
 
 
 class TurnEnd(unittest.TestCase):
-    def test_only_a_reply_of_a_session_given_the_folder_ends_the_turn(self):
-        config, work, files = Path(tempfile.mkdtemp()), Path("/w/t"), Path(tempfile.mkdtemp())
-        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
-            sessions = transcripts.transcripts(work)
+    def test_only_a_reply_of_an_agent_given_the_folder_ends_the_turn(self):
+        config, state, work, files = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()), Path("/w/t"), Path(tempfile.mkdtemp())
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config), "XDG_STATE_HOME": str(state), "WORKSHOP_OUTER_STATE_ROOT": ""}):
+            sessions, records = transcripts.transcripts(work), state / "workshop" / "agent-settings" / "sessions"
             sessions.mkdir(parents=True)
-            for name, added, minute in (("reviewer", [str(files)], 1), ("builder", [], 9)):
+            records.mkdir(parents=True)
+            for name, role, added, minute in (("reviewer", "run", [str(files)], 1), ("talk", "talk", [str(files)], 5), ("yours", "", [str(files)], 7), ("builder", "run", [], 9)):
                 note = {"type": "attachment", "attachment": {"type": "environment", "snapshot": {"additionalWorkingDirectories": added}}}
                 reply = {"type": "assistant", "timestamp": f"2026-01-01T00:0{minute}:00Z", "message": {}}
                 (sessions / f"{name}.jsonl").write_text(f"{json.dumps(note)}\n{json.dumps(reply)}\n", encoding="utf-8")
+                if role:
+                    (records / f"{name}.guard").write_text(json.dumps({"role": role}), encoding="utf-8")
             since = transcripts.when({"timestamp": "2026-01-01T00:00:00Z"})
             self.assertEqual(Tools().turn_end(work, files, since), since + 60)
             self.assertEqual(Tools().turn_end(work, files, since + 120), 0)  # no reply of its own since then

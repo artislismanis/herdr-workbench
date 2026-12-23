@@ -44,11 +44,18 @@ def scratchpads(folder: Path, files: Path) -> list[str]:
     return found
 
 
-def turn_end(folder: Path, files: Path, since: float) -> float:
-    """When a session given this run's folder last replied since then, or 0 where none can be read. Another session in the same checkout never counts."""
+def _role(record: Path) -> str:
+    """What workshop started the session as, or nothing."""
+    with contextlib.suppress(OSError, ValueError):
+        return str(fields(json.loads(record.read_text(encoding="utf-8"))).get("role", ""))
+    return ""
+
+
+def turn_end(folder: Path, files: Path, since: float, records: Path) -> float:
+    """When an agent given this run's folder last replied since then, or 0 where none can be read. A talk or a session of yours never counts: features/second_check.md."""
     last = 0.0
     for path in folder.glob("*.jsonl"):
-        if path.stat().st_mtime >= since and any(listed(note, files) for note in snapshots(path)):
+        if path.stat().st_mtime >= since and _role(records / f"{path.stem}.guard") == "run" and any(listed(note, files) for note in snapshots(path)):
             last = max([last, *(at for at, _ in turns(path) if at >= since)])
     return last
 
