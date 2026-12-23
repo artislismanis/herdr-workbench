@@ -169,6 +169,7 @@ class FakeTools:
         self.notes = []
         self.reviews, self.review_notes, self.open_already = [], None, False
         self.prompts, self.lines, self.started, self.closed = [], [], [], []
+        self.told = []
         self.commands, self.stopped, self.limits = [], [], []
         self.envs, self.laid, self.proof_trees, self.missing, self.lay_fails, self.blocked, self.edited_under = [], [], [], [], False, [], []
         self.dead = set()  # pids of commands that were killed
@@ -658,6 +659,11 @@ class FakeTools:
 
     def pane_text(self, pane):
         return self.panes.get(pane, "")
+
+    def tell(self, name, text):
+        if self.prompt_fails:
+            raise ToolError(self.prompt_fails)
+        self.told.append((name, text))
 
     def nudge(self, name, pane, text):
         self.nudges.append((name, pane, text))

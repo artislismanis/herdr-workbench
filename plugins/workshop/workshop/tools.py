@@ -1521,6 +1521,10 @@ class Tools:
         self._clear_offer(name)
         run("herdr", "agent", "prompt", name, text)
 
+    def tell(self, name: str, text: str) -> None:
+        """Sends a line to a working agent, with no key before it and no wait for its status to change."""
+        run("herdr", "agent", "prompt", name, text)
+
     def left_running(self, mark: str) -> list[str]:
         return system.marked(mark)
 

@@ -19,6 +19,8 @@ from .store import Run, Store
 STEP_TIMEOUT = 45 * 60
 RETRY_AFTER = 60  # seconds past a usage limit's reset before a step it cut off goes on, so the new window is open
 QUIET_MINUTES = 20  # with herdr saying working, no new pane output or commit for this long means the turn has frozen
+SOFT_MINUTES = 30  # an agent step running this long is told to finish, once
+WRAP_UP = "This step has passed its soft limit of {minutes} minutes. Finish what the ticket needs and stop proving what you have already shown. Name what is left in your report, `{report}`, keeping every rule it has{verdict}, and end your turn."
 STALL_MINUTES = 45  # a working agent with no new commit for this long gets the stalled mark
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 PRIORITY = "priority"  # the label that puts a ticket ahead of file holds
