@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -20,6 +21,8 @@ from test_plan_check import repo  # noqa: E402
 BEFORE = {"a.py": "def one():\n    return 1\n\n\ndef two():\n    return 2\n"}
 AFTER = {"a.py": "def one():\n    return 3\n\n\ndef two():\n    return 2\n"}
 PIPELINE = {"name": "ticket", "steps": [{"id": "tasks"}, {"id": "implement"}, {"id": "qa"}]}
+CODE = "class Run:\n    a: int = 0\n    b: int = 0\n\n\nEVENTS = {\n    \"x\": 1,\n    \"y\": 2,\n}\n\n\ndef one():\n    return 1\n"
+FIELD, ROW = "    b: int = 0\n", "    \"y\": 2,\n"
 HELD = "Waits for DE-0, which has changed `a.py#one` too, until its PR merges."
 
 
@@ -30,9 +33,9 @@ class BuiltParts(Case):
         super().setUp()
         self.engine.overlap_waits_for = lambda run: "merge"
 
-    def other(self, after=AFTER, step=2, plan=("a.py",), **fields):
+    def other(self, after=AFTER, step=2, plan=("a.py",), before=BEFORE, **fields):
         work = Path(self.root) / "other"
-        repo(work, BEFORE, after)
+        repo(work, before, after)
         run = Run("repo", "DE-0", "/x", "main", PIPELINE, step=step, worktree=str(work), files_planned=list(plan), files_at=500.0, begun=500.0, **fields)
         self.engine.store.save(run)
         return run
@@ -49,6 +52,39 @@ class BuiltParts(Case):
             with self.subTest(planned=planned):
                 self.assertEqual(self.tasks_ends(planned).reason, reason)
                 self.engine.store.path("repo", "DE-1").unlink()
+
+    def test_a_built_run_that_only_adds_to_a_class_or_dict_holds_no_run_that_names_it(self):
+        added, row = (FIELD, FIELD + "    new: int = 0\n"), (ROW, ROW + "    \"new\": 3,\n")
+        for edits, planned, part in (
+            ([added], "s.py#Run", ""),
+            ([added], "s.py#Run.mine", ""),
+            ([row], "s.py#EVENTS", ""),
+            ([row], "s.py#EVENTS.mine", ""),
+            ([added], "s.py#Run.new", "s.py#Run.new"),
+            ([row], "s.py#EVENTS.new", "s.py#EVENTS.new"),
+            ([added, ("a: int = 0", "a: int = 1")], "s.py#Run", "s.py#Run"),
+            ([added, ("a: int = 0", "a: int = 1")], "s.py#Run.mine", "s.py#Run"),
+            ([("    a: int", "    c: int")], "s.py#Run.mine", "s.py#Run"),
+            ([(FIELD, "")], "s.py#Run.mine", "s.py#Run"),
+            ([row, ("\"x\": 1", "\"x\": 9")], "s.py#EVENTS.x", "s.py#EVENTS.x"),
+            ([row, ("\"x\": 1", "\"x\": 9")], "s.py#EVENTS", "s.py#EVENTS.x"),
+            ([(ROW, "")], "s.py#EVENTS.y", "s.py#EVENTS.y"),
+            ([row, ("\"x\": 1", "\"x\": 9")], "s.py#EVENTS.y", ""),
+            ([added, ("return 1", "return 2")], "s.py#Run s.py#one", "s.py#one"),
+            ([added, ("return 1", "return 2")], "s.py", "s.py#one"),
+        ):
+            after = CODE
+            for edit in edits:
+                after = after.replace(*edit)
+            with self.subTest(after=after, planned=planned):
+                self.other(after={"s.py": after}, before={"s.py": CODE})
+                run = self.start()
+                repo(Path(run.worktree), {"s.py": CODE}, {"s.py": CODE})
+                run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"FILES: {planned}\nVERDICT: READY\n")
+                self.assertEqual(run.reason, part and f"Waits for DE-0, which has changed `{part}` too, until its PR merges.")
+                self.engine.store.path("repo", "DE-1").unlink()
+                shutil.rmtree(Path(self.root) / "other")
+                (self.engine.store.root / "built_parts.json").unlink()
 
     def test_a_run_that_has_not_left_implement_counts_by_its_plan(self):
         self.other(step=1)
@@ -202,6 +238,13 @@ class BuiltParts(Case):
         plan_check.pr_opened(self.engine, other, Path(other.worktree))
         [checked] = [e for e in self.engine.store.history() if e["type"] == "plan_checked"]
         self.assertEqual((checked["planned"], checked["changed"]), (["a.py"], ["a.py#one"]))
+
+    def test_plan_checked_gives_a_new_field_with_no_mark(self):
+        other = self.other(after={"s.py": CODE.replace(FIELD, FIELD + "    new: int = 0\n")}, before={"s.py": CODE})
+        other.files_planned = ["s.py#Run.new+", "s.py#Run.later+"]
+        plan_check.pr_opened(self.engine, other, Path(other.worktree))
+        [checked] = [e for e in self.engine.store.history() if e["type"] == "plan_checked"]
+        self.assertEqual((checked["planned"], checked["changed"], checked["missed"], checked["unused"]), (["s.py#Run.new", "s.py#Run.later"], ["s.py#Run.new"], [], ["s.py#Run.later"]))
 
 
 if __name__ == "__main__":

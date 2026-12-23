@@ -97,6 +97,13 @@ class Holds(Case):
         self.assertEqual(self.engine.facts(run)["left_out"], [{"run": "DE-0", "path": "src/a.py", "why": "listed"}])
         self.assertIn("Held nothing: `src/a.py`, shared with DE-0, as it is on `never_holds`.", self.engine.explain(run))
 
+    def test_a_new_field_that_held_nothing_is_named_with_its_reason(self):
+        self.other("store.py#Run.added+")
+        run = self.planned("store.py#Run")
+        self.assertEqual((run.current["id"], run.waits_on), ("implement", ""))
+        self.assertEqual(self.engine.facts(run)["left_out"], [{"run": "DE-0", "path": "store.py#Run.added", "why": "new"}])
+        self.assertIn("Held nothing: `store.py#Run.added`, shared with DE-0, as that run only adds it to a class or dict.", self.engine.explain(run))
+
     def test_the_list_is_emptied_once_no_other_run_can_hold(self):
         other = self.other("src/a.py")
         self.never = ["a.py"]

@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop import workstreams  # noqa: E402
-from workshop.engine_base import listed, owned_files, shared  # noqa: E402
+from workshop.engine_base import all_shared, listed, owned_files, shared  # noqa: E402
 from workshop.store import Run  # noqa: E402
 from fakes import Case  # noqa: E402
 from test_plan_check import repo  # noqa: E402
@@ -33,6 +33,27 @@ class Sharing(unittest.TestCase):
         ):
             with self.subTest(ours=ours, theirs=theirs):
                 self.assertEqual((shared([ours], [theirs]), shared([theirs], [ours])), (both, both))
+
+
+class Adding(unittest.TestCase):
+    def test_what_they_only_add_holds_nothing_that_names_its_class_or_dict(self):
+        for ours, theirs, found in (
+            (["s.py#Run"], ["s.py#Run.a+"], {"s.py#Run.a": True}),
+            (["s.py#Run.b+"], ["s.py#Run.a+"], {}),
+            (["s.py#Run.a+"], ["s.py#Run.a+"], {"s.py#Run.a": False}),
+            (["s.py#Run.a"], ["s.py#Run.a+"], {"s.py#Run.a": False}),
+            (["s.py#Run.a+"], ["s.py#Run"], {"s.py#Run": False}),
+            (["s.py#Run.a+"], ["s.py"], {"s.py#Run": False}),
+            (["s.py#Run"], ["s.py#Run", "s.py#Run.a+"], {"s.py#Run": False, "s.py#Run.a": True}),
+            (["s.py"], ["s.py#Run.a+"], {"s.py#Run.a": False}),
+            (["src/"], ["src/s.py#Run.a+"], {"src/s.py#Run.a": False}),
+            (["s.py", "s.py#Run"], ["s.py#Run.a+"], {"s.py#Run.a": False}),
+        ):
+            with self.subTest(ours=ours, theirs=theirs):
+                self.assertEqual(all_shared(ours, theirs), found)
+
+    def test_the_first_thing_shared_is_never_what_they_add_where_there_is_more(self):
+        self.assertEqual(shared(["s.py", "t.py"], ["s.py#Run.a+", "s.py#one", "t.py"]), "s.py#one")
 
 
 class AfterAPart(unittest.TestCase):
@@ -105,6 +126,32 @@ class CheckedNames(Case):
 
     def test_names_that_are_in_the_file_still_go_on(self):
         self.assertEqual(self.waits("src/a.py#one", "src/a.py#two src/a.py#Board.draw src/a.py#EVENTS.x"), "")
+
+    def test_plans_that_add_to_one_class_or_dict_go_on_unless_the_name_is_the_same(self):
+        code = "class Run:\n    a: int = 0\n\n    def f(self):\n        pass\n\n\nEVENTS = {\n    \"x\": 1,\n}\n\n\ndef one():\n    pass\n"
+        for theirs, ours, shares in (
+            ("s.py#Run.b", "s.py#Run.c", ""),
+            ("s.py#Run.b", "s.py#Run", ""),
+            ("s.py#EVENTS.y", "s.py#EVENTS.z", ""),
+            ("s.py#EVENTS.y", "s.py#EVENTS.x", ""),
+            ("s.py#Run.b", "s.py#Run.b", "s.py#Run.b"),
+            ("s.py#EVENTS.y", "s.py#EVENTS.y", "s.py#EVENTS.y"),
+            ("s.py#Run", "s.py#Run.b", "s.py#Run"),
+            ("s.py#EVENTS", "s.py#EVENTS.y", "s.py#EVENTS"),
+            ("s.py#Run.b s.py#one", "s.py#Run s.py#one", "s.py#one"),
+            ("s.py#Run.a", "s.py#one", "s.py#one"),
+            ("s.py#one.b", "s.py#Run", "s.py#Run"),
+            ("s.py#Gone.b", "s.py#Run", "s.py#Run"),
+            ("s.py#Run.b.c", "s.py#one", "s.py#one"),
+        ):
+            with self.subTest(theirs=theirs, ours=ours):
+                run = self.start()
+                work = Path(run.worktree)
+                repo(work, {"s.py": code}, {"s.py": code})
+                self.engine.store.save(Run("repo", "DE-0", "/x", "main", {"name": "ticket", "steps": []}, files_planned=self.tools.planned_parts(work, theirs.split()), files_at=500.0, begun=500.0))
+                run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", f"FILES: {ours}\nVERDICT: READY\n")
+                self.assertEqual(run.reason, shares and f"Waits for DE-0, which plans to change `{shares}` too, until its PR opens.")
+                self.engine.store.path("repo", "DE-1").unlink()
 
     def test_a_reader_that_fails_holds_the_file_and_is_logged(self):
         def fails(work, planned):

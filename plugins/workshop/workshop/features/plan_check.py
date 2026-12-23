@@ -5,11 +5,12 @@ import io
 import re
 import time
 import tokenize
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 from .. import pack
-from ..engine_base import NAMED, NAMED_PART, SHELL, _within, bare, delivers, files_of, shared
+from ..engine_base import NAMED, NAMED_PART, NEW, SHELL, _within, bare, delivers, files_of, shared, unmarked
 from ..events import NAME, Event, Field
 from ..store import Run, stamp
 
@@ -20,6 +21,8 @@ HARD = re.compile(r"""<<|\$'|\\$|\$\([^)]*(?:['"(]|$)|(?<![^\s;&)])\}\s*\S""")
 PLAIN = re.compile(r"""(?:\\\S|'[^']*'|"(?:\\.|[^"\\`])*"|(?<=[^\s;&|()<>])#|[^'"\\#`])*(?:(?<!\S)#.*)?""")
 OPENS = re.compile(r"(\{|\(\)|[;\s]\})\s*$")
 SOURCE = re.compile(r"""\s*(source|\.)\s+("[^"]*"|'[^']*'|[^\s;&|<>"'`()]+)(\s+#.*)?\s*$""")
+
+FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 Span = tuple[int, int, str]  # first line, last line and name
 
@@ -64,19 +67,61 @@ def assigned(node: ast.AST) -> list[Span]:
     return found
 
 
-def python_spans(module: ast.AST) -> tuple[list[Span], set[int]]:
-    """The spans of a module's names, and the lines its imports take."""
+def outside_functions(module: ast.AST) -> Iterator[tuple[str, ast.AST]]:
+    """Each statement outside any function, with the dotted name of the class it is in."""
+    queue = [(module, "")]
+    while queue:
+        node, owner = queue.pop()
+        for child in pack.statements(node):
+            yield owner, child
+            if isinstance(child, ast.ClassDef):
+                queue.append((child, f"{owner}.{child.name}".lstrip(".")))
+            elif not isinstance(child, FUNCTIONS):
+                queue.append((child, owner))
+
+
+def given(node: ast.AST) -> set[str]:
+    """The names a statement gives a value or declares, less those of the statements under it."""
+    if isinstance(node, (*FUNCTIONS, ast.ClassDef)):
+        return {node.name}
+    under = pack.statements(node)
+    inner = [one for child in ast.iter_child_nodes(node) if child not in under for one in ast.walk(child)]
+    return {one.id for one in inner if isinstance(one, ast.Name) and isinstance(one.ctx, ast.Store)} | {one.asname or one.name for one in inner if isinstance(one, ast.alias)}
+
+
+def names_in(module: ast.AST) -> dict[str, set[str]]:
+    """By class outside any function, the names in its body. By top-level dict, its text keys."""
+    found: dict[str, set[str]] = {}
+    for owner, node in outside_functions(module):
+        if owner:
+            found.setdefault(owner, set()).update(given(node))
+            continue
+        for *_, name in assigned(node):
+            holder, _, key = name.partition(".")
+            if key:
+                found.setdefault(holder, set()).add(key)
+    return found
+
+
+def is_new(name: str, before: dict[str, set[str]]) -> bool:
+    """Whether a dotted name would be one more in a class or dict of `before`."""
+    holder, _, last = name.rpartition(".")
+    return holder in before and last not in before[holder]
+
+
+def python_spans(module: ast.AST, before: dict[str, set[str]]) -> tuple[list[Span], set[int]]:
+    """The spans of a module's names, and the lines its imports take. A class field or dict row that `before` lacks is marked `NEW`."""
     spans = [(pack.first_line(node), node.end_lineno, name) for node, name, _ in pack.definitions(module)]
     imports: set[int] = set()
-    queue: list[ast.AST] = [module]
-    while queue:
-        node = queue.pop()
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            continue
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            imports.update(range(node.lineno, node.end_lineno + 1))
-        spans += assigned(node)
-        queue += pack.statements(node)
+    for owner, node in outside_functions(module):
+        if not owner:
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                imports.update(range(node.lineno, node.end_lineno + 1))
+            spans += [(start, end, name + NEW * is_new(name, before)) for start, end, name in assigned(node)]
+        elif isinstance(node, ast.stmt) and not isinstance(node, (*FUNCTIONS, ast.ClassDef)):
+            # each other statement counts as its class, so one that shares a line with a new field still holds
+            field = [name for *_, name in assigned(node) if len(getattr(node, "targets", [node])) == 1 and is_new(f"{owner}.{name}", before)]
+            spans.append((node.lineno, node.end_lineno, f"{owner}.{field[0]}{NEW}" if field else owner))
     return spans, imports
 
 
@@ -112,8 +157,17 @@ def plain_shell(tree: pack.Tree, path: str) -> bool:
     return True
 
 
-def spans_of(tree: pack.Tree, path: str) -> tuple[list[str], list[Span], set[int]] | None:
-    """The lines of a `NAMED` file, the spans of its names and the lines that are in no name's way. None where it can't be read."""
+def python_names(tree: pack.Tree, path: str) -> dict[str, set[str]]:
+    """What `names_in` finds in a file, or nothing where it is no Python that can be read."""
+    parsed = tree.python([path]).get(path) if path.lower().endswith(".py") else None
+    return names_in(parsed[2]) if parsed else {}
+
+
+def spans_of(tree: pack.Tree, path: str, before: dict[str, set[str]]) -> tuple[list[str], list[Span], set[int]] | None:
+    """The lines of a `NAMED` file, the spans of its names and the lines that are in no name's way. None where it can't be read.
+
+    `before` is what its classes and dicts had in them, to tell a new field or row by.
+    """
     text = tree.read([path]).get(path)
     # git ends no line at a lone `\r`, so line numbers would drift
     if text is None or re.search(r"\r(?!\n)", text):
@@ -122,7 +176,7 @@ def spans_of(tree: pack.Tree, path: str) -> tuple[list[str], list[Span], set[int
     if path.lower().endswith(".py"):
         if not (parsed := tree.python([path]).get(path)):
             return None
-        spans, imports = python_spans(parsed[2])
+        spans, imports = python_spans(parsed[2], before)
         skipped = imports | python_comments(text)
     elif path.lower().endswith(SHELL):
         spans = [(at + 1, end + 1, name) for at, end, name in pack.script_functions(lines, tree)]
@@ -135,28 +189,35 @@ def spans_of(tree: pack.Tree, path: str) -> tuple[list[str], list[Span], set[int
 
 
 def planned_parts(work: Path, planned: list[str]) -> list[str]:
-    """The planned list, with the bare path where a part's name is not in its file, or the file is shell that is not plain."""
+    """The planned list, with the bare path where a part's name is not in its file, or the file is shell that is not plain.
+
+    A name that would be new in a class or top-level dict is marked `NEW` instead. A field the class has already gives the bare path.
+    """
     tree = pack.Tree(work, "HEAD", (), time.monotonic() + pack.SECONDS)
     names: dict[str, set[str]] = {}
+    inside: dict[str, dict[str, set[str]]] = {}
 
     def held(entry: str) -> str:
         if not (found := NAMED_PART.fullmatch(entry)):
             return entry
         path, name = found.groups()
         if path not in names:
-            read = None if path.lower().endswith(SHELL) and not plain_shell(tree, path) else spans_of(tree, path)
+            read = None if path.lower().endswith(SHELL) and not plain_shell(tree, path) else spans_of(tree, path, {})
             names[path] = {span[2] for span in read[1]} if read else set()
-        return entry if name in names[path] else bare(entry)
+            inside[path] = python_names(tree, path) if read else {}
+        if name in names[path]:
+            return entry
+        return entry + NEW if is_new(name, inside[path]) else bare(entry)
 
     return [held(entry) for entry in planned]
 
 
-def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]]) -> set[str]:
+def parts(tree: pack.Tree, path: str, ranges: list[tuple[int, int]], before: dict[str, set[str]]) -> set[str]:
     """The parts of a `NAMED` file the changed lines of one side fall in: `path#name`, or the bare path for a line in no name.
 
-    A blank line is left out, and so is an import or a comment in no name. A `#!` first line is no comment.
+    A blank line is left out, and so is an import or a comment in no name. A `#!` first line is no comment. `before` is for `spans_of`.
     """
-    if not (read := spans_of(tree, path)):
+    if not (read := spans_of(tree, path, before)):
         return {path}
     lines, spans, skipped = read
     found = set()
@@ -198,8 +259,8 @@ def changed(work: Path, base: str, ref: str = "HEAD") -> list[str]:
             diff = tip.git("diff", "-U0", "--no-ext-diff", "--no-textconv", f"{old.tree}:{path}", f"{tip.tree}:{path}")
             if not pack.HUNK.search(diff):
                 found.add(path)
-            for tree, ranges in zip((old, tip), pack.changed_lines(diff)):
-                found |= parts(tree, path, ranges)
+            for tree, ranges, before in zip((old, tip), pack.changed_lines(diff), ({}, python_names(old, path))):
+                found |= parts(tree, path, ranges, before)
     return sorted(found)
 
 
@@ -208,7 +269,7 @@ def pr_opened(engine: Any, run: Run, work: Path) -> None:
     if not delivers(run):
         return
     try:
-        planned, found = files_of(engine.store, run), engine.tools.changed_parts(work, run.base)
+        planned, found = (list(dict.fromkeys(map(unmarked, entries))) for entries in (files_of(engine.store, run), engine.tools.changed_parts(work, run.base)))
     except Exception as failed:  # `ast` raises MemoryError on a long enough file
         engine.store.event(run, "check_failed", reason=f"plan check: {failed!r}")
         return
