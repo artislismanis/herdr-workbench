@@ -147,6 +147,10 @@ class Run:
     soft_spent: float = 0.0  # seconds its agent has worked on the step, which the soft limit counts
     soft_seen: float = 0.0  # when the last look found its agent working on the step, or 0
     soft_told: bool = False  # its agent has been told it passed the soft limit
+    send_backs: dict[str, int] = field(default_factory=dict)  # by sending step, its send-backs in this attempt, which a retry keeps
+    note: dict[str, Any] = field(default_factory=dict)  # the design note the builder owes: features/design_note.md
+    noted: dict[str, Any] = field(default_factory=dict)  # the latest design note written, for `explain`
+    old_reports: list[int] = field(default_factory=list)  # the write times of files set aside at a restart
     premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
     diagnosis: dict[str, str] = field(default_factory=dict)  # by fixing step, its one forced diagnostic: asked, then passed
     premise_base: list[str] = field(default_factory=list)  # the [head, tree] a diagnostic started on, which it mustn't change

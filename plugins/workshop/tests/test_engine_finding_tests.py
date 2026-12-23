@@ -12,6 +12,8 @@ PATH = "tests/test_f1.py"
 
 
 class FindingTests(Case):
+    writes_notes = True
+
     def setUp(self):
         super().setUp()
         self.tools.read_file = lambda path: path.read_text() if path.is_file() else None  # the copies and the checkout are real files here

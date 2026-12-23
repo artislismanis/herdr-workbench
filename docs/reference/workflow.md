@@ -95,6 +95,8 @@ With every slot full, an answer waits if its step needs a new agent. It also wai
 
 A tick with a free slot sends queued answers before it starts new tickets. It sends the oldest first. Until then the row leaves Needs you and says `waiting`.
 
+From the second time one step sends work back, the builder writes a [design note](../../plugins/workshop/workshop/features/design_note.md) first.
+
 When a step passes its [soft limit](../../plugins/workshop/workshop/features/soft_limit.md), workshop asks its agent to finish. The message never stops the run.
 
 A build agent that works for `stall_minutes` with no new commit gets `stalled` on its row until it commits or reports. The mark never stops the run.

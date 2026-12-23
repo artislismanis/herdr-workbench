@@ -444,6 +444,7 @@ class Reviews:
         self._new_guidance(run)
         run.loops["rework#"] = run.loops.get("rework#", 0) + 1
         run.reworked = True
+        run.send_backs, run.note = {}, {}
         run.rounds += 1
         self.store.event(run, "rework")
         self._post(run, said)

@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import adr, app_evidence, covering, findings as ledger, hidden, learn, livecheck, rules, workstreams
+from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, rules, workstreams
 from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _is_security, _review_files, _sorts_findings, awaits_files, bare, commit_rules, delivers, files_of, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason
 from .pipeline import PipelineError, blocks, contract, contract_text, high_risk, keeps_skills, prompt_text, prose_skill, shipped, standards, write_standards
@@ -846,6 +846,9 @@ class Steps:
         if prompt in PACKED:
             records += self._pack(run, step, prompt, lambda: since or start())
         text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
+        for module in features.having("prompt_added").values():
+            if added := module.prompt_added(self, run, step):
+                text = f"{text.rstrip()}\n\n{added}"
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
         if run.commands.get("touched"):
@@ -912,6 +915,8 @@ class Steps:
             run.rerun_red = self.tools.head(Path(run.worktree))
         if step["id"] == "after-merge":
             self._open_fix_pr(run, report)
+        for module in features.having("step_finished").values():
+            module.step_finished(self, run, step)
         self._record_attempt(run, step)
         self._step_done(run, step, report, verdict)
 
@@ -990,6 +995,11 @@ class Steps:
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, f"`{self._report(run, step)}` has no valid verdict line. Add only its last line, `VERDICT:` and one of {', '.join(f'`{v}`' for v in step['verdict'])}, and change nothing else.")
             return
+        for module in features.having("turn_ended").values():
+            if told := module.turn_ended(self, run, step):
+                run.started_at = self.clock()
+                self.tools.prompt(run.step_agent or run.agent, told)
+                return
         wrong, told, _ = self._left_problems(run, step)
         if wrong and not run.loops.get(f"{step['id']}~"):
             run.loops[f"{step['id']}~"] = 1

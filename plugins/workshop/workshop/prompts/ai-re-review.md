@@ -44,6 +44,7 @@ Write your report to `{run}/ai-review.md`:
   - Raise no new `note`, and leave earlier ones out: `notes.json` keeps them.
 - Probe a suspected fault before you file it. If it reproduces, it's `blocking`. If you can't confirm it, it's no finding and never `blocking`: add one sentence under what you checked, starting `Unconfirmed:`, saying what you tried.
 - A finding names the class of bug and every place in the diff where it occurs, each as `path:line`, not only the first, so that one round of fixes clears it.
+- A `blocking` finding that a few lines in one place would end gets a line `Small fix: yes` in its body. Never give it to a finding that is still open after a round.
 - A `blocking` finding still open keeps its id, kind and heading, and gets one line starting `Tried:`, saying what this round did about it and why that isn't enough, or that nothing changed. Give only this round's, not an earlier one.
 - A `needs you` finding that `{run}/answers.md` settles becomes `blocking` until that's built, with no `Tried:` line in the round it changes. It's closed if the person accepted the code as it is. An answer that agrees with your recommendation means the `Recommendation:` under `## Decision` in the highest numbered `{run}/ai-review-*.md` that has one, which is also the report its question points to.
 - An `## Addressed` section with a bullet for each finding fixed or closed since the last review, written exactly as `- F1 fixed: what and where`, with one of these words. None of those goes under `## Findings`.

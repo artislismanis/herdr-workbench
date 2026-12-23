@@ -108,6 +108,8 @@ def allow_merges(case):
 class OnAPr(unittest.TestCase):
     """A run that fixes your own PR, whose checks a test sets."""
 
+    writes_notes = False  # set where a test about something else is asked for a design note
+
     URL = "https://example.test/o/r/pull/7"
     RED = [{"name": "test", "state": "FAILURE", "link": "https://ci.test/1"}]
     GREEN = [{"name": "test", "state": "SUCCESS", "link": "https://ci.test/2"}, {"name": "lint", "state": "SKIPPED", "link": ""}]
@@ -115,6 +117,7 @@ class OnAPr(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.tools, self.source = FakeTools(self.root), FakeSource()
+        self.tools.writes_notes = self.writes_notes
         self.tools.behind, self.tools.pr = 1, {"isDraft": True}
         self.now = 1000.0
         self.engine = Engine(self.tools, Store(self.root / "state"), lambda run: self.source, FakeThrottle(), clock=lambda: self.now)
@@ -155,6 +158,8 @@ def to_draft(*kept):
 
 class FakeTools:
     """Agents are scripted: status says what each one is doing, write_on_prompt what it leaves."""
+
+    writes_notes = False  # a test whose agent is asked for a design note, and is about something else, sets it
 
     def __init__(self, root):
         self.root, self.work = root, root / "wt"
@@ -720,6 +725,10 @@ class FakeTools:
         pointed = re.search(r"read `([^`]+)` and follow it\.$", text, re.IGNORECASE)
         self.lines.append(text)
         self.prompts.append((name, text + "\n\n" + Path(pointed[1]).read_text(encoding="utf-8") if pointed else text))
+        held = re.search(r"following `([^`]+)`", text)
+        read = self.prompts[-1][1] + (Path(held[1]).read_text(encoding="utf-8") if held else "")
+        if self.writes_notes and (asked := re.search(r"write `([^`]*design-note\.md)`", read)):
+            Path(asked[1]).write_text("KIND: several\nRULE: none ends them all\n")
         self.statuses[name] = "working"
 
     def changes(self, work):
@@ -845,11 +854,14 @@ class FakeTools:
         self.retargeted = (pr, base)
 
 class Case(unittest.TestCase):
+    writes_notes = False  # set where a test about something else is asked for a design note
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.tools = FakeTools(self.root)
+        self.tools.writes_notes = self.writes_notes
         self.source = FakeSource()
         self.now = 1000.0
         self.throttle = FakeThrottle()

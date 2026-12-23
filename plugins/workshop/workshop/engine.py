@@ -39,7 +39,7 @@ REPORT_ROOM = 60000  # of an analysis report folded into a comment, as GitHub re
 
 # Each part of the engine is a module of its own, engine_<part>.py. This one holds a run's core moves: start, advance, finish and park.
 class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, Safety, Writes, Premise, Proof, FindingTests):
-    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr") -> None:
+    def __init__(self, tools: Tools, store: Store, source_for: Callable[[Run], Source], throttle: Throttle, clock: Callable[[], float] = time.time, prefix: str = PREFIX, budget_for: Callable[[Run], float] = lambda run: 0, budget_stops: Callable[[Run], bool] = lambda run: True, qa_minutes_for: Callable[[Run], int] = lambda run: 0, flaky_for: Callable[[Run], list[str]] = lambda run: [], quiet_minutes: int = QUIET_MINUTES, prompt_minutes: int = PROMPT_MINUTES, stall_minutes: int = STALL_MINUTES, quarantine_after: Callable[[Run], int] = lambda run: 0, keeps_adrs: Callable[[Run], bool] = lambda run: False, publishers: dict[str, dict[str, Any]] | None = None, auto_approve_for: Callable[[Run], list[str]] = lambda run: [], overlap_waits_for: Callable[[Run], str] = lambda run: "pr", note_rounds: int = 2) -> None:
         self.tools, self.store, self.throttle, self.clock = tools, store, throttle, clock
         self.source_for: Callable[[Run], Source] = lambda run: self.outlet(run, source_for(run))
         store.clean = self._cleaned  # the one way out for the event log
@@ -54,6 +54,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.flaky_for = flaky_for  # the repo's checks that get one rerun before the builder looks for a cause
         self.quiet_minutes = quiet_minutes  # how long a working agent's pane may hold still before it's told to carry on
         self.prompt_minutes = prompt_minutes  # how long an agent may sit at a prompt in its pane before the run stops for you
+        self.note_rounds = note_rounds  # the send-backs by one step before the builder writes a design note
         self.stall_minutes = stall_minutes  # how long a working agent may go with no new commit before the board marks the run stalled
         self.full: Callable[[], bool] = lambda: False  # whether max_active is reached, set from the config by the command line and the tick
         self.mark = prefix + " "
@@ -342,6 +343,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         run.step, run.phase = target, ""
         if back:
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
+            for module in features.having("sent_back").values():
+                module.sent_back(self, run, step, run.pipeline["steps"][target])
             self.store.event(run, "sent_back", step=rule["goto"], by=step["id"], verdict=verdict)
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])

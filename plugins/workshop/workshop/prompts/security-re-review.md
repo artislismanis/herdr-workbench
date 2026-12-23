@@ -27,6 +27,7 @@ Write your report to `{out}`:
   - `blocking`: a security problem this change adds or makes worse. It goes back to the builder.
   - `note`: a weakness worth knowing that sends nothing back.
   - `pre-existing`: the fault is already there at the base, whatever this change does. Check it against `{from}` with git. It sends nothing back.
+- A `blocking` finding that a few lines in one place would end gets a line `Small fix: yes` in its body. Never give it to a finding that is still open after a round.
 - An `## Addressed` section with a bullet for each earlier finding fixed or closed since the last report, written exactly as `- F1 fixed: what and where`, with `fixed`, `withdrawn` (you were wrong to raise it), `disputed` (the builder or a person shows it's wrong) or `accepted` (a person keeps the code as it is). None of those goes under `## Findings`.
 - No `## Handover` section: workshop builds it from your findings.
 - A last line that is exactly `VERDICT: CHANGES_NEEDED` where any finding is `blocking`, else `VERDICT: PASS`.

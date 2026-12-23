@@ -187,6 +187,11 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # ci = "x"                    # CI failing
 # copilot = "robot_face"      # unresolved Copilot comments
 
+# ── Design note ──────────────────────────────────────────────────────────────────────────────────
+# The send-backs by one step before the builder writes a design note: workshop/features/design_note.md
+# [design_note]
+# rounds = 2
+
 # ── Pacing against Claude's limits ───────────────────────────────────────────────────────────────
 # In percent of the limit. In your hours part of the 5h window is kept for you, and so is a reserve of
 # any window that reaches into them. Outside both, work is held only if the 5h window, rising as it has
