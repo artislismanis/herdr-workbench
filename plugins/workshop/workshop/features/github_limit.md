@@ -13,10 +13,13 @@ The wait lasts an hour where the reset time is unknown or further off.
 - `workshop doctor` asks GitHub for most of its checks, and your own `gh` runs as usual. During a wait, `workshop` sends nothing but that one call each tick.
 - A run with a step that needs GitHub stays `running`. `workshop status` gives the latest end of the wait.
 - After the wait, saved merges and answers at a stopped `ci` step go ahead. A push by anyone else stops the answer.
+- A tick tries again to start a fix or a reply that the limit refused.
 - Comments and moves on GitHub tickets go later. The wait uses up none of their tries.
 - The board says on its bottom line that the limit holds the runs.
 
 A note, a drop or a clash fix can move a run off its step. A `not safe` from the [second check](second_check.md) can too. That run then stops waiting for the limit. Workshop also forgets its held answer and any `ci` command yet to start.
+
+A stop forgets the held answer too, but it keeps the `ci` command. Your answer after the wait runs the command, and a pass drops it.
 
 ## The log gets the points each hour
 

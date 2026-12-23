@@ -338,6 +338,12 @@ class CiAnswer(test_engine_keeping.FixingCi):
             note._end_work(self.engine, run)
             return run
 
+        def hand_pass(run):
+            run.phase = "pushed"
+            self.engine._park(run, "Stop.")
+            with mock.patch.object(self.engine, "advance", side_effect=lambda run: run):
+                return self.engine.accept(run)
+
         def reviews(run):
             run.reads = {"fix-ci": ["tree", "PASS"]}
             with mock.patch("workshop.engine_together.is_security", lambda step: step["id"] == "fix-ci"), mock.patch.object(self.engine, "_act_on_reviews", return_value=True):
@@ -374,6 +380,7 @@ class CiAnswer(test_engine_keeping.FixingCi):
             "note back to build": note_back,
             "note ends the work": note_end,
             "send back": lambda run: self.engine._send_back(run, "", "fix-ci", stopped=True, go=False),
+            "pass": hand_pass,
             "drop": lambda run: self.engine._drop(run, "", person=False),
             "restart": restart,
             "reviews": reviews,
@@ -389,7 +396,7 @@ class CiAnswer(test_engine_keeping.FixingCi):
                 run.ci_owed = True
                 self.assertTrue(run.held and run.github_until and run.head_owed)
                 run = leave(run)
-                self.assertEqual((run.held, run.github_until, run.head_owed, run.ci_owed), ("", 0.0, "", False))
+                self.assertEqual((run.held, run.github_until, run.head_owed, run.ci_owed), ("", 0.0, "", way == "park"))
 
     def test_workshops_update_during_the_wait_is_taken(self):
         run = self.held_answer()
@@ -490,6 +497,32 @@ class CiCommand(FakeGitHub, test_engine_keeping.FixingCi):
         self.assertEqual((run.status, met, self.tools.ci_started), ("running", [self.URL], []), run.reason)
         run = self.engine.advance(run)
         self.assertEqual((run.status, run.phase, self.tools.ci_started), ("running", "pushed", [("make ci", "their-branch")]), run.reason)
+
+    def owed(self):
+        """A pushed fix whose `ci` command the limit refused."""
+        run = self.start(commands={"ci": "make ci"})
+        with mock.patch.object(self.engine, "_start_draft_ci", lambda run, work: (setattr(run, "ci_owed", True), self.engine._wait_for_github(run, shell.Limited("used up")))):
+            run = self.agent_says(run, "FIXED")
+        self.assertEqual((run.status, run.phase, run.ci_owed, self.tools.ci_started), ("running", "pushed", True, []), run.reason)
+        self.tools.behind = 0  # the push went out
+        return run
+
+    def test_a_stop_keeps_the_command_and_your_answer_runs_it_once(self):
+        run = self.owed()
+        self.engine._park(run, "Stop.")
+        self.engine.save(run)
+        run = self.engine.store.load("r", run.key)
+        self.assertEqual((run.status, run.ci_owed, run.github_until, run.held), ("parked", True, 0.0, ""))
+        run = self.engine.answer(run, "Carry on.")
+        self.now += 1
+        run = self.engine.advance(self.engine.advance(run))
+        self.assertEqual((run.status, run.ci_owed, self.tools.ci_started), ("running", False, [("make ci", "their-branch")]), run.reason)
+
+    def test_a_retry_runs_the_command_once_too(self):
+        run = self.owed()
+        self.engine._park(run, "Stop.")
+        run = self.engine.advance(self.engine.retry(run))
+        self.assertEqual((run.status, run.ci_owed, self.tools.ci_started), ("running", False, [("make ci", "their-branch")]), run.reason)
 
 
 for name in [name for name in dir(test_engine_keeping.FixingCi) if name.startswith("test_")]:

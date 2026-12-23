@@ -21,7 +21,7 @@ from workshop.engine import APPROVALS, WATCH, Engine, Park  # noqa: E402
 from workshop.engine_base import CI_MINUTES, CI_SETTLE, DROPPED, MERGING, end_go  # noqa: E402
 from workshop.merging import cancel, finish_merges, fix_first, forget_updates, merge  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
-from workshop.shell import Offline, ToolError  # noqa: E402
+from workshop.shell import Limited, Offline, ToolError  # noqa: E402
 from workshop.sources import PERMISSIONS, MarkdownSource  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
 from cli_patch import cli_patch, cli_patch_multiple  # noqa: E402
@@ -990,6 +990,25 @@ class Watching(unittest.TestCase):
         self.assertIn(f"the ci fix on {self.URL} didn't start: gh is down", self.said)
         self.assertEqual(self.tools.notes, ["Workshop: 7's ci fix didn't start", "Workshop: 8's ci fix didn't start"])
         self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "check_failed"], ["The ci fix didn't start: gh is down"] * 2)
+
+    def test_a_start_the_limit_refuses_is_made_after_the_wait_with_no_try_used(self):
+        for kind, begin in (("ci", "begin_fix_ci"), ("reply", "begin_reply")):
+            with self.subTest(kind):
+                self.setUp()
+                if kind == "reply":
+                    self.tools.ci = []
+                    self.look()
+                    self.comment(1)
+                refused = ToolError("wrapped")
+                refused.__cause__ = Limited("used up")
+                with cli_patch(begin, side_effect=refused) as start:
+                    self.look()
+                    self.look()
+                self.assertEqual((start.call_count, self.tools.notes, self.started), (2, [], []))
+                self.assertEqual([e for e in self.engine.store.history() if e["type"] == "check_failed"], [])
+                self.assertEqual((self.entry()["seen"], self.entry().get("tries"), self.entry()["tried"]), ([], None, {}))
+                self.look()
+                self.assertEqual(self.look(), [(kind, self.URL)])
 
     def test_it_ends_at_the_day_limit_and_tells_you_once(self):
         self.tools.ci = []
