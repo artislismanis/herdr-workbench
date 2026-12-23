@@ -18,9 +18,10 @@ from test_kills import NAMED, SINGLE  # noqa: E402
 from test_one_off_settings import OK, settings_file  # noqa: E402
 from test_read_token import repo, started  # noqa: E402
 from test_workstream_lead_commands import MADE, SPACES  # noqa: E402
-from workshop import tools  # noqa: E402
+from workshop import livecheck, tools  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
-from workshop.tools import LOCAL_SETTINGS, Tools, agent_settings, launch_profile  # noqa: E402
+from workshop.pipeline import config_path, state_root  # noqa: E402
+from workshop.tools import LOCAL_SETTINGS, RunFolder, Tools, agent_settings, launch_profile  # noqa: E402
 from workshop.transcripts import DENIALS, GUARD_HOOK  # noqa: E402
 
 LEAD_FLAG = ".claude/settings.flag.json"
@@ -42,12 +43,33 @@ def guard(flag: Path, stdin: str) -> tuple[int, str]:
         return main(["acting-guard", str(flag)]), said.getvalue()
 
 
-def lead(workstream: bool) -> Path:
+def lead(workstream: bool, tickets: str = "") -> Path:
     """The folder of a lead that has started, with both its settings files."""
     home = Path(tempfile.mkdtemp()) / "lead"
     with mock.patch.object(Tools, "open_board"), mock.patch("workshop.tools.run_json", side_effect=[SPACES, *([] if workstream else [{"result": {"tabs": []}}]), MADE]), mock.patch("workshop.tools.run"):
-        Tools().open_workstream_lead(home, "Brief.", [], [], "Lead x") if workstream else Tools().open_lead(home)
+        Tools().open_workstream_lead(home, "Brief.", [], [], "Lead x") if workstream else Tools().open_lead(home, tickets=tickets)
     return home
+
+
+def checker(inside: bool) -> dict:
+    """The settings of a second check, beside the folders of other checks. `inside` is a run of a live check, which also keeps out of the state outside it."""
+    outer = Path(tempfile.mkdtemp())
+    with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(outer)}):
+        states = [state_root()]
+        env = {livecheck.OUTER_CONFIG: str(config_path()), livecheck.OUTER_STATE: str(states[0]), "XDG_STATE_HOME": str(states[0] / "live-checks" / "a" / "state")} if inside else {}
+        with mock.patch.dict(os.environ, env):
+            states += [state_root()] if inside else []
+            for state in states:
+                for name in ("a-b--check-1", "b--check-1", "b--check-2"):  # its own, one whose name ends its own, and another
+                    (state / "runs" / name).mkdir(parents=True)
+            return agent_settings(Path("/w"), base="main", run_folder=RunFolder(states[-1] / "runs" / "a-b--check-1", checker=True))
+
+
+def samples(rule: str) -> list[str]:
+    """Commands that a rule takes: one with an x for each *, and the bare one where the only * ends the rule after a space."""
+    text = rule[len("Bash("):-1]
+    bare = [text[:-2]] if text.endswith(" *") and text.count("*") == 1 and " " in text[:-2] else []
+    return [text.removesuffix(":*").replace("*", "x"), *bare]
 
 
 def hooks(settings: dict) -> list[str]:
@@ -73,23 +95,37 @@ class Rules(unittest.TestCase):
             "run agent": agent_settings(Path("/w"), base="main"),
             "workstream lead": json.loads((lead(True) / LEAD_FLAG).read_text()),
             "Lead tab": json.loads((lead(False) / LEAD_FLAG).read_text()),
+            "Lead tab that acts on tickets": json.loads((lead(False, "[ai]") / LEAD_FLAG).read_text()),
+            "second check": checker(inside=False),
+            "second check inside a live check": checker(inside=True),
             "no_writes": launch_profile({"no_writes": True, "deny": ["Bash(npm publish:*)"]}, Path("/w"), skills=False).settings,
         }
+        self.assertLessEqual(set(tools.TICKET_KEEPS), set(lists["Lead tab that acts on tickets"]["permissions"]["deny"]))
         seen = set()
         for name, settings in lists.items():
             deny = settings["permissions"]["deny"]
             rules = {rule for rule in deny if rule.startswith("Bash(") and " " in rule}
-            self.assertTrue(rules, name)
+            self.assertTrue(rules - seen, name)
             missed = []
             for rule in rules - seen:
                 alone = self.write([rule])
-                forms = spaced(rule[len("Bash("):-1].removesuffix(":*").replace("*", "x"))
+                forms = [form for command in samples(rule) for form in spaced(command)]
                 missed += [(rule, form) for form in forms if guard(alone, call(form))[0] != 2]
             # An & ends a command and a tab is read as a space, so a rule with either holds through its neighbour in the list.
             whole = self.write(deny)
             self.assertEqual([form for _, form in missed if guard(whole, call(form))[0] != 2], [], name)
             self.assertEqual([rule for rule, _ in missed if "&" not in rule and "\t" not in rule], [], name)
             seen |= rules
+
+    def test_a_command_with_no_more_words_is_refused_where_its_rule_ends_in_a_space_and_a_star(self):
+        deny = agent_settings(base="main")["permissions"]["deny"]
+        self.assert_all(2, deny, "gh pr close", "cd /w && gh pr close", "(gh pr close)", "gh pr close && ls")
+        flag = self.write(deny)
+        for gap in GAPS.values():
+            for command in (f"gh pr close{gap}", f"gh pr close{gap}&& ls"):
+                self.assertEqual(guard(flag, call(command))[0], 2, command)
+        self.assert_all(0, deny, "gh pr closed", "gh pr")
+        self.assert_all(0, ["Bash(* --help *)"], "npm run --help")  # Claude Code takes the bare form only where the rule has one *
 
     def test_a_quoted_base_push_is_refused(self):
         self.assert_all(2, agent_settings(base="main")["permissions"]["deny"], "git push origin 'main'", 'git push origin "main"', "git push origin 'HEAD:main'", "git push origin main 2>&1")

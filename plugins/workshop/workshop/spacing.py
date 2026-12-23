@@ -56,7 +56,7 @@ def commands(text: str) -> Iterator[str]:
                 at = last.end() if last else len(text)
     whole = "".join([*kept, text[at:]])
     for start, end in [*spans, *((start, len(whole)) for _, start, _ in frames)]:
-        yield whole[start:end].strip()
+        yield whole[start:end]
 
 
 def glob(pattern: str, text: str) -> bool:
@@ -76,17 +76,22 @@ def glob(pattern: str, text: str) -> bool:
     return True
 
 
+def patterns(rule: str) -> tuple[str, ...]:
+    """What a deny rule on Bash takes. One whose only * ends it after a space takes the command with no more words too, as Claude Code reads it."""
+    pattern = rule[len("Bash("):-1]
+    if re.search(r"[^*]:\*$", pattern):
+        return pattern[:-2], f"{pattern[:-2]} *"
+    return (pattern, pattern[:-2]) if re.fullmatch(r"[^*]+ \*", pattern) else (pattern,)
+
+
 def spaced_rule(command: str, deny: Iterable[str]) -> str:
     """The deny rule that refuses a part of this command once its words have one space between them, or nothing. A part that is spaced so already is left to Claude Code."""
     folded = {fold(part).strip() for part in commands(command) if fold(part) != part}
     forms = folded | {form[before.end():] for form in folded if (before := BEFORE.match(form))}
     text = "\n".join(forms)
     for rule in deny:
-        if rule.startswith("Bash("):
-            pattern = rule[len("Bash("):-1]
-            patterns = (pattern[:-2], f"{pattern[:-2]} *") if re.search(r"[^*]:\*$", pattern) else (pattern,)
-            if any(glob(f"*{one}*", text) and any(glob(one, form) for form in forms) for one in patterns):
-                return rule
+        if rule.startswith("Bash(") and any(glob(f"*{one}*", text) and any(glob(one, form) for form in forms) for one in patterns(rule)):
+            return rule
     return ""
 
 

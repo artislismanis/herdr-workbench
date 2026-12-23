@@ -63,7 +63,7 @@ Older sets of hidden tests sit inside `hidden-tests/`, so the same rules cover t
 
 A deny rule is text, with one space between its words. Claude Code matches it to each command in a call. It looks inside brackets and past words before a command, such as `FOO=1` or `sudo`. It reads most other spacing as one space, but its docs don't promise that.
 
-A hook of workshop makes sure. It joins a line that ends in `\` to the next one. It never joins a comment to the line below. It reads a run of spaces or tabs as one space. Then it refuses what a rule matches, also inside `bash -c '...'`.
+A hook of workshop makes sure. It joins a line that ends in `\` to the next one. It never joins a comment to the line below. It reads a run of spaces or tabs as one space. Then it refuses what a rule matches, also inside `bash -c '...'`. With its one `*` at the end, `gh pr close *` also matches `gh pr close`.
 
 Each run agent, talk, lead and one-off `claude` call has the hook. It reads the deny rules of that session. A rule that `allow` lifts stays lifted. Where the hook can't read the rules, it refuses each command with other spacing.
 
