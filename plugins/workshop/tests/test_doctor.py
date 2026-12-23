@@ -437,7 +437,8 @@ class AgentSettings(unittest.TestCase):
         for rule in ("Bash(git commit*)", "Bash(git commit * -n*)", "Bash(sh -c *git *commit* -n*)", "Bash(sh -c *git *push*)", "Bash(/*/git *push*)"):
             self.assertNotIn(rule, deny)
         self.assertFalse([r for r in deny if "gh pr create" in r or "gh run" in r])
-        self.assertFalse([r for r in agent_settings()["permissions"]["deny"] if "HEAD:" in r])
+        with mock.patch("workshop.tools.BASES", []):
+            self.assertFalse([r for r in agent_settings()["permissions"]["deny"] if "refs/heads/" in r])
 
     def test_a_named_server_comes_only_from_the_flag(self):
         _, flag, kept = self.argv(servers=["https://mcp.slack.com/mcp", "local"])
@@ -484,7 +485,7 @@ class AgentSettings(unittest.TestCase):
         return json.loads(argv[argv.index("--settings") + 1])
 
     def test_a_single_call_is_denied_too_and_keeps_only_the_connectors_it_names(self):
-        self.assertEqual(self.one_call(["Read"]), agent_settings())
+        self.assertEqual(self.one_call(["Read"]), agent_settings(bases=False))
         chat = self.one_call(["mcp__slack__search"])
         self.assertIn("Bash(git push --force*)", chat["permissions"]["deny"])
         self.assertNotIn("mcp__*", chat["permissions"]["deny"])
