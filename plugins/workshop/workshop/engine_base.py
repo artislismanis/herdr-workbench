@@ -15,7 +15,7 @@ from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import WEAKENING, criteria
 from .review import section
 from .shell import ToolError
-from .store import Run, Store, read_state
+from .store import LABELS, Run, Store, read_state
 from .tools import FAILED_CHECKS
 
 
@@ -28,7 +28,6 @@ STALL_MINUTES = 45  # a working agent with no new commit for this long gets the 
 PROMPT_MINUTES = 10  # at a prompt in its pane this long, an agent's run stops for you
 PRIORITY = "priority"  # the label that puts a ticket ahead of file holds
 BUILT = "built_parts.json"  # by run, its start, the head and base last read, its changed parts and a failed read
-LABELS = "priority.json"  # what each ticket last answered, and when it was asked
 HELD_CHECK = 60  # seconds between looks at a run that waits on shared files, under the tick's 5 minutes so each tick looks
 NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a dropped connection. Carry on from where you were."
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
@@ -636,13 +635,9 @@ def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: se
             held = held or not why
 
 
-def waits_reason(key: str, path: str, built: bool, until: str) -> str:
-    return f"Waits for {key}, which {'has changed' if built else 'plans to change'} `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
-
-
-def waits_for(store: Store, tools: Any, runs: list[Run], ours: list[str], until: str, skip: set[str], now: float, never: list[str], before: float = math.inf) -> str:
-    """Why a delivery with these files waits on the first run that holds it. Nothing where none does."""
-    return next((waits_reason(hit.run.key, hit.path, hit.built, until) for hit in sharing(store, tools, runs, ours, skip, now, never, before) if not hit.left_out), "")
+def waits_reason(key: str, path: str, built: bool, until: str, first: bool) -> str:
+    """`first` is for a run waited for that has the `priority` label."""
+    return f"Waits for {key}, which {f'has the `{PRIORITY}` label and ' if first else ''}{'has changed' if built else 'plans to change'} `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
 
 
 def has_priority(store: Store, source_for: Callable[[], Any], repo: str, key: str, now: float) -> bool:
