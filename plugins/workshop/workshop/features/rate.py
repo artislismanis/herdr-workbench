@@ -11,7 +11,7 @@ from ..engine_base import STOPS
 from ..finishing import on_its_own
 from ..launch import being_prepared, prepare_source, running
 from ..shell import ToolError
-from ..sources import PrepareSource, make_source, needs_labels, takes_labels
+from ..sources import PrepareSource, left_queue, make_source, needs_labels, takes_labels
 from ..store import SNAPSHOT, read_state
 from ..throttle import until
 from ..tick import in_turn
@@ -152,7 +152,7 @@ def _next(engine: Engine, cfg: dict[str, Any], repo: str) -> tuple[str, str, set
             continue
         try:
             prepared = prepare_source(cfg, name)
-            if not takes_labels(source, key) or not (missing := prepared.missing(source.labels(key))) or source.guard(key):
+            if not takes_labels(source, key) or not (missing := prepared.missing(source.labels(key))) or source.guard(key) or left_queue(source, key):
                 continue
             once = prepared.once_labelled(key)
             settled = _settled(history, name, key) if once is None else once

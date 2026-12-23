@@ -296,6 +296,15 @@ class Reconcile(Case):
         again = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source, restart=True)
         self.assertIn("brief.md` changed", (self.store.files(again) / "prompt-tasks-2.md").read_text(encoding="utf-8"))  # the first prompt the sent-back work gets
 
+    def test_the_note_reaches_the_brief_and_the_copy_of_the_ticket(self):
+        self.merge()
+        self.look(DEVIATION)
+        run = self.engine.start("repo", "DE-2", self.root, "main", to_draft(), self.source)
+        self.tracker.note = lambda key, origin, text: self.tracker.bodies.update({key: noted(self.tracker.bodies[key], origin, text)})
+        reconcile.decide(self.engine, CFG, "apply", "1")
+        for name in ("brief.md", "ticket.json"):
+            self.assertIn("Since the design: repo/DE-1", (self.store.files(run) / name).read_text(encoding="utf-8"))
+
     def test_skip_marks_the_card_and_writes_nothing_else(self):
         self.merge()
         self.look(DEVIATION)

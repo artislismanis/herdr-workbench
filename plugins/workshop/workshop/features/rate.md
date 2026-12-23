@@ -14,6 +14,7 @@ One call rates one ticket at most. A closed ticket is not rated. The last two sk
 - one with two labels of one kind, as adding can't fix that
 - one the guard refuses, such as after another person's edit
 - one that has failed three times
+- one that lacks your delivery label on GitHub
 
 A run agent can't use this command.
 

@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import answers, hidden
+from . import answers, hidden, ticket_copy
 from .cost import figures, summary
 from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
@@ -508,13 +508,14 @@ class Interventions:
         at = run.index_of(to)
         by = gate["id"] if gate else run.current["id"] if stopped and run.current else "self-review"
         if stopped:
-            read = self._read_ticket(self.source_for(run), run.key)  # before anything changes, so a ticket that can't be read leaves the run as it was
+            read = ticket_copy.live(self.source_for(run), run.key)  # before anything changes, so a ticket that can't be read leaves the run as it was
             if afresh:
                 self._retire_agent(run)
                 if run.current and run.current["kind"] == "agent" and run.phase == "prompted" and not run.resumes_at:  # a usage hold has logged its own
                     self._log_spent(run, run.current)
                 self._keep_earlier(self.store.files(run) / "context.md")  # or a comment since deleted stays
-            self._write_brief(run, read)
+            ticket_copy.save(self.store, run, read)
+            self._write_brief(run)
             self._let_go(run)
             self._intervened(run, what, said=note or what)
             if accept_hooks and run.hooks_pending:

@@ -49,6 +49,8 @@ def out(value):
             for part in args[args.index(flag) + 1].strip().lstrip(".").split("."):
                 if part:
                     value = value[part]
+    if "-i" in args:
+        print("HTTP/2.0 200 OK\nEtag: W/\"1\"\n")
     print(value if isinstance(value, str) else json.dumps(value))
     sys.exit(0)
 if args[:2] == ["repo", "view"]:
@@ -62,7 +64,7 @@ if args[:2] == ["issue", "view"]:
     out({"number": int(args[2]), "title": "Old bug", "state": "OPEN", "body": "", "labels": [], "url": "https://github.com/acme/repo/issues/" + args[2]})
 if args[:2] == ["label", "create"]:
     out("")
-if args[:1] == ["api"] and any(a.rstrip("/").endswith("/issues") for a in args):
+if args[:1] == ["api"] and any(a.partition("?")[0].rstrip("/").endswith("/issues") for a in args):
     if not any(a in args for a in ("-f", "-F", "--field", "--raw-field", "--input", "POST")):
         out([{"number": 5, "title": "Old bug", "labels": [], "html_url": "https://github.com/acme/repo/issues/5", "state": "open"}])
     out({"number": 99, "html_url": "https://github.com/acme/repo/issues/99", "url": "https://api.github.com/repos/acme/repo/issues/99"})

@@ -2446,6 +2446,7 @@ class Stacked(Case):
         run = self.stacked(pr="https://example.test/pr/1")
         self.below(merged_by="me")
         self.tools.tips, self.tools.ancestor = {"main": "merged"}, False
+        (self.kept() / "ticket.json").unlink()  # as in a run from before workshop kept one
         with mock.patch.object(self.source, "get", side_effect=ToolError("no answer")):
             run = self.engine.restack(run)
         self.assertEqual((run.base, run.below_head, self.engine.store.load("repo", "DE-1").brief_changed), ("main", "", False))

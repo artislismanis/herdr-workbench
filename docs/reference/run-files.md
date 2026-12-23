@@ -9,6 +9,21 @@ status: draft
 
 Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree. Each round's report, notes and replies are kept as `<name>-<n>`. On the board a file sits under the step that wrote it, the latest round shows, and `+n older` opens the earlier rounds in place. Only what the run started from and what people added sit with the ticket. Agents reach the folder through `--add-dir`. Each agent step is typed one line pointing at `prompt-<step>-<n>.md`, the full prompt for that round, a new file each round so an agent that keeps its session never mistakes it for one it has done. They stay off the board.
 
+`ticket.json` is the copy of the ticket that steps work from. It also holds what the tickets before it agreed. An edit to the ticket reaches the steps once workshop replaces the copy. A plain retry keeps it. An [independent review](workflow.md) reads the copy of the run it reviews. So does a second check. Where there is no sound copy, workshop asks the source once and saves the answer. The copy stays off the board. [Deny rules](safety.md) keep agents from writing to it, but a script can get past them.
+
+These replace the copy with the live ticket:
+
+- A restart or a `rethink`
+- A retry with `--to`
+- A `workshop note` that sends the run back to write its hidden tests again
+- A note from `workshop reconcile apply`
+
+Workshop also reads these live, and leaves the copy as it is:
+
+- The release steps, as they can hold a merge
+- The state, labels and new comments of the ticket
+- The title, as your sign-off splits the ticket into parts
+
 A review pack is `pack-<before>-<after>.txt`, named for the two git trees it compares. Steps that judge the same diff share it. It holds 40,000 characters at most, so one `Read` takes it whole, and it lists what that cap cut. It is read from git, so an ignored file such as `.env` stays out and no code runs. Hidden tests stay out too. Building it has a limit of 10 seconds. Where time runs out after the diff is read, the file holds the parts built by then and names the ones not whole. Where it runs out sooner, there is no file. Python's garbage collector is off while the parts are gathered, as parsing is far slower with it on. Workshop builds the pack again where the file is partial or differs from what it wrote. It stays off the board.
 
 Sometimes a stop or a question holds the path or id of a hidden test. The builder reads the ticket and `answers.md`. There, workshop writes a fixed short line in place of the whole stop or question.

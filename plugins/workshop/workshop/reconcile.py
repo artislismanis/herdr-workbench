@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from . import lead, leaks, workstreams
+from . import lead, leaks, ticket_copy, workstreams
 from .engine import STOPS, Engine
 from .engine_base import RETRY_AFTER
 from .review import section
@@ -403,6 +403,7 @@ def decide(engine: Engine, cfg: dict[str, Any], word: str, number: str) -> str:
         said = f"Added the note to {card['sibling']}."
         run = run_of(engine, repo, key)  # a part with no build run yet is judged by its `prep-` run's brief
         if run and not run.landed:
+            ticket_copy.save(engine.store, run, ticket_copy.live(engine.source_for(run), run.key))  # the note went on after the copy was made
             engine._write_brief(run)  # a running step carries on as it was, and only its next prompt says it changed
             run.brief_changed = True
             engine.save(run)

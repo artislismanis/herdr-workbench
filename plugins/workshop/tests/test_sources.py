@@ -566,7 +566,7 @@ class TicketEdits(unittest.TestCase):
         self.assertEqual(run.call_args_list[-1].args, ("gh", "issue", "edit", "3", "--add-label", "planned"))
 
     def test_github_reads_the_body_alone(self):
-        with mock.patch("workshop.sources.run_json", return_value={"body": "Just this", "labels": [{"name": "x"}]}):
+        with mock.patch("workshop.sources.run_json", return_value={"body": "Just this"}), mock.patch("workshop.etags.read", return_value={"labels": [{"name": "x"}]}):
             source = GitHubSource(Path("/repo"), "ai")
             self.assertEqual((source.body("3"), source.labels("3")), ("Just this", ["x"]))
 
@@ -833,9 +833,9 @@ class Markdown(unittest.TestCase):
 
 class GitHubReady(unittest.TestCase):
     def test_ready_asks_past_ghs_default_of_30(self):
-        with mock.patch("workshop.sources.run_json", return_value=[{"number": 2}, {"number": 10}]) as listed:
+        with mock.patch("workshop.etags.read", return_value=[{"number": 2}, {"number": 10}]) as listed:
             self.assertEqual(GitHubSource(Path("/repo"), "ai").ready(), ["2", "10"])
-        self.assertIn("--limit", listed.call_args.args)
+        self.assertIn("per_page=100", listed.call_args.args[0])
 
 
 class Jira(unittest.TestCase):
