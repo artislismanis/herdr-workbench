@@ -74,23 +74,27 @@ class Landing:
         for run in self.store.all():
             if not run.fixing or run.pr != url or run.landed:
                 continue
-            try:
-                if run.command_pid:
-                    self.tools.stop_command(run.command_pid)
-                    run.command_pid = 0
-                self._restore_proof(run)  # a delivery's checkout outlives its fix
-                self._let_go(run, keep=False)
-                self._end_wait(run)
-                if left := self._count_unpushed(run):
-                    self.tools.notify(f"Workshop: {run.key} {how}", f"{run.pr} {left}")
-                run.status, run.landed, run.reason, run.phase = "done", how, "", ""
-                self._end_github_wait(run)
-                run.blocked_at, run.command_pid, run.preflighting = 0.0, 0, False
-                self.store.event(run, "landed", state=how)
-                self.save(run)
-                self._release(run)
-            except STOPS as failed:
-                self.store.event(run, "check_failed", reason=str(failed))
+            self._end_with_pr(run, how)
+
+    def _end_with_pr(self, run: Run, how: str) -> None:
+        """Ends one run in whatever state it is. A failure is logged, and the next tick tries again."""
+        try:
+            if run.command_pid:
+                self.tools.stop_command(run.command_pid)
+                run.command_pid = 0
+            self._restore_proof(run)  # a delivery's checkout outlives its fix
+            self._let_go(run, keep=False)
+            self._end_wait(run)
+            if left := self._count_unpushed(run):
+                self.tools.notify(f"Workshop: {run.key} {how}", f"{run.pr} {left}")
+            run.status, run.landed, run.reason, run.phase = "done", how, "", ""
+            self._end_github_wait(run)
+            run.blocked_at, run.command_pid, run.preflighting = 0.0, 0, False
+            self.store.event(run, "landed", state=how)
+            self.save(run)
+            self._release(run)
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=str(failed))
 
     def _release(self, run: Run, landed_head: str = "") -> None:
         """A finished run on a PR loses its checkout, unless another run shares it, such as a delivery: that keeps it, with its workspace and agent, and only this run's panes close."""

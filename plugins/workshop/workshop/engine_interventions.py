@@ -741,6 +741,8 @@ class Interventions:
     def choices(self, run: Run) -> tuple[list[tuple[str, str, str]], str, str]:
         """What you can say at this stop: options as label, command and words, then what a typed answer means, and its command."""
         step = run.current or {}
+        if run.status == "waiting" and run.found_late:
+            return [], "Your answer", "answer"
         if run.status == "waiting" and run.over_budget:
             more = f", with another ${limit:.2f}" if (limit := self.budget_for(run)) else ""
             return [(f"Carry on{more}", "pass", ""), ("Run the step again", "retry", "")], "Say what to change first", "retry"
