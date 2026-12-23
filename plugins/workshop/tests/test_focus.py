@@ -335,6 +335,10 @@ class Command(World):
                 reviewed(self, *reports)
                 self.assertEqual([line["unread"] for line in self.lines() if line["check"] == "growing"], [True])
 
+    def test_the_merge_line_names_the_commit_that_passed(self):
+        passed(self)
+        self.assertIn(f"{PR} abc`", self.printed())
+
     def test_each_outside_read_that_fails_says_so_and_the_rest_still_print(self):
         def fail(*a, **_):
             raise ToolError("no answer")

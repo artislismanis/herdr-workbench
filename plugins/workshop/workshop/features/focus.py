@@ -352,7 +352,7 @@ def ready(look: Look) -> Iterator[str]:
     for url, name, health in look.open_prs():
         at = look.passed(url, name, health["head"])
         if at and health["mergeable"] != "CONFLICTING" and not look.checking(url) and ci_state(health["checks"]) == "passed" and look.past(max(at, look.engine.tools.checks_done(url)), "ready"):
-            yield f"{url} is checked and green but not merged: `workshop merge {url}`"
+            yield f"{url} is checked and green but not merged: `workshop merge {url} {health['head']}`"
 
 
 def not_installed(look: Look) -> Iterator[str]:
