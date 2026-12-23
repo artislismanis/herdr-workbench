@@ -23,6 +23,7 @@ DAILY_USD = 5.0
 STOPS_USD = 5.0  # looks at stops have their own, so drafts and questions never use it up
 STOPS_SPEND = "lead-stops"  # the step their spend is logged as
 AGAIN = "The lead agent retried {step} once, and it stopped again for the same reason."
+AGAIN_UNSORTED = "The lead agent retried {step} once, and it stopped again."
 GUIDANCE = 20_000  # characters of each of the repo's AGENTS.md and CLAUDE.md, enough for its rules
 TAIL = 8_000  # characters from the end of a stopped step's report, where the failure is
 PROPOSED = "lead-proposals.json"  # the standing decisions it proposed, and how you answered them
@@ -154,7 +155,7 @@ def still(engine: Engine, run: Run, seen: dict[str, Any]) -> bool:
     """Whether the run is at the stop a look was made at: you may have answered meanwhile."""
     if "stop" in seen:
         return capped(engine, run) == seen["question"] and parks(engine, run) == seen["stop"]
-    return stopped(run) == seen["question"]
+    return stopped(run) == seen["question"] and parks(engine, run) == seen["park"]
 
 
 def spent_today(engine: Engine, step: str = "lead") -> float:
@@ -213,6 +214,17 @@ def seen_of(files: Path) -> dict[str, Any]:
 def tried(seen: dict[str, Any], step: str, reason: str) -> bool:
     """Whether the step has had its one retry for this kind of reason."""
     return bool({f"{step}:{learn._kind(reason)}", f"{step}:*"} & set(seen.get("retried", [])))
+
+
+def repeated(engine: Engine, run: Run) -> str:
+    """What the card says of a stop after the one retry of its step, or nothing."""
+    step = run.current["id"] if run.current else ""
+    seen = seen_of(engine.store.files(run))
+    if not stopped(run) or not tried(seen, step, run.reason):
+        return ""
+    kind = learn._kind(run.reason)
+    same = kind != "other" and f"{step}:{kind}" in seen.get("retried", [])
+    return (AGAIN if same else AGAIN_UNSORTED).format(step=step)
 
 
 def write(files: Path, seen: dict[str, Any]) -> None:
@@ -407,10 +419,9 @@ def settle(engine: Engine, run: Run, seen: dict[str, str]) -> Run:
 
 def suggestion(engine: Engine, run: Run) -> str:
     """What the lead agent would answer, for a question it left with you."""
+    if again := repeated(engine, run):
+        return again
     seen = seen_of(engine.store.files(run))
-    step = run.current["id"] if run.current else ""
-    if stopped(run) and tried(seen, step, run.reason):
-        return AGAIN.format(step=step)
     current = seen.get("question") == run.reason and seen.get("stop", seen.get("park")) in (None, parks(engine, run))
     return seen.get("suggest", "") if current else ""
 

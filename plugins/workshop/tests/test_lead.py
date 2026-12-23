@@ -275,7 +275,7 @@ class LeadOnStops(Lead):
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(len(self.calls), 1)
         card = stopcards.cards(self.engine, run)[0]
-        self.assertIn("The lead agent retried tasks once, and it stopped again for the same reason.", " ".join(card.context))
+        self.assertIn("Why now: The lead agent retried tasks once, and it stopped again for the same reason.", card.context)
 
     def test_another_reason_on_the_step_gets_its_own_retry(self):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
@@ -284,6 +284,41 @@ class LeadOnStops(Lead):
             self.engine._park(run, reason)
             run = lead.look_stopped(self.engine, run, {})
         self.assertEqual((len(self.calls), run.status), (2, "parked"))
+
+    def card_of_a_repeat_stop(self, first, second, report=""):
+        self.reply = {"retry": True, "note": "", "why": "Gone."}
+        run = self.parked()
+        self.engine._park(run, first)
+        run = lead.look_stopped(self.engine, run, {})
+        self.engine._park(run, second)
+        (self.engine.store.files(run) / "tasks.md").write_text(report, encoding="utf-8")
+        return [" ".join(card.context) for card in stopcards.cards(self.engine, run)]
+
+    def test_each_card_from_a_report_says_it_was_retried_once(self):
+        one = "## Decision\nAsk: Which API?\nWhy now: It matters.\nOption 1: Old. Cheap.\nRecommendation: 1, it is checked.\n"
+        two = "Ask: Which port?\nWhy now: It matters.\nOption 1: 80. Open.\nRecommendation: 1, it is checked.\n"
+        cards = self.card_of_a_repeat_stop("tasks ran past its time limit.", "tasks ran past its time limit.", one + two)
+        self.assertEqual([(card.count(lead.AGAIN.format(step="tasks")), card.count("The lead agent")) for card in cards], [(1, 1), (1, 1)])
+
+    def test_an_unsorted_reason_claims_no_same_reason(self):
+        card = self.card_of_a_repeat_stop("tasks broke in a way nobody sorted.", "Something else went wrong.")[0]
+        self.assertEqual(card.count(lead.AGAIN_UNSORTED.format(step="tasks")), 1)
+        self.assertNotIn("same reason", card)
+
+    def test_an_old_record_claims_no_same_reason(self):
+        run = self.parked()
+        (self.engine.store.files(run) / lead.LEAD).write_text(json.dumps({"retried": ["tasks:*"]}), encoding="utf-8")
+        self.assertEqual(lead.suggestion(self.engine, run), lead.AGAIN_UNSORTED.format(step="tasks"))
+
+    def test_a_second_look_at_one_stop_is_dropped_after_the_first_retried(self):
+        self.reply = {"retry": True, "note": "", "why": "Gone."}
+        run = self.parked()
+        reason = run.reason
+        first, second = (lead.consult_stopped(self.engine, run, {}) for _ in range(2))
+        self.assertTrue(lead.still(self.engine, run, first["seen"]))
+        run = lead.settle_stopped(self.engine, run, first)
+        self.engine._park(run, reason)
+        self.assertFalse(lead.still(self.engine, run, second["seen"]))
 
     def test_a_record_with_a_bare_step_gives_no_extra_retry(self):
         run = self.parked()
