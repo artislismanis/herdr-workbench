@@ -713,7 +713,7 @@ class HooksGuard(Case):
         self.tools.files_on_disk[self.tools.work / ".claude" / "settings.json"] = HOOKS
         run = self.start()
         self.assertEqual((run.status, self.tools.started, self.tools.prompts), ("parked", [], []))
-        self.assertIn("retry as it is to accept these hooks", run.reason)
+        self.assertIn("retry as it is to accept these hooks. Only the person's own retry accepts them, on the board or in their own terminal. The Lead must ask them to retry.", run.reason)
         return run
 
     def change(self, text):

@@ -72,6 +72,8 @@ Workshop merges a stack it built itself from the bottom, one PR at a time. The t
 
 A merge or a start is yours where you press a key on the board. It is yours too where you type the command in a terminal. Workshop looks for `CLAUDECODE`, which Claude Code sets in each shell it runs. A command with that mark counts as from the lead. The same goes for one the timer runs. It also goes for one from a script with no terminal, such as a cron job.
 
+The same rule says whose `workshop retry` accepts [changed hooks](../../../../docs/reference/safety.md#safety). A retry that counts as from the lead accepts none, even after your yes. That takes in `! workshop retry` in a Claude session.
+
 Your own merge needs no table, unless workshop fixes a conflict in it first. A separate setting, `merge = "admin"` under `[repos.my-app]`, lets your own merges skip a missing review. It isn't part of the `without_me` table. The Lead tab can't go past the table, even on your word. Press `M` on the board for a merge. For a ticket, press `Q` once it is `designed`, or `p` before. You can also run the command in your own terminal.
 
 ### Limits of the guard
