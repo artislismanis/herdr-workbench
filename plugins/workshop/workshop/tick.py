@@ -2,7 +2,9 @@
 
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +23,7 @@ from .review import needs_you
 from .scoring import score
 from .shell import ToolError, dns_failure, hosts
 from .sources import ReplySource, failures, for_key, make_source, needs_labels
-from .store import HERDR, SNAPSHOT, Run
+from .store import HERDR, SNAPSHOT, Run, read_state
 from .tools import owner_repo
 
 
@@ -29,6 +31,7 @@ APPROVALS_AFTER = 60  # seconds after a push before comparing, as GitHub takes a
 WATCH_CALLS = "watch_calls.json"  # each repo's totals since its last watch_read
 WATCH_READ_EVERY = 3600  # one event an hour, as a line a tick would soon be most of the log
 DNS = "dns.json"  # why ticks are doing nothing, empty once names resolve
+HOOKS = "hooks.json"  # the last error of each feature hook on a tick, so each is logged once
 UNSTARTED = "unstarted.json"  # why each ticket didn't start, so it's said once and not every tick
 
 def start_sweeps(engine: Engine, cfg: dict[str, Any]) -> None:
@@ -489,6 +492,21 @@ def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     noticed = notice(engine.store, standing, now, engine.tools.notify, work_of(cfg))
     remind(engine.store, standing.waiting(), now, engine.tools.notify, work_of(cfg), noticed)
 
+def hooked(engine: Engine, name: str, hook: str, act: Callable[[], Any]) -> Any:
+    """Runs one feature's hook on a tick, so its error costs that feature alone. Logged when the error changes, so once while it lasts."""
+    at, why, found = f"{name} {hook}", "", None
+    try:
+        found = act()
+    except Exception as failed:
+        why = features.failure(name, hook, failed)
+        print(why)
+    seen = read_state(engine.store, HOOKS)
+    if why != seen.get(at, ""):
+        if why:
+            engine.store.note("workshop", name, "check_failed", reason=why)
+        engine.store.write(HOOKS, seen | {at: why})
+    return found
+
 def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, str, dict[str, Any]]]:
     """The lead agent's looks, which change no run, so they run outside the lock."""
     found: list[tuple[str, str, str, dict[str, Any]]] = []
@@ -501,7 +519,7 @@ def consult_lead(engine: Engine, cfg: dict[str, Any]) -> list[tuple[str, str, st
     if proposed := lead.consult_proposals(engine, settings):
         found.append(("", "", "decisions", proposed))
     for name, module in features.having("consult").items():
-        if seen := module.consult(engine, cfg):
+        if seen := hooked(engine, name, "consult", partial(module.consult, engine, cfg)):
             found.append(("", name, "feature", seen))
     found += [("", "", "reconcile", landing) for landing in reconcile.consult(engine, cfg)]
     found += [("", "", "follow-ups", drafted) for drafted in followups.consult(engine, cfg)]
@@ -515,7 +533,7 @@ def ask_lead(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str
             continue
         if kind == "feature":
             if module := features.having("settle").get(key):
-                module.settle(engine, found)
+                hooked(engine, key, "settle", partial(module.settle, engine, found))
             continue
         if kind == "reconcile":
             reconcile.settle(engine, found)
@@ -595,8 +613,8 @@ def tick(engine: Engine, cfg: dict[str, Any], consulted: list[tuple[str, str, st
         start_ready(engine, cfg)
         start_sweeps(engine, cfg)
     finally:
-        for module in features.having("tick_ended").values():
-            module.tick_ended(engine, cfg)
+        for name, module in features.having("tick_ended").items():
+            hooked(engine, name, "tick_ended", partial(module.tick_ended, engine, cfg))
     note_herdr(engine, whole=True)  # last, as watch_prs and the rest ask herdr too
 
 def why_unstarted(pipeline: str, failed: Exception) -> str:

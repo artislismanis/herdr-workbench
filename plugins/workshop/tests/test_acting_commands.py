@@ -92,6 +92,15 @@ class Wordings(unittest.TestCase):
                         self.assertEqual(tools.refuses_acting(command), denied, command)
             self.assertTrue(refused(tools.read_only_rules(), "Bash", "workshop sta"))
 
+    def test_an_unmarked_feature_command_is_refused_with_a_redirect_or_an_ampersand_on_it(self):
+        module = SimpleNamespace(__name__="workshop.features.odd", COMMANDS={"sta": features.Command("sta", 0, print), "status-of": features.Command("status-of", 0, print, reads=True)})
+        with mock.patch.object(features, "modules", return_value=[module]):
+            for name, denied in (("sta", True), ("status-of", False)):
+                for after in (">out", "<in", "&", "\tx"):
+                    command = f"workshop {name}{after}"
+                    self.assertEqual(bool(refused(deny(), "Bash", command)), denied, command)
+                    self.assertEqual(tools.refuses_acting(command), denied, command)
+
     def test_allow_lifts_a_rule_it_holds(self):
         with mock.patch.object(tools, "AGENT_ALLOW", ["workshop approve"]):
             lifted = agent_settings(Path("/w"))["permissions"]["deny"]
