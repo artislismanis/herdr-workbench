@@ -184,7 +184,7 @@ def _prepare(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
     prep: dict[tuple[str, str], float] = {}  # only for tickets with a priced preparing round
     for e in events:
         ticket = (e["repo"], e["key"].removeprefix("prep-"))
-        if e["type"] == "sized":
+        if e["type"] == "sized" and e["key"].startswith("prep-"):
             sized[ticket].append(e)
         elif e["type"] == "signed_off":
             signed[ticket].append(e)

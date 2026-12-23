@@ -7,6 +7,7 @@ from .sources import Ticket
 MODEL = "claude-haiku-5-5"
 REASON_ROOM = 200  # characters of its reason, which is shown above the question
 ANSWER = re.compile(r"([SML]) \| (\S[^\n]*)")
+CLOSER = re.compile(r"(?<!-)-+\s*END\s+OF\s+TICKET\b[ \t-]*", re.IGNORECASE)
 PROMPT = """Suggest how much preparing this ticket needs before an agent builds it.
 
 - S: the plan is obvious from the ticket and the code, so nothing needs talking through. A vague ticket is never S.
@@ -24,8 +25,13 @@ Reply with exactly one line and nothing else: S, M or L, then " | ", then a shor
 --- END OF TICKET ---"""
 
 
+def framed(template: str, ticket: Ticket) -> str:
+    """The text of the ticket can't close its own frame."""
+    return template.format(title=CLOSER.sub("[marker removed] ", ticket.title), body=CLOSER.sub("[marker removed] ", ticket.body))
+
+
 def prompt(ticket: Ticket) -> str:
-    return PROMPT.format(title=ticket.title, body=ticket.body)
+    return framed(PROMPT, ticket)
 
 
 def parse(reply: str) -> tuple[str, str]:

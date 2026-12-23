@@ -88,7 +88,12 @@ def step_away(engine: Engine, run: Run, root: Path) -> None:
 
 def refresh_soon() -> None:
     """The board only sees files, and this happened on GitHub. On its own, as the popup is about to close."""
-    subprocess.Popen([str(Path.home() / ".local/bin/workshop"), "refresh"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    on_its_own("refresh")
+
+
+def on_its_own(*command: str) -> None:
+    """Starts a workshop command and doesn't wait for it. It outlives the process that started it."""
+    subprocess.Popen([str(Path.home() / ".local/bin/workshop"), *command], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 def offer_reply(run: Run, source: Any, chat: Chat | None, started: float) -> None:
     """A go of its own, as the words only exist once your review does, and they go out as you. The review stands whatever happens here."""

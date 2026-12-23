@@ -630,7 +630,7 @@ class SizingATicket(Sized):
         return self.engine.store.read(SIZING)[asked]
 
     def test_it_suggests_from_a_haiku_read_with_no_tools(self):
-        self.assertEqual(self.size(), {"ticket": "r/7", "size": "S", "why": "One line to change.", "label": False, "risk": "", "risk_why": "", "risk_label": False, "ask": True})
+        self.assertEqual(self.size(), {"ticket": "r/7", "size": "S", "why": "One line to change.", "label": False, "risk": "high", "risk_why": "The read wasn't sure.", "risk_label": False, "ask": True})
         prompt, model, tools = self.engine.tools.claude.call_args.args
         self.assertEqual((model, tools), ("claude-haiku-5-5", []))
         self.assertEqual([c.kwargs["tags"] for c in self.engine.tools.claude.call_args_list], [{"repo": "r", "ticket": "7", "step": "size"}, {"repo": "r", "ticket": "7", "step": "risk"}])
@@ -664,16 +664,17 @@ class SizingATicket(Sized):
         self.engine.tools.claude.assert_not_called()
 
     def test_the_risk_is_suggested_by_its_own_read(self):
-        entry = self.size(reply="high | Changes the login.")
+        entry = self.size(reply="high | sure | Changes the login.")
         self.assertEqual((entry["size"], entry["risk"], entry["risk_why"]), ("", "high", "Changes the login."))
 
-    def test_only_a_reply_of_exactly_the_asked_shape_is_a_risk(self):
+    def test_only_a_sure_reply_of_exactly_the_asked_shape_gets_less_than_high(self):
         for level in ("low", "medium", "high"):
-            self.assertEqual(risk.parse(f" {level} | Why. \n"), (level, "Why."))
-        for reply in ("High, I think", "S | Small.", "high", "high | One.\nlow | Two.", "Risk: high | Why.", ""):
+            self.assertEqual(risk.parse(f" {level} | sure | Why. \n"), (level, "Why."))
+        for reply in ("low | unsure | Why.", "medium | unsure | Why.", "low | Why.", "low | sure", "low | certain | Why.", "Low | sure | Why.", "low | sure | One.\nTwo.", "Risk: low | sure | Why.", "S | Small.", ""):
             with self.subTest(reply):
-                self.assertEqual(risk.parse(reply), ("", ""))
-        self.assertEqual(len(risk.parse("low | " + "x" * 500)[1]), 200)
+                self.assertEqual(risk.parse(reply), ("high", "The read wasn't sure."))
+        self.assertEqual(risk.parse("low | sure | Not sure, could be high."), ("low", "Not sure, could be high."))
+        self.assertEqual(len(risk.parse("low | sure | " + "x" * 500)[1]), 200)
 
     def test_a_ticket_past_new_isnt_asked(self):
         for labels in (["planned"], ["designed"], ["ai"]):
