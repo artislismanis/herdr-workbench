@@ -339,6 +339,14 @@ class Command(World):
         passed(self)
         self.assertIn(f"{PR} abc`", self.printed())
 
+    def test_a_plugin_market_is_ours_only_where_its_host_is_github(self):
+        plugin(self, "1.1.0")
+        known = self.root / "claude" / "plugins" / "known_marketplaces.json"
+        for url, ours in (("https://github.com/o/r.git", True), ("git@github.com:o/r.git", True), ("ssh://git@ssh.github.com:443/o/r.git", True), ("https://github.com.example.org/o/r.git", False), ("git@notgithub.com:o/r.git", False), ("https://example.org/github.com/o/r.git", False)):
+            with self.subTest(url):
+                known.write_text(json.dumps({"m": {"source": {"source": "git", "url": url}}}), encoding="utf-8")
+                self.assertEqual("claude plugin update p@m" in self.said("old_plugins"), ours)
+
     def test_each_outside_read_that_fails_says_so_and_the_rest_still_print(self):
         def fail(*a, **_):
             raise ToolError("no answer")

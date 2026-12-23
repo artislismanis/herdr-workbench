@@ -8,6 +8,7 @@ from contextlib import suppress
 from functools import cached_property
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from .. import transcripts, updates
 from ..backlog import github_repo, slug_of
@@ -366,6 +367,11 @@ def version(text: Any) -> tuple[int, ...]:
     return tuple(map(int, parts)) if len(parts) > 1 and all(part.isdigit() for part in parts) else ()
 
 
+def host_of(url: str) -> str | None:
+    """The host of a git URL, the `git@host:owner/name` form too."""
+    return urlparse(url if "://" in url else "ssh://" + url.replace(":", "/", 1)).hostname
+
+
 def old_plugins(look: Look) -> Iterator[str]:
     home = transcripts.claude_config() / "plugins"
     installed_at, markets_at = home / "installed_plugins.json", home / "known_marketplaces.json"
@@ -374,7 +380,7 @@ def old_plugins(look: Look) -> Iterator[str]:
     for name, slug in look.slugs.items():
         repo = look.cfg["repos"][name]
         path = Path(repo["path"]).expanduser()
-        ours = [market for market, source in markets.items() if source.get("repo") == slug or source.get("path") == str(path) or "github.com" in (url := source.get("url", "")) and slug_of(url) == slug]
+        ours = [market for market, source in markets.items() if source.get("repo") == slug or source.get("path") == str(path) or host_of(url := source.get("url", "")) in ("github.com", "ssh.github.com") and slug_of(url) == slug]
         if not ours:
             continue
         base = repo.get("base", "main")
