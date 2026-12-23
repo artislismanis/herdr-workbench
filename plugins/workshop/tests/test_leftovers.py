@@ -1,9 +1,12 @@
 """The hourly look at worktrees whose ticket is closed: features/leftovers.md. Real git, with stand-ins for herdr and tickets."""
 
 import isolation  # noqa: F401
+import contextlib
+import os
 import shutil
 import subprocess
 import sys
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,7 +18,9 @@ import test_engine_dropping as dropping  # noqa: E402
 from test_engine_dropping import PR, git  # noqa: E402
 from workshop import system, tick  # noqa: E402
 from workshop.features import leftovers  # noqa: E402
+from workshop.pipeline import STEPS, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.store import Run  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 # As the real wt: it deletes a branch it counts as merged, unless told not to.
@@ -28,8 +33,10 @@ case " $* " in *" --no-delete-branch "*) ;; *) git -C "$5" branch -q -d "$branch
 
 
 class RealGit(dropping.RealGit):
+    snapshot, follow_pr = Tools.snapshot, Tools.follow_pr
+
     def processes_in(self, work, panes=()):
-        return system.working_in(work, set())
+        return [one for one in system.working_in(work, set()) if "can't be read" not in one]  # those are the machine's, and have a test of their own
 
     def worktree(self, repo, branch, base):
         git(repo, "worktree", "add", "-q", str(self.work), branch)
@@ -77,7 +84,7 @@ class ClosedTickets(dropping.OnRealGit):
                     git(self.repo, "worktree", "add", "-q", str(self.work), "workshop/7")
                 self.run_7(phase="prompted", **fields)
                 self.look()
-                self.assertEqual((self.work.exists(), self.left().worktree, self.left().phase), (False, "", ""))
+                self.assertEqual((self.work.exists(), self.left().worktree, self.left().phase), (False, str(self.work) if self.left().status != "done" else "", ""))
                 self.assertTrue(git(self.repo, "branch", "--list", "workshop/7"))
                 self.assertEqual(self.went("tidied")[-1], str(self.work))
 
@@ -96,6 +103,82 @@ class ClosedTickets(dropping.OnRealGit):
         self.source.is_closed = False
         run = self.engine.retry(self.left())
         self.assertEqual((run.worktree, git(self.work, "rev-parse", "HEAD")), (str(self.work), head))
+
+    def cleared_at(self, step, pipeline=None, **fields):
+        pipeline = pipeline or load("ticket")
+        at = [s["id"] for s in pipeline["steps"]].index(step)
+        self.engine.store.save(Run(repo="r", key="7", repo_path=str(self.repo), base="main", pipeline=pipeline, step=at, worktree=str(self.work), branch="workshop/7", pane="w5:1", reason="stopped", **{"status": "parked"} | fields))
+        self.look()
+        self.assertFalse(self.work.exists())
+        return self.left()
+
+    def test_an_answer_or_a_go_at_ci_leaves_the_checkout_you_are_in_alone(self):
+        head = self.commit("a")
+        git(self.work, "push", "-q", "origin", "workshop/7")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "unpushed, on main")
+        mine = git(self.repo, "rev-parse", "main")
+        self.tools.pr = {"state": "CLOSED", "headRefOid": head, "isDraft": True}
+        self.tools.checks = lambda url: (head, [])
+        for status, command in (("parked", lambda run: self.engine.answer(run, "watch again")), ("waiting", self.engine.approve)):
+            with self.subTest(status), contextlib.chdir(self.repo):
+                run = command(self.cleared_at("ci", status=status, phase="pushed", pr=PR))
+                self.assertEqual((git(self.repo, "rev-parse", "main"), git(self.work, "rev-parse", "HEAD"), run.status), (mine, head, "running"))
+
+    def test_a_pass_at_a_paired_review_reads_the_worktree_made_again(self):
+        pipeline = load("ticket")
+        at = [s["id"] for s in pipeline["steps"]].index("ai-review")
+        security = tomllib.loads(STEPS.read_text(encoding="utf-8"))["step"]["security"] | {"id": "security", "kind": "agent", "then": pipeline["steps"][at]["then"]}
+        pipeline["steps"].insert(at + 1, security)
+        self.commit("a")
+        run = self.cleared_at("ai-review", pipeline, together=True)
+        self.source.is_closed = False
+        with contextlib.chdir(self.root):
+            run = self.engine.accept(run, "fine")
+        self.assertEqual((run.status, run.current["id"], run.reads["ai-review"][0]), ("running", "security", git(self.work, "rev-parse", "HEAD^{tree}")))
+
+    def test_a_command_refuses_with_nothing_changed_where_the_worktree_cant_be_made(self):
+        run = self.cleared_at("ai-review")
+        before = self.engine.store.path("r", "7").read_text()
+        with mock.patch.object(self.tools, "worktree", side_effect=ToolError("no room")):
+            for command in (self.engine.accept, self.engine.retry, self.engine.rethink):
+                with self.subTest(command.__name__), self.assertRaisesRegex(ToolError, "no room"):
+                    command(run, "go")
+        self.assertEqual((run.worktree, self.engine.store.path("r", "7").read_text()), (str(self.work), before))
+
+    def test_a_drop_removes_the_branch_only_where_it_holds_no_work(self):
+        self.run_7()
+        self.look()
+        self.engine.drop(self.left())
+        self.assertEqual((self.work.exists(), git(self.repo, "branch", "--list", "workshop/7")), (False, ""))
+        git(self.repo, "worktree", "add", "-q", "-b", "workshop/7", str(self.work))
+        self.commit("a")
+        self.run_7()
+        self.look()
+        run = self.engine.drop(self.left())
+        self.assertEqual((self.work.exists(), bool(git(self.repo, "branch", "--list", "workshop/7"))), (True, True))
+        self.assertIn("1 commit that isn't on main", self.engine.kept_why(run))
+
+    def test_a_drop_ends_the_run_and_lists_the_branch_where_it_cant_be_checked(self):
+        for why, answer in (("no room", {"side_effect": ToolError("no room")}), (f"it's checked out in {self.repo}", {"return_value": self.repo})):
+            with self.subTest(why):
+                if not self.work.exists():
+                    git(self.repo, "worktree", "add", "-q", str(self.work), "workshop/7")
+                self.run_7()
+                self.look()
+                with mock.patch.object(self.tools, "worktree", **answer):
+                    run = self.engine.drop(self.left())
+                self.assertEqual((run.landed, run.worktree, self.repo.is_dir()), ("dropped", "", True))
+                self.assertIn(f"r/7 workshop/7: workshop couldn't check it for work: {why}", self.status())
+
+    def test_a_restart_makes_a_new_worktree_and_a_tick_leaves_a_stacked_one_alone(self):
+        self.run_7(below="6")
+        self.stopped(key="6", repo_path=str(self.repo), worktree="", status="done", branch="workshop/6")
+        self.look()
+        self.engine.restack(self.left())
+        self.assertEqual([e for e in self.engine.store.history() if e["type"] == "check_failed"], [])
+        self.source.is_closed = False
+        run = self.engine.start("r", "7", self.repo, "main", load("ticket"), self.source, restart=True)
+        self.assertEqual((run.status, run.worktree, self.work.exists()), ("running", str(self.work), True))
 
     def test_a_second_tick_inside_the_hour_reads_no_ticket(self):
         self.source.is_closed = False
@@ -133,6 +216,70 @@ class ClosedTickets(dropping.OnRealGit):
                 self.assertEqual(self.tools.closed_workspaces, [])
         self.assertIn(f"kept     r/7 {self.work}: it has uncommitted", self.status())
 
+    def test_a_removal_that_wt_refuses_is_said_once(self):
+        self.run_7(phase="prompted")
+        with mock.patch.object(self.tools, "remove_worktree", side_effect=ToolError("wt says no")):
+            for _ in range(3):
+                self.look()
+        self.assertEqual([e["reason"] for e in self.engine.store.history() if e["type"] == "kept_worktree"], ["wt says no"])
+        self.assertEqual(self.left().phase, "prompted")
+
+    def test_a_line_from_before_the_run_stopped_again_is_old(self):
+        (self.work / "note.txt").write_text("mine")
+        self.run_7()
+        self.look()
+        run = self.left()
+        self.assertIn("uncommitted", self.engine.kept_why(run))
+        self.engine.store.event(run, "answered")
+        self.engine._wait(run, "Which one?")
+        self.assertEqual(self.engine.kept_why(run), "")
+
+    def test_a_commit_that_only_the_pr_has_is_safe(self):
+        git(self.work, "checkout", "-q", "--detach")
+        head = self.commit("a")
+        git(self.work, "push", "-q", "origin", "HEAD:refs/pull/9/head")
+        git(self.work, "checkout", "-q", "workshop/7")
+        self.tools.pr = {"state": "MERGED", "headRefOid": head}
+        self.run_7()
+        self.look()
+        self.assertTrue(self.work.exists())
+        self.run_7(pr=PR)
+        self.look()
+        self.assertFalse(self.work.exists())
+
+    def test_the_scratchpads_of_its_agents_stay(self):
+        """One can hold a test copy with a commit on no branch and a process at work, which nothing has looked for."""
+        pad = self.root / "pad"
+        git(self.repo, "worktree", "add", "-q", "--detach", str(pad / "copy"))
+        git(pad / "copy", "commit", "-q", "--allow-empty", "-m", "lone")
+        held = self.process_in(pad / "copy")
+        with mock.patch.object(self.tools, "scratchpads", return_value=[str(pad)]), mock.patch.object(self.tools, "scratchpads_in_use", return_value=set()), mock.patch.object(self.tools, "remove_scratchpad", side_effect=shutil.rmtree):
+            for fields in ({}, {"status": "done", "landed": "dropped"}):
+                with self.subTest(fields):
+                    if not self.work.exists():
+                        git(self.repo, "worktree", "add", "-q", str(self.work), "workshop/7")
+                    self.run_7(**fields)
+                    self.look()
+                    self.assertEqual((self.work.exists(), (pad / "copy").is_dir(), held.poll()), (False, True, None))
+
+    def test_a_workspace_with_another_pane_in_it_stays_and_the_panes_of_the_run_go(self):
+        self.tools.beside = True
+        self.run_7(step_pane="w5:2", talk_pane="w5:3")
+        self.look()
+        self.assertEqual((self.work.exists(), self.tools.closed, self.tools.closed_workspaces), (False, ["w5:2", "w5:1"], []))
+
+    def test_only_a_pane_that_isnt_named_is_beside_them(self):
+        def panes(*ids):
+            return mock.patch("workshop.tools.run_json", return_value={"result": {"panes": [{"pane_id": one} for one in ids]}})
+
+        for ids, beside in ((("w5:1", "w5:2"), False), (("w5:1", "w5:2", "w5:3"), True)):
+            with self.subTest(ids), panes(*ids):
+                self.assertEqual(Tools().panes_beside(["w5:2", "w5:1"]), beside)
+        with mock.patch("workshop.tools.run_json", side_effect=ToolError("herdr: workspace_not_found")):
+            self.assertFalse(Tools().panes_beside(["w5:1"]))
+        with mock.patch("workshop.tools.run_json", side_effect=ToolError("no answer")), self.assertRaises(ToolError):
+            Tools().panes_beside(["w5:1"])
+
     def test_a_run_at_work_a_shared_worktree_and_a_failed_check_are_left_alone(self):
         self.tools.at_work = {"w5:1"}
         self.run_7()
@@ -156,6 +303,17 @@ class ClosedTickets(dropping.OnRealGit):
         said = {"result": {"process_info": {"shell_pid": shell, "foreground_process_group_id": agent, "foreground_processes": front}}}
         with mock.patch("workshop.tools.run_json", return_value=said), mock.patch.object(Tools, "pane_exists", return_value=True):
             self.assertEqual([line.split()[0] for line in Tools().processes_in(self.work, ["w5:1"])], [str(started)])
+
+    def test_a_process_of_yours_that_hides_its_folder_counts_and_the_manager_of_your_login_doesnt(self):
+        me, proc = os.getuid(), self.root / "proc"
+        (proc / "self").mkdir(parents=True)
+        for pid, name, uid, group in ((41, "ssh-agent", me, "/x.scope"), (42, "(sd-pam)", me, f"/user.slice/user@{me}.service/init.scope"), (43, "theirs", me + 1, "/x.scope")):
+            (proc / str(pid)).mkdir()
+            (proc / str(pid) / "status").write_text(f"Name:\t{name}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n")
+            (proc / str(pid) / "cgroup").write_text(f"0::{group}\n")
+        with mock.patch("workshop.system.os.readlink", side_effect=PermissionError):
+            self.assertEqual(system.working_in(self.work, set(), proc), ["41 ssh-agent, whose folder can't be read"])
+            self.assertEqual(system.working_in(self.work, {41}, proc), [])
 
 
 if __name__ == "__main__":

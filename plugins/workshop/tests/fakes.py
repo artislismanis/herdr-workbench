@@ -191,7 +191,7 @@ class FakeTools:
         self.tracked = []
         self.reloads, self.threads_loaded, self.followed = [], 0, 0
         self.snapshots, self.tree = 0, None  # a tree set here is every snapshot's, as with no change
-        self.removed, self.closed_workspaces, self.remove_fails = [], [], False
+        self.removed, self.closed_workspaces, self.remove_fails, self.beside = [], [], False, False
         self.lost, self.boards, self.rerequested = set(), [], []
         self.denials, self.denied_text = [], {}
         self.hidden_calls, self.hidden_refused = [], []
@@ -353,6 +353,9 @@ class FakeTools:
 
     def processes_in(self, work, panes=()):
         return []
+
+    def panes_beside(self, panes):
+        return self.beside
 
     def remove_worktree(self, repo, work, keep_branch=False):
         if self.remove_fails:

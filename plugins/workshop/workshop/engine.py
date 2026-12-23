@@ -30,7 +30,7 @@ from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .publishers import LINKS, publish
 from .review import decisions, proposed_places
-from .shell import Offline, Unanswered
+from .shell import Offline, ToolError, Unanswered
 from .sources import Source, for_readers, owner, short_summary
 from .store import FOCUS, Run, Store
 from .throttle import Throttle
@@ -109,7 +109,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
             run.bug = old.bug  # a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
-            run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
+            run.worktree, run.branch, run.pane, run.agent = "" if old.cleared else old.worktree, old.branch, old.pane, old.agent
             run.talk_pane, run.agent_kind = old.talk_pane, old.agent_kind  # the pane is still open, and the agent still holds its token
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
@@ -328,6 +328,18 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         run.worktree, run.pane = "", ""
         run.proof_laid = False  # the base's files went with the folder
         self._end_phase(run)
+
+    def _make_again(self, run: Run) -> None:
+        """A command on a run whose worktree the hourly look took makes it again first, or refuses."""
+        if not run.cleared:
+            return
+        was = run.worktree
+        try:
+            self._prepare(run)
+        except (Park, *STOPS) as failed:
+            run.worktree = was
+            raise ToolError(f"{run.key} needs its worktree again, and it can't be made: {failed}") from failed
+        self.save(run)
 
     def _end_phase(self, run: Run) -> None:
         """The folder has gone, so the step under way there starts afresh, or a retry would take its old report."""

@@ -38,7 +38,7 @@ def marked(mark: str, proc: Path = Path("/proc")) -> list[str]:
 
 
 def working_in(folder: Path, spared: set[int], proc: Path = Path("/proc")) -> list[str]:
-    """Each running process whose working folder is this one or below it, as `pid name`, less the spared. One that belongs to another user can't be read, and is left out."""
+    """Each running process whose working folder is this one or below it, as `pid name`, less the spared. One of ours that hides its folder counts too, as it can be in there. One of another user is left out."""
     if not (proc / "self").exists():
         raise ToolError(f"{proc} can't be read, so nobody knows what runs in {folder}")
     found, real = [], folder.resolve()
@@ -46,9 +46,22 @@ def working_in(folder: Path, spared: set[int], proc: Path = Path("/proc")) -> li
         try:
             if int(one.name) not in spared and Path(os.readlink(one / "cwd")).is_relative_to(real):
                 found.append(f"{one.name} {(one / 'comm').read_text(encoding='utf-8', errors='replace').strip()}")
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            continue  # it ended while we looked, or it's not ours to read
+        except PermissionError:
+            if name := _hidden(one):
+                found.append(f"{one.name} {name}, whose folder can't be read")
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # it ended while we looked
     return sorted(found)
+
+
+def _hidden(one: Path) -> str:
+    """The name of a process of ours, or "" for one of another user or one that ended. systemd's own pair for each login always hides its folder, and would keep every worktree."""
+    try:
+        said = dict(line.split(":", 1) for line in (one / "status").read_text(encoding="utf-8", errors="replace").splitlines() if ":" in line)
+        manager = (one / "cgroup").read_text(encoding="utf-8").strip().endswith(f"/user@{os.getuid()}.service/init.scope")
+    except (FileNotFoundError, ProcessLookupError):
+        return ""
+    return "" if manager or str(os.getuid()) not in said["Uid"].split() else said["Name"].strip()
 
 
 class Meter:

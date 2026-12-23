@@ -454,7 +454,7 @@ def delivers(run: Run) -> bool:
 def unbuilt(tools: Any, run: Run) -> bool:
     """Whether the checkout is on the branch of the run, with no commit past the base and no open edit. Where git can't say, it has code."""
     name = f"{run.repo}/{run.key}"
-    if not run.worktree or name in tools.unread:
+    if not run.worktree or run.cleared or name in tools.unread:
         return False
     try:
         work = Path(run.worktree)
@@ -502,7 +502,7 @@ def built_parts(store: Store, tools: Any, run: Run) -> list[str] | None:
     at, parts, said = last = _last_read(known, run)
     built = None
     try:
-        if run.worktree:
+        if run.worktree and not run.cleared:
             work = Path(run.worktree)
             if not tools.checked_out(work, run.branch):
                 raise ToolError(f"the checkout isn't on {run.branch}")

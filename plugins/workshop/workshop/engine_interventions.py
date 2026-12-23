@@ -98,6 +98,8 @@ class Interventions:
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
         if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and _on_files(run)) and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
+        if word != "drop":
+            self._make_again(run)
 
     def _lose_go(self, run: Run, why: str) -> None:
         """A run that goes back to work ends your go on its PR, which covered the code you saw. A review of another person's PR holds no go."""
@@ -324,6 +326,8 @@ class Interventions:
     def drop(self, run: Run, reason: str = "", person: bool = True) -> Run:
         """End a stopped run. Its worktree, branch and workspace go where they hold no work."""
         self._check(run, "drop")
+        if run.cleared:
+            self._lay_out(run)
         return self._drop(run, reason, person)
 
     def _drop(self, run: Run, reason: str, person: bool) -> Run:
@@ -411,6 +415,7 @@ class Interventions:
         step = self._at_gate(run)
         run.on_data = False
         if step["kind"] == "ci":
+            self._make_again(run)
             try:
                 self._push_ci(run)
             except Park as stop:  # nothing around a go catches it, as advance does for a step
@@ -662,6 +667,7 @@ class Interventions:
 
     def _watch_on(self, run: Run, text: str) -> Run:
         """Your answer at a stopped ci step takes the PR's head as it is now, pushing a fix that hadn't gone yet, and watches its checks."""
+        self._make_again(run)
         self._rearm(run)
         self._intervened(run, "answer")
         self._keep_guidance(run, text)
@@ -746,6 +752,7 @@ class Interventions:
 
     def _plan_again(self, run: Run, note: str) -> Run:
         """At work or held, as a wrong plan is best stopped before it's built."""
+        self._make_again(run)
         steps = run.pipeline["steps"]
         tasks = next((s for s in steps if s["id"] == "tasks"), None)
         if run.status == "done" or run.on_a_pr or run.merged_by or not tasks or not (run.worktree and Path(run.worktree).is_dir() and self._report(run, tasks).exists()):

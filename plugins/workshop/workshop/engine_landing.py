@@ -433,6 +433,16 @@ class Landing:
                 self.store.event(run, "check_failed", reason=f"notice: {unsent}")
         raise ToolError(why)
 
+    def _lay_out(self, run: Run) -> None:
+        """A drop checks the worktree before the branch goes, so one the hourly look took is laid out again. Where it can't be, the run still ends, and its branch stays."""
+        try:
+            if self.tools.has_branch(Path(run.repo_path), run.branch):
+                path = self.tools.worktree(Path(run.repo_path), run.branch, run.base)
+                if str(path) != run.worktree:  # wt gives the checkout that has the branch, such as your main one
+                    raise ToolError(f"it's checked out in {path}")
+        except STOPS as failed:
+            run.worktree, run.kept_branch = "", f"workshop couldn't check it for work: {failed}"
+
     def _clear_dropped(self, run: Run) -> None:
         """A dropped run's checkout goes where it holds no work. One that another run records stays: a run on a PR only gives up its claim."""
         try:
@@ -465,11 +475,13 @@ class Landing:
             if held := self.tools.processes_in(work, panes):
                 raise ToolError(f"a process still runs in it: {held[0]}")
         except STOPS as kept:
-            if str(kept) != self.kept_why(run):  # each hour finds the same
-                self.store.event(run, "kept_worktree", reason=str(kept))
+            self._say_kept(run, str(kept))
             return
-        self._end_phase(run)
         self._tidy(run, closed=True)
+
+    def _say_kept(self, run: Run, why: str) -> None:
+        if why != self.kept_why(run):  # each hour finds the same
+            self.store.event(run, "kept_worktree", reason=why)
 
     def _dropped(self, run: Run) -> bool:
         """Whether you dropped it since it last started. One dropped after its merge never says so in `landed`."""
@@ -509,8 +521,8 @@ class Landing:
                 return run.kept_branch
         if not run.worktree or not Path(run.worktree).is_dir():
             return ""
-        if run.status in ("parked", "waiting"):  # such as one whose ticket closed. A line from before its last step is old
-            last = next((e for e in reversed(self.store.events(run)) if e["type"] in ("kept_worktree", "claimed", "step", "retried")), {})
+        if run.status in ("parked", "waiting"):  # such as one whose ticket closed. A line from before this stop is old
+            last = next((e for e in reversed(self.store.events(run)) if e["type"] in ("kept_worktree", "parked", "waiting")), {})
             return last["reason"] if last.get("type") == "kept_worktree" else ""
         if run.status != "done" or not (run.landed or run.merged_by):
             return ""
@@ -518,12 +530,15 @@ class Landing:
         return said or ("dropped before workshop recorded why" if run.landed == "dropped" else "")
 
     def _tidy(self, run: Run, landed_head: str = "", dropped: bool = False, closed: bool = False) -> str:
-        """A finished run's checkout goes, unless it holds work: wt refuses uncommitted changes, and a head the PR's head doesn't contain has commits nobody pushed. A dropped run's is checked first, and its branch goes too. One whose ticket closed keeps its branch, and `tidy_closed` has checked it. Says why it stayed, or nothing."""
+        """A finished run's checkout goes, unless it holds work: wt refuses uncommitted changes, and a head the PR's head doesn't contain has commits nobody pushed. A dropped run's is checked first, and its branch goes too. One whose ticket closed keeps its branch, its agents' scratchpads and the panes beside its own, and `tidy_closed` has checked it. Says why it stayed, or nothing."""
         if not run.worktree:
             return ""
-        self._sweep_scratchpads(run)  # first, as the transcripts that name them are found by the checkout
+        if not closed:  # nothing has looked for work in those
+            self._sweep_scratchpads(run)  # first, as the transcripts that name them are found by the checkout
         over = dropped or run.merged_by or run.landed in ("merged", "closed")
+        panes, gone = [pane for pane in (run.step_pane, run.pane) if pane], run.cleared
         try:
+            beside = closed and bool(panes) and self.tools.panes_beside(panes)
             if Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
                 if dropped:
                     checked = self._check_holds_nothing(run)
@@ -535,14 +550,24 @@ class Landing:
                 if dropped:
                     self._delete_branch(run, checked)
             self._forget_settings(run.worktree)
+            if closed:
+                self._end_phase(run)
             pane = run.pane
-            run.tidied_from, run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = run.worktree, "", "", "", "", ""
-            self.store.event(run, "tidied", path=run.tidied_from)
+            run.tidied_from, run.worktree, run.pane, run.agent, run.step_pane, run.step_agent = run.worktree, run.worktree if closed and run.status != "done" else "", "", "", "", ""
+            if not gone:
+                self.store.event(run, "tidied", path=run.tidied_from)
             self.save(run)
-            self.tools.back_to_board(pane)
-            self.tools.close_workspace(pane)  # last, as it can be the workspace this is running in
+            if beside:
+                for one in panes:
+                    self.tools.close_pane(one)
+            elif pane:
+                self.tools.back_to_board(pane)
+                self.tools.close_workspace(pane)  # last, as it can be the workspace this is running in
         except STOPS as failed:
-            self.store.event(run, "kept_worktree", reason=str(failed))
+            if closed:
+                self._say_kept(run, str(failed))
+            else:
+                self.store.event(run, "kept_worktree", reason=str(failed))
             return str(failed)
         return ""
 

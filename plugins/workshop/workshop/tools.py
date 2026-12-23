@@ -1540,6 +1540,16 @@ class Tools:
             if "workspace_not_found" not in str(failed):  # gone already is closed
                 raise
 
+    def panes_beside(self, panes: Sequence[str]) -> bool:
+        """Whether their workspace holds any other pane. One that's gone holds none."""
+        try:
+            found = run_json("herdr", "pane", "list", "--workspace", panes[0].split(":")[0])["result"]["panes"]
+        except ToolError as failed:
+            if "workspace_not_found" in str(failed):
+                return False
+            raise
+        return any(pane["pane_id"] not in panes for pane in found)
+
     def pane_alive(self, pane: str) -> bool:
         return herdr_run(["herdr", "pane", "get", pane], capture_output=True).returncode == 0
 

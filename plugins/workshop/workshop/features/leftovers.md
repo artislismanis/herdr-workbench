@@ -4,7 +4,11 @@ Once an hour, the tick removes the worktree of each run whose ticket is closed. 
 
 ## Worktrees of closed tickets
 
-The branch stays. For a stopped run, `workshop retry` makes the worktree again.
+The branch stays, and so do the scratchpads of the agents. The panes of the run close. The workspace stays where another pane is in it.
+
+`workshop retry`, `pass` and `rethink` make the worktree again first. At a `ci` step, `answer` and `approve` do too. Where that fails, the command changes nothing and says why.
+
+`workshop drop` makes it again too, to check it for work. If the check finds none, the worktree and the branch both go. If workshop can't make it, the run ends and the branch stays.
 
 A run at work keeps its worktree. So does one that shares it with another run, or a finished one whose PR hasn't landed. The rest keep theirs for any of these:
 
@@ -12,12 +16,14 @@ A run at work keeps its worktree. So does one that shares it with another run, o
 - It is off the branch of the run.
 - The PR is still open.
 - It holds [work `git status` can't see](../../../../docs/reference/workflow.md#answering), or a commit found nowhere else.
-- A process of yours runs in it. The shell of the pane and its idle agent don't count. What they started does.
+- A process of yours runs in it, or one anywhere hides its folder. `ssh-agent` does that, and keeps every worktree while it runs.
 
-A check that fails to run keeps it too.
+The shell of the pane and its idle agent don't keep a worktree. What they started does. The `systemd` manager of your login is let off too. It hides its folder on every machine.
+
+A check that fails to run keeps the worktree too.
 
 Markdown tickets and those of a `command` source always read as open. Their worktrees can go only at a merge or a drop.
 
 ## Which commits are safe
 
-A commit is safe on a local branch, on a branch of `origin` or in the PR of the run. The reflog of the branch checked out counts too, as it outlasts the folder.
+A commit is safe on a local branch, on a branch of `origin` or in the PR of the run. The reflog of the branch checked out counts too, as it outlasts the folder. There, a commit you amended or reset away is safe until git expires it.

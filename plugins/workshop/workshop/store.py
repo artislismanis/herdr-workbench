@@ -201,6 +201,11 @@ class Run:
         return steps[self.step] if self.step < (self.until or len(steps)) else None
 
     @property
+    def cleared(self) -> bool:
+        """Whether the hourly look took its worktree while it was stopped. The path stays, so nothing reads a blank one as the current folder: features/leftovers.md."""
+        return bool(self.worktree) and self.worktree == self.tidied_from and not Path(self.worktree).is_dir()
+
+    @property
     def label(self) -> str:
         """A finished run is still with people until its PR lands."""
         if self.deployed == "prod" and self.landed == "merged":
