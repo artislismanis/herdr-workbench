@@ -279,6 +279,12 @@ class Planning:
         taken = [one for one in (ticket, *self.store.parts(repo, ticket)) if not source.closed(f"prep-{one}") and not self.store.exists(repo, one)]
         return taken, [one for one in taken if one not in queued and not source.in_queue(f"prep-{one}")]
 
+    def queue_by(self, source: Source, repo: str, ticket: str, refused: list[str], card: str) -> str:
+        """What a person uses to queue the refused tickets. Only a designed card takes Q."""
+        if all("designed" in source.stages(f"prep-{one}") for one in refused):
+            return f"Q on {card} card on the Backlog"
+        return f"workshop queue {repo}/{ticket}"
+
     def put_in_queue(self, source: Source, taken: list[str], new: list[str]) -> None:
         tried = []
         try:
@@ -312,9 +318,9 @@ class Planning:
                 return
             if new and (why := self.off_list_for(run, new)):
                 if ticket in new:
-                    run.unqueued, run.landed_as = f"It's designed, and wasn't queued: {why}. Q on its card on the Backlog queues it.", "designed"
+                    run.unqueued, run.landed_as = f"It's designed, and wasn't queued: {why}. {self.queue_by(source, run.repo, ticket, [ticket], 'its')} queues it.", "designed"
                     return
-                run.unqueued = f"It's in the queue, but {', '.join(new)} {'was' if len(new) == 1 else 'were'} not: {why}. Q on a card on the Backlog queues it."
+                run.unqueued = f"It's in the queue, but {', '.join(new)} {'was' if len(new) == 1 else 'were'} not: {why}. {self.queue_by(source, run.repo, ticket, new, 'a')} queues it."
                 taken, new = [one for one in taken if one not in new], []
             self.put_in_queue(source, taken, new)
             place = max(int(found[-1]) - 1, 0)

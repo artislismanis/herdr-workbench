@@ -386,6 +386,16 @@ class Queue(Case):
         self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/7.")
         self.assertEqual((moved, "ai" in held["8"]), (["7"], False))
 
+    def test_queue_on_a_queued_ticket_takes_the_parts_left_out(self):
+        held = self.split("size-s", "risk-low", person=True)
+        moved = []
+        self.tickets.ready = lambda: ["7"]
+        self.tickets.move = lambda key, to: moved.append(key)
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "Queued repo/8.")
+        self.assertEqual((moved, "ai" in held["8"]), (["8"], True))
+        self.tickets.ready = lambda: ["7", "8"]
+        self.assertEqual(queue(self.engine, self.cfg(None), "repo/7"), "7 is already queued.")
+
     def test_a_part_that_wont_queue_takes_the_others_back_out(self):
         held = self.split("size-s", "risk-low", person=True)
 

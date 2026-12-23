@@ -21,9 +21,13 @@ Each word is a size and a risk, from `S-low` to `L-high`. No word stands for eve
 - `workshop start` on a ticket that isn't queued. The lead can always start one that is in the queue or ran already.
 - `workshop prepare` on a ticket that needs no talk, as it goes straight to the queue.
 
-The `queue` list also limits the `QUEUE:` line of a talk, whoever moves the run on. The agent writes that line, and nothing proves you said yes. A ticket the list leaves out stays `designed`, and a notice says why. Press `Q` on its card on the Backlog tab to queue it. The list doesn't limit `QUEUE: hold`, `QUEUE: out` or moving a queued ticket.
+### Queueing from a talk or the board
 
-A talk, `workshop queue` and `Q` also take the tickets split off at sign-off. They skip split tickets that are closed or already in delivery. A talk doesn't rate a split ticket you labelled yourself. The lead's `workshop queue` rates each ticket that isn't in the queue, labelled or not.
+The `queue` list also limits the `QUEUE:` line of a talk, whoever moves the run on. The agent writes that line, and nothing proves you said yes. A ticket the list leaves out stays `designed`, and a notice says why. Press `Q` on its card on the Backlog tab to queue it. A folder of Markdown tickets has no `designed` stage, so `Q` does nothing there. Run `workshop queue <repo>/<key>` instead. The list doesn't limit `QUEUE: hold`, `QUEUE: out` or moving a queued ticket.
+
+A talk, `workshop queue` and `Q` also take the tickets split off at sign-off. They skip split tickets that are closed or already in delivery. `workshop queue` on a queued ticket takes the split tickets left out of the queue.
+
+A talk rates no ticket you labelled yourself. For the lead, `workshop queue` rates every ticket it adds, labelled or not.
 
 Each rated ticket must pass the list, or none of them gets the delivery label. The list does not rate your own `workshop queue` or `Q`. In a talk, a queued ticket moves even so, and a notice names those refused.
 

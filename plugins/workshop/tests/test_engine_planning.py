@@ -793,7 +793,7 @@ class Prepare(unittest.TestCase):
         patch = mock.patch("workshop.without_me.prepare_source", lambda *_: self.source)
         patch.start()
         self.addCleanup(patch.stop)
-        self.ticket.labelled = list(labels)
+        self.ticket.labelled = [*labels, "designed"]  # the sign-off labels it before the queueing
         self.engine.off_list_for = lambda run, keys: off_list(self.engine, cfg, run.repo, keys, it=run.key.removeprefix("prep-"))
 
     def start(self, at=0):
@@ -1681,6 +1681,12 @@ class Prepare(unittest.TestCase):
                     if why:
                         self.assertEqual(self.tools.bodies[-1], f"It's designed, and wasn't queued: {why}. Q on its card on the Backlog queues it.")
 
+    def test_a_refusal_names_the_command_where_there_is_no_designed_stage(self):
+        self.lists("M-low")
+        self.source.stages = lambda key: []
+        self.held()
+        self.assertEqual(self.tools.bodies[-1], "It's designed, and wasn't queued: it is S-low, which repos.r.without_me.queue leaves out. workshop queue r/7 queues it.")
+
     def test_a_refused_queueing_still_signs_off_the_design(self):
         self.held()
         self.assertIn("## Design\n\n### How\n\nLike so.", self.ticket.text)
@@ -1714,7 +1720,7 @@ class Prepare(unittest.TestCase):
     def parted(self, *cells):
         """Ticket 7, queued by hand, with a part, 8, filed at an earlier sign-off."""
         self.lists(*cells)
-        held = {"7": ["ai", "size-s", "risk-low"], "8": ["size-m", "risk-low"]}
+        held = {"7": ["ai", "size-s", "risk-low", "designed"], "8": ["size-m", "risk-low", "designed"]}
         self.ticket.label, self.ticket.queue = "ai", ["3", "7"]
         self.ticket.labels = lambda key: list(held[key])
         self.ticket.tag = lambda key, label: held[key].append(label)
