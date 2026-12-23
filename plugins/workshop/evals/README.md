@@ -143,7 +143,7 @@ The draft holds the change the run handed over. It also holds the ticket without
 
 - `--fault "<sentence>"` puts your own words in `graders/found-fault.md` instead.
 - `--by` takes the commit of the revert or the link of the follow-up. Pass it where the list has more than one for the PR.
-- The tool needs the commits of the PR and the `brief.md` of its run. Where one is gone, it says which and writes nothing. It also stops where the ticket was run again after the merge, as that run replaces `brief.md`.
+- The tool needs the commits of the PR and the `brief.md` of its run. Where one is gone, it says which and writes nothing. To get a commit back, run `git fetch origin <commit>` in the checkout the tool names. The tool also stops where the ticket was run again after the merge, as that run replaces `brief.md`.
 - The tool leaves the ticket out where it can't tell where the ticket ends. That happens where the run has no `ticket.json`, or one that doesn't match `brief.md`. The tool then writes a line in `run/brief.md` that says so, and prints it. Replace that line with the ticket from the `brief.md` of the run. Leave out its comments.
 
 ### Check a draft and add it to the set
