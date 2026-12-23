@@ -21,15 +21,15 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 | `top` | The top item has not moved for longer than `top_item`, has no live run or has landed. With none set, a run is going or waiting, or a ticket is queued | Unblock it, start it or set the next |
 | `red_base` | A base branch has a failed check | Fix it before any merge |
 | `stopped` | A run has been stopped for longer than `stopped`, and isn't snoozed, settled or waiting on data | `workshop retry` with a note |
-| `quiet` | An agent and its helpers have logged nothing for longer than `quiet` | Read its pane |
+| `quiet` | An agent and its helpers have logged nothing for longer than `quiet`. Its run isn't waiting for a usage limit | Read its pane |
 | `double` | Two running runs are on one pull request | Stop one |
-| `clash` | A pull request clashes with its base. Nothing is clearing it, no run on it is stopped and it isn't snoozed | `workshop fix-conflict` |
+| `clash` | A pull request clashes with its base. No unsent reply, live fix or live build holds it. No run on it is stopped and it isn't snoozed | `workshop fix-conflict` |
 | `held` | A run has been held for a file for longer than `held` | `workshop pass`, if they share little |
 | `not_asked` | A plan waits on the files of another run, so `workshop needs-you` leaves it out | Lift the hold or tell the person |
 | `send_backs` | A running run was sent back `send_backs` times or more | Ship it, change the design or drop it |
 | `growing` | A review sent a run back with `growing` blocking faults or more. You have not answered, retried, passed, rejected, overridden or talked to it since. Your own `retry --to` or `reject --to` counts too | Change the design |
 | `rework` | More than `rework` send-backs in the last hour | Find what they share |
-| `slow_step` | A step that writes code has run for longer than `slow_step` | Read its pane |
+| `slow_step` | A step that writes code has run for longer than `slow_step`. Its run isn't waiting for a usage limit | Read its pane |
 | `cap` | More runs are going than `max_active` | Start nothing |
 | `load_high` | Load is over the number of cores | Start nothing |
 | `early` | A pull request has a pass while another review or fix of it runs | Wait |

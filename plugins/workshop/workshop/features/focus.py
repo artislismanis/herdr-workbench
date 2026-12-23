@@ -239,8 +239,13 @@ def stopped(look: Look) -> Iterator[str | ToolError]:
             yield f'{key} has been stopped for {minutes} minutes: `workshop explain {key}`, then `workshop retry {key} "<note>"`'
 
 
+def working(look: Look) -> Iterator[Run]:
+    """The going runs that workshop isn't holding for a usage limit."""
+    return (run for run in look.going if not run.resumes_at)
+
+
 def quiet(look: Look) -> Iterator[str | ToolError]:
-    for run in look.going:
+    for run in working(look):
         step = step_of(run)
         if step["kind"] != "agent" or step.get("interactive") or run.your_turn or not (run.phase and run.worktree and look.past(run.started_at, "quiet")):
             continue
@@ -268,8 +273,8 @@ def clash(look: Look) -> Iterator[str | ToolError]:
     aside = yield from put_aside(look, SNOOZED)
     for url, _, health in look.open_prs():
         runs = look.on(url)
-        clearing = any(run.status in BUSY and (run.fixing or run.resolving or any(step.get("clash") for step in run.pipeline["steps"]) or delivers(run) and (step_of(run)["kind"] == "ci" or step_of(run)["id"] in ("restack", "fix-conflict"))) for run in runs)
-        if health["mergeable"] != "CONFLICTING" or clearing or any(run.status == "parked" for run in runs):
+        writing = any(not run.landed and (run.replying and not run.replied or run.status in BUSY and (run.fixing or delivers(run))) for run in runs)
+        if health["mergeable"] != "CONFLICTING" or writing or any(run.status == "parked" for run in runs):
             continue
         if not any(snoozed(look, run, url, aside) for run in [*runs, None]):
             yield f"{url} clashes with its base: `workshop fix-conflict {url}`"
@@ -321,7 +326,7 @@ def rework(look: Look) -> Iterator[str]:
 
 
 def slow_step(look: Look) -> Iterator[str]:
-    for run in look.going:
+    for run in working(look):
         step = step_of(run)
         if step["kind"] == "agent" and not (step.get("read_only") or step.get("interactive")) and run.phase and (minutes := look.past(run.started_at, "slow_step")):
             yield f"{ref(run)} has been at {step['id']} for {minutes} minutes: check what it is stuck on"

@@ -208,12 +208,17 @@ CASES = {
     ),
     "quiet": (
         [lambda w: quiet(w, 16)],
-        [lambda w: quiet(w, 14), lambda w: quiet(w, 40, helper=2), lambda w: w.run_(step=TALK, worktree="/w", started_at=ago(60)), lambda w: w.run_(step=CI, worktree="/w", started_at=ago(60))],
+        [lambda w: quiet(w, 14), lambda w: quiet(w, 40, helper=2), lambda w: w.run_(worktree="/w", started_at=ago(60), resumes_at=NOW - 60), lambda w: w.run_(step=TALK, worktree="/w", started_at=ago(60)), lambda w: w.run_(step=CI, worktree="/w", started_at=ago(60))],
     ),
     "double": ([lambda w: (w.run_(pr=PR), w.run_("2", pr=PR))], [lambda w: (w.run_(pr=PR), w.run_("2", pr=PR, status="done"))]),
     "clash": (
-        [clash, lambda w: (w.health.update(mergeable="CONFLICTING"), w.poll(prs=[{"url": PR, "mine": True, "move": "you"}]))],
-        [lambda w: clash(w, "UNKNOWN"), lambda w: (w.health.update(mergeable="CONFLICTING"), w.poll(prs=[{"url": PR.replace("/o/r/", "/o/other/"), "mine": True, "move": "you"}])), lambda w: clash(w, status="running"), lambda w: (clash(w), w.run_("fix", pr=PR, fixing=True, resolving=True))],
+        [
+            clash,
+            lambda w: (w.health.update(mergeable="CONFLICTING"), w.poll(prs=[{"url": PR, "mine": True, "move": "you"}])),
+            lambda w: (clash(w), w.run_("reply-7", pr=PR, status="done", replying=True, replied=True)),
+            lambda w: (clash(w), w.run_("rev-7", pr=PR, independent=True)),
+        ],
+        [lambda w: clash(w, "UNKNOWN"), lambda w: (w.health.update(mergeable="CONFLICTING"), w.poll(prs=[{"url": PR.replace("/o/r/", "/o/other/"), "mine": True, "move": "you"}])), lambda w: clash(w, status="running"), lambda w: (clash(w), w.run_("fix", pr=PR, fixing=True, resolving=True)), lambda w: (clash(w), w.run_("reply-7", pr=PR, status="done", replying=True))],
     ),
     "held": ([lambda w: w.held()], [lambda w: w.held(minutes=9)]),
     "not_asked": ([lambda w: w.held(step=GATE)], [lambda w: w.held(), lambda w: w.run_(step=GATE, status="waiting")]),
@@ -231,7 +236,7 @@ CASES = {
     "rework": ([lambda w: w.sent_back(7)], [lambda w: w.sent_back(6), lambda w: w.sent_back(7, minutes=61)]),
     "slow_step": (
         [lambda w: w.run_(started_at=ago(31))],
-        [lambda w: w.run_(started_at=ago(29)), *(lambda w, step=step: w.run_(step=step, started_at=ago(31)) for step in (CI, GATE, TALK)), lambda w: w.held(started_at=ago(31))],
+        [lambda w: w.run_(started_at=ago(29)), lambda w: w.run_(started_at=ago(31), resumes_at=NOW - 60), *(lambda w, step=step: w.run_(step=step, started_at=ago(31)) for step in (CI, GATE, TALK)), lambda w: w.held(started_at=ago(31))],
     ),
     "cap": ([lambda w: [w.run_(key) for key in "123"]], [lambda w: [w.run_(key) for key in "12"]]),
     "load_high": ([lambda w: setattr(w, "load", 8.5)], [lambda w: setattr(w, "load", 8.0)]),
