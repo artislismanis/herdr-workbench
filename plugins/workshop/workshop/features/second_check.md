@@ -44,7 +44,7 @@ Deny rules let only the checker write in the run folder of its check. That folde
 
 ### Workshop refuses a changed or swapped report
 
-Workshop takes no verdict from a report that changed after its agent ended the turn. It reads from the transcript when the agent last replied. A report whose change time is later than that is refused.
+Workshop takes no verdict from a report that changed after its agent ended the turn. It reads from the transcript when the agent last replied. It refuses a report whose change time is later than that.
 
 A reply in a talk or a session of yours never counts. `touch` can't set a change time back. A check also stops where workshop can't read the reply.
 
