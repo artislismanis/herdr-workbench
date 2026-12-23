@@ -31,7 +31,7 @@ A new commit gets a new check, unless a waiting merge made it by bringing in the
 ### What it does to the merge
 
 - The tick merges the PR where the file says `safe` for the reviewed commit. Else it waits, and `workshop status` says why.
-- The tick leaves a `not safe` PR. The Lead can't merge it with `workshop merge` or `merge-listed`. Press `M`, or run `workshop merge` in your own terminal.
+- The tick leaves a `not safe` PR. To merge it yourself, press `M` or run `workshop merge` in your own terminal. The Lead can't merge it with `workshop merge` or `merge-listed` until a later check says `safe`. A new commit doesn't lift that. Nor can the Lead merge a PR above it in its stack.
 - A `safe` counts as the AI review of that commit, as an independent review does. Every other rule of [landing](land.md) holds.
 - The PR gets no independent review, and so no merge offer. `workshop focus` and the trial figures count the check as an independent review.
 

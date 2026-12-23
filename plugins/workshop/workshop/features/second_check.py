@@ -10,6 +10,7 @@ from ..engine_base import MERGING, SECOND_CHECK
 from ..launch import begin_check, no_room
 from ..pipeline import RISKS, PipelineError
 from ..store import Run
+from ..without_me import landing
 
 RISKS_LISTED = ("medium", "high")
 SENDER = "second-check"  # who a send-back is from, which is no step of the pipeline it goes back into
@@ -64,13 +65,14 @@ def holds(engine: Engine, run: Run, head: str) -> str:
     return ""
 
 
-def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, heads: tuple[str, ...]) -> str:
-    """Why a merge with no person can't go over a not safe on one of these commits, or nothing."""
+def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str) -> str:
+    """Why a merge with no person waits on a not safe, or nothing. Only a later safe lifts it."""
     if not listed(cfg, name):
         return ""
-    for run in engine.store.all():
-        if run.repo == name and run.pr == url and run.checked.get("verdict") == "not safe" and run.checked.get("head") in heads:
-            return f"{url} waits for you: its second check says not safe. Press M on the board, or run workshop merge in your own terminal."
+    unsafe = {run.pr for run in engine.store.all() if run.repo == name and run.checked.get("verdict") == "not safe"}
+    for layer in landing(engine, url):  # GitHub merges the PRs below this one along with it
+        if layer in unsafe:
+            return f"{layer} waits for you: its second check says not safe. Press M on the board, or run workshop merge in your own terminal."
     return ""
 
 
