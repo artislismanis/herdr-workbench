@@ -22,10 +22,12 @@ def land(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> bool:
         if not (entry and entry.get("sent")):  # finish_merges records that one
             note_landing(engine, url, None)
         return False
-    if not (pr["isDraft"] or entry and entry.get("ready")):  # a person marked it ready
+    if not (pr["isDraft"] or entry and entry.get("ready")):
+        engine.holds[url] = "it has left draft with no mark from the tick, so it is left to the Lead"
         return False
     head, checks = engine.tools.checks(url)
-    if not pr["isDraft"] and entry["ready"] != head:  # pushed to since the tick marked it
+    if not pr["isDraft"] and entry["ready"] != head:
+        engine.holds[url] = "it was pushed to since the tick marked it ready, so it is left to the Lead"
         return False
     if entry and not entry["head"]:  # it set out
         if unfinished(checks):

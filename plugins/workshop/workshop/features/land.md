@@ -33,7 +33,7 @@ The tick waits and tries again while the items below hold. It tells nobody, unle
 - You cancelled its merge with `workshop merge-cancel`. A new commit doesn't lift this. A new go from you does.
 - GitHub is offline.
 
-Where the checks on a held PR have passed, `workshop status` says why in one `unlanded` line. A PR with a lower layer, a `merge-after` order or a cancel gets the line either way. Each tick writes these lines afresh.
+Where the checks on a held PR have passed, `workshop status` says why in one `unlanded` line. A lower layer, a `merge-after` order or a cancel gets a PR the line anyway. So does a ready PR with no mark from the tick at its head. Each tick writes these lines afresh.
 
 These are left to the Lead, also without a notice:
 
@@ -57,4 +57,6 @@ Once the tick has marked a PR ready, you are told of a failed check. You are als
 
 Where GitHub reads a PR as merged, the tick counts its merge as landed. That holds even after an error. Where GitHub can't be read then, the tick records the merge once it can.
 
-You give a go with `M`, `workshop merge` or `merge-listed`. It takes over a waiting merge of the tick at once. The rules on this page then stop holding it. A refused go hands the merge back to the tick. A go that only failed to reach GitHub stays yours.
+You give a go with `M`, `workshop merge` or `merge-listed`. Where a waiting merge of the tick names your commit, your go takes it over at once. The rules on this page then stop holding it.
+
+The tick may have updated the branch since. A go at the new head then takes over once GitHub confirms that head. A refused go hands the merge back to the tick. A go that has taken over stays yours when GitHub is offline.

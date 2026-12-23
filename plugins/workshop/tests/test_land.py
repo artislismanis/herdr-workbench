@@ -541,6 +541,29 @@ class Lands(Case):
             merge(self.engine, self.cfg(), URL)
         self.assertEqual((self.engine.store.read(MERGING)[URL].keys() & {"tick", "lead"}), set())
 
+    def test_your_go_at_another_commit_leaves_the_entry_of_the_tick_while_offline(self):
+        entry = self.tick_waits()
+        self.tools.checks = mock.Mock(side_effect=Offline("offline"))
+        with self.assertRaises(Offline):
+            merge(self.engine, self.cfg(), URL, "b2" * 4)
+        self.assertEqual(self.engine.store.read(MERGING)[URL], entry)
+
+    def test_your_go_at_the_head_the_tick_updated_it_to_is_yours(self):
+        self.tick_waits()
+        self.tools.heads, self.tools.ci_head = ["a2"], "a2"
+        self.tools.parents = lambda url, sha: ["a1", "b1"]
+        self.engine.store.write(MERGING, {url: entry | {"base": "b1", "ready": False, "checks": ["ci"]} for url, entry in self.engine.store.read(MERGING).items()})
+        merge(self.engine, self.cfg(), URL, "a2")
+        self.assertNotIn("tick", self.engine.store.read(MERGING).get(URL, {}))
+
+    def test_status_says_why_a_ready_pr_with_no_mark_at_its_head_is_left(self):
+        for why, mark, said in (("no mark", {}, "it has left draft with no mark from the tick"), ("a push", {"ready": "a0"}, "it was pushed to since the tick marked it ready")):
+            with self.subTest(why):
+                self.tools.pr["isDraft"] = False
+                self.engine.store.write(LANDING, {URL: {"head": ""} | mark})
+                self.assertEqual(self.tick(), [])
+                self.assertEqual(self.status(), [f"unlanded repo/DE-1 {said}, so it is left to the Lead"])
+
     def test_a_merge_it_sent_is_recorded_for_a_run_already_landed(self):
         def merge_then_offline(url, admin, sha):
             self.tools.pr["state"], real = "MERGED", self.tools.pr_state
@@ -615,6 +638,8 @@ class ListedTwice(unittest.TestCase):
         self.assertEqual(states(run("CANCELLED", "2026-01-02"), run("SUCCESS", "2026-01-01")), ["CANCELLED", "SUCCESS"])
         self.assertEqual(states(run("CANCELLED", "2026-01-01"), run("", "0001-01-01", status="QUEUED")), ["QUEUED"])
         self.assertEqual(states(run("CANCELLED", "2026-01-01"), run("SUCCESS", "2026-01-02", "Docs")), ["CANCELLED", "SUCCESS"])
+        for later in ("SKIPPED", "NEUTRAL", "FAILURE"):
+            self.assertEqual(states(run("CANCELLED", "2026-01-01"), run(later, "2026-01-02")), ["CANCELLED", later])
         batched = run("SUCCESS", "2026-01-02") | {"workflowName": None, "checkSuite": {"workflowRun": {"workflow": {"name": "CI"}}}}
         self.assertEqual(states(run("CANCELLED", "2026-01-01"), batched), ["SUCCESS"])
 
