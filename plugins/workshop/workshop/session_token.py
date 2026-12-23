@@ -5,6 +5,7 @@ import os
 import re
 import shlex
 import sys
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from .livecheck import OUTER_STATE
@@ -41,20 +42,28 @@ def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
     command = (event.get("tool_input") or {}).get("command", "")
     if event.get("tool_name") != "Bash" or not isinstance(command, str) or not re.fullmatch(ID, session):
         return ""
-    guard = Path(environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions" / f"{session}.guard"
-    try:
-        record = json.loads(guard.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        folder = guard.parent
-        if folder.is_dir() and not os.access(folder, os.W_OK | os.X_OK) and refuses_acting(command, ()):
+    return held(session, [Path(environ.get(OUTER_STATE) or root)], [str(event.get("cwd") or "/")], lambda grant: refuses_acting(command, grant))
+
+
+def held(session: str, states: list[Path], cwds: list[str], refuses: Callable[[Iterable[str]], bool]) -> str:
+    """Why this session can't do the act in hand, or nothing. `refuses` says whether the act is refused to a run agent with a given grant. `states` are the state folders to read records in, where records are written first."""
+    records = []
+    for root in states:
+        try:
+            records.append(json.loads((root / "agent-settings" / "sessions" / f"{session}.guard").read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            continue
+        except OSError:  # a record that can't be read is not a record that isn't there
+            return "Refused: the record of run agents can't be read, so this session can't be told from a run agent." if refuses(()) else ""
+    if not records:
+        folder = states[0] / "agent-settings" / "sessions"
+        if folder.is_dir() and not os.access(folder, os.W_OK | os.X_OK) and refuses(()):
             return "Refused: the record of run agents can't be written, so this session can't be told from a run agent."
-        cwd = Path(str(event.get("cwd") or "/")).resolve()  # a run agent can move its record, so a session with none in a run worktree is read as one
-        if cwd.is_relative_to((Path.home() / ".herdr" / "worktrees").resolve()) and refuses_acting(command, ()):
+        worktrees = (Path.home() / ".herdr" / "worktrees").resolve()  # a run agent can move its record, so a session with none in a run worktree is read as one
+        if any(Path(cwd).resolve().is_relative_to(worktrees) for cwd in cwds) and refuses(()):
             return "Refused: no record says this session is yours, and it sits in a run worktree, so it is read as a run agent."
         return ""
-    except OSError:  # a record that can't be read is not a record that isn't there
-        return "Refused: the record of run agents can't be read, so this session can't be told from a run agent." if refuses_acting(command, ()) else ""
-    if record.get("role") == "run" and refuses_acting(command, record.get("grant") or ()):
+    if any(record.get("role") == "run" and refuses(record.get("grant") or ()) for record in records):
         return "Refused: a run agent doesn't run workshop commands that act for the person, or herdr commands that type into a pane."
     return ""
 

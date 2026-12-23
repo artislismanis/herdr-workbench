@@ -121,6 +121,7 @@ KILLS = (
 HUNG = 128 + signal.SIGRTMAX  # the exit code a shell gives a suite that workshop stopped for no progress
 HOLD = "import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import hold; sys.exit(hold(sys.argv[1:]))"
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
+RESET_RULE = "Bash(*{} reset-auto*)"
 BASES: list[str] = []  # the base branch of every repo in the config, which no agent or Lead tab pushes to
 # What can come before and after a base in a push. A bare * would take in `feature/main` and `main-fix`.
 BASE_STARTS = (" ", '"', "'", ":", "+", "refs/heads/")
@@ -468,6 +469,17 @@ def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     return any(_glob(pattern, part) for pattern in patterns for part in parts)
 
 
+def refuses_words(words: list[str], grant: Iterable[str] = ()) -> bool:
+    """Whether `workshop` with these words acts for the person in a way `grant` doesn't lift. Matched whole, so a `;` in an argument starts no other command."""
+    line = " ".join(["workshop", *words])
+    if words[0] == "reset-auto":
+        rules = [RESET_RULE.format("workshop")]
+    else:
+        rules = acting_rules(grant, scans=words[0] != "update")  # docs/reference/commands.md: `update` loads no feature file
+    plain = [rule for rule in rules if rule.startswith(("Bash(workshop ", "Bash(*workshop "))]  # a wrapped form would match the words of an argument
+    return any(_glob(rule[len("Bash("):-1], line) for rule in plain if not any(phrase in rule for phrase in AGENT_ALLOW))
+
+
 def _parts(command: str) -> list[str]:
     return [part.strip() for part in re.split(r"&&|\|\||;|\||\n", command)]
 
@@ -573,8 +585,8 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
     resets = [
-        *(f"Bash(*{name} reset-auto*)" for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
-        *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a script or python3 -c still gets past
+        *(RESET_RULE.format(name) for name in ("workshop", "workshop.__main__")),  # any wording, though a grep that names it is refused too
+        *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a first warning: acting.py refuses the command itself
     ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     pushes = _base_pushes((base, *(BASES if bases else ())))

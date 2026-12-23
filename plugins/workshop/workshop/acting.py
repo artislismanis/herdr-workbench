@@ -1,0 +1,87 @@
+"""The check on the process that ran a command which acts for the person. docs/reference/safety.md has what it can't stop."""
+
+import json
+import os
+import re
+from pathlib import Path
+
+from . import tools
+from .launch import config
+from .livecheck import OUTER_STATE
+from .pipeline import state_root
+from .session_token import ID, held
+
+
+def refusal(argv: list[str]) -> str:
+    """Why this command isn't run, or nothing. It is refused where a Claude session that started it is a run agent whose step doesn't grant it."""
+    words = [word for word in argv if word != "--json"]  # dropped before a command acts, so dropped before it is matched
+    if not words or not (sessions := _sessions()):
+        return ""
+    try:
+        allow = config().get("agents", {}).get("allow", [])
+    except (OSError, ValueError, AttributeError):
+        allow = []  # a broken config must not lift the check
+    tools.AGENT_ALLOW[:] = allow if isinstance(allow, list) else []
+    if not tools.refuses_words(words):
+        return ""
+    states = list(dict.fromkeys([*([Path(os.environ[OUTER_STATE])] if os.environ.get(OUTER_STATE) else []), state_root()]))
+    for session, cwd in sessions:
+        try:
+            why = held(session, states, [os.getcwd(), *([cwd] if cwd else [])], lambda grant: tools.refuses_words(words, grant))
+        except (OSError, ValueError, AttributeError, TypeError, RuntimeError) as failed:
+            why = f"Refused: the check can't tell whose session this is ({failed})."
+        if why:
+            return f"workshop: `workshop {words[0]}` didn't run, for the Claude session {session or 'with no id'}. {why}"
+    return ""
+
+
+def _sessions() -> list[tuple[str, str]]:
+    """The id and folder of each Claude session this process runs under: every parent Claude Code holds a session file for, and the one the environment names. Either alone can be shaken off."""
+    mine = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "sessions"
+    found: list[tuple[str, str]] = []
+    pid = os.getpid()
+    while True:
+        try:
+            pid = int(_stat(pid)[1])
+            if pid <= 1:
+                break
+            started = _stat(pid)[19]
+        except FileNotFoundError:  # the parent has gone
+            break
+        for folder in dict.fromkeys([mine, *_folder_of(pid)]):
+            if (record := _session_file(folder / f"{pid}.json")) is not None:
+                if record.get("procStart") in (None, started):  # else the file of an earlier process with this pid
+                    found.append((_id(record.get("sessionId")), str(record.get("cwd") or "")))
+    if session := _id(os.environ.get("CLAUDE_CODE_SESSION_ID")):
+        records = (_session_file(path) for path in mine.glob("*.json"))
+        found.append((session, next((str(r.get("cwd") or "") for r in records if r and r.get("sessionId") == session), "")))
+    return found
+
+
+def _stat(pid: int) -> list[str]:
+    """The fields of /proc/<pid>/stat after the name: the state, then the parent, with the start time at 19."""
+    return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()
+
+
+def _folder_of(pid: int) -> list[Path]:
+    """The session folder a parent names for itself, which a cleaned environment drops from ours."""
+    try:
+        environ = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError:  # another user's process, such as sshd, and so no Claude session of yours
+        return []
+    return [Path(os.fsdecode(entry.partition(b"=")[2])) / "sessions" for entry in environ if entry.startswith(b"CLAUDE_CONFIG_DIR=")]
+
+
+def _session_file(path: Path) -> dict | None:
+    """What a session file holds, {} where it can't be read, as that is still a session, or None where there is none."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _id(value: object) -> str:
+    return value if isinstance(value, str) and re.fullmatch(ID, value) else ""
