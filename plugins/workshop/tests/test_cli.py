@@ -793,7 +793,6 @@ class StackLayers(unittest.TestCase):
         self.assertEqual(self.below(3, behind={"sha1": 1, "sha2": 2})[0]["url"], "https://github.com/o/r/pull/1")
 
     def test_an_open_stack_passes_over_merged_layers_and_keeps_one_closed_in_between(self):
-        from workshop.tools import Tools
         url = "https://github.com/o/r/pull/{}".format
         for said, states, asked, found in (
             ("all open", ("open", "open", "open"), 2, [1, 2, 3]),
@@ -803,9 +802,23 @@ class StackLayers(unittest.TestCase):
             ("asked of a merged one", ("merged", "open", "open"), 1, []),
         ):
             with self.subTest(said):
-                layers = [{"number": n, "state": "open" if state == "open" else "closed", "merged_at": "2026-12-22T20:39:10Z" if state == "merged" else None, "html_url": url(n)} for n, state in enumerate(states, 1)]
-                with mock.patch("workshop.tools.run_json", side_effect=[[[{"number": 7, "open": True, "pull_requests": layers}]], {"pull_requests": layers}]):
-                    self.assertEqual(Tools.__new__(Tools).open_stack(url(asked)), [url(n) for n in found])
+                self.assertEqual(self.open_stack(states, url(asked)), [url(n) for n in found])
+
+    def open_stack(self, states, asked, now="o/r", read=None):
+        """What open_stack() says, where GitHub's links are under the repo's name now. read has the layers of its second read, where they differ."""
+        from workshop.tools import Tools
+        layers = [{"number": n, "state": "open" if state == "open" else "closed", "merged_at": "2026-12-22T20:39:10Z" if state == "merged" else None, "html_url": f"https://github.com/{now}/pull/{n}"} for n, state in enumerate(states, 1)]
+        with mock.patch("workshop.tools.run_json", side_effect=[[[{"number": 7, "open": True, "pull_requests": layers}]], {"pull_requests": layers[:read]}]):
+            return Tools.__new__(Tools).open_stack(asked)
+
+    def test_an_open_stack_is_found_by_number_once_the_repo_is_renamed(self):
+        url = "https://github.com/o/r/pull/{}".format
+        self.assertEqual(self.open_stack(("open", "open"), url(2), now="new/name"), [url(1), url(2)])
+
+    def test_a_stack_that_lacks_the_pr_is_never_read_as_no_stack(self):
+        for said, states, read in (("closed at the top", ("open", "closed"), None), ("gone by the second read", ("open", "open"), 1)):
+            with self.subTest(said), self.assertRaisesRegex(ToolError, "not among its open layers"):
+                self.open_stack(states, "https://github.com/o/r/pull/2", read=read)
 
     def test_a_pr_in_an_open_stack_is_in_one_whichever_its_layer(self):
         from workshop.tools import Tools
