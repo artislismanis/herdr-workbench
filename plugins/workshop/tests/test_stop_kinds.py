@@ -19,9 +19,7 @@ DYNAMIC = {
     "self._three_pushes": ["watch: three pushes haven't settled CI, so workshop won't push a fourth. See r."],
     '" ".join(said)': ["build changed lockfiles: x.", "build is read-only but changed files. Look in w.", "build left processes running. Stop them, then retry: x"],
     'f"{named} Drop': ["You approved proposal 1, x, but its rework isn't backed: y. Drop the sweep, or put it back."],
-    "full": ["The proof's base run can't be trusted.\n\nThe worktree still holds the base's files."],
-    'self._withhold(run, f"{short[:-1]}': ["The hidden tests go where x."],
-    "self._withhold(run, full,": ["The proof's base run changed files, which would land in the PR."],
+    'f"{stop}\\n\\n': ["The proof's base run can't be trusted.\n\nThe worktree still holds the base's files."],
     "f\"{step['id']} {what}": ["build process died without an exit code. See r.", "build ran past its time limit. See r."],
 }
 

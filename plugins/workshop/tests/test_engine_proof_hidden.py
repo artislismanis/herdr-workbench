@@ -188,7 +188,7 @@ class Proved(Hidden):
         (self.tools.work / "tests").write_text("a file", encoding="utf-8")
         run = self.build(run)
         self.assertEqual(run.status, "parked")
-        self.assertIn("put there: tests.", self.file("hidden-tests/stop-reason.md"))
+        self.assertIn("put there: tests.", run.reason)
 
     def test_the_tests_are_pinned_and_a_reload_carries_on(self):
         run = self.to_proof()

@@ -64,6 +64,15 @@ class Proof(Withheld, Hidden):
         self.copy().write_text("theirs", encoding="utf-8")
         self.assert_withheld(self.build(run), "proof didn't put there: tests/test_lock.py.")
 
+    def test_a_second_stop_adds_to_the_full_reason(self):
+        run = self.to_implement()
+        self.copy().parent.mkdir(parents=True)
+        self.copy().write_text("theirs", encoding="utf-8")
+        run = self.build(run)
+        self.copy().unlink()
+        self.copy("test_stays.py").write_text("theirs", encoding="utf-8")
+        self.assert_withheld(self.engine.retry(run), "put there: tests/test_lock.py.", "put there: tests/test_stays.py.")
+
     def test_edited_copies_are_not_named_on_the_ticket(self):
         run = self.to_proof()
         self.copy().write_text("edited", encoding="utf-8")

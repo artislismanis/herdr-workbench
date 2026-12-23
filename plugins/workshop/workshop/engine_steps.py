@@ -246,8 +246,7 @@ class Steps:
         if wrong := self._hidden_problems(run, step):
             listed = "\n".join(f"- {line}" for line in wrong)
             told = f"Workshop checked your hidden tests and they can't be used yet:\n{listed}\nPut them right in `{files / hidden.FOLDER}`, keep the rest as it is, and write `{report}` again with its verdict."
-            why = hidden.withhold(files / hidden.FOLDER, f"{step['id']} left hidden tests that can't be used: {' '.join(wrong)}", f"{step['id']} left hidden tests that can't be used.")
-            return wrong, told, why
+            return wrong, told, f"{step['id']} left hidden tests that can't be used: {' '.join(wrong)}"
         if wrong := self._evidence_problems(run, step):
             listed = "\n".join(f"- {line}" for line in wrong)
             told = f"Workshop checked your report and it can't be used yet:\n{listed}\nPut it right in `{report}`, saving any capture it lacks, and keep the rest as it is."
