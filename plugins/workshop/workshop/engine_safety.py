@@ -141,16 +141,20 @@ class Safety:
             untrusted = self._untrusted_hooks(run)
         except STOPS as failed:
             raise Park(f"The hooks in {run.worktree} couldn't be checked: {failed}") from failed
+        unseen = run.hooks_pending and set(untrusted) - set(run.hooks_pending)
+        run.hooks_changed = bool(untrusted) and bool(run.hooks_changed or unseen)
         run.hooks_pending = list(untrusted)
         if untrusted:
+            since = "The hooks changed since the last stop. " if run.hooks_changed else ""
+            marks = "; ".join(f"{mark[:32]} for {' and '.join(places)}" for mark, places in untrusted.items())
             where = ", ".join(sorted({place for places in untrusted.values() for place in places}))
             raise Park(
-                f"{where} adds or changes hooks, which run outside the deny list. Restore the file in {run.worktree} and retry, "
+                f"{where} adds or changes hooks, which run outside the deny list. {since}Short hash: {marks}. Restore the file in {run.worktree} and retry, "
                 "or retry as it is to accept these hooks. Only the person's own retry accepts them, on the board or in their own terminal. The Lead must ask them to retry."
             )
 
     def _accept_hooks(self, run: Run) -> None:
-        """Only what you were told about and is still there: hooks that changed since park it again."""
+        """Only what you were told about and is still there: hooks that changed since park it again, and that stop says so."""
         try:
             found = self._untrusted_hooks(run)
         except STOPS:
@@ -158,6 +162,7 @@ class Safety:
         if accepted := [mark for mark in found if mark in run.hooks_pending]:
             run.hooks_accepted += accepted
             self.store.event(run, "hooks_accepted", hooks=accepted)
+        run.hooks_changed = True  # whatever the guard finds after this is news to you, even a swap during this retry
         run.hooks_pending = []
 
     def _hooks_in_doubt(self, run: Run) -> bool:
