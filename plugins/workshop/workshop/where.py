@@ -38,15 +38,18 @@ def _route(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | 
     if not pair or step["id"] not in ids:
         return _plain(run, step, verdict, rule)
     other = pair[1 - ids.index(step["id"])]
-    said = run.reads.get(other["id"], ["", ""])[1]
-    if not said:
+    mine, theirs = run.read_state(step, verdict), run.read_state(other)
+    states = [(one, mine if one["id"] == step["id"] else theirs) for one in pair]
+    move, who = run.after_reviews(states, (step["id"], verdict))  # files aren't looked at, hence "where it must"
+    if move == "read":
         which = "reads before anything goes back or stops" if rule else "still has to read"
         return f"goes on to {other['id']}, which {which}"
-    if said in other.get("then", {}):  # a stop or send-back of the other can win over this step's own route
-        return f"leads to what {other['id']} asked for, which is still held" + (", with these findings" if rule else "")
-    if rule is None:
-        return f"goes on to {_next(run, run.index_of(pair[1]['id']))}, though {other['id']} reads first where it must"
-    return _plain(run, step, verdict, rule) + f", though {other['id']} reads first where it must"
+    if other in who:
+        return f"leads to what {other['id']} asked for, which is still held" + (", with these findings" if step in who else "")
+    caveat = f", though {other['id']} reads first where it must" if theirs == "current" else ""
+    if move == "on":
+        return f"goes on to {_next(run, run.index_of(pair[1]['id']))}{caveat}"
+    return _plain(run, step, verdict, rule) + caveat
 
 
 def _plain(run: Run, step: dict[str, Any], verdict: str, rule: dict[str, Any] | None) -> str:

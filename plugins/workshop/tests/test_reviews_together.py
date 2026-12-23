@@ -357,6 +357,13 @@ class OldState(Case):
     def test_where_says_a_held_stop_wins_over_the_route_of_security(self):
         self.through("Done\n", report("NEEDS_YOU", "### F1 needs you: A call"))
         self.assertIn("leads to what ai-review asked for", self.line("CHANGES_NEEDED"))
+        self.assertNotIn("with these findings", self.line("CHANGES_NEEDED"))  # the stop of `ai-review` acts alone
+
+    def test_where_says_a_reviewer_with_no_tree_on_record_still_has_to_read(self):
+        self.through("Done\n", PASS)
+        self.run.reads["ai-review"] = ["", "PASS"]
+        self.engine.save(self.run)
+        self.assertIn("goes on to ai-review, which still has to read", self.line("PASS"))
 
     def test_a_finding_settled_with_no_report_keeps_a_tree(self):
         self.finish()

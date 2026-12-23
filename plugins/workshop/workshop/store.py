@@ -260,6 +260,28 @@ class Run:
         """The two reviewers this run sends back as one, where it does."""
         return read_together(self.pipeline["steps"]) if self.together and not self.on_a_pr else None
 
+    def read_state(self, step: dict[str, Any], said: str = "") -> str:
+        """`due`, `pending` or `current`, from the record alone. `said` is a verdict `step` hasn't given yet."""
+        tree, verdict = ("", said) if said else self.reads.get(step["id"], ["", ""])
+        if not verdict or not (tree or said):  # never read, and git takes no empty tree
+            return "due"
+        return "pending" if verdict in step.get("then", {}) else "current"
+
+    def after_reviews(self, states: list[tuple[dict[str, Any], str]], said: tuple[str, str] = ("", "")) -> tuple[str, list[dict[str, Any]]]:
+        """`read`, `stop`, `back` or `on`, and the reviewers it's for. `said` is a step and a verdict to ask about. Changes nothing."""
+        due, pending, behind = ([one for one, state in states if state == wanted] for wanted in ("due", "pending", "behind"))
+        stops = []
+        for one in pending:
+            rule = one["then"][said[1] if one["id"] == said[0] else self.reads[one["id"]][1]]
+            if "park" in rule or self.loops.get(one["id"], 0) >= rule.get("max", 0):
+                stops.append(one)
+        # A reviewer left out of a round reads before a stop, or once nothing is left to send back.
+        if reads := due or (behind if stops or not pending else []):
+            return "read", [one for one in reads if one == self.current] or reads  # as after `retry --to security`
+        if stops:
+            return "stop", stops[:1]
+        return ("back", pending) if pending else ("on", [])
+
     def sent_by(self, step_id: str) -> list[str]:
         """Every step that sent work back with `step_id`, which is first."""
         return self.senders if step_id and self.senders[:1] == [step_id] else [step_id] if step_id else []
