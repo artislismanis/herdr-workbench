@@ -72,12 +72,15 @@ class RiskFor(unittest.TestCase):
         source = PrepareSource(SimpleNamespace(labels=labels), {})
         find = risk_for({"repos": {"repo": {}}})
         with mock.patch("workshop.launch.prepare_source", return_value=source):
-            self.assertEqual(find(SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False)), "high")
+            self.assertEqual(find(SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False, sweeping="")), "high")
+            self.assertEqual(find(SimpleNamespace(repo="repo", key="prep-DE-1", on_a_pr=False, sweeping="")), "high")
+            labels.assert_called_with("DE-1")
             labels.return_value = ["size-s"]
-            self.assertEqual(find(SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False)), "")
+            self.assertEqual(find(SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False, sweeping="")), "")
             labels.reset_mock()
-            self.assertEqual(find(SimpleNamespace(repo="repo", key="o/r#1", on_a_pr=True)), "")
-            self.assertEqual(find(SimpleNamespace(repo="gone", key="DE-1", on_a_pr=False)), "")
+            self.assertEqual(find(SimpleNamespace(repo="repo", key="o/r#1", on_a_pr=True, sweeping="")), "")
+            self.assertEqual(find(SimpleNamespace(repo="gone", key="DE-1", on_a_pr=False, sweeping="")), "")
+            self.assertEqual(find(SimpleNamespace(repo="repo", key="sweep-docs-20261223", on_a_pr=False, sweeping="docs")), "")
             labels.assert_not_called()
 
     def test_the_command_line_hands_it_to_the_engine(self):
@@ -87,7 +90,7 @@ class RiskFor(unittest.TestCase):
             cli.main(["stats"])
         source = PrepareSource(SimpleNamespace(labels=lambda key: ["risk-high"]), {})
         with mock.patch("workshop.launch.prepare_source", return_value=source):
-            self.assertEqual(engine.call_args.kwargs["risk_for"](SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False)), "high")
+            self.assertEqual(engine.call_args.kwargs["risk_for"](SimpleNamespace(repo="repo", key="DE-1", on_a_pr=False, sweeping="")), "high")
 
 class StartOnAStack(unittest.TestCase):
     """A start by hand stacks a blocked ticket as the tick does."""

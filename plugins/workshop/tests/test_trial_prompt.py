@@ -307,12 +307,12 @@ class Refused(Running):
             run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source, at=1)
         self.assertIn(STRICT, self.sent(run, 1, "my-review"))
 
-    def implement_on_trial(self, risk):
+    def implement_on_trial(self, risk, key="DE-1"):
         if risk:
             self.rate(risk)
         pipeline = validate(expand({"steps": ["implement", "ai-review"], "step": {"implement": {"trial": {"prompt": PAIR["prompt"], "share": 50}}}}, "mine"))
         with drawing("trial"):
-            run = self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
+            run = self.engine.start("repo", key, self.root, "main", pipeline, self.source)
         return run.arms.get("implement", {}).get("arm")
 
     def test_a_high_or_unrated_run_gets_no_trial_prompt_on_any_step(self):
@@ -320,6 +320,10 @@ class Refused(Running):
             with self.subTest(risk=risk):
                 self.setUp()
                 self.assertEqual(self.implement_on_trial(risk), arm)
+
+    def test_a_planning_run_reads_the_rating_logged_for_its_ticket(self):
+        self.engine.risk_for = lambda run: "low"
+        self.assertIsNone(self.implement_on_trial("high", key="prep-DE-1"))
 
     def test_the_notes_of_a_renamed_review_reach_the_pr_text(self):
         run = self.to_review("trial", renamed())

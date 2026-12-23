@@ -111,7 +111,7 @@ class Steps:
             return "no `pr-text` step comes after the review"
         if run.cell.endswith("-high"):
             return f"the run is in cell {run.cell}"
-        rated = self.store.rated(run.repo, run.key)
+        rated = self.store.rated(run.repo, run.key.removeprefix("prep-"))
         risks = [rated] if rated == "high" else [rated, self.risk_for(run)]  # the ticket is read only where it can matter
         if "high" in risks:
             return "the ticket is high risk"
