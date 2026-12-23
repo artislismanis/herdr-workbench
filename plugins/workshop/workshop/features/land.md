@@ -10,7 +10,7 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 - Where the repo sets `second_check` for the risk, that check says `safe` for that exact commit.
 - At any risk, the `ai-review` of a reply, CI fix or conflict fix run doesn't count. Such a run reviews its own commits alone.
 - No independent review of that commit says `CHANGES_NEEDED`.
-- Any independent review the run asks for has ended.
+- Any independent review the run asks for has given a verdict.
 - The PR has no open thread.
 - Every other run on the PR has finished, with nothing unsent or unpushed.
 - No open gate, stop or question from the Lead names the ticket or the PR. These are in the [list of decisions](asks.md). A ticket key that is a bare number counts only as `#3` or `<repo>/3`. A plain `3` holds nothing. A drafted follow-up ticket holds nothing.
@@ -22,6 +22,30 @@ Last, the tick reads the events of the PR on GitHub. It waits where it can't rea
 A review stays good where the tick's waiting merge brings in the base cleanly. A base merged in before the tick starts needs a new review. So does a conflict fix.
 
 One PR merges at a time in each repo. The next waits until the checks on the base have passed. While a merge waits, the tick looks at no other PR in that repo. `workshop status` then says `another merge in this repo goes first`, unless a PR has a reason of its own. The event log records each merge as `landed_by_tick`.
+
+### A stack on GitHub
+
+The tick merges a whole stack at once, or none of it. That is each open PR from the lowest to the top one. The tick holds each layer to the rules on this page. It also stops where your clone has a tag or local branch named [`origin/<branch>`](../../../../docs/reference/safety.md) for a layer.
+
+A later tick makes the merge, once the checks of each layer have passed. `workshop status` names the layer that holds the stack. You are told of a failed merge once for the whole stack. A new head on a layer that is a draft gives a new try.
+
+The tick leaves the whole stack to the Lead where a layer is on [the list for the Lead](#what-waits-and-what-is-left-to-the-lead). One such layer is one you marked ready, or one with no finished run. The tick does the same where:
+
+- Someone pushed to a ready layer while no merge waited.
+- A layer is behind its base. The tick updates no branch in a stack.
+- Someone closed a layer without a merge, below one that is open.
+
+The tick checks the whole stack before the first layer leaves draft. It does so on each tick while the merge waits. It does so once more right before the merge. It gives up the whole stack and tells you once where:
+
+- Someone changed which PRs are in the stack, or their order.
+- Someone pushed to a layer.
+- A layer left draft and the tick didn't mark it ready.
+
+The tick then leaves the stack alone until a draft layer gets a new head. A PR added to it later gives no new try, even if GitHub was offline at the time. A PR whose merge failed also holds a stack you then build on it.
+
+A cancel on any layer ends the waiting merge of the whole stack. So does your go, where it names the head of that layer or no commit.
+
+The tick gives GitHub the head of the top PR alone. GitHub doesn't document what a push to a lower layer does in the last second. Such a push can land unread.
 
 ### What waits and what is left to the Lead
 
@@ -40,7 +64,7 @@ Where the checks on a held PR have passed, `workshop status` says why in one `un
 
 These are left to the Lead, also without a notice:
 
-- A PR in a stack on GitHub.
+- A [stack on GitHub](#a-stack-on-github) with a layer on this list.
 - A Dependabot PR.
 - A PR that changes CI, or anything under `.github/`.
 - A PR with release steps.

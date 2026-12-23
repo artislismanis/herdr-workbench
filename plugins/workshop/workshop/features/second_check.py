@@ -266,7 +266,7 @@ def _due(engine: Engine, run: Run) -> str:
 
 
 def _start(engine: Engine, cfg: dict[str, Any], run: Run) -> None:
-    if run.status not in ("running", "done") or not _past_reviews(run) or not (head := _due(engine, run)) or head == run.check_tried == _named(engine, run):
+    if run.hold_reason or run.status not in ("running", "done") or not _past_reviews(run) or not (head := _due(engine, run)) or head == run.check_tried == _named(engine, run):
         return
     pending = engine.store.read(MERGING).get(run.pr)
     if pending and head != (pending.get("fixed") or pending["approved"]):  # the waiting merge brought the base in, and its check still holds
@@ -328,7 +328,7 @@ def _send_back(engine: Engine, run: Run, said: dict[str, str]) -> None:
         _acted(engine, run, "told")
         engine._notify(run, "isn't safe", f"The second check says not safe at {said.get('head', '')[:7]}, and nothing is sent back. {run.pr}\n\n{said.get('findings', '')}")
         return
-    if run.status not in ("running", "done") or run.queued_at or engine.writer_on(run) or (engine.store.files(run) / "rework.md").exists():
+    if run.hold_reason or run.status not in ("running", "done") or run.queued_at or engine.writer_on(run) or (engine.store.files(run) / "rework.md").exists():
         return
     step = run.current
     if run.status == "running" and (run.step <= ids.index("implement") or run.phase == "prompted" and step["kind"] == "agent" and not step.get("fresh")):

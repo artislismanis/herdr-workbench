@@ -77,15 +77,15 @@ def merge_refusal(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> s
     return merge_check(engine, cfg, name, url)[0]
 
 
-def not_ready(engine: Engine, url: str, admin: bool) -> str:
-    """What a merge with no person still waits for: a review that asks for changes, one the branch rules ask for unless `admin` skips it, and whatever would stop a layer below it."""
+def not_ready(engine: Engine, url: str, admin: bool, drafts: bool = False) -> str:
+    """What a merge with no person still waits for: a review that asks for changes, one the branch rules ask for unless `admin` skips it, and whatever would stop a layer below it. With drafts, one of those can be a draft, as the tick marks it ready."""
     states = {layer: engine.tools.pr_state(layer, fresh=True) for layer in landing(engine, url)}
     for layer, pr in states.items():
         if pr["reviewDecision"] == "CHANGES_REQUESTED" or engine.tools.blockers(layer):
             return f"{layer} has changes requested"
         if layer == url:
             continue
-        if pr["isDraft"]:
+        if pr["isDraft"] and not drafts:
             return f"{layer} is a draft"
         if ci_state(engine.tools.checks(layer)[1]) == "failed":
             return f"{layer} has checks failed"
@@ -129,8 +129,8 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
     for run in runs:
         if run.wants_review and (run.reviewed_by or not checked):
             other = engine.store.load(name, run.reviewed_by) if run.reviewed_by and engine.store.exists(name, run.reviewed_by) else None
-            if not run.reviewed_by or other and not other.landed and not any(e["type"] == "independent_verdict" and e["key"] == other.key for e in history):
-                return "its independent review hasn't ended"
+            if not run.reviewed_by or other and other.landed in ("", "dropped") and not any(e["type"] == "independent_verdict" and e["key"] == other.key for e in history):
+                return "its independent review " + ("gave no verdict" if other and other.landed else "hasn't ended")
     if any(e["type"] == "passed" and e.get("step") == "ai-review" and e["key"] in {r.key for r in runs} for e in history):
         return "its ai-review was passed by hand"
     whole = [r for r in runs if not (r.replying or r.fixing)]  # those two review only their own commits

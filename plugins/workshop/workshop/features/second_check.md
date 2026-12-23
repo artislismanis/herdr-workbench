@@ -9,7 +9,7 @@ second_check = ["medium", "high"]
 
 The list takes `medium` and `high`, and anything else is a config error. Left out, it is off. Workshop takes the highest risk the ticket has had.
 
-A check starts once the last review passes and git holds all the work, on a run that is working or done. The last review is `security`, or `ai-review` without it. The run goes on to its PR and CI meanwhile. The check waits for a free slot, as any run does. A run gets one verdict for each commit and PR.
+A check starts once the last review passes and git holds all the work, on a run that is working or done. The last review is `security`, or `ai-review` without it. The run goes on to its PR and CI meanwhile. The check waits for a free slot, as any run does. A run [on hold](hold.md) gets no check until the hold ends. A run gets one verdict for each commit and PR.
 
 It works in a checkout of its own, which goes when it ends. Where `read_only_token_file` is set, it gets that token.
 
@@ -128,10 +128,12 @@ A planted report can also pass where setting it aside does not help:
 
 ### Not safe
 
-The run goes back to `implement` with the faults that block, and without the notes. These send-backs have their own count, with the same limit as those of the reviews. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A busy self-review agent holds it only where that agent also builds. Else that agent edits no file in the repo. A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
+The run goes back to `implement` with the faults that block, and without the notes. These send-backs have their own count, with the same limit as those of the reviews. Past the limit, the run stops for you. The send-back waits while the builder, a fix or a reply works. A busy self-review agent holds it only where that agent also builds. Else that agent edits no file in the repo. It also waits while the run is [on hold](hold.md). A PR that left draft or merged gets no send-back. Workshop tells you the faults instead.
 
 The builder can leave the code as it is. No new check then starts, and the PR waits for you. A check you drop leaves its PR waiting too.
 
 ### A stopped check
 
 A check never carries on once it stops. Run `workshop retry check-<key>` for a new one. `answer`, `pass`, `resume` and an answer in its pane do the same. The next tick then starts a new check in a fresh checkout. The new check does not see what you typed. Of the [retry rules](../../../../docs/reference/lead-agent.md), only pane busy applies to a check.
+
+You can [stop a running check with a note](note.md#--stop-ends-a-check-or-a-review), then drop it.

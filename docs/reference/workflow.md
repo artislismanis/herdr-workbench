@@ -104,6 +104,8 @@ A run that waits on you holds no slot, so the next ready ticket starts. That goe
 
 A tick with a free slot sends queued answers before it starts new tickets. It sends the oldest first. Until then the row leaves Needs you and says `waiting`.
 
+Workshop flags a build over the [size target](../../plugins/workshop/workshop/features/big_diff.md) before review. It asks the builder to explain the size, or to ask you about a split.
+
 From the second time one step sends work back, the builder writes a [design note](../../plugins/workshop/workshop/features/design_note.md) first.
 
 When a step passes its [soft limit](../../plugins/workshop/workshop/features/soft_limit.md), workshop asks its agent to finish. The message never stops the run.

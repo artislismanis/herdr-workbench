@@ -1594,6 +1594,25 @@ class Tools:
         layers = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]
         return [layer for layer in takewhile(lambda one: one["number"] != int(number), layers) if layer["state"] == "open"]
 
+    def open_stack(self, url: str) -> list[str]:
+        """The layers of the PR's GitHub stack from the lowest that hasn't merged to the top open one, or none where this PR is in no stack or has merged.
+
+        A layer closed unmerged stays in between, as its commits would still land with those above it.
+        Each link is built from this PR's own, as GitHub's differ once the repo is renamed. Raises where the stack lacks this PR, so that never reads as no stack.
+        """
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        if not (stack := self._stack(url)):
+            return []
+        every = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]
+        layers = [one for one in every if not one.get("merged_at")]
+        while layers and layers[-1]["state"] != "open":
+            layers.pop()
+        if int(number) in (found := [one["number"] for one in layers]):
+            return [f"{url.rstrip('/').rsplit('/', 1)[0]}/{one}" for one in found]
+        if any(one["number"] == int(number) and one.get("merged_at") for one in every):
+            return []
+        raise ToolError(f"GitHub lists {url} in stack {stack['number']}, but not among its open layers.")
+
     def stale_below(self, url: str) -> dict[str, Any] | None:
         """The lowest of those that's behind its own base."""
         for layer in self.open_below(url):
@@ -2479,14 +2498,29 @@ class Tools:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
         return _numstat(work, f"origin/{base}...HEAD")
 
+    def sized_lines(self, work: Path, base: str) -> int:
+        """Lines the branch adds and deletes, committed or not, with lockfiles and generated files left out: features/big_diff.md."""
+        from .app_evidence import LOCKFILES  # here, as it imports a module that imports this one
+
+        fork = self.fork_point(work, base)
+        rows = _numstat(work, fork, self.proof_snapshot(work))  # not `snapshot`, which drops tracked files in the folders it skips
+        # The marks are read at the fork point, so the branch can't mark its own files.
+        asked = subprocess.run(["git", "check-attr", f"--source={fork}", "-z", "--stdin", "linguist-generated"], cwd=work, input=os.fsencode("".join(f"{path}\0" for path, _, _ in rows)), capture_output=True)
+        if asked.returncode != 0:
+            raise ToolError(f"git check-attr failed: {asked.stderr.decode(errors='replace').strip()}")
+        fields = os.fsdecode(asked.stdout).split("\0")
+        generated = {path for path, value in zip(fields[::3], fields[2::3]) if value in ("set", "true")}
+        locks = LOCKFILES - {"requirements.txt"}  # often written by hand
+        return sum((added or 0) + (deleted or 0) for path, added, deleted in rows if path not in generated and Path(path).name not in locks)
+
     def changed_parts(self, work: Path, base: str, ref: str = "HEAD") -> list[str]:
-        """Each part of a file the branch changes, as `path#name` or a bare path. A new class field or dict row ends in `NEW`."""
+        """Each part of a file the branch changes, as `path#name` or a bare path. A new class field, method or dict row ends in `NEW`."""
         from .features.plan_check import changed  # a feature file imports the engine, which imports this
 
         return changed(work, base, ref)
 
     def planned_parts(self, work: Path, planned: list[str]) -> list[str]:
-        """The planned list, with a new class field or dict row marked `NEW`, and the bare path for any other part not in its file."""
+        """The planned list, with a new class field, method or dict row marked `NEW`, and the bare path for any other part not in its file."""
         from .features.plan_check import planned_parts
 
         return planned_parts(work, planned)
