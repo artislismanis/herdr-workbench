@@ -132,6 +132,18 @@ def _stop(engine: Engine, run: Run, reason: str) -> None:
     engine.save(run)
 
 
+def _stop_check(engine: Engine, run: Run) -> str:
+    """Ends a second check or an independent review. Its agent is given none of the note: note.md."""
+    name, at = f"{run.repo}/{run.key}", run.current["id"] if run.current else ""
+    if run.status != "running":
+        raise ToolError(f"{name} isn't running, so there's nothing to stop. `workshop drop {name}` ends a stopped one.")
+    wrong = _end_work(engine, run)
+    engine.store.event(run, "note_left", step=at, stop=True, line=0)
+    again = "starts a new check" if run.check_of else "starts the review again"
+    _stop(engine, run, f"You stopped it at {at} with a note.{wrong} `workshop retry {name}` {again}, or `workshop drop {name}` ends it.")
+    return f"{name} is stopped, with no verdict."
+
+
 def _parsed(argv: list[str]) -> tuple[str, str, bool, bool, tuple[str, str] | None]:
     words, stop, same, changed, rest = [], False, False, None, iter(argv)
     for word in rest:
@@ -183,6 +195,8 @@ def note(engine: Engine, argv: list[str]) -> str:
     key, text, stop, same, changed = _parsed(argv[1:])
     run = engine.store.find(key)
     name, step = f"{run.repo}/{run.key}", run.current
+    if stop and run.independent and not changed:  # a second check is one too
+        return _stop_check(engine, run)
     _checked(engine, run, f"{text}\n{changed[1] if changed else ''}")
     plan = _new_plan(engine, run, same, changed)
     if changed:

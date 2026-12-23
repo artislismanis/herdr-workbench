@@ -301,7 +301,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         """Every change goes through here, so herdr's sidebar shows the run's state as it changes."""
         if not run.takes_word:
             run.blocked_at = 0.0
-        if run.status not in ("parked", "waiting"):
+        if not self.holdable(run):
             run.hold_reason = ""  # features/hold.md
         self.store.save(run)
         try:
@@ -327,6 +327,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def delivered(self, run: Run) -> bool:
         return run.status == "done" and bool(run.pr) and not run.landed and not run.on_a_pr
+
+    def holdable(self, run: Run) -> bool:
+        """Stopped, or finished with its PR open and not merged."""
+        return run.status in ("parked", "waiting") or self.delivered(run) and not run.merged_by
 
     def reviewable(self, run: Run) -> bool:
         return self.delivered(run) and not run.opened

@@ -375,7 +375,11 @@ def local_hold(engine: Engine, cfg: dict[str, Any], url: str) -> tuple[str, str]
         return "leave", "`[lead] act` leaves out " + " and ".join(sorted({"land", "merge"} - acts_of(cfg)))
     if cancelled := engine.store.read(CANCELLED).get(url):
         return "held", cancelled
-    return ("", "") if delivered(engine.store.all(), repo_of(cfg, url)[0], url) else ("leave", "no finished run delivered it")
+    if not (run := delivered(engine.store.all(), repo_of(cfg, url)[0], url)):
+        return "leave", "no finished run delivered it"
+    if run.hold_reason:
+        return "held", f"{run.key} is on hold: {run.hold_reason}"
+    return "", ""
 
 
 def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str = "", layers: list[str] | None = None) -> tuple[str, str]:

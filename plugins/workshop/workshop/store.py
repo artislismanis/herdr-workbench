@@ -34,7 +34,8 @@ class Run:
     status: str = "running"  # running, waiting (for a person, as planned), parked (stopped), done
     reason: str = ""
     held: str = ""  # why the throttle is keeping the next step back
-    hold_reason: str = ""  # why `workshop hold` keeps the tick off this stop
+    hold_reason: str = ""  # why `workshop hold` keeps the tick off this run
+    cleared: bool = False  # `workshop drop` took this finished talk off `status`, and its files stay
     merge_after: str = ""  # an order you set: its PR merges only once this is true
     worktree: str = ""
     branch: str = ""

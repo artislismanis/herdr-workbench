@@ -333,8 +333,22 @@ class Interventions:
 
     def drop(self, run: Run, reason: str = "", person: bool = True) -> Run:
         """End a stopped run. Its worktree, branch and workspace go where they hold no work."""
+        if run.preparing and run.status == "done" and run.landed == "queued" and not run.cleared:
+            return self._clear_queued(run)
         self._check(run, "drop")
         return self._drop(run, reason, person)
+
+    def _clear_queued(self, run: Run) -> Run:
+        """Takes a finished talk off `status`. It writes nothing to the ticket, and its files stay for the build."""
+        try:
+            said = " The ticket is still in the queue." if run.ticket in self.source_for(run).queued() else ""
+        except STOPS as failed:  # it only words what you're told, so the entry still goes
+            self.store.event(run, "check_failed", reason=f"reading the queue: {failed}")
+            said = f" The queue can't be read, so the ticket may still be in it: {failed}"
+        self._intervened(run, "drop")
+        run.cleared, run.reason = True, f"Taken off `workshop status`.{said}"
+        self.save(run)
+        return run
 
     def _drop(self, run: Run, reason: str, person: bool, clear: bool = True) -> Run:
         """`clear` is off for the hourly look, which has removed the worktree already and keeps the branch."""
@@ -853,6 +867,10 @@ class Interventions:
                 lines.append(f"Read: {facts['report']}")
             if run.hold_reason:
                 lines.append(f"On hold: {run.hold_reason}")
+        elif run.cleared:
+            lines.append(run.reason)
+        elif run.hold_reason:
+            lines.append(f"On hold: {run.hold_reason}")
         elif run.your_turn:
             lines.append(f"Your turn: it's waiting for you in herdr workspace {run.key}.")
         elif run.on_hold:

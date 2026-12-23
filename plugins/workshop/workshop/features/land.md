@@ -10,7 +10,7 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 - Where the repo sets `second_check` for the risk, that check says `safe` for that exact commit.
 - At any risk, the `ai-review` of a reply, CI fix or conflict fix run doesn't count. Such a run reviews its own commits alone.
 - No independent review of that commit says `CHANGES_NEEDED`.
-- Any independent review the run asks for has ended.
+- Any independent review the run asks for has given a verdict.
 - The PR has no open thread.
 - Every other run on the PR has finished, with nothing unsent or unpushed.
 - No open gate, stop or question from the Lead names the ticket or the PR. These are in the [list of decisions](asks.md). A ticket key that is a bare number counts only as `#3` or `<repo>/3`. A plain `3` holds nothing. A drafted follow-up ticket holds nothing.

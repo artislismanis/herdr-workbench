@@ -436,7 +436,7 @@ NAMED = (".py", ".md", ".mdx", *SHELL)  # the files whose parts can be told apar
 
 NAMED_PART = re.compile(rf"(.*?(?:{'|'.join(map(re.escape, NAMED))}))#(.*)", re.IGNORECASE)
 NAME = re.compile(r"[\w-]+(\.[\w-]+)*")
-NEW = "+"  # ends a part that is a class field or dict row the plan or branch adds, as in `a.py#Run.pr+`
+NEW = "+"  # ends a part that is a class field, method or dict row the plan or branch adds, as in `a.py#Run.pr+`
 
 
 def bare(entry: str) -> str:
@@ -448,9 +448,10 @@ def bare(entry: str) -> str:
 
 
 def _whole(entry: str) -> str:
-    """The bare path, unless the entry is a well formed part of a `NAMED` file, with or without its `NEW` mark."""
-    found = NAMED_PART.fullmatch(entry)
-    return entry if found and NAME.fullmatch(found[2].removesuffix(NEW)) else bare(entry)
+    """The bare path, unless the entry is a well formed part of a `NAMED` file, with or without its `NEW` mark. The mark may follow `()`, which is dropped."""
+    short = re.sub(r"\(\)\+$", NEW, entry)
+    found = NAMED_PART.fullmatch(short)
+    return short if found and NAME.fullmatch(found[2].removesuffix(NEW)) else bare(entry)
 
 
 def unmarked(entry: str) -> str:
