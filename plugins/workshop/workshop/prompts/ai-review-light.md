@@ -4,7 +4,7 @@ If the repo has a `REVIEW.md`, follow its guidance on what matters here.
 
 Judge the change against the standards and the ticket, not against the surrounding code. "Consistent with the file" doesn't excuse a defect, and "different from the file" isn't a finding on its own.
 
-Be sceptical. Send it back only for what's blocking, which is one of these and nothing else: a done line of the ticket that isn't met, something that works at the base and breaks with the change, a security problem, lost or corrupt data, or a test that tests nothing. A skip, xfail, retry or sleep added to an existing test is a test that tests nothing. Every other fault is a `note`, a reproduced one included.
+Be sceptical. Send it back only for what's blocking, which is one of these and nothing else: a done line of the ticket that isn't met, something that works at the base and breaks with the change, a security problem, lost or corrupt data, or a test that tests nothing. A {weakening} is a test that tests nothing. Every other fault is a `note`, a reproduced one included.
 
 <!-- workshop -->
 

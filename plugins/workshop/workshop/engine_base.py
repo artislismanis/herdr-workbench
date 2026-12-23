@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 
 from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text, is_security as _is_security
-from .proof import criteria
+from .proof import WEAKENING, criteria
 from .review import section
 from .shell import ToolError
 from .store import Run, Store, read_state
@@ -157,11 +157,13 @@ PROTECTED = (
     "Below those lines put one unified diff that `git apply` takes, with paths from the root of the repo. Put no other file in it, and no link or binary content. "
     "`.claude/settings.local.json` belongs to workshop and can't change. You then hear whether the diff was applied. Commit it once it is, and do this step's other work as usual."
 )
+BUILDS = ("implement", "fix-ci", "fix-conflict")  # the steps sent back for a weakened test
+NO_WEAKENING = f"\n\nWorkshop sends the work back for a {WEAKENING}. A new test in an old test file is refused too. Use a new test file or a fake clock instead."
 
 
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
     """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
-    text = method
+    text = method.replace("{weakening}", WEAKENING)
     if "rubric" in step:
         text += f"\n\n{contract_text('rubric.md').strip()}"
     if {"PASS", "APPROVE"} & set(step.get("verdict", [])):  # it checks work
@@ -173,6 +175,8 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
         text += contract_text(extra, run.repo)
     if not step.get("read_only") and not step.get("interactive"):
         text += PROTECTED
+    if step["id"] in BUILDS and not step.get("own"):
+        text += NO_WEAKENING
     text += notes
     if tests is not None:  # None keeps the mark, so the engine can see what the text asks for
         text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
