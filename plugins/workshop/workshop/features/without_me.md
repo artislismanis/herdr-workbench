@@ -1,13 +1,13 @@
 ## Queueing and merging without a person
 
-Each repo says which tickets the lead may queue. It also says which pull requests workshop merges without asking you. The table goes in `config.toml`. Without it, both wait for you in that repo.
+Each repo says which tickets the lead or a talk may queue. It also says which pull requests workshop merges without asking you. The table goes in `config.toml`. Without it, both wait for you in that repo.
 
 ```toml
 [lead]
 act = ["merge"]
 
 [repos.my-app.without_me]
-queue = ["S-low", "S-medium", "M-low", "M-medium"]   # what the lead may queue
+queue = ["S-low", "S-medium", "M-low", "M-medium"]   # what the lead or a talk may queue
 merge = ["S-low", "S-medium", "M-low"]   # what workshop merges by itself
 admin = ["S-low", "M-low"]               # of those, what skips a missing review
 ```
@@ -21,7 +21,15 @@ Each word is a size and a risk, from `S-low` to `L-high`. No word stands for eve
 - `workshop start` on a ticket that isn't queued. The lead can always start one that is in the queue or ran already.
 - `workshop prepare` on a ticket that needs no talk, as it goes straight to the queue.
 
-The `queue` list doesn't hold back a ticket you agreed to queue in a talk. Nor does it hold back one you labelled yourself. The timer builds what is in the queue.
+### Queueing from a talk or the board
+
+The `queue` list also limits the `QUEUE:` line of a talk, whoever moves the run on. The agent writes that line, and nothing proves you said yes. A ticket the list leaves out stays `designed`, and a notice says why. Press `Q` on its card on the Backlog tab to queue it. A folder of Markdown tickets has no `designed` stage, so `Q` does nothing there. Run `workshop queue <repo>/<key>` instead. The list doesn't limit `QUEUE: hold`, `QUEUE: out` or moving a queued ticket.
+
+A talk, `workshop queue` and `Q` also take the tickets split off at sign-off. They skip split tickets that are closed or already in delivery. `workshop queue` on a queued ticket takes the split tickets left out of the queue.
+
+A talk rates no ticket you labelled yourself. For the lead, `workshop queue` rates every ticket it adds, labelled or not.
+
+Each rated ticket must pass the list, or none of them gets the delivery label. The list does not rate your own `workshop queue` or `Q`. In a talk, a queued ticket moves even so, and a notice names those refused.
 
 ### The guard on the delivery label
 
@@ -43,7 +51,7 @@ It reads the text alone, so it can refuse a harmless command too. An example is 
 - Someone approved the PR, if the branch rules need a review. `admin` skips this for what it lists. Where workshop can't read the branch rules, the merge waits for you.
 - Each check the base needs has passed. Where workshop can't read which ones those are, the merge waits for you too.
 
-A failed check stops every merge, needed by the base or not. A merge that waited for checks goes through these rules again at the end. A run on a pipeline of the repo keeps no rating from its start. The labels and `prepare` alone count there.
+The tick holds its own merges to [a few rules more](land.md). A failed check stops every merge, needed by the base or not. A merge that waited for checks goes through these rules again at the end. A run on a pipeline of the repo keeps no rating from its start. The labels and `prepare` alone count there.
 
 ### A PR with no run
 
@@ -58,13 +66,13 @@ Some PRs come from no run of a ticket. Workshop rates such a PR by the tickets G
 
 A merge in a stack on GitHub also merges each open PR below it. Each of those has to pass the rules above. None can be a draft or have an open thread. The branch under the whole stack sets which checks and reviews the merge needs. `admin` skips a missing review only where it lists the size and risk of each of those PRs.
 
-Workshop merges a stack it built itself from the bottom, one PR at a time.
+Workshop merges a stack it built itself from the bottom, one PR at a time. The tick leaves a stack on GitHub [to the Lead](land.md#what-waits-and-what-is-left-to-the-lead).
 
 ### How workshop knows a command is yours
 
 A merge or a start is yours where you press a key on the board. It is yours too where you type the command in a terminal. Workshop looks for `CLAUDECODE`, which Claude Code sets in each shell it runs. A command with that mark counts as from the lead. The same goes for one the timer runs. It also goes for one from a script with no terminal, such as a cron job.
 
-Your own merge needs no table, unless workshop fixes a conflict in it first. A separate setting, `merge = "admin"` under `[repos.my-app]`, lets your own merges skip a missing review. It isn't part of the `without_me` table. The Lead tab can't go past the table, even on your word. Press `M` on the board for a merge, or `p` for a ticket. You can also run the command in your own terminal.
+Your own merge needs no table, unless workshop fixes a conflict in it first. A separate setting, `merge = "admin"` under `[repos.my-app]`, lets your own merges skip a missing review. It isn't part of the `without_me` table. The Lead tab can't go past the table, even on your word. Press `M` on the board for a merge. For a ticket, press `Q` once it is `designed`, or `p` before. You can also run the command in your own terminal.
 
 ### Limits of the guard
 
@@ -72,7 +80,7 @@ The settings of the Lead tab refuse the merge commands of `gh`. They refuse the 
 
 - `[lead] allow` lifts a rule where you ask it to, such as the one on merges by `gh`.
 - The Lead tab can rate tickets. A wrong label can let a ticket or a merge through.
-- It can write in the folder of a run, and so fake the report of a talk.
+- It can write in the folder of a run, and so fake the report of a talk. A faked `QUEUE:` line queues only what the list holds.
 - A connector in `[lead] mcp` that writes to Jira can add the label there.
 - An agent you start outside workshop has none of these rules.
 

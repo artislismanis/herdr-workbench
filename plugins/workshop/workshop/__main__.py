@@ -16,20 +16,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, suite, tools, updates, where, workstream_lead
+from . import acting, answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, suite, tools, updates, where, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, ago, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor, Result
-from .engine_base import BASES, DATA_WAIT, DROPPED
+from .engine_base import BASES, DATA_WAIT, DROPPED, LANDING_HELD
 from .engine import APPROVALS, ENVIRONMENTS, MANUAL, PREFIX, PROMPT_MINUTES, QUIET_MINUTES, STALL_MINUTES, STOPS, SWEEP_EVERY, SWEEPS, WATCH, Engine, Park
 from .finishing import DECIDED, SHOWN_SECONDS, awaits_go, finish, finish_choices, finish_reply, finish_review, here, offer_reply, pick, post_review, refresh_soon, step_away
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .checkouts import bad_setting, sync_checkouts  # noqa: F401  # patched here by tests
-from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, auto_approve_for, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, load_held, flaky_for, follow_up, overlap_waits_for, lead_token, locked, never_holds, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile, bad_prose_skill, prose_skills, set_room, risk_for
+from .launch import FOLLOW_UP_FIELDS, MOVED, PATIENCE, STARTED, STACK_DEPTH, TICKET_KEY, TITLE, acts_of, adrs_for, agent_token, auto_approve_for, bad_budget, bad_budget_stop, bad_commands, bad_lead, bad_liveness, bad_queue, bad_repo_sources, bad_watch, begin, begin_fix_ci, begin_fix_conflict, begin_prepare, begin_reply, begin_review, begin_sweep, being_prepared, budget_for, budget_stops_for, chat_of, config, code_commit, config_path, find_ticket, load_held, flaky_for, follow_up, overlap_waits_for, lead_token, locked, never_holds, no_room, prepare_source, qa_minutes_for, quarantine_after_for, queue_held, read_limits, read_only_token, repo_of, review_settings, running, save_skipped, source_for, stack_on, state_root, take_suggestion, waited, work_of, your_pile, bad_prose_skill, prose_skills, set_room, risk_for, needs_labels_for
 from .launch import waited as take_turn
-from .merging import cancel, merge, merge_listed
+from .merging import cancel, merge, merge_listed, landing_on
 from .pipeline import PROSE_SKILLS, RISKS, PipelineError, load
 from .publishers import publishers
 from .remind import remind
@@ -45,7 +45,7 @@ from .throttle import Throttle, hours_of, usage_path
 from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
 from .tools import Tools, temp_folder
 from .usage import sample
-from .without_me import by_person, label_guard, start_check
+from .without_me import by_person, label_guard, off_list, start_check
 
 
 # Commands that print JSON on --json. Only these take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
@@ -164,6 +164,7 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
     skipped = {ticket: reason for ticket, reason in found.items() if not engine.store.exists(*ticket.split("/", 1))}
     kept = {f"{run.repo}/{run.key}": f"{run.worktree or run.branch}: {why}" for run in runs if (why := engine.kept_why(run))}
     unpushed = {f"{run.repo}/{run.key}": left for run in runs if run.status == "done" and (left := engine.unpushed_left(run))}
+    holds = engine.store.read(LANDING_HELD) if landing_on(cfg) else {}
     if line := suite.holding():
         owner = suite.run_in(runs, line["folder"])
         line["run"] = f"{owner.repo}/{owner.key}" if owner else ""
@@ -177,6 +178,9 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
             continue
         queued = f"answer queued, {where.state(run)}" if run.status == "running" and run.queued_at else ""
         print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}")
+    for run in runs:
+        if run.status == "done" and not (run.landed or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
+            print(f"unlanded {run.repo}/{run.key} {' '.join(why.split())}")
     for ref, why in kept.items():
         print(f"kept     {ref} {why}")
     for ref, left in unpushed.items():
@@ -265,6 +269,9 @@ NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "m
 
 
 def main(argv: list[str]) -> int:
+    if refused := acting.refusal(argv):  # here alone: what a command runs inside itself was checked with it
+        print(refused, file=sys.stderr)
+        return 2
     after: list[Callable[[int], None]] = []
     code = 1
     try:
@@ -400,7 +407,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
 
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     tools.BASES[:] = [repo.get("base", "main") for repo in cfg.get("repos", {}).values()]
-    engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), risk_for=risk_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), never_holds_for=lambda run: never_holds(cfg, run.repo), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg), note_rounds=cfg.get("design_note", {}).get("rounds", 2) if scans else 2)
+    engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), risk_for=risk_for(cfg), needs_labels_for=needs_labels_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), never_holds_for=lambda run: never_holds(cfg, run.repo), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg), off_list_for=lambda run, keys: off_list(engine, cfg, run.repo, keys, it=run.key.removeprefix("prep-")), note_rounds=cfg.get("design_note", {}).get("rounds", 2) if scans else 2)
     engine.acts = acts_of(cfg)
     engine.person = by_person(command, via, os.environ)
     set_room(engine, cfg)

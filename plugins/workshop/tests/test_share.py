@@ -110,6 +110,9 @@ class Aggregates(unittest.TestCase):
         self.assertEqual(whole["stops"], [{"kind": "CI", "count": 2}, {"kind": "other", "count": 1}])
         self.assertEqual(whole["send_backs"], [{"by": "you", "count": 2}, {"by": "other", "count": 1}, {"by": "qa", "count": 1}])
 
+    def test_the_spend_on_looks_at_stops_keeps_its_name(self):
+        self.assertEqual(share.word("lead-stops", share.STEPS), "lead-stops")
+
     def test_each_steps_cost_turns_and_peak_context(self):
         steps = {s["step"]: s for s in self.build(since="2026-12-02")["steps"]}
         self.assertEqual((steps["implement"]["rounds"], steps["implement"]["cost_usd"]), (4, spread(1.0, 3.0, 4.0, 10.0)))

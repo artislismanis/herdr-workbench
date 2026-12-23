@@ -14,6 +14,7 @@ from .proof import criteria
 from .review import section
 from .shell import ToolError
 from .store import Run, Store, read_state
+from .tools import FAILED_CHECKS
 
 
 STEP_TIMEOUT = 45 * 60
@@ -96,6 +97,9 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
     return entry
 
 
+CANCELLED = "cancelled.json"  # by PR URL: why the tick holds a PR whose merge you cancelled, until a new go. features/land.md
+LANDING = "landing.json"  # by PR URL, each the tick set out to merge: the head it tried, empty to try again, and its marks. features/land.md
+LANDING_HELD = "landing-held.json"  # by PR URL: why the last tick held it, which `workshop status` says
 LANDED = "landed.json"  # by PR URL: the head workshop merged it at, as the PR snapshot lags behind
 
 
@@ -207,6 +211,21 @@ NO_PUSH = "Don't push: the person's go decides what leaves this machine."
 FULL_SUITE = "Run a full test suite or a full lint as `workshop suite -- <command>`. Only one then runs at a time on this machine. Put `cd` and variables before `workshop`. The wait can pass the time limit of one Bash call. So run it in the background and wait for it to end. Named test files need no wrapper."
 NAMED_TESTS = "Never run the full test suite or a full lint on this machine, whatever else here or in the repo's docs tells you to: CI runs them all on the PR. Where you're told to run the repo's checks, run the test files that cover the change, by name."
 
+OWN_TESTS = (
+    "Run a small set of tests. These are the ones you wrote or changed, and any a report says failed. "
+    "Also run the tests named after each file you changed. A test that only imports or mentions that file is not in the set. "
+    "Leave the rest to `qa` and CI. Some lines here speak of the tests that cover the change. They mean this set. "
+    "A line on how to run a full suite does not ask you to run one."
+)
+
+
+def own_tests(commands: dict[str, Any]) -> str:
+    """The builder's limit on tests, with the repo's `touched` commands as the config has them."""
+    if not (touched := commands.get("touched")):
+        return OWN_TESTS
+    listed = "\n".join(f"- `{pattern}`: `{command}`" for pattern, command in touched.items())
+    return f"{OWN_TESTS}\n\nRun them with these commands, from the repo root. Change only `{{files}}`: put the test files of this set there. Give each command those that match its pattern:\n\n{listed}"
+
 
 def commit_rules(run: Run, step: dict[str, Any]) -> str:
     # Prepare, sweep and after-merge runs have no branch for workshop to deliver.
@@ -308,7 +327,6 @@ PROD_CHECK = 30 * 60  # seconds between looks for a preprod merge in prod, as ea
 CI_MINUTES = 60
 COPILOT_MINUTES = 20
 CI_NONE = 600  # seconds with no checks at all before a delivery counts the repo as having no CI
-FAILED_CHECKS = ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
 PASSED_CHECKS = ("SUCCESS", "NEUTRAL", "SKIPPED")
 CI_LIVE = "ci-live.json"  # the checks as last seen, each with when it got to its state, for the board
 SIDE_FILES = {"proof": ("evidence.md",), "pr-text": (PR_TEXT,), "ci": ("ci.md", CI_LIVE), "copilot": ("copilot-replies-posted.json",)}  # written by or for that step, beside its report

@@ -108,6 +108,14 @@ class Filed(unittest.TestCase):
         [create] = [argv for argv in made if argv[1:3] == ("issue", "create")]
         self.assertEqual([create[i + 1] for i, word in enumerate(create) if word == "--label"], ["size-s", "risk-low"])
 
+    def test_labels_passed_for_work_handed_on_survive_the_drop_of_the_origins(self):
+        made = []
+        source = PrepareSource(GitHubSource(Path("."), "ai"), {})
+        with mock.patch("workshop.sources.run", side_effect=lambda *argv, **_: made.append(argv) or "u/12"), mock.patch("workshop.sources.run_json", return_value={"labels": [{"name": "size-l"}, {"name": "risk-low"}]}):
+            source.hand_on_new("prep-7", "", "Grant it", "Grant it.", labels=["size-s", "risk-low"])
+        [create] = [argv for argv in made if argv[1:3] == ("issue", "create")]
+        self.assertEqual([create[i + 1] for i, word in enumerate(create) if word == "--label"], ["risk-low", "size-s"])
+
     def test_a_follow_up_from_prepare_is_judged_by_the_source_of_its_ticket(self):
         repo = {"sources": [{"provider": "github"}, {"provider": "jira"}]}
         with tempfile.TemporaryDirectory() as folder, mock.patch("workshop.launch.make_source") as made:

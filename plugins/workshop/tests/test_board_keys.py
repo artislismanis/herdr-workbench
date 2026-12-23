@@ -1039,6 +1039,17 @@ class Keys(unittest.TestCase):
         self.type_in("7")
         self.assertEqual(self.sent(), ("size", "two/7"))
 
+    def test_q_queues_a_designed_card_at_once_and_no_other(self):
+        self.on_backlog()
+        for ticket, column in (("b/1", "new"), ("b/2", "designed"), ("b/3", "queued")):
+            with self.subTest(column=column):
+                self.board.picked = ("#ticket", ticket)
+                with mock.patch.object(self.board, "send") as send:
+                    self.assertEqual("Q queue" in self.board.footer(WIDE).text, column == "designed")
+                    self.board.press(ord("Q"), WIDE)
+                self.assertEqual([call.args for call in send.call_args_list], [("queue", "b/2"), ("refresh",)] if column == "designed" else [])
+                self.assertIsNone(self.board.asking)
+
     def on_backlog(self):
         self.store.write(SNAPSHOT, {"repos": {"b": Backlog.snapshot["repos"]["r"]}})  # r has runs 1 and 2, so its cards would be started
         self.board.cfg = {"repos": {"b": {}}}
@@ -1065,7 +1076,7 @@ class Keys(unittest.TestCase):
         self.on_backlog()
         self.board.press(curses.KEY_RIGHT, WIDE)
         self.board.press(10, WIDE)
-        self.assertIn("p starts the next Prepare talk", joined(self.board.lines(WIDE)))
+        self.assertIn("Q queues it", joined(self.board.lines(WIDE)))
         self.board.press(ord("p"), WIDE)
         self.assertEqual(self.board.asking.options[0][0], "b/2  Ready")
         self.assertEqual(self.sent(), ("size", "b/2"))

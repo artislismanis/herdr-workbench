@@ -37,7 +37,7 @@ TITLE = 72
 
 OVERLAP_WAITS = ("merge", "pr")  # what a ticket waits for when a started run plans to change one of its files
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
-ACTS = ("fix", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
+ACTS = ("fix", "land", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
 
 def config() -> dict[str, Any]:
     return tomllib.loads(config_path().read_text(encoding="utf-8"))
@@ -153,6 +153,9 @@ def risk_for(cfg: dict[str, Any]) -> Callable[[Run], str]:
         return next((risk for risk in reversed(RISKS) if source._risk_label(risk).lower() in held), "")
 
     return find
+
+def needs_labels_for(cfg: dict[str, Any]) -> Callable[[Run], bool]:
+    return lambda run: needs_labels(cfg.get("repos", {}).get(run.repo, {}), run.ticket)
 
 def bad_budget(cfg: dict[str, Any]) -> bool:
     """Checked at startup, as a wrong type would only fail once a step ends, outside what stops a run cleanly."""
@@ -596,7 +599,7 @@ def stack_on(engine: Engine, repo: dict[str, Any], name: str, reason: str, key: 
     return below if depth < STACK_DEPTH else None
 
 def running(engine: Engine) -> list[Run]:
-    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at and not r.queued_at]  # a talk waits on you, so it takes no slot
+    return [r for r in engine.store.all() if r.status == "running" and not r.preparing and not r.wake_at and not r.queued_at and not r.your_turn]  # a talk waits on you, so it takes no slot
 
 def work_of(cfg: dict[str, Any]) -> Work:
     """Your hours, which any wait on you is counted in."""

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -14,6 +15,11 @@ STEP = "acceptance-tests"
 FOLDER = "hidden-tests"  # in the run's folder, so never in git
 MANIFEST = "manifest.json"
 TREE = "tree"  # the test files, each at the path it takes in the worktree
+EARLIER = "earlier"  # the finished sets before the newest, numbered from 1, inside `FOLDER` so its deny rules cover them
+UNFINISHED = "unfinished"  # there while a writer's set isn't done
+PLAN = "plan.md"  # the plan a finished set was written from
+STOP_REASON = "stop-reason.md"  # each stop or question that was kept off the ticket, in full
+BEFORE = f"{FOLDER}/before-build"  # the repo before the branch's work, for a writer after a build. It may try tests there, so the deny rules must cover it
 # A file tool's rules don't bind the shell, and each part of a compound command is matched alone, so a full path would miss a relative one after `cd`.
 BASH_RULE = f"Bash(*{FOLDER}*)"
 CODE_LINE = 20  # characters. A shorter line, such as an import, can be in a report by chance
@@ -24,12 +30,12 @@ def in_pipeline(pipeline: dict[str, Any]) -> bool:
 
 
 def deny_rules(folder: Path) -> list[str]:
-    """Edit covers every tool that writes a file, so the tests can't be changed either. The Bash rule refuses any command that names the folder."""
-    return [*(f"{tool}(/{folder}/**)" for tool in ("Read", "Edit")), BASH_RULE]
+    """Edit covers every tool that writes a file, so the tests can't be changed either. The Bash rule refuses any command that names the folder. `-*` covers a set a restart renamed `hidden-tests-<n>`."""
+    return [*(f"{tool}(/{folder}{end}/**)" for tool in ("Read", "Edit") for end in ("", "-*")), BASH_RULE]
 
 
 def is_rule(rule: str) -> bool:
-    return rule == BASH_RULE or rule.endswith(f"/{FOLDER}/**)")
+    return rule == BASH_RULE or rule.endswith((f"/{FOLDER}/**)", f"/{FOLDER}-*/**)"))
 
 
 def _rule(line: str) -> bool:
@@ -75,6 +81,66 @@ def file_in(tree: Path, name: Any) -> bool:
     return path.is_file() and path.resolve().is_relative_to(tree.resolve())  # a link out of the folder isn't one of its files
 
 
+def earlier(folder: Path) -> list[Path]:
+    """The kept sets, oldest first."""
+    return sorted((path for path in (folder / EARLIER).glob("*") if path.name.isdigit()), key=lambda path: int(path.name))
+
+
+def trees(folder: Path) -> list[Path]:
+    """The test files of the newest set and of each kept one."""
+    return [kept / TREE for kept in (folder, *earlier(folder))]
+
+
+def set_aside(folder: Path) -> None:
+    """Clears the way for new tests. A finished set moves under `earlier/`, and an unfinished one goes."""
+    found = [path for name in (TREE, MANIFEST, PLAN) if (path := folder / name).exists()]
+    if not found:
+        return
+    if (folder / UNFINISHED).exists():
+        for path in found:
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+        return
+    kept = folder / EARLIER / str(1 + max((int(path.name) for path in earlier(folder)), default=0))
+    kept.mkdir(parents=True)
+    for path in found:
+        path.rename(kept / path.name)
+
+
+def begin(folder: Path) -> None:
+    set_aside(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / UNFINISHED).touch()
+
+
+def finish(folder: Path, tasks: str) -> None:
+    if (folder / UNFINISHED).exists() and entries(folder) is not None:
+        (folder / PLAN).write_text(tasks, encoding="utf-8")
+        (folder / UNFINISHED).unlink(missing_ok=True)
+
+
+def _by_line(folder: Path, tasks: str) -> dict[str, str] | None:
+    """What tells each done line's test apart, or "" where it has none. Nothing where the set can't be used."""
+    if (found := entries(folder)) is None:
+        return None
+    plan = folder / PLAN
+    wanted = done_lines(plan.read_text(encoding="utf-8", errors="replace") if plan.exists() else tasks)
+    return {wanted[n - 1]: line_key(folder, entry, wanted[n - 1]) if "test" in entry else "" for entry in found if (n := entry["line"]) <= len(wanted)}
+
+
+def changes(folder: Path, tasks: str) -> list[str]:
+    """What the newest rewrite did to each done line's test, a line each, with no code, path or id."""
+    kept = earlier(folder)
+    if not kept or (folder / UNFINISHED).exists() or (old := _by_line(kept[-1], tasks)) is None or (new := _by_line(folder, tasks)) is None:
+        return []
+    said = []
+    for text in dict.fromkeys([*new, *old]):
+        before, after = old.get(text, ""), new.get(text, "")
+        if before or after:
+            what = "added" if not before else "removed" if not after else "kept" if before == after else "changed"
+            said.append(f"Hidden test {what}: {text}")
+    return said
+
+
 def public_text(tasks: str, brief: str = "") -> str:
     """What the builder reads, so a test may quote it. `done_lines` has each wrapped done line whole."""
     return "\n".join([tasks, brief, *done_lines(tasks)])
@@ -114,9 +180,14 @@ def problems(folder: Path, tasks: str, report: str, brief: str = "") -> list[str
                 found.append(f"Line {number}: {json.dumps(name)} isn't a file under `{tree}`, named by its path from the repo's root.")
     found += [f"Done line {n} has neither tests nor a reason: {text}" for n, text in enumerate(wanted, 1) if n not in seen]
     public = public_text(tasks, brief)
-    for path in dict.fromkeys(files):
-        if any(code in report for code in code_lines(path, public)):
-            found.append(f"The report holds a line of `{path.relative_to(tree)}`. The builder reads it, so take all test code out of it.")
+    old = [path for kept in earlier(folder) for path in (kept / TREE).rglob("*") if path.is_file()]
+    def quoted(path: Path) -> bool:
+        return any(code in report for code in code_lines(path, public))
+
+    ask = "The builder reads it, so take all test code out of it."
+    found += [f"The report holds a line of `{path.relative_to(folder)}`. {ask}" for path in dict.fromkeys(files) if quoted(path)]
+    if any(quoted(path) for path in old):
+        found.append(f"The report holds test code from an earlier set. {ask}")  # this reaches the ticket, so it names no path
     return found
 
 
@@ -125,6 +196,38 @@ def entries(folder: Path) -> list[dict[str, Any]] | None:
     if problems(folder, "", ""):
         return None
     return json.loads((folder / MANIFEST).read_text(encoding="utf-8"))["lines"]
+
+
+def _strings(value: Any) -> Iterator[str]:
+    """Every string in a manifest's entries but a reason, which is prose. A wrong key or shape still counts, as a fault prints it."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for item in (item for key, item in value.items() if key != "reason") if isinstance(value, dict) else value:
+            yield from _strings(item)
+
+
+def _names(folder: Path, entries: list[dict[str, Any]]) -> set[str]:
+    """Each path and id of a hidden test, from the newest set, the kept ones and the run's own entries."""
+    found = set(_strings(entries))
+    for kept in (folder, *earlier(folder)):
+        found.update(path.relative_to(kept / TREE).as_posix() for path in (kept / TREE).rglob("*") if path.is_file())
+        try:
+            found.update(_strings(json.loads((kept / MANIFEST).read_text(encoding="utf-8"))["lines"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # no manifest that can be read, so no names from it
+    found |= {json.dumps(name)[1:-1] for name in found}  # as a printed entry spells it
+    return {name for name in found if name.strip()}
+
+
+def withhold(folder: Path, reason: str, entries: list[dict[str, Any]]) -> str:
+    """A stop or question as the ticket may have it, as the builder reads that. One that names a hidden test is added to a file the builder is refused."""
+    if not any(name in reason for name in _names(folder, entries)):
+        return reason
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / STOP_REASON).open("a", encoding="utf-8") as kept:
+        kept.write(f"{reason}\n\n")
+    return f"Workshop needs you. What it says names a hidden test, so it isn't here. It's in `{FOLDER}/{STOP_REASON}` in the run's folder."
 
 
 def in_the_way(work: Path, paths: list[str], laid: list[str]) -> list[str]:

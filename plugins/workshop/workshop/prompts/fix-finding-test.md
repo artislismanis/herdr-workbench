@@ -1,6 +1,8 @@
-A test the review wrote for one of its findings doesn't pass with your change. Fix what it names, nothing else, and don't weaken a test to get past it. Check your work with the repo's own commands.
+A test the review wrote for one of its findings doesn't pass with your change. Fix what it names, nothing else, and don't weaken a test to get past it. Check your work on what you changed, with the repo's own commands.
 
 <!-- workshop -->
+
+{own-tests}
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
 

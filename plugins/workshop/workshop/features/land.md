@@ -1,0 +1,66 @@
+## Landing from the tick
+
+The tick merges the draft of a finished run, so it doesn't wait for you or the Lead. It needs `land` and `merge` in `[lead] act`, and the size and risk in [`without_me.merge`](without_me.md). Without both words, the tick lands nothing and asks GitHub nothing for this. `workshop doctor` says whether it is on. Your own waiting merges still finish.
+
+Each merge goes through [the rules for a merge without you](without_me.md). The tick also needs these:
+
+- Each check on the PR and on the tip of the base has passed, and none the base requires is missing.
+- At low risk, the head is the commit the run pushed, or an AI review passed on it.
+- At medium or high risk, an AI review passed on that exact commit. That is `ai-review` in a run on the PR, or an independent review.
+- At any risk, the `ai-review` of a reply, CI fix or conflict fix run doesn't count. Such a run reviews its own commits alone.
+- No independent review of that commit says `CHANGES_NEEDED`.
+- Any independent review the run asks for has ended.
+- The PR has no open thread.
+- Every other run on the PR has finished, with nothing unsent or unpushed.
+- No open gate, stop or question from the Lead names the ticket or the PR. These are in the [list of decisions](asks.md). A ticket key that is a bare number counts only as `#3` or `<repo>/3`. A plain `3` holds nothing. A drafted follow-up ticket holds nothing.
+
+The tick checks all of this before the PR leaves draft. It checks all of it again right before the merge. An open offer to merge after a clean independent review holds nothing. Nor does the offer to review the draft yourself.
+
+Last, the tick reads the events of the PR on GitHub. It waits where it can't read them.
+
+A review stays good where the tick's waiting merge brings in the base cleanly. A base merged in before the tick starts needs a new review. So does a conflict fix.
+
+One PR merges at a time in each repo. The next waits until the checks on the base have passed. While a merge waits, the tick looks at no other PR in that repo. `workshop status` then says `another merge in this repo goes first`, unless a PR has a reason of its own. The event log records each merge as `landed_by_tick`.
+
+### What waits and what is left to the Lead
+
+The tick waits and tries again while the items below hold. It tells nobody, unless a merge under way fails as said further down.
+
+- A check on the PR or the base has not passed.
+- A check the base requires has not started on the PR, once it has left draft.
+- The PR sits on a lower layer or has a `merge-after` order.
+- Another run on the PR has not finished.
+- A gate, a stop or a question from the Lead names the ticket or the PR.
+- You cancelled its merge with `workshop merge-cancel`. A new commit doesn't lift this. A new go from you does.
+- GitHub is offline.
+- Git can't compare the files of an update in your clone. The event log says why. A merge still waiting after 60 minutes is given up, and you're told.
+
+Where the checks on a held PR have passed, `workshop status` says why in one `unlanded` line. A lower layer, a `merge-after` order or a cancel gets a PR the line anyway. So does a ready PR with no mark from the tick at its head. A commit the tick tried and didn't finish gets one too. Each tick writes these lines afresh.
+
+These are left to the Lead, also without a notice:
+
+- A PR in a stack on GitHub.
+- A Dependabot PR.
+- A PR that changes CI, or anything under `.github/`.
+- A PR with release steps.
+- A PR whose list of files can't be read in full.
+- A PR that conflicts.
+- A PR whose `ai-review` you passed by hand.
+- A PR someone else pushed to, with no review of that commit.
+- A PR you marked ready yourself.
+- A PR that was put back to draft, even where workshop did it after your self-review.
+- A PR no finished run delivered.
+
+A stack workshop built with `stack = true` is no GitHub stack. The tick lands it from the bottom, one PR at a time.
+
+An open thread, asked changes or a missing approval on GitHub is a failed merge. A failed merge is told once, with its reason. Where the merge was the tick's own, it leaves that PR alone until its head changes. A new head gets a new try while the PR is a draft. The mark of the tick on a ready PR holds at that head, and at one the tick pushes. After any other push, the Lead gets the PR. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
+
+Once the tick has marked a PR ready, you are told of a failed check. You are also told if checks it waits for run too long. The tick then gives up, after the same time as any waiting merge.
+
+Where GitHub reads a PR as merged, the tick counts its merge as landed. That holds even after an error. Where GitHub can't be read then, the tick records the merge once it can.
+
+You give a go with `M`, `workshop merge` or `merge-listed`. The tick may have a merge of the PR waiting. Your go then reads the head from GitHub first. The saved merge of the tick ends where you named that head, or named no commit. Your go then runs like any other. The rules on this page don't hold it.
+
+A go at any other commit is refused as moved. It is refused even where the tick itself moved the head. Where GitHub can't be reached, the go isn't taken, so give it again. After either refusal, the merge of the tick waits as before. A go refused later leaves the PR to the next tick. Where the tick had updated the branch, it leaves the PR to the Lead unless a review passed on the new head.
+
+`merge-listed` reads the head of every PR the tick waits on before it ends any of those merges. Where GitHub is offline then, it keeps the list for your next go. Once it takes your go, the run that listed the PRs gets an answer.

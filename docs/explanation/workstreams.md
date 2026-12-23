@@ -18,7 +18,7 @@ A workstream is one design and the PR-sized tickets or stack layers that build i
 
 ## What workshop does today
 
-- **Splitting.** `_split` in `plugins/workshop/workshop/engine_planning.py` files one ticket for each `PR:` line after the first, and lists their keys in `parts.json`. Each part's body says to build one PR "from the design of" the original ticket. On Jira the part gets copies of the design attachments. On GitHub it gets no copy.
+- **Splitting.** `_split` in `plugins/workshop/workshop/engine_planning.py` files one ticket for each `PR:` line after the first. It logs a `part_filed` event with the key of each. Each part's body says to build one PR "from the design of" the original ticket. On Jira the part gets copies of the design attachments. On GitHub it gets no copy.
 - **Blockers' text.** `_write_brief` in `engine_steps.py` adds "What the tickets before it agreed" from `source.upstream`. Only `JiraSource` implements it (`PrepareSource` passes it through), so on GitHub, where #278 ran, a part's brief carries none of it.
 - **When a brief is written.** When the run's checkout is made, when a reply restarts it, and when a re-claim finds a different PR below. `restack()` updates `run.base` and `run.below` but writes no new brief, and nothing rewrites a sibling's brief when another ticket changes.
 - **Where choices are recorded.** The plan's `## Decisions I made` in `tasks.md`, and the build's `## Departures` in `implement.md`. The ticket puts "Decisions I made" in `implement.md`, but it is the plan's heading. An interface the builder chose freely is in neither.
@@ -51,7 +51,7 @@ The recommendation is the state folder. It is the only home that both kinds of t
 - **"Now"**, SpaceTerran's current-state section, is generated from the runs and the log when asked for, so it can't go stale and no model writes it.
 - **No notes channel yet.** [See below](#notes-channel-and-the-shared-lock).
 
-**How a child finds its record.** `_split` writes the record when it writes `parts.json`, listing the original and every part. A stack that workshop didn't split gets a record when a run starts on top of another (`run.below`), named for the bottom layer. An engine lookup by `repo/key` finds it. Adding a ticket by hand, which work across repos needs since `_split` files parts in one repo, is a later command.
+**How a child finds its record.** `_split` writes the record after it files the parts. The record lists the original and every part. A stack that workshop didn't split gets a record when a run starts on top of another (`run.below`), named for the bottom layer. An engine lookup by `repo/key` finds it. Adding a ticket by hand, which work across repos needs since `_split` files parts in one repo, is a later command.
 
 **How it reaches a brief.** `_write_brief` reads the record itself and adds the design, the log entries for that ticket, and the `interface` entries of the tickets below it, which it finds from the record's `after` chain, not from `run.below`, as that moves on when a layer merges. Its `order` and `scope` entries stay out, as does anything of a ticket above. When reconcile logs an `interface` entry, it writes the brief again for each open ticket above the landed one, so a running layer's next prompt says it changed. This works the same on GitHub and Jira, with no change to any source, and closes the `upstream` gap for workstreams. Blockers outside a workstream keep today's behaviour.
 

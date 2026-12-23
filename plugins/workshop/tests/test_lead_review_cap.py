@@ -106,10 +106,10 @@ class Capped(Case):
 
     def test_it_neither_uses_up_the_retry_of_a_step_nor_is_used_up_by_it(self):
         run = self.at_cap()
-        lead.write(self.engine.store.files(run), {"also_retried": ["ai-review"]})
+        lead.write(self.engine.store.files(run), {"also_retried": ["ai-review:other"]})
         run = self.look(run)
         self.assertEqual(run.status, "running")
-        self.assertEqual(lead.seen_of(self.engine.store.files(run))["retried"], ["ai-review"])
+        self.assertEqual(lead.seen_of(self.engine.store.files(run))["retried"], ["ai-review:other"])
 
     def test_a_scope_call_is_left_with_its_reason(self):
         self.reply = {"retry": False, "why": "F1 asks whether tax is in scope."}
@@ -139,9 +139,14 @@ class Capped(Case):
             self.look(run)
         self.assertEqual(self.looks(), [])
 
+    def test_it_pays_from_the_budget_for_stops(self):
+        run = self.at_cap()
+        lead.look_stopped(self.engine, run, {"daily_usd": 0})
+        self.assertEqual((len(self.looks()), [e["step"] for e in self.events("spent") if e["step"].startswith("lead")]), (1, [lead.STOPS_SPEND]))
+
     def test_off_or_out_of_budget_it_gets_no_look(self):
         run = self.at_cap()
-        for settings in ({"enabled": False}, {"daily_usd": 0}):
+        for settings in ({"enabled": False}, {"stops_usd": 0}):
             lead.look_stopped(self.engine, run, settings)
         self.assertEqual(self.looks(), [])
 

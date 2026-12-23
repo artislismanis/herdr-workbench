@@ -45,7 +45,7 @@ class Configured:
 
     def on_one_pr(self, repo, number):
         """Every look-up of the PR names this repo, and the source of a conflict fix says its base is main."""
-        for name in ("workshop.merging.repo_of", "workshop.launch.repo_of", "workshop.tick.repo_of", "workshop.__main__.repo_of"):
+        for name in ("workshop.merging.repo_of", "workshop.launch.repo_of", "workshop.tick.repo_of", "workshop.features.land.repo_of", "workshop.__main__.repo_of"):
             patcher = mock.patch(name, return_value=(repo, number))
             patcher.start()
             self.addCleanup(patcher.stop)

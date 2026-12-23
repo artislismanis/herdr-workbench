@@ -4,13 +4,15 @@ import io
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.__main__ import show_status  # noqa: E402
-from workshop.launch import bad_liveness, running  # noqa: E402
+from workshop.launch import bad_liveness, running, state_root  # noqa: E402
 from workshop.boardview import doing  # noqa: E402
 from workshop.tick import resume_answers, set_room, tick  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
 from fakes import Case, to_draft  # noqa: E402
 
 
@@ -171,6 +173,37 @@ class AnswerWaitsForASlot(Case):
         self.full = False
         self.engine.resume_answer(run)
         self.assertEqual(self.engine.store.load(run.repo, run.key).queued_at, 0.0)
+
+
+class WaitingHoldsNoSlot(Case):
+    """With one slot, a run that waits on you leaves it to the next ready ticket."""
+
+    CFG = {"max_active": 1, "repos": {"repo": {"path": "/x"}}}
+
+    def started(self):
+        source = mock.Mock(spec=["ready", "guard", "body"], **{"ready.return_value": ["DE-2"], "guard.return_value": "", "body.return_value": ""})
+        state_root().mkdir(parents=True, exist_ok=True)
+        with cli_patch("make_source", return_value=source), cli_patch("begin") as begin, contextlib.redirect_stdout(io.StringIO()):
+            tick(self.engine, self.CFG)
+        return [call.args[3] for call in begin.call_args_list]
+
+    def test_a_run_that_waits_for_an_answer(self):
+        run = self.start()
+        self.assertEqual(self.started(), [])
+        (self.kept() / "ask.md").write_text("Ask: Which API?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n", encoding="utf-8")
+        self.tools.statuses[run.agent] = "idle"
+        self.assertEqual(self.started(), ["DE-2"])
+
+    def test_a_parked_run(self):
+        self.park_gone(self.start())
+        self.assertEqual(self.started(), ["DE-2"])
+
+    def test_a_talk_step_that_waits_for_your_turn(self):
+        talk = {"name": "x", "steps": [{"id": "talk", "kind": "agent", "prompt": "tasks.md", "interactive": True, "verdict": ["DONE"]}]}
+        run = self.engine.start("repo", "DE-1", self.root, "main", talk, self.source)
+        self.tools.statuses[run.agent] = "idle"
+        self.assertEqual(self.started(), ["DE-2"])
+        self.assertTrue(self.engine.store.load("repo", "DE-1").your_turn)
 
 
 class AnswerWiring(Case):
