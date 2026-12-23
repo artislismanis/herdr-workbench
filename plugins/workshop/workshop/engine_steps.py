@@ -727,6 +727,7 @@ class Steps:
         # Cleared either way, so a resume can't take the main agent's life for a command's.
         run.phase, run.preflighting, run.command_pid = "", False, 0
         if done and checked.read_text(encoding="utf-8").strip() == "0":
+            self._park_look_alikes(run)
             self._start_step_command(run, step, report, finished)
             return
         # The report is named, never quoted: the reason goes on the ticket, and a login's output can hold a code or an account.

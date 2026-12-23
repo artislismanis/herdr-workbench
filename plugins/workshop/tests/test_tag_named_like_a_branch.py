@@ -164,6 +164,21 @@ class Steps(Case):
         run = self.engine._watch_on(run, "go on")
         self.assertEqual((run.status, run.reason, self.sent()), ("parked", WHY, before))
 
+    def test_a_ci_fix_with_nothing_counted_as_unpushed_is_not_watched(self):
+        run = self.delivered()
+        self.tools.behind = 0  # what a tag on the head makes the count
+        with self.assertRaises(Park):
+            self.engine._push_ci(run)
+
+    def test_an_answer_with_nothing_counted_as_unpushed_leaves_the_checkout(self):
+        run = self.delivered()
+        self.tools.behind, self.tools.heads = 0, ["mine"]
+        self.tools.ci_head = "theirs"
+        run.status, run.phase = "parked", ""
+        with mock.patch.object(self.engine, "_move_to") as moved:
+            run = self.engine._watch_on(run, "go on")
+        self.assertEqual((run.status, run.reason, run.phase, moved.call_count), ("parked", WHY, "", 0))
+
     def stacked(self):
         run = self.delivered()
         self.engine.save(Run(**{**run.__dict__, "key": "DE-0", "branch": "workshop/DE-0"}))
@@ -259,6 +274,17 @@ class Merges(test_land.Lands):
         self.assertIn("origin/main", self.engine.store.read(DROPPED)[test_land.URL]["why"])
         self.assertIn("Workshop: #9 wasn't merged", self.tools.notes)
         self.assertEqual(self.merged, [])
+
+    def test_a_name_that_lands_after_the_first_look_gives_up_a_merge_the_hold_would_wait_on(self):
+        self.tools.shadow, self.tools.mark_ready = "", lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", test_land.RUNNING))
+        self.tick()
+        self.tools.ci, self.now = test_land.GREEN, self.now + 200
+        looks = mock.Mock(side_effect=[None, tools.Shadowed(WHY)])
+        self.tools.look_alikes = looks
+        with mock.patch("workshop.merging.hold", side_effect=[("", ""), ("wait", "later")]), contextlib.redirect_stdout(io.StringIO()):
+            finish_merges(self.engine, self.cfg())
+        self.assertEqual((looks.call_count, self.merged), (2, []))
+        self.assertIn("origin/main", self.engine.store.read(DROPPED)[test_land.URL]["why"])
 
     def test_a_fault_from_github_on_the_way_to_the_look_keeps_the_go(self):
         self.tools.shadow, self.tools.mark_ready = "", lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", test_land.RUNNING))
