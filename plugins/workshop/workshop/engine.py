@@ -10,7 +10,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import causes, features, hidden, where, workstreams
+from . import causes, features, hidden, ticket_copy, where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
 from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, TICKET_CLOSED, outside_plan, pr_text, spoken, template_headings
@@ -103,7 +103,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._end_review(repo, pr)
         # Asked before the claim, which takes the label off.
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
-        read = self._read_ticket(source, key) if old and old.worktree else None  # before anything changes, so a ticket that can't be read leaves the run as it was
+        read = ticket_copy.live(source, key) if old else None  # before anything changes, so a ticket that can't be read leaves the run as it was
         source.claim(key)
         run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr or check_of) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent, review_findings=review_findings, check_of=check_of, start=commit, together=True)
         if old:
@@ -133,6 +133,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 else:  # it went when the last review was posted, and a new one is made below
                     run.reviewed = old.reviewed
                 run.begun, run.claimed, run.noticed = old.begun, old.claimed or claimed, old.noticed
+        if read:
+            ticket_copy.save(self.store, run, read)
+        else:
+            (self.store.files(run) / ticket_copy.FILE).unlink(missing_ok=True)  # left by a run whose state file someone removed
         self.save(run)
         carried = run.resolving and "merge" in self.acts
         if carried:
@@ -153,7 +157,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self._keep_earlier(self.store.files(run) / "brief.md")  # what people said last time, for the learn sweep
             self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
             if run.worktree:  # a new checkout gets its brief when it's made
-                self._write_brief(run, read)
+                self._write_brief(run)
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)
         if override:
             self._intervened(run, "override", "")
@@ -414,7 +418,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.on_a_pr:
             raise Park("This run works on a PR that exists, so it never opens one, whatever its pipeline says.")
         work = Path(run.worktree)
-        ticket = self.source_for(run).get(run.key)
+        ticket, _ = self._ticket(run)
         title, body = f"{ticket.key}: {ticket.title}", ""
         if "pr-text" in [s["id"] for s in run.pipeline["steps"]]:
             title, body, problem = pr_text(self.store.files(run) / PR_TEXT, ticket.key, template_headings(work), self._built(run), self._gaps(run))
@@ -583,7 +587,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         """Your go on an analysis report: the ticket hears only that it waits, and the board shows the summary and the places it proposes."""
         report = self.store.files(run) / "report.md"
         text = report.read_text(encoding="utf-8") if report.exists() else ""
-        ticket = self.source_for(run).get(run.key).url
+        ticket = self._ticket(run)[0].url
         places = "\n".join(f"- {place}" for place in proposed_places(text)) or "- the ticket alone"
         self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {ticket}" if ticket else ""))
         run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, answer `places:` then the places, split by `;`. Any other answer sends it back to write-up."

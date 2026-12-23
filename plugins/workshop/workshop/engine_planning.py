@@ -153,7 +153,7 @@ class Planning:
             return
         work = Path(run.worktree)
         if not record:
-            if not run.adr_note and adr.agreed_on(self.source_for(run).get(run.key)):
+            if not run.adr_note and adr.agreed_on(self._ticket(run)[0]):
                 run.adr_note = adr.UNSAVED  # so a retry goes on, and stops here only once
                 raise Park(f"The ticket's design has a glossary or ADRs, but workshop has no saved copy of them in {adr.AGREED}, so it can't commit them. Copy the entry from the machine that had the talk and retry. Or check the design's text and retry, and the builder writes them from it.")
             return

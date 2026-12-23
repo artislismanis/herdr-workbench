@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
-from . import autoapprove, workstreams
+from . import autoapprove, ticket_copy, workstreams
 from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
@@ -89,6 +89,10 @@ def lead_token(cfg: dict[str, Any]) -> str:
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
     return Chat(cfg["chat"], Store(state_root()), Tools(agent_token(cfg), read_only_token(cfg)).claude) if "chat" in cfg else None
 
+def _ticket_of(store: Store, cfg: dict[str, Any], delivery: Run) -> Ticket:
+    """The ticket of a run under review, from that run's copy."""
+    return ticket_copy.kept(store, delivery, lambda: make_source(delivery.repo, for_key(cfg["repos"][delivery.repo], delivery.key), cfg.get("jira", {})))[0]
+
 def _gone(run: Run) -> Ticket:
     raise KeyError(f"{run.key} has no delivery run to read the ticket from")
 
@@ -104,7 +108,7 @@ def source_for(cfg: dict[str, Any]) -> Callable[[Run], Source]:
         if run.independent:
             store = Store(state_root())
             delivery = next((r for r in store.all() if r.repo == run.repo and (r.key == run.check_of or r.reviewed_by == run.key)), None)
-            return (CheckSource if run.check_of else IndependentSource)(path, lambda: make_source(run.repo, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key) if delivery else _gone(run))
+            return (CheckSource if run.check_of else IndependentSource)(path, lambda: _ticket_of(store, cfg, delivery) if delivery else _gone(run))
         if run.replying:
             return ReplySource(path, repo.get("bots", []), run.review_findings)
         if run.fixing:
@@ -418,7 +422,7 @@ def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run
     key = f"rev-{number}"
     delivery.reviewed_by = key  # before the start, so one that fails isn't tried again every tick
     engine.save(delivery)
-    source = IndependentSource(path, lambda: make_source(name, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key))
+    source = IndependentSource(path, lambda: _ticket_of(engine.store, cfg, delivery))
     run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), independent=True)
     engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)
     return run
@@ -431,7 +435,7 @@ def begin_check(engine: Engine, cfg: dict[str, Any], delivery: Run, head: str) -
     key = f"check-{delivery.key}"
     if engine.store.exists(name, key) and not engine.store.load(name, key).check_of:
         raise Park(f"The second check of {delivery.key} needs the run name {key}, which another run has.")
-    source = CheckSource(path, lambda: make_source(name, for_key(repo, delivery.key), cfg.get("jira", {})).get(delivery.key))
+    source = CheckSource(path, lambda: _ticket_of(engine.store, cfg, delivery))
     pipeline = load("second-check", path, name)
     run = engine.start(name, key, path, delivery.base, pipeline, source, restart=engine.store.exists(name, key), commands=repo.get("commands"), independent=True, check_of=delivery.key, commit=head)
     engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)

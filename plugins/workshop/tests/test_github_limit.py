@@ -108,18 +108,14 @@ class Waits(FakeGitHub, Case):
         run = self.engine.start("repo", "DE-1", self.root, "main", {"name": "x", "steps": steps}, self.source)
         self.assertTrue(self.waits_then_goes_on(run).pr)
 
-    def test_a_restart_refused_as_its_checkout_is_made_reads_the_ticket_again(self):
-        run = self.start()
-        run.status, run.worktree, run.pane, run.agent = "done", "", "", ""  # as a tidy leaves it
-        self.engine.save(run)
-        self.source.get = lambda key: (shell.run("gh", "issue", "view", key), Ticket(key, "Title", "Edited since."))[1]
+    def test_a_start_refused_as_its_checkout_is_made_reads_the_ticket_again(self):
         made = self.tools.worktree
         self.tools.worktree = lambda *args: (made(*args), self.limit())[0]
-        run = self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True)
+        run = self.start()
         self.assertEqual((run.status, run.github_until), ("running", RESET))
         self.answers_again()
         self.engine.advance(run)
-        self.assertIn("Edited since.", (self.engine.store.files(run) / "brief.md").read_text())
+        self.assertIn("Body", (self.engine.store.files(run) / "brief.md").read_text())
 
     def test_a_single_refusal_starts_no_wait(self):
         (self.gh / "once").touch()

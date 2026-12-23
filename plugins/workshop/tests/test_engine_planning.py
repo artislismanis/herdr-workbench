@@ -1651,6 +1651,7 @@ class Prepare(unittest.TestCase):
     def test_outside_a_workstream_the_brief_is_as_it_was(self):
         self.assertEqual(self.brief(), "# 8: Title\n\nBody\n")
         self.ticket.upstream = lambda key: [("5", "Edges go to 8.")]
+        (self.engine.store.root / "runs" / "r--8" / "ticket.json").unlink()
         self.assertEqual(
             self.brief(),
             "# 8: Title\n\nBody\n\n## What the tickets before it agreed\n\nThis ticket is blocked by the tickets below. Work one of them hands to this ticket is in scope here.\n\n### 5\n\nEdges go to 8.\n",
