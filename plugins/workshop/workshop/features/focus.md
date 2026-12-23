@@ -6,7 +6,13 @@
 
 A line that starts `Can't tell` means a read failed. Treat it as unchecked, never as a pass.
 
-Empty or wrongly shaped sources count as failed, as do a missing `events.jsonl` or `board.json`. A missing `top.json`, `snoozed.json` or `settled.json` counts as empty. A torn line or having no Claude plugins is fine.
+These count as failed:
+
+- an empty or wrongly shaped source
+- a missing `board.json` or `events.jsonl`
+- a missing `known_marketplaces.json`, with plugins installed
+
+These are fine: a torn line and having no Claude plugins. A missing `top.json`, `snoozed.json` or `settled.json` counts as empty. So does a missing or empty `events.jsonl` with no saved run.
 
 ### The lines, worst first
 

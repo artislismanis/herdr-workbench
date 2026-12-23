@@ -391,6 +391,27 @@ class Unread(World):
         self.assertEqual(self.unread(), [])
         self.assertIn("sent back 2 times", self.said("send_backs"))
 
+    def test_a_new_install_with_no_events_yet_is_not_unread(self):
+        for text in (None, ""):
+            with self.subTest(text=text):
+                log = self.store.root / "events.jsonl"
+                log.unlink(missing_ok=True) if text is None else log.write_text(text)
+                self.assertEqual(self.lines(), [])
+                self.run_()
+                self.assertIn("events.jsonl", " ".join(self.unread()))
+                (self.store.root / "runs" / "r--1.json").unlink()
+
+    def test_the_missing_top_item_prints_with_a_ticket_queued_and_the_log_unread(self):
+        (self.store.root / "events.jsonl").write_text("not json\n")
+        self.poll(("9", "queued"))
+        self.assertIn("No top item is set", self.said("top"))
+        self.assertIn("events.jsonl", " ".join(self.unread()))
+
+    def test_installed_plugins_with_no_list_of_marketplaces_are_unread(self):
+        plugin(self, "1.1.0")
+        (self.root / "claude" / "plugins" / "known_marketplaces.json").unlink()
+        self.assertIn("known_marketplaces.json", " ".join(self.unread()))
+
     def test_no_claude_plugins_installed_is_not_unread(self):
         shutil.rmtree(self.root / "claude" / "plugins")
         self.assertEqual(self.unread(), [])

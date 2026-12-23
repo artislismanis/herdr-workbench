@@ -104,6 +104,9 @@ class Look:
         path = self.engine.store.root / "events.jsonl"
 
         def build() -> list[dict[str, Any]]:
+            saved = any((self.engine.store.root / "runs").glob("*.json"))
+            if not saved and not (path.exists() and path.read_text(encoding="utf-8").strip()):
+                return []  # a new install has logged nothing yet
             found = read_jsonl(path)  # skips a torn line
             if not found or not all(isinstance(e, dict) and "type" in e and "at" in e for e in found):
                 raise ValueError("it holds no events, or a line that isn't one")
@@ -188,7 +191,7 @@ def top_of(look: Look) -> tuple[str, Run | None, int | None]:
     item = if_written(path).get("item", "")
     name, _, key = item.partition("/")
     found = next((run for k in (key, f"prep-{key}") for run in look.runs if (run.repo, run.key) == (name, k)), None)
-    moved = max((stamp(e["at"]) for e in look.events if found and e["type"] in MOVES and (e["repo"], e["key"]) == (found.repo, found.key)), default=0.0)
+    moved = max((stamp(e["at"]) for e in (look.events if found else ()) if e["type"] in MOVES and (e["repo"], e["key"]) == (found.repo, found.key)), default=0.0)
     return item, found, int((look.now - moved) / 60) if moved else None
 
 
@@ -360,7 +363,7 @@ def old_plugins(look: Look) -> Iterator[str]:
     home = transcripts.claude_config() / "plugins"
     installed_at, markets_at = home / "installed_plugins.json", home / "known_marketplaces.json"
     installed = if_written(installed_at, lambda found: dict(found["plugins"].items()))
-    markets = if_written(markets_at, lambda found: {market: dict(entry["source"].items()) for market, entry in found.items()})
+    markets = (loaded if installed else if_written)(markets_at, lambda found: {market: dict(entry["source"].items()) for market, entry in found.items()})
     for name, slug in look.slugs.items():
         repo = look.cfg["repos"][name]
         path = Path(repo["path"]).expanduser()
