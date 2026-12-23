@@ -221,7 +221,8 @@ class Interventions:
             others = holding(self.store, run.repo, self.overlap_waits_for(run))
             ours, skip = files_of(self.store, run), {run.key, *run.waived}
             urgent = [other.key for other, _ in sharing(self.store, others, ours, skip) if self._priority(other)]
-            run.files_passed += urgent + [other.key for other, _ in sharing(self.store, others, ours, skip | set(urgent), run.files_at)]
+            earlier = sharing(self.store, others, ours, skip | set(urgent), run.files_at) if awaits_files(run) else []
+            run.files_passed += urgent + [other.key for other, _ in earlier]
             run.waived += urgent
             run.files_due, run.reason, run.wake_at = False, "", 0.0
             run.end_hold()
