@@ -238,6 +238,11 @@ class Run:
         """Whether a file hold has this run waiting at this moment."""
         return bool(self.status == "running" and self.waits_on and self.wake_at)
 
+    @property
+    def takes_word(self) -> bool:
+        """Whether a comment on the ticket can still act on it: stopped, in a timed wait, or with a queued answer."""
+        return self.status in ("parked", "waiting") or self.status == "running" and bool(self.wake_at or self.queued_at)
+
     def end_hold(self) -> None:
         self.waits_on, self.held_since = "", 0.0
 
