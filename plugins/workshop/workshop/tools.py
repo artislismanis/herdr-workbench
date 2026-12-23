@@ -121,6 +121,10 @@ KILLS = (
 HUNG = 128 + signal.SIGRTMAX  # the exit code a shell gives a suite that workshop stopped for no progress
 HOLD = "import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import hold; sys.exit(hold(sys.argv[1:]))"
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
+BASES: list[str] = []  # the base branch of every repo in the config, which no agent or Lead tab pushes to
+# What can come before and after a base in a push. A bare * would take in `feature/main` and `main-fix`.
+BASE_STARTS = (" ", '"', "'", ":", "+", "refs/heads/")
+BASE_ENDS = ("", " *", '"*', "'*", ">*", "<*", "&*")
 LOCAL_SETTINGS = ".claude/settings.local.json"
 SHARED_SETTINGS = ".claude/settings.json"
 ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
@@ -443,7 +447,7 @@ def _unmarked() -> dict[str, tuple[str, ...]]:
         added = features.gather("COMMANDS", {}, "")
     except ToolError:
         return {}  # docs/reference/safety.md: no feature command runs then, and raising would refuse every Bash call that names workshop
-    return {name: ("", " *", "'*", '"*') for name, one in added.items() if not one.reads and name not in ACTING}
+    return {name: ("", " *", "'*", '"*', ">*", "<*", "&*", "\t*") for name, one in added.items() if not one.reads and name not in ACTING}
 
 
 def acting_rules(grant: Iterable[str] = (), spared: tuple[str, ...] = (), scans: bool = True) -> list[str]:
@@ -553,8 +557,19 @@ def read_only_rules() -> list[str]:
     ]
 
 
-def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False, kills: bool = True) -> dict[str, Any]:
-    """What every agent starts with: the deny list, and no MCP server its step didn't name. A wide kill is refused unless `kills` is false. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`. `changes_nothing` adds the rules of a workstream lead."""
+def _base_pushes(bases: Iterable[str]) -> list[str]:
+    plain = [*(f"git {options}push *" for options in GIT_OPTIONS), f"{GIT_PATH}push*"]
+    shells = [f"{shell}push*" for shell in GIT_SHELLS]
+    return [
+        f"Bash({before}{start}{base}{end})"
+        for before in (*plain, *shells) for base in dict.fromkeys(filter(None, bases)) for start in BASE_STARTS for end in BASE_ENDS
+        # Only a shell's quote closes straight after a bare base. Elsewhere it ends a commit message.
+        if before in shells or not (start == " " and end in ('"*', "'*"))
+    ]
+
+
+def agent_settings(work: Path | None = None, servers: list[str] | None = None, base: str = "", issues: bool = True, prepare: bool = True, acting: bool = True, grant: Iterable[str] = (), changes_nothing: bool = False, kills: bool = True, bases: bool = True) -> dict[str, Any]:
+    """What every agent starts with: the deny list, and no MCP server its step didn't name. A wide kill is refused unless `kills` is false. Opening or editing an issue is refused unless `issues` is false, `workshop prepare` unless `prepare` is, and a command that acts for the person unless `acting` is, or its step names it in `grant`. `changes_nothing` adds the rules of a workstream lead. A push to `base` or to any of BASES is refused, the latter unless `bases` is false."""
     edits = ["Edit(~/.claude/settings*.json)", *([f"Edit(/{work}/.claude/settings*.json)"] if work else [])]
     # Clearing a revert and rating a ticket are yours alone. Outside DENY, as an earlier agent's file is recognised by holding all of that.
     resets = [
@@ -562,12 +577,7 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
         *(f"Bash({wrap}{name} prepare*)" for name in ("workshop", "workshop.__main__") for wrap in WORKSHOP_WRAPS if prepare),  # a script or python3 -c still gets past
     ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
-    refs = (base, f"HEAD:{base}") if base else ()
-    pushes = [
-        *(f"Bash(git {options}push * {ref})" for options in GIT_OPTIONS for ref in refs),
-        *(f"Bash({GIT_PATH}push* {ref})" for ref in refs),
-        *(f"Bash({shell}push* {ref}{quote}*)" for shell in GIT_SHELLS for ref in refs for quote in "\"'"),
-    ]
+    pushes = _base_pushes((base, *(BASES if bases else ())))
     deny = [rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing)] if not any(phrase in rule for phrase in AGENT_ALLOW)] + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "hooks": hide_hooks(), "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
@@ -1935,7 +1945,7 @@ class Tools:
     def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0, writes: bool = False, tags: dict[str, str] | None = None) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here. Tags tell a collector whose spend it is."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
-        settings = agent_settings()
+        settings = agent_settings(bases=False)  # on the command line below, where one argument holds 128 KiB
         if any(t.startswith("mcp__") for t in tools):
             settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}, "hooks": settings["hooks"]}
         # Through the environment, as settings given here go on the command line, where ps shows them.

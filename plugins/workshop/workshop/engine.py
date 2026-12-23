@@ -5,6 +5,7 @@ import json
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -345,8 +346,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         run.step, run.phase = target, ""
         if back:
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
-            for module in features.having("sent_back").values():
-                module.sent_back(self, run, step, run.pipeline["steps"][target], verdict)
+            for name, module in features.having("sent_back").items():
+                self._feature_hook(run, name, "sent_back", partial(module.sent_back, self, run, step, run.pipeline["steps"][target], verdict))
             self.store.event(run, "sent_back", step=rule["goto"], by=step["id"], verdict=verdict)
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])
@@ -399,8 +400,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.pr = self.tools.create_pr(work, run.branch, run.base, title, body)
         if run.pr != run.counted_pr:  # a round of rework keeps its PR, a closed one is replaced by a new one
             self._count_outside_plan(run, work)
-            for module in features.having("pr_opened").values():
-                module.pr_opened(self, run, work)
+            for name, module in features.having("pr_opened").items():
+                self._feature_hook(run, name, "pr_opened", partial(module.pr_opened, self, run, work))
             run.counted_pr = run.pr
         self.store.event(run, "step", step=run.current["id"], state="done", pr=run.pr)
         run.step, run.phase = run.step + 1, ""

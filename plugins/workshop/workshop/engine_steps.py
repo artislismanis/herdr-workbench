@@ -8,6 +8,7 @@ import shutil
 import tempfile
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +49,16 @@ def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
 
 class Steps:
     """The part of the engine that runs one step of a run."""
+
+    def _feature_hook(self, run: Run, name: str, hook: str, act: Callable[[], Any]) -> Any:
+        """Runs one feature's hook on a run, so its error costs that feature alone."""
+        try:
+            return act()
+        except Exception as failed:
+            why = features.failure(name, hook, failed)
+            print(why)
+            self.store.event(run, "check_failed", reason=why)
+            return None
 
     def _start_agent(self, run: Run, name: str, pane: str, step: dict[str, Any], handover: bool = False) -> None:
         step = _armed(run, step)
@@ -891,8 +902,8 @@ class Steps:
                 records += "\n\nNever describe the notes left out anywhere in the title or description, as the repo can be public."
         records += self._rejudge(run, step)
         text = step_prompt(run, step, method, fills, notes=notes, tests=tests, told=told, after=records)
-        for module in features.having("prompt_added").values():
-            if added := module.prompt_added(self, run, step):
+        for name, module in features.having("prompt_added").items():
+            if added := self._feature_hook(run, name, "prompt_added", partial(module.prompt_added, self, run, step)):
                 text = f"{text.rstrip()}\n\n{added}"
         if self._is_fix(run, step, prompt, run.sent_back):
             text = self._before_fix(run, step, text)
@@ -989,8 +1000,8 @@ class Steps:
             run.rerun_red = self.tools.head(Path(run.worktree))
         if step["id"] == "after-merge":
             self._open_fix_pr(run, report)
-        for module in features.having("step_finished").values():
-            module.step_finished(self, run, step)
+        for name, module in features.having("step_finished").items():
+            self._feature_hook(run, name, "step_finished", partial(module.step_finished, self, run, step))
         self._record_attempt(run, step)
         self._step_done(run, step, report, verdict)
 
@@ -1069,8 +1080,8 @@ class Steps:
             run.started_at = self.clock()
             self.tools.prompt(run.step_agent or run.agent, f"`{self._report(run, step)}` has no valid verdict line. Add only its last line, `VERDICT:` and one of {', '.join(f'`{v}`' for v in step['verdict'])}, and change nothing else.")
             return
-        for module in features.having("turn_ended").values():
-            if told := module.turn_ended(self, run, step):
+        for name, module in features.having("turn_ended").items():
+            if told := self._feature_hook(run, name, "turn_ended", partial(module.turn_ended, self, run, step)):
                 run.started_at = self.clock()
                 self.tools.prompt(run.step_agent or run.agent, told)
                 return

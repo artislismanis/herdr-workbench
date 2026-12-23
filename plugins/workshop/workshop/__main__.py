@@ -381,7 +381,14 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
     except ValueError as bad:
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
-    if scans and (bad := features.bad_settings(cfg)):
+    try:
+        bad = features.bad_settings(cfg) if scans else ""
+    except ToolError as broken:
+        if command != "doctor":  # doctor names it among its results
+            print(f"workshop: {broken}", file=sys.stderr)
+            return 1
+        bad = ""
+    if bad:
         print(f"workshop: {config_path()}: {bad}", file=sys.stderr)
         return 1
     root = state_root()
@@ -392,6 +399,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         take_turn(root, lambda: (still(), work()), what=what)
 
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
+    tools.BASES[:] = [repo.get("base", "main") for repo in cfg.get("repos", {}).values()]
     engine = Engine(Tools(token, read, lead_held), Store(root), source_for(cfg), Throttle(usage_path(), cfg.get("throttle", {}), root=root), prefix=prefix, budget_for=budget_for(cfg), risk_for=risk_for(cfg), budget_stops=budget_stops_for(cfg), qa_minutes_for=qa_minutes_for(cfg), flaky_for=flaky_for(cfg), overlap_waits_for=overlap_waits_for(cfg), quiet_minutes=cfg.get("quiet_minutes", QUIET_MINUTES), prompt_minutes=cfg.get("prompt_minutes", PROMPT_MINUTES), stall_minutes=cfg.get("stall_minutes", STALL_MINUTES), quarantine_after=quarantine_after_for(cfg), keeps_adrs=adrs_for(cfg), publishers=publishers(cfg)[0], auto_approve_for=auto_approve_for(cfg), note_rounds=cfg.get("design_note", {}).get("rounds", 2) if scans else 2)
     engine.acts = acts_of(cfg)
     engine.person = by_person(command, via, os.environ)

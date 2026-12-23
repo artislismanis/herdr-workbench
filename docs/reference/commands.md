@@ -31,6 +31,8 @@ A file in `features/` can hold any of these names:
 - `step_finished(engine, run, step)`: work once a step's agent has finished.
 - `stats_lines(events)` and `stats_figures(events)`: lines for `workshop stats`, and a dict to add to its `--json`.
 
+An error in a hook costs that feature alone. This holds for `consult`, `settle`, `tick_ended`, `pr_opened`, `prompt_added`, `turn_ended`, `step_finished` and `sent_back`. Workshop prints it and logs `check_failed`. For `consult`, `settle` and `tick_ended`, a repeat of an error is not logged. Workshop logs again when the message differs, or when it comes back after the hook has worked. An error in `doctor` is a failed result, and the rest still print. An error in `check_settings` or `check_config` stops most commands. Workshop prints the file and the error. `workshop doctor` carries on and shows a failed result. A file that won't import still stops `workshop` commands with its name.
+
 ### Starting work
 
 `workshop tick`: Moves every run on, then starts ready tickets while there's room. Those labelled [`priority`](tickets.md#putting-a-ticket-first) go first. It also fast-forwards the main checkout of each repo that is behind GitHub: see [Keep checkouts level](../how-to/run-on-a-schedule.md#keep-checkouts-level).

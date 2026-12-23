@@ -564,6 +564,7 @@ class Order(unittest.TestCase):
 
         engine = mock.Mock()
         engine.store.all.return_value = []
+        engine.store.read.return_value = {}
         with (
             mock.patch("workshop.lead.consult_proposals", step("consult lead", {"a": 1})),
             mock.patch("workshop.lead.settle_proposals", step("settle lead", None)),
