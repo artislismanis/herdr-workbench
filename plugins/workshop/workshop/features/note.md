@@ -10,7 +10,7 @@
 
 Where a note and the findings of a review differ, the builder follows the note. The text goes to the agents and to `answers.md` in the run folder. It never goes on the ticket or in `events.jsonl`.
 
-`workshop status` marks a run whose note still waits for a builder. In `--json` the mark is `unread_note`.
+`workshop status` marks a run whose note still waits for a builder. In `--json` the mark is `unread_note`. Both the note and the mark stay when you run `workshop start --restart`.
 
 ## `--stop` ends the step
 
@@ -31,11 +31,11 @@ A changed line sends a run at or past `acceptance-tests` back there. Workshop fi
 
 ## A note starts no stopped run
 
-Workshop keeps the note and doesn't set the run going. `--stop` adds nothing. A changed done line can move the run to `acceptance-tests`. It waits for you there. The reason it stopped stays first on the card. That reason can warn of changed hooks or a secret.
+Workshop keeps the note and doesn't set the run going. `--stop` adds nothing. A changed done line can move the run to `acceptance-tests`. It waits for you there. The reason it stopped stays first on the card. That reason can warn of changed hooks or a secret. A question from the AI review comes off the card once the run moves.
 
 ## A note cut short can leave the run stopped
 
-This is for `--stop`, and for a changed done line at or past `acceptance-tests`. Workshop first saves the run as stopped and keeps the note. After a changed done line, leave the note again before you retry. The build would otherwise use the old hidden tests.
+This is for `--stop`, and for a changed done line at or past `acceptance-tests`. Workshop first saves the run as stopped and keeps the note. A kill after that save leaves it stopped. After a changed done line, leave the note again before you retry. The build would otherwise use the old hidden tests.
 
 ## Refused notes
 

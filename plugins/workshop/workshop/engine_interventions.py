@@ -560,8 +560,10 @@ class Interventions:
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
         run.sent_to(at)
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
+        if not go:  # features/note.md, "A note cut short can leave the run stopped"
+            return run
         self.save(run)
-        return self.advance(run) if go else run
+        return self.advance(run)
 
     def _set_aside(self, run: Run, at: int, *more: Path, keep: bool = True) -> None:
         """Renames what the steps from `at` on wrote, earlier rounds too, to `stale-<n>.<name>`, which no prompt's or engine's glob matches."""
@@ -735,7 +737,7 @@ class Interventions:
             return [], "Your answer", "retry"
         if self._watching_stopped(run) and MOVED in run.reason:  # running it again would only stop here again
             return [("Go on from the PR's head", "answer", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "answer"
-        if run.reason.startswith(REVIEW_CALL) and _sorts_findings(step):  # running it again as it is would only repeat the finding
+        if run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
             return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
         if _at_cap(run):  # the same fix again is what failed
             return [("Rethink the approach", "rethink", ""), ("Run it again", "retry", "")], "Say what to change first", "retry"

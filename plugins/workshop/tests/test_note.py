@@ -118,6 +118,14 @@ class Delivery(Noted):
         self.finish_agent(self.load(), run.agent, "tasks", "Bug: no\nVERDICT: READY\n")
         self.assertIn(SAID, self.prompt("implement"))
 
+    def test_a_restart_keeps_one_no_builder_has_read(self):
+        self.build(self.to_implement(PLAIN))
+        run = self.leave()
+        run = self.engine.start("repo", "DE-1", self.root, "main", run.pipeline, self.source, restart=True)
+        self.assertTrue(self.load().unread_note)
+        self.finish_agent(self.load(), run.agent, "tasks", "Bug: no\nVERDICT: READY\n")
+        self.assertEqual((self.prompt("implement").count(SAID), self.load().unread_note), (1, False))
+
     def test_a_builder_told_only_to_diagnose_starts_again_with_the_fix(self):
         run = self.to_implement(PLAIN)
         run.diagnosis, run.premise_round = {"implement": "asked"}, ["", ""]
@@ -270,6 +278,15 @@ class DoneLines(Noted):
             self.leave("--done-line", "1", NEW)
         self.assertTrue(self.load().reason.startswith(f"{before}\n\nDone line 1 is saved"), self.load().reason)
 
+    def test_a_run_that_cannot_go_back_offers_only_the_way_to_new_tests(self):
+        self.to_implement()
+        with mock.patch.object(self.engine, "_read_ticket", side_effect=ToolError("no ticket")), self.assertRaises(ToolError):
+            self.leave("--done-line", "1", NEW)
+        reason = self.load().reason
+        self.assertIn("workshop retry repo/DE-1 --to acceptance-tests", reason)
+        self.assertNotIn("workshop answer", reason)
+        self.assertIn("old hidden tests", reason)
+
     def test_the_review_a_run_left_offers_no_recommendation_to_go_with(self):
         run = self.to_implement(["tasks", "acceptance-tests", "implement", "ai-review"])
         self.build(run)
@@ -301,6 +318,30 @@ class DoneLines(Noted):
                 self.assertEqual(self.at(), ("parked", "acceptance-tests"))
                 self.assertNotIn("cut short", run.reason)
                 self.assertIn(NEW, self.file("tasks.md"))
+
+    def test_a_kill_before_the_note_is_saved_leaves_no_trace_of_the_new_line(self):
+        self.to_implement()
+        with mock.patch.object(self.engine, "save", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.leave("--done-line", "1", NEW)
+        answers_md = self.kept() / "answers.md"
+        self.assertNotIn(NEW, answers_md.read_text(encoding="utf-8") if answers_md.exists() else "")
+        self.assertNotIn(NEW, self.file("tasks.md"))
+        self.leave("--done-line", "1", NEW)
+        self.assertEqual(answers_md.read_text(encoding="utf-8").count(SAID), 1)
+
+    def test_a_kill_after_the_move_leaves_a_stopped_run_stopped_with_its_warning(self):
+        run = self.to_implement()
+        self.tools.secrets = ["app.py:3"]
+        before = self.build(run).reason
+        with mock.patch.object(self.engine, "_park", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.leave("--done-line", "1", NEW)
+        started = len(self.tools.started)
+        run = self.tick(2)
+        self.assertEqual((self.at(), len(self.tools.started)), (("parked", "implement"), started))
+        self.assertTrue(run.reason.startswith(f"{before}\n\nThe note at "), run.reason)
+        run = self.leave("--done-line", "1", NEW)
+        self.assertEqual(self.at(), ("parked", "acceptance-tests"))
+        self.assertTrue(run.reason.startswith(f"{before}\n\nYou stopped it at "), run.reason)
 
     def test_a_kill_while_the_tests_are_written_asks_for_the_note_again_too(self):
         self.to_implement()

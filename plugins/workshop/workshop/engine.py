@@ -108,6 +108,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.below_head = below_head
             if not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
                 self._cut_off_attempt(old, run)
+                run.guidance = [one | {"planned": False} for one in old.guidance if not one["read"]]
                 run.replan = True
             run.brief_changed = old.brief_changed  # work sent back reads the brief again
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]

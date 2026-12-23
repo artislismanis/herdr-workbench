@@ -6,7 +6,7 @@ from typing import Any
 
 from .. import hidden
 from ..engine import Engine
-from ..engine_base import STOPS
+from ..engine_base import REVIEW_CALL, STOPS
 from ..events import ID, NUMBER, Event, Field
 from ..pipeline import is_security, moves_branch
 from ..shell import ToolError
@@ -124,10 +124,8 @@ def _stopped_for(run: Run) -> str:
     return f"{kept}\n\n" if kept else ""
 
 
-def _stop(engine: Engine, run: Run, before: str, why: str) -> None:
-    step = run.current
-    way = "workshop answer" if step and step["kind"] == "agent" else "workshop retry"
-    engine._park(run, f"{before}{why} `{way} {run.repo}/{run.key} \"<text>\"` sets it going again.", yours=True)
+def _stop(engine: Engine, run: Run, reason: str) -> None:
+    engine._park(run, reason, yours=True)
     run.hold_reason = HOLD
     engine.save(run)
 
@@ -195,7 +193,6 @@ def note(engine: Engine, argv: list[str]) -> str:
     if going and stop or rewrite or going and run.diagnosis.get(at) == "asked":
         wrong = _end_work(engine, run)
     run.guidance.append({"text": text, "read": False, "planned": False})
-    engine._note(run, "answers.md", f"A person's note:\n\n{text}")
     engine._new_guidance(run)
     engine.store.event(run, "note_left", step=at, stop=stop, line=int(changed[0]) if changed else 0)
     was = run.status, run.reason, run.hold_reason
@@ -203,6 +200,7 @@ def note(engine: Engine, argv: list[str]) -> str:
         then = "Leave it again before you retry, or the build goes on with the old hidden tests." if rewrite else "A retry starts the step again."
         run.status, run.reason, run.hold_reason = "parked", f"{before}The note at {at} was cut short. {then}", HOLD
     engine.save(run)
+    engine._note(run, "answers.md", f"A person's note:\n\n{text}")  # note.md, "A note cut short can leave the run stopped"
     if plan:
         (engine.store.files(run) / "tasks.md").write_text(plan, encoding="utf-8")
     run.status, run.reason, run.hold_reason = was
@@ -210,12 +208,14 @@ def note(engine: Engine, argv: list[str]) -> str:
         try:
             engine._send_back(run, "", hidden.STEP, stopped=True, go=False)
         except STOPS as failed:
-            _stop(engine, run, before, f"Done line {changed[0]} is saved, but the run couldn't go back to {hidden.STEP}: {failed}. `workshop retry {name} --to {hidden.STEP}` tries again, or")
+            _stop(engine, run, f"{before}Done line {changed[0]} is saved, but the run couldn't go back to {hidden.STEP}: {failed}. `workshop retry {name} --to {hidden.STEP}` tries again. Start it no other way, or the build goes on with the old hidden tests.")
             raise ToolError(run.reason) from failed
+        before = "" if before.startswith(REVIEW_CALL) else before  # note.md, "A note starts no stopped run"
         run.heed_note = False  # the text is in the prompts, and feedback.md has none of it
     if going and stop or rewrite and not going:
         moved = f" It waits at {hidden.STEP}." if moves else ""
-        _stop(engine, run, before, f"You stopped it at {at} with a note.{moved}{wrong}")
+        way = "workshop answer" if run.current and run.current["kind"] == "agent" else "workshop retry"
+        _stop(engine, run, f"{before}You stopped it at {at} with a note.{moved}{wrong} `{way} {name} \"<text>\"` sets it going again.")
         return f"{name} is stopped, and its next build step gets the note."
     if step and going and not rewrite:
         deliver(engine, run, step)
