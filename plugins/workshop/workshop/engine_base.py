@@ -163,6 +163,22 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
 
 
 SECOND_CHECK = "second-check.md"  # in the delivery's run folder: features/second_check.md
+SECOND_VERDICTS = "second-checks.json"  # by verdict_key: url, head, verdict, findings and acted. features/second_check.md
+
+
+def pr_key(url: str) -> str:
+    """Owner, repo and number of a PR link, so each spelling of it gives one key. Nothing for other text."""
+    found = re.search(r"([^/]+/[^/]+)/pull/0*([0-9]+)/?$", url)
+    return f"{found[1].lower()}#{found[2]}" if found else ""
+
+
+def verdict_key(run: Run) -> str:
+    """Where the verdict on a delivery is kept: under its PR, or under the run until that opens."""
+    return pr_key(run.pr) or f"{run.repo}/{run.key}"
+
+
+def last_verdict(store: Store, run: Run) -> dict[str, Any]:
+    return store.read(SECOND_VERDICTS).get(verdict_key(run), {})
 
 
 # The review prompts that judge a diff, so each gets a pack of it.

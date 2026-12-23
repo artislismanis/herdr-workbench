@@ -84,7 +84,7 @@ class Prompts(Case):
 
     def test_each_prompt_that_builds_and_tests_holds_the_limit(self):
         texts = {path.name: path.read_text(encoding="utf-8") for path in (Path(engine_base.__file__).parent / "prompts").glob("*.md")}
-        others = {"ai-review.md", "ai-review-light.md", "ai-re-review.md", "ai-re-review-light.md", "independent-review.md"}  # they review
+        others = {"ai-review.md", "ai-review-light.md", "ai-re-review.md", "ai-re-review-light.md", "independent-review.md", "second-check.md"}  # they review
         replies = {"reply-pr.md", "reply-replan.md"}  # they make small fixes, and say nothing of a full suite
         self.assertEqual({name for name, text in texts.items() if "{own-tests}" in text}, {name for name, text in texts.items() if FULL_SUITE in text} - others | replies | {"after-merge.md"})
 

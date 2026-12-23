@@ -94,6 +94,8 @@ class Interventions:
         if run.status not in ("parked", "waiting") and not timed and not queued and not (word == "drop" and run.your_turn):
             raise KeyError(f"{run.key} isn't stopped")
         kind = run.current["kind"] if run.current else ""
+        if word == "pass" and run.check_of and not run.over_budget:  # a budget stop's pass only carries on: features/second_check.md
+            raise KeyError(f"{run.key} is a second check, which can't be passed: run it again or drop it")
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or reject")
         if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and _on_files(run)) and not self._watching_stopped(run):

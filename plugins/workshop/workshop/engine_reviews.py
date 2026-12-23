@@ -5,10 +5,10 @@ from pathlib import Path
 from typing import Any
 
 from . import app_evidence, autoapprove, causes, hidden, shadow
-from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, SECOND_CHECK, STOPS, _review_files, _risk_line, hidden_notes
+from .engine_base import MERGE_HEADS, MERGES, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, hidden_notes, last_verdict, verdict_key
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
-from .review import finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
+from .review import check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
 
@@ -138,23 +138,25 @@ class Reviews:
         """Writes what the second check said into the folder of the run it read, and records it, as only that lands the PR. The tick sends a not safe back."""
         report = self._report(run, run.pipeline["steps"][-1])
         text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
-        said, untested = (verdicts(text) or [""])[-1], "\n".join(section(text, "not tested")).strip()
+        said, untested = check_verdict(text), "\n".join(section(text, "not tested")).strip()
         blocking = {f["id"]: block for f, block in zip(findings(text) or [], finding_blocks(text).values()) if f["kind"] == "blocking"}
         safe = said == "SAFE"
-        why = "gives no clear verdict, so it gives no `safe`." if said not in ("SAFE", "NOT_SAFE") else ""
-        if safe and (not untested or blocking or findings(text) is None):
-            why = "says SAFE, but it needs a `## Findings` section with nothing blocking and a `## Not tested` section."
+        why = "" if said else "it needs one verdict line outside code, and a `## Findings` section that holds findings alone."
+        if safe and (not untested or blocking):
+            why = "a SAFE needs nothing blocking and a `## Not tested` section."
+        if run.read_head != run.start:  # a retry starts on whatever the checkout was moved to
+            why = "its checkout had moved to another commit. Drop this check."
         if why:
             run.step, run.phase = 0, ""  # so a retry reads the change again
-            raise Park(f"{report} {why}")
+            raise Park(f"{report} gave no valid verdict: {why}")
         fault = "" if safe else "\n\n".join(blocking.values()) or "\n".join(section(text, "findings")).strip()
         delivery = self.store.load(run.repo, run.check_of) if self.store.exists(run.repo, run.check_of) else None
         if delivery and delivery.begun <= run.begun:
             verdict = "safe" if safe else "not safe"
             faults = f"## Findings\n\n{fault}\n\n" if fault else ""
             (self.store.files(delivery) / SECOND_CHECK).write_text(f"Verdict: {verdict}\nCommit: {run.start}\n\n{faults}## Not tested\n\n{untested or 'The check did not say.'}\n", encoding="utf-8")
-            delivery.checked = {"head": run.start, "verdict": verdict, "findings": fault}
-            self.save(delivery)
+            said_of = {"url": delivery.pr, "head": run.start, "verdict": verdict, "findings": fault}
+            self.store.write(SECOND_VERDICTS, self.store.read(SECOND_VERDICTS) | {verdict_key(delivery): said_of})
         self.store.event(run, "independent_verdict", verdict="PASS" if safe else "CHANGES_NEEDED", blocking=list(blocking), head=run.start, delivery=run.check_of)
         self._release(run)
         run.status, run.landed = "done", "reviewed"
@@ -162,7 +164,7 @@ class Reviews:
 
     def _scope(self, run: Run) -> str:
         """What a second check is told to read: the lines added since the last one, or the whole change."""
-        work, last = Path(run.worktree), self.store.load(run.repo, run.check_of).checked
+        work, last = Path(run.worktree), last_verdict(self.store, self.store.load(run.repo, run.check_of))
         tree = self.tools.since_checked(work, run.base, last["head"]) if last else ""
         read = (
             f"An earlier check read `{last['head']}`. Read only the lines added since: `git diff {tree} HEAD`, which leaves out what came in from `{run.base}`."

@@ -65,6 +65,9 @@ class Checks(Case):
     def checks(self):
         return [r for r in self.engine.store.all() if r.check_of]
 
+    def verdicts(self):
+        return self.engine.store.read("second-checks.json")
+
     def report(self, text):
         (check,) = self.checks()
         (self.engine.store.files(check) / "check.md").write_text(text, encoding="utf-8")
@@ -164,6 +167,21 @@ class Starts(Checks):
         self.tick()
         self.assertEqual(self.checks(), [])
 
+    def test_a_stopped_or_waiting_run_gets_no_check(self):
+        for status in ("parked", "waiting"):
+            with self.subTest(status):
+                self.setUp()
+                self.delivery(status=status)
+                self.tick()
+                self.assertEqual(self.checks(), [])
+
+    def test_a_tick_killed_as_it_starts_one_leaves_the_commit_to_the_next(self):
+        self.delivery()
+        with mock.patch("workshop.features.second_check.begin_check", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.tick()
+        self.tick()
+        self.assertEqual(len(self.checks()), 1)
+
     def test_it_waits_for_room(self):
         self.delivery()
         self.full = True
@@ -210,7 +228,7 @@ class Verdicts(Checks):
         self.assertEqual(self.written(), "Verdict: safe\nCommit: one\n\n## Not tested\n\nThe browser.\n")
         self.assertEqual((check.status, check.worktree), ("done", ""))
         self.assertEqual(self.tools.removed, [self.engine.store.files(check) / "checkout"])
-        self.assertEqual(self.run_().checked["verdict"], "safe")
+        self.assertEqual(self.verdicts()["o/r#9"]["verdict"], "safe")
 
     def test_a_report_with_no_clear_verdict_or_nothing_untested_gives_no_safe(self):
         for text in ("## Findings\n\nVERDICT: SAFE\n", "## Findings\n\n## Not tested\n\nNothing.\n\nVERDICT: PASS\n", NOT_SAFE.replace("VERDICT: NOT_SAFE", "VERDICT: SAFE")):
@@ -219,6 +237,38 @@ class Verdicts(Checks):
                 self.assertNotEqual(self.checked(text).status, "done")
                 self.assertFalse((self.engine.store.files(self.run_()) / "second-check.md").exists())
                 self.assertIn("hasn't ended", self.held()[1])
+
+    def test_a_report_that_leaves_room_for_doubt_gives_no_verdict(self):
+        body = "## Findings\n\n{}## Not tested\n\nNothing.\n\n{}\n"
+        for name, findings, said in (
+            ("two verdicts", "", "VERDICT: NOT_SAFE\nVERDICT: SAFE"),
+            ("a marked up second verdict", "", "**VERDICT: NOT_SAFE**\n\nVERDICT: SAFE"),
+            ("a verdict in code", "", "```\nVERDICT: SAFE\n```"),
+            ("a blocking bullet", "- blocking: the total is wrong\n\n", "VERDICT: SAFE"),
+            ("a blocking bullet under a note", "### F1 note: a name\n\n- **Blocking:** the total is wrong\n\n", "VERDICT: SAFE"),
+            ("prose", "The total is wrong.\n\n", "VERDICT: NOT_SAFE"),
+        ):
+            with self.subTest(name):
+                self.setUp()
+                self.assertNotEqual(self.checked(body.format(findings, said)).status, "done")
+                self.assertEqual(self.verdicts(), {})
+
+    def test_a_stopped_check_cannot_be_passed(self):
+        stopped = self.checked("## Findings\n\nVERDICT: SAFE\n")
+        with self.assertRaisesRegex(KeyError, "second check"):
+            self.engine.accept(stopped)
+        self.assertEqual((self.verdicts(), self.checks()[0].status), ({}, "parked"))
+
+    def test_a_check_that_moved_its_checkout_gives_no_safe_on_a_retry(self):
+        self.delivery()
+        self.tick()
+        self.tools.heads = ["moved"]
+        check = self.report(SAFE)
+        self.assertIn("read-only but changed files", check.reason)
+        self.tools.statuses[check.step_agent] = "gone"
+        self.engine.resume(check)
+        self.assertNotEqual(self.report(SAFE).status, "done")
+        self.assertEqual(self.verdicts(), {})
 
     def test_a_retry_of_a_stopped_check_reads_the_change_again(self):
         stopped = self.checked("## Findings\n\nVERDICT: SAFE\n")
@@ -305,6 +355,72 @@ class Lands(Checks):
         self.report(SAFE)
         self.assertEqual(self.merged(head="two"), [(URL, "two")])
 
+    def restart(self):
+        self.engine.start("repo", "DE-1", self.root, "main", to_draft(), self.source, restart=True, cell="S-medium")
+
+    def refused(self, url=URL, head="one"):
+        with self.assertRaisesRegex(ToolError, "second check says not safe"):
+            self.merged(url, head)
+
+    def test_a_restart_keeps_a_not_safe_and_the_next_check_takes_up_the_pr(self):
+        self.checked(NOT_SAFE, status="done")
+        self.restart()
+        self.refused()
+        self.refused(head="two")
+        run = self.run_()
+        self.assertEqual(run.pr, "")
+        self.tools.pr, self.tools.heads = URL, ["two"]  # the branch still has its PR
+        run.status, run.step = "done", len(run.pipeline["steps"])
+        self.engine.save(run)
+        self.tick()
+        self.assertEqual(self.run_().pr, URL)
+        self.report(SAFE)
+        self.assertEqual(self.merged(head="two"), [(URL, "two")])
+
+    def test_a_drop_keeps_a_not_safe(self):
+        self.checked(NOT_SAFE, status="done")
+        run = self.run_()
+        run.status = "parked"
+        self.engine.save(run)
+        self.engine.drop(run)
+        self.tick()
+        self.refused()
+
+    def test_a_new_run_on_the_same_pr_keeps_a_not_safe(self):
+        self.checked(NOT_SAFE, status="done")
+        self.engine.store.path("repo", "DE-1").unlink()
+        self.refused()
+
+    def test_another_spelling_of_the_link_meets_the_same_not_safe(self):
+        self.checked(NOT_SAFE)
+        for url in ("https://www.github.com/o/r/pull/9", "https://GitHub.com/O/R/pull/9", "https://github.com/o/r/pull/09", f"{URL}/"):
+            with self.subTest(url):
+                self.refused(url)
+
+    def test_a_verdict_given_before_the_pr_opened_moves_under_it(self):
+        run = self.delivery(pr="", counted_pr="", status="running")
+        run.step, self.tools.pr = run.index_of("open-pr"), ""
+        self.engine.save(run)
+        self.tick()
+        self.report(NOT_SAFE.replace("blocking", "note").replace("NOT_SAFE", "SAFE"))
+        self.assertEqual(list(self.verdicts()), ["repo/DE-1"])
+        self.tools.create_pr = lambda *args: URL
+        run = self.run_()
+        run.phase = ""
+        self.engine.advance(run)
+        self.assertEqual(self.run_().pr, URL)
+        self.assertEqual([(key, one["url"]) for key, one in self.verdicts().items()], [("o/r#9", URL)])
+
+    def test_the_entry_goes_once_its_pr_merges_or_closes(self):
+        for state in ("MERGED", "CLOSED"):
+            with self.subTest(state):
+                self.setUp()
+                self.checked(NOT_SAFE, status="done")
+                self.tools.pr = {"state": state}
+                self.tick()
+                self.assertEqual(self.verdicts(), {})
+                self.assertIn("a zero total divides", self.tools.bodies[-1])
+
     def test_your_own_merge_goes_over_a_not_safe(self):
         self.checked(NOT_SAFE)
         self.engine.person = True
@@ -336,7 +452,7 @@ class Lands(Checks):
 
     def test_a_listed_merge_from_the_lead_stops_at_a_not_safe(self):
         self.checked(NOT_SAFE)
-        listing = type(self.run_())(**{**self.run_().__dict__, "key": "DE-5", "pr": "", "status": "waiting", "independent": True, "offered": True, "checked": {}})
+        listing = type(self.run_())(**{**self.run_().__dict__, "key": "DE-5", "pr": "", "status": "waiting", "independent": True, "offered": True})
         self.engine.save(listing)
         folder = self.engine.store.files(listing)
         (folder / MERGES).write_text(f"{URL}\n", encoding="utf-8")

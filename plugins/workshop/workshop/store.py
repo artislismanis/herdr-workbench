@@ -144,7 +144,6 @@ class Run:
     check_of: str = ""  # a second check: the key of the run whose commit it reads
     check_due: bool = False  # a merge found its PR needs a second check, which its start didn't show
     check_tried: str = ""  # the commit its last second check started on, so each gets one
-    checked: dict[str, str] = field(default_factory=dict)  # the last second check: head, verdict, findings, and acted once its not safe was handled
     offered: bool = False  # its clean verdict was put to you as a merge offer
     handed: bool = False  # its blocking finding went to a reply run
     over_budget: bool = False  # stopped for what it has spent, until you answer
