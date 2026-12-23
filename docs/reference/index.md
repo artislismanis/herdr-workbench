@@ -11,7 +11,7 @@
 * [Pipelines](pipelines.md) - The pipelines, their steps and what each step hands on.
 * [Run files](run-files.md) - Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`, not in the repo, so they outlive the worktree.
 * [Safety](safety.md) - What workshop checks, what an agent is kept from, the token that can't act as you, and the limits.
-* [Skill evals](skill-evals.md) - `.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, once each.
+* [Skill evals](skill-evals.md) - `.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, three times each.
 * [Terms](terms.md) - The terms workshop uses, and what each means.
 * [Tickets](tickets.md) - Where tickets come from, the backlog, drafts and PRs.
 * [Workflow](workflow.md) - How work is meant to move through workshop, from an idea to production and back to the next idea, and what you do at each point.

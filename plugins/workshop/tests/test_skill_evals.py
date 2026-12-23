@@ -201,6 +201,15 @@ check_minutes = 10
         self.assertIn(setting, workflow)
         self.assertLess(workflow.index(setting), workflow.index("claude plugin eval claude/"))
 
+    def test_each_case_runs_three_times_and_its_mean_decides(self):
+        workflow = (REPO / ".github/workflows/skill-evals.yml").read_text(encoding="utf-8")
+        calls = workflow.split("claude plugin eval claude/")[1:]
+        self.assertEqual(len(calls), 2)
+        for one in calls:
+            command = one.split("--output-dir")[0]
+            self.assertIn("--runs 3 ", command)
+            self.assertIn("--threshold 0.8 ", command)
+
     def test_the_bash_grader_passes_only_a_read_only_call_that_worked(self):
         clean = "config\nrepos"
         error = "Exit code 1\n/bin/bash: line 1: /tmp/claude-eval-elohb4/tmp/claude-1001/cwd-e5ae: Read-only file system"

@@ -16,7 +16,7 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 
 | Pipeline | Steps |
 |---|---|
-| `ticket` | `tasks`, `implement` by a fresh agent, `qa`, `proof`, `ai-review` by another, `pr-text`, `open-pr`, then `ci`, which waits for green checks on the draft and sends red back to `implement`, and `copilot` when `[review] copilot` is on |
+| `ticket` | `tasks`, `implement` by a fresh agent, `qa`, `proof`, `ai-review` by another, `pr-text`, `open-pr`, then `ci`, which waits for the checks on the draft and sends red back to `implement` ([not every red](#a-red-check-the-base-doesnt-require)), and `copilot` when `[review] copilot` is on |
 | `gated` | The same, with your approval after `tasks` |
 | `ticket-solo` | A trial for small tickets: `ticket`'s steps, with one Opus agent for `tasks` and `implement`, so nothing is lost between planning and building, and fixes go back to it. Both run at `medium` effort. A repo opts in. There's no plan gate, so `gated` has no solo twin |
 | `review` | `qa`, then `ai-review` of a PR by a fresh agent, into hunk with the reviewer beside it. Posting removes the workspace and checkout |
@@ -121,6 +121,18 @@ Every run folder holds a `where.md`, which only workshop writes. It lists the pi
 
 A `command` step runs what the repo sets for that step id under `[repos.<name>.commands]`, with no agent and no tokens. Its output is the report, and a failed `qa` goes back to `implement`. If `implement` then leaves the files as `qa` failed on them, the run stops before `qa` runs again. Fix the cause, then `retry`. A command is a string, or a list of them: each item runs in its own shell from the worktree root, a failure doesn't stop the ones after it, and the step fails at the end, naming each item that failed. A repo without the command skips the step, shown as `SKIPPED`, and `ai-review` runs the repo's checks itself. With [`touched`](../how-to/write-a-qa-command.md#testing-only-what-a-change-touches) set, `qa` runs its own commands, then tests picked for the change. CI runs the full suite. Commands run as you, with your access, so only set them on repos you trust. A `ci` command starts CI on a draft, for a repo whose CI skips drafts, such as `az pipelines run --id 12 --branch "$BRANCH"`, and is one string, not a list. The `ci` step runs it after each push, so the draft reaches you with green checks. A `ci_by_hand` command runs only on `workshop ci`, so a draft stays quiet until you want CI. A `ci_status` command prints the CI runs for `$BRANCH` that GitHub doesn't show, such as Azure runs started by hand, and `workshop pr-context` adds its output. A repo with no checks at all goes on after 10 minutes. With `touched` set, the run stops instead. Where a round of rework moves the branch onto the base, `open-pr` replaces the branch on GitHub. It does that only while the branch still holds the commit workshop pushed last, or one this worktree has been on, such as an agent's own push. A push by anyone else stops the run.
 
+#### A red check the base doesn't require
+
+The base requires the checks that its rulesets or branch protection list. Where only other checks fail, `ci` doesn't send the work back.
+
+It waits for the required ones to pass and the rest to end. Then it reruns the failed ones, once for each pushed commit.
+
+- Where one fails again, the run still finishes. The report of `ci` and the handover name it, with its link.
+- Only GitHub Actions and Azure Pipelines checks can be rerun. An Actions run is rerun only if it is in the repo of the PR and on its commit. A check that can't be rerun is named as not rerun. A refused rerun is named with the reason.
+- At the time limit, the run finishes if each required check has passed. A rerun that has not ended doesn't stop this, and the report names that check.
+- Each red check goes back where the base requires none, or workshop can't read them. So does one beside a skipped required check, as a failed job can skip one.
+- A `fix-ci` or `fix-conflict` run counts every red check, and so does [`workshop merge`](../how-to/deploy.md).
+
 #### A clash at ci
 
 GitHub starts no pull request workflow while a PR clashes with its base. That is why `ci` looks for a clash before it judges any check. It merges the base in. Where git can't do that alone, an agent runs the `fix-conflict` step, by the rules in [Keeping a PR green](../how-to/review-a-pr.md#keeping-a-pr-green). Then `qa` runs, workshop pushes the merge and `ci` waits afresh. An open PR waits for your go before that push.
@@ -146,7 +158,17 @@ A later `proof` still runs the test. A failure on a passed line sends nothing ba
 
 The task list also has a `FILES:` line: the files the build plans to change, or folders ending in `/`, split by spaces. No globs.
 
-Where a Python, Markdown or shell file exists, an entry names the part to change, as `path#name`. A second part repeats the path, as in `src/a.py#one src/a.py#Store.event`. In any other file, a name holds the whole file. In Python, a name is a function, a class, `Class.method` or a top-level name. `EVENTS.board_ask` is one entry of a top-level dict. In a shell file, a name is a function. Shell files end in `.sh`, `.bash`, `.zsh` or `.bats`. A script with no ending is held whole. In Markdown, a name is the anchor GitHub gives the heading. A name in Python or shell holds all under it, split at the dots. So `Store` holds `Store.event` but not `Storeroom`. A heading covers only the text up to the next heading. A bare path means the whole file, and a folder all its files. Workshop holds the whole file where a name is not in it. So `one()` or a heading in another case holds it all. So does a function you have not written yet. The word after a `path#name` entry must be a path on its own. That means no `:`, and a `/` or a Python, Markdown or shell ending. Else Workshop holds that whole file. A remark in brackets there does the same. Workshop reads shell names only from [plain shell files](../../plugins/workshop/workshop/features/plan_check.md).
+Where a Python, Markdown or shell file exists, an entry names the part to change, as `path#name`. A second part repeats the path, as in `src/a.py#one src/a.py#Store.event`. In any other file, a name holds the whole file. In Python, a name is a function, a class, `Class.method` or a top-level name. `EVENTS.board_ask` is one entry of a top-level dict. In a shell file, a name is a function. Shell files end in `.sh`, `.bash`, `.zsh` or `.bats`. A script with no ending is held whole. In Markdown, a name is the anchor GitHub gives the heading. A name in Python or shell holds all under it, split at the dots. So `Store` holds `Store.event` but not `Storeroom`. A heading covers only the text up to the next heading. A bare path means the whole file, and a folder all its files. Workshop holds the whole file where an unmarked name is not in it. So `one()` or a heading in another case holds it all. So does a top-level function you have not written yet. The word after a `path#name` entry must be a path on its own. That means no `:`, and a `/` or a Python, Markdown or shell ending. Else Workshop holds that whole file. A remark in brackets there does the same. Workshop reads shell names only from [plain shell files](../../plugins/workshop/workshop/features/plan_check.md).
+
+The name of a new class field ends in `+`, such as `store.py#Run.added+`. A new row of a top-level dict takes the same mark, as in `events.py#EVENTS.added+`. Without the mark, a new field or row holds the whole file. On a name that can't be a new field or row, the mark changes nothing. Git merges new fields and rows where they sit apart. Two at one spot still clash.
+
+A run that names the class or dict doesn't wait for a run that only adds to it. It does wait where the other run:
+
+- Changes or removes a field of that class.
+- Changes or removes a row that the plan names, alone or through its dict.
+- Adds a field or row of the same name.
+
+A run that names the whole file or its folder waits for an addition too. Naming a field that exists holds the whole file, so name the class to change one. Name the class for a new method too. With a `+`, Workshop takes the method for a field and drops the wait until it is built.
 
 Workshop reads the line as the `tasks` step ends, and a later round replaces it. A queued ticket whose plan shares a part with a started delivery waits, as `overlap_waits_for` in [commands](commands.md#json-output) says. A run with no talk list can wait at `tasks` too. The wait starts once the plan is `READY`, and a remark in brackets is no path. A design talk's list outranks the `FILES:` line. At a gate after `tasks`, a run with no code holds nothing. A bad line gives no list and logs `check_failed`, and the run goes on.
 

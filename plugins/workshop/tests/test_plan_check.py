@@ -123,6 +123,30 @@ class Changed(unittest.TestCase):
             with self.subTest(before=before, after=after):
                 self.assertEqual(self.changed("a.sh", before, after), ["a.sh"])
 
+    def test_a_new_field_or_row_is_marked_and_any_other_change_there_is_not(self):
+        code = "class Run:\n    a: int = 0\n    b = c = 1\n\n    def f(self):\n        return 1\n\n\nROWS = {\n    \"x\": 1,\n    \"y\": 2,\n}\n\n\ndef g():\n    class Local:\n        a = 1\n"
+        for old, new, found in (
+            ("    a: int = 0\n", "    a: int = 0\n    d: str = \"\"  # why\n    e = {\n        \"k\": 1,\n    }\n", ["a.py#Run.d+", "a.py#Run.e+"]),
+            ("    a: int = 0\n", "    a: int = 1\n    d: int = 0\n", ["a.py#Run", "a.py#Run.d+"]),
+            ("    a: int = 0\n", "    d: int = 0\n", ["a.py#Run", "a.py#Run.d+"]),
+            ("    a: int = 0\n", "", ["a.py#Run"]),
+            ("    a: int = 0\n", "    a: int = 0\n    c: int = 0\n", ["a.py#Run"]),
+            ("    a: int = 0\n", "    a: int = 0\n    f = 1\n", ["a.py#Run"]),
+            ("    a: int = 0\n", "    a: int = 0\n    d = a = 1\n", ["a.py#Run"]),
+            ("    a: int = 0\n", "    a: int = 0\n    d = 1; a = 2\n", ["a.py#Run"]),
+            ("    a: int = 0\n", "    a: int = 0\n    # why\n    d: int = 0\n", ["a.py#Run", "a.py#Run.d+"]),
+            ("    def f(self):\n", "    def d(self):\n        return 2\n\n    def f(self):\n", ["a.py#Run.d"]),
+            ("    \"y\": 2,\n", "    \"y\": 2,\n    \"z-1\": 3,\n", ["a.py#ROWS.z-1+"]),
+            ("    \"y\": 2,\n", "    \"y\": 3,\n    \"z\": 3,\n", ["a.py#ROWS.y", "a.py#ROWS.z+"]),
+            ("    \"y\": 2,\n", "", ["a.py#ROWS.y"]),
+            ("        a = 1\n", "        a = 1\n        d = 1\n", ["a.py#g.Local"]),
+        ):
+            with self.subTest(old=old, new=new):
+                self.assertEqual(self.changed("a.py", code, code.replace(old, new)), found)
+
+    def test_a_new_class_or_dict_is_named_whole(self):
+        self.assertEqual(self.changed("a.py", "x = 1\n", "x = 1\n\n\nclass Run:\n    a = 1\n\n\nROWS = {\n    \"x\": 1,\n}\n"), ["a.py#ROWS", "a.py#ROWS.x", "a.py#Run"])
+
     def changed(self, path, before, after):
         with tempfile.TemporaryDirectory() as folder:
             repo(Path(folder), {path: before}, {path: after})
