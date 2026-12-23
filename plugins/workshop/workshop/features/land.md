@@ -29,7 +29,7 @@ The tick waits, tells nobody and tries again while:
 - A gate, a stop or a question from the Lead names the ticket or the PR.
 - GitHub is offline.
 
-`workshop status` gives the reason for a held PR in one `unlanded` line.
+Where the checks on a held PR have passed, `workshop status` says why in one `unlanded` line. A PR on a lower layer or with a `merge-after` order gets the line either way.
 
 These are left to the Lead, also without a notice:
 
@@ -43,7 +43,7 @@ These are left to the Lead, also without a notice:
 - A PR you marked ready yourself.
 - A PR no finished run delivered.
 
-An open thread, asked changes or a missing review is a failed merge. A failed merge is told once, with its reason. The tick leaves that PR alone until its head changes. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
+An open thread, asked changes or a missing approval on GitHub is a failed merge. A failed merge is told once, with its reason. The tick leaves that PR alone until its head changes. You are told too where one of the rules for the Lead turns true later. That holds while a merge waits for checks. It also holds once the tick has marked the PR ready.
 
 ### A stack
 
