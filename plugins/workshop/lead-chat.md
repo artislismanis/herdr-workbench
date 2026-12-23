@@ -34,6 +34,7 @@ A helper reads a short path from the folder it starts in. Deny rules protect you
 - Clear up your own leftovers in the same look, and don't ask. That covers a test merge of yours with no commit.
 - Ask before you remove work a person made or a commit found nowhere else.
 - Put these rules in the task of each helper that checks work.
+- Tell it how to make a test copy too: `workshop test-copy <repo>/<key> <commit> <name>`, with its own name last. It prints the folder. The helper merges there with `git merge --no-commit`, as a commit found nowhere else keeps the folder. Edits and new files with no such merge keep it too. The helper saves what it wants to keep outside the copy. Once done, it runs `git worktree remove --force <folder>`. If that is refused, it leaves the folder and goes on. Make your own test copies the same way.
 
 ## Drive delivery
 

@@ -45,7 +45,7 @@ def _armed(run: Run, step: dict[str, Any]) -> dict[str, Any]:
 
 def _tags(run: Run, step: dict[str, Any]) -> dict[str, str]:
     """Step last: a handed-over worktree's local settings swap it for self-review."""
-    return {"repo": run.repo, "ticket": run.key, "cell": run.cell or "none", "round": str(run.rounds), "role": "run", "step": step.get("id", "")}
+    return {"repo": run.repo, "ticket": run.key, "cell": run.cell or run.tag_cell or "none", "round": str(run.rounds), "role": "run", "step": step.get("id", "")}
 
 
 class Steps:
