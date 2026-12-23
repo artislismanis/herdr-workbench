@@ -17,7 +17,7 @@ from isolation import DAY, ROOT, sweep
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop import launch, pipeline, schedule, throttle  # noqa: E402
+from workshop import launch, pipeline, schedule, shell, throttle  # noqa: E402
 
 NAMES = ("WORKSHOP_PIPELINES", "WORKSHOP_PROMPTS", "WORKSHOP_REPOS")
 
@@ -44,6 +44,31 @@ class Isolation(unittest.TestCase):
 
     def test_temp_folders_land_under_the_root(self):
         self.assertTrue(tempfile.mkdtemp().startswith(ROOT))
+
+    def fake_gh(self, says):
+        """A folder with a `gh` in it that prints this."""
+        folder = Path(tempfile.mkdtemp())
+        (folder / "gh").write_text(f"#!/bin/sh\necho {says}\n")
+        (folder / "gh").chmod(0o755)
+        return folder
+
+    def test_a_gh_call_with_no_fake_is_refused_and_says_why(self):
+        done = subprocess.run(["gh", "pr", "list"], capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (1, ""))
+        self.assertIn("gh pr list: refused, as workshop's tests never call the real gh", done.stderr)
+        self.assertIsNone(shell.OFFLINE.search(done.stderr), "workshop would wait and try again")
+
+    def test_a_process_a_test_starts_never_reaches_the_gh_on_your_path(self):
+        code = f"import sys; sys.path.insert(0, {str(Path(__file__).parent)!r}); import isolation, subprocess; print(isolation.REAL_ENV['PATH']); sys.exit(subprocess.run(['sh', '-c', 'gh api user'], stdout=sys.stderr).returncode)"
+        path = f"{self.fake_gh('the real one')}{os.pathsep}{os.environ['PATH']}"
+        done = subprocess.run([sys.executable, "-c", code], env={**os.environ, "PATH": path}, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout.strip()), (1, path), done.stderr)
+        self.assertIn("gh api user: refused", done.stderr)
+        self.assertNotIn("the real one", done.stderr)
+
+    def test_a_fake_gh_a_test_puts_first_on_path_answers(self):
+        with mock.patch.dict(os.environ, {"PATH": f"{self.fake_gh('my own fake')}{os.pathsep}{os.environ['PATH']}"}):
+            self.assertEqual(shell.run("gh", "pr", "list"), "my own fake\n")
 
     def test_two_workers_at_once_never_share_a_root_or_a_home(self):
         code = f"import sys; sys.path.insert(0, {str(Path(__file__).parent)!r}); import isolation; print(isolation.ROOT); print(isolation.HOME, flush=True); sys.stdin.read()"
