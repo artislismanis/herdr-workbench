@@ -102,6 +102,21 @@ effort = "high"
 verdict = ["PASS", "CHANGES_NEEDED"]
 then.CHANGES_NEEDED = { last = "independent-review" }
 
+# The second check of a medium or high risk PR, at one commit, where the repo sets `second_check`. It reads the ticket and the diff, never a report of the run that built it.
+[step.second-check]
+stage = "Review"
+kind = "agent"
+prompt = "second-check.md"
+output = "check.md"
+fresh = true
+read_only = true
+no_writes = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "sonnet"
+effort = "high"
+verdict = ["SAFE", "NOT_SAFE"]
+then.NOT_SAFE = { last = "second-check" }
+
 # A second reviewer, after security faults alone. The profile table puts it in every medium and high cell.
 [step.security]
 stage = "Test"

@@ -362,6 +362,17 @@ class FakeTools:
             raise ToolError("wt: worktree has uncommitted changes")
         self.removed.append(work)
 
+    def checkout_at(self, repo, path, commit, base, branch):
+        self.checkouts = [*getattr(self, "checkouts", []), (path, commit)]
+        path.mkdir(parents=True, exist_ok=True)
+
+    def remove_checkout(self, repo, work):
+        self.removed.append(work)
+        work.rmdir()
+
+    def since_checked(self, work, base, last):
+        return "tree1" if self.contains(work, last) else ""
+
     def back_to_board(self, pane):
         self.boards.append(pane)
 

@@ -71,7 +71,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.person = False  # a person gave this command, set by the command line. features/without_me.md
         self.acts: frozenset[str] = frozenset()  # `[lead] act`, set from the config by the command line and the tick
 
-    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False, budget: float = 0.0, cell: str = "", independent: bool = False, review_findings: str = "") -> Run:
+    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False, budget: float = 0.0, cell: str = "", independent: bool = False, review_findings: str = "", check_of: str = "", commit: str = "") -> Run:
         if self.store.exists(repo, key) and not restart:
             raise Park(f"{key} already has a run. Use workshop resume {repo}/{key}, or start it with --restart to redo it from the top.")
         if not self.tools.identity_ok(repo_path):
@@ -105,7 +105,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
         read = self._read_ticket(source, key) if old and old.worktree else None  # before anything changes, so a ticket that can't be read leaves the run as it was
         source.claim(key)
-        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent, review_findings=review_findings, together=True)
+        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr or check_of) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent, review_findings=review_findings, check_of=check_of, start=commit, together=True)
         if old:
             self._end_github_wait(old)  # the new run starts with none of it
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
@@ -119,13 +119,15 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.bug = old.bug  # a redo from later on never reads the tasks
             run.hidden_laid = old.hidden_laid  # the copies are still in the worktree
             run.worktree, run.branch, run.pane, run.agent = old.worktree, old.branch, old.pane, old.agent
+            if check_of:  # its checkout was for the commit before
+                run.worktree, run.pane, run.agent = "", "", ""
             run.talk_pane, run.agent_kind = old.talk_pane, old.agent_kind  # the pane is still open, and the agent still holds its token
             run.step_pane, run.step_agent = old.step_pane, old.step_agent  # still open if nothing was posted, for the next fresh step to let go of
             run.loops = {step: used for step, used in old.loops.items() if step.endswith("#")}
             if run.fixing:  # a new red or a new conflict, so nothing said or found about the last one counts
                 for name in ("answers.md", "feedback.md", "qa.md", "ci.md"):
                     self._keep_earlier(self.store.files(run) / name)
-            if run.reviewing:
+            if run.reviewing and not check_of:  # a check starts its clock and its commit afresh
                 if run.worktree:
                     self._catch_up(run, old.reviewed)
                 else:  # it went when the last review was posted, and a new one is made below
@@ -174,6 +176,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         from .features import note as guidance  # here, as `workshop update` loads no feature file
 
         while run.status == "running":
+            if run.check_of and run.stopped_at:  # a check that stopped never carries on: features/second_check.md
+                return self._check_again(run)
             if run.queued_at or run.wake_at > self.clock() or run.github_until > self.clock() and github_held():
                 break
             run.wake_at = 0.0

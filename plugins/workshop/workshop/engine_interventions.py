@@ -175,6 +175,8 @@ class Interventions:
     def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None) -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the ticket in place of the note."""
         self._check(run, "retry")
+        if run.check_of:
+            return self._check_again(run, "retry" if person else "")
         agreed = not note and not run.queued_at and run.phase == "finished" and not run.over_budget and run.current is not None and self._talk_agreed(run, run.current)  # only the write to the ticket failed
         if run.queued_at:  # the answer is in answers.md, and the step starts again below
             run.queued_at, run.queued_prompt, run.status = 0.0, "", "parked"
@@ -225,6 +227,8 @@ class Interventions:
     def accept(self, run: Run, note: str = "") -> Run:
         """A person takes the stopped step as good enough, even failing tests. Gates have their own approve."""
         self._check(run, "pass")
+        if run.check_of:
+            return self._check_again(run, "pass")
         step = run.current
         assert step is not None  # _check made sure of it
         self._intervened(run, "pass", said=note or "pass")
@@ -606,6 +610,8 @@ class Interventions:
             return self._watch_on(run, text)
         if run.status not in ("waiting", "parked") or step is None or step["kind"] != "agent":
             raise KeyError(f"{run.key} isn't waiting for an answer")
+        if run.check_of:
+            return self._check_again(run, "answer" if person else "")
         if self._is_question(run) and not replied:
             self._post(run, f"No longer needed: answered {where}.")
         self._rearm(run)

@@ -610,7 +610,10 @@ class Planning:
         if run.worktree and not Path(run.worktree).is_dir() and (run.on_a_pr or not self._shares_checkout(run)):
             self._regrow(run)
         if not run.worktree:
-            if run.on_a_pr:
+            if run.check_of:  # a checkout of its own at one commit, so nothing the builder writes reaches it
+                path = self.store.files(run) / "checkout"
+                self.tools.checkout_at(Path(run.repo_path), path, run.start, run.base, self.store.load(run.repo, run.check_of).branch)
+            elif run.on_a_pr:
                 path, run.branch = self._pr_checkout(run)
                 run.start = ""  # a checkout made again holds whatever the PR has now
             else:
@@ -638,7 +641,7 @@ class Planning:
         if not run.pane:
             # A fix in the delivery's checkout opens the delivery's workspace, and herdr would relabel it after the fix.
             owner = next((r.key for r in self.store.all() if r.repo == run.repo and r.key != run.key and r.worktree == run.worktree), run.key)
-            run.pane = self.tools.linked(Path(run.repo_path), Path(run.worktree), owner)
+            run.pane = self.tools.workspace(Path(run.worktree), run.key) if run.check_of else self.tools.linked(Path(run.repo_path), Path(run.worktree), owner)
             if self._shares_checkout(run):  # that's the delivery's workspace, and its pane holds the delivery's agent
                 run.pane = self.tools.split(run.pane, Path(run.worktree))
         if not run.agent:

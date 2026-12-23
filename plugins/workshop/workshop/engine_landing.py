@@ -538,7 +538,10 @@ class Landing:
         self._sweep_scratchpads(run)  # first, as the transcripts that name them are found by the checkout
         over = dropped or run.merged_by or run.landed in ("merged", "closed")
         try:
-            if Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
+            if run.check_of:  # a throwaway checkout of a commit the clone has, with nothing in it to keep
+                if Path(run.worktree).is_dir():
+                    self.tools.remove_checkout(Path(run.repo_path), Path(run.worktree))
+            elif Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
                 if dropped:
                     checked = self._check_holds_nothing(run)
                 elif landed_head and not self.tools.on_pr(Path(run.worktree), run.pr, landed_head):

@@ -6,7 +6,8 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 
 - Each check on the PR and on the tip of the base has passed, and none the base requires is missing.
 - At low risk, the head is the commit the run pushed, or an AI review passed on it.
-- At medium or high risk, an AI review passed on that exact commit. That is `ai-review` in a run on the PR, or an independent review.
+- At medium or high risk, an AI review passed on that exact commit. That is `ai-review` in a run on the PR, an independent review or a [second check](second_check.md).
+- Where the repo sets `second_check` for the risk, that check says `safe` for that exact commit.
 - At any risk, the `ai-review` of a reply, CI fix or conflict fix run doesn't count. Such a run reviews its own commits alone.
 - No independent review of that commit says `CHANGES_NEEDED`.
 - Any independent review the run asks for has ended.

@@ -612,16 +612,23 @@ def _gh_rules() -> list[str]:
     return [f"Bash(gh {command}{end})" for command in (*GH_NOUNS, *(p.removesuffix("*") for p in _flagged(writes))) for end in ("", " *")]
 
 
+def no_write_rules() -> list[str]:
+    """Every push and every `gh` write, on top of what each agent is refused: what a second check and a workstream lead get."""
+    return [
+        *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
+        *_gh_rules(),
+        "Bash(gh -* api *)",  # the `gh api` rules in DENY need `api` straight after `gh`
+        *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
+    ]
+
+
 def read_only_rules() -> list[str]:
     """What a workstream lead is refused. It may still start a run, and start and prompt a build agent."""
     return [
         *acting_rules(("start",), BUILD_DRIVES),
         *(f"Bash({wrap}{command}*)" for command in ("workshop follow-up ", "workshop tick", "workshop advance", *(f"workshop {name}" for name in ("ci", "size", "sample", "refresh", "doctor", "lead", "pr-context", "open-board", "session-token", "stats* --share")), "herdr agent send-keys", "herdr terminal session control") for wrap in WORKSHOP_WRAPS),
-        *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
-        *_gh_rules(),
+        *no_write_rules(),
         *(f"Bash(gh{middle}*)" for middle in ("* --show-token", *(m for flag in ("-t", "-at", "-aa", "-ah") for m in (f" auth* {flag}", f" {flag}", f" -* {flag}* auth", f" -* auth* {flag}")), "* auth* git-credential")),  # each prints the token, and gh takes a flag before `auth` too
-        "Bash(gh -* api *)",  # the `gh api` rules in DENY need `api` straight after `gh`
-        *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS)),
     ]
 
 
@@ -696,6 +703,8 @@ def otel_tags(tags: dict[str, str]) -> str:
 
 def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tests: Path | None = None, mark: str = "", tags: dict[str, str] | None = None, env: dict[str, str] | None = None) -> Launch:
     """Trims what an agent starts with: tools, connectors, skills and memory it has no use for, each of which costs input on every turn."""
+    if step.get("no_writes"):
+        step = step | {"deny": [*step.get("deny", []), *no_write_rules()]}
     tools = step.get("tools") or []
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
     settings: dict[str, Any] = {"autoMemoryEnabled": False, "promptSuggestionEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
@@ -975,6 +984,26 @@ class Tools:
         run("git", "fetch", "origin", base, cwd=repo)
         path = Path(run_json("wt", "switch", f"pr:{number}", "--no-cd", "--yes", "--format=json", cwd=repo)["path"])
         return path, run("git", "branch", "--show-current", cwd=path).strip()
+
+    def checkout_at(self, repo: Path, path: Path, commit: str, base: str, branch: str) -> None:
+        """A checkout of one commit on no branch, for a second check. The base is fetched, as what's new is told from it."""
+        missing = subprocess.run(["git", "cat-file", "-e", f"{commit}^{{commit}}"], cwd=repo, capture_output=True).returncode != 0  # pushed by someone else
+        run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), *([tracking_refspec(branch)] if missing else []), cwd=repo)
+        if path.exists():
+            self.remove_checkout(repo, path)
+        run("git", "worktree", "add", "--detach", str(path), commit, cwd=repo)
+
+    def remove_checkout(self, repo: Path, path: Path) -> None:
+        run("git", "worktree", "remove", "--force", str(path), cwd=repo)
+
+    def since_checked(self, work: Path, base: str, last: str) -> str:
+        """The tree to diff HEAD against for the lines added since last: last with what has since come in from the base. Nothing where last has left the history."""
+        if not self.contains(work, last):
+            return ""
+        done = subprocess.run(["git", "merge-tree", "--write-tree", last, self.fork_point(work, base)], cwd=work, capture_output=True, text=True)
+        if done.returncode not in (0, 1):  # 1 is a conflict, whose resolution is then among the new lines
+            raise ToolError(f"git merge-tree failed: {done.stderr.strip()}")
+        return done.stdout.split()[0]
 
     def look_alikes(self, repo: Path, *branches: str) -> None:
         """Raises Shadowed where the clone has a tag or a local branch named `origin/<branch>`: docs/reference/safety.md."""
