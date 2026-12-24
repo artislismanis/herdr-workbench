@@ -1967,6 +1967,22 @@ class Promotion(unittest.TestCase):
         self.assertEqual((case["candidate"]["verdict passed"], case["candidate"]["send_back"], case["candidate"]["cost_per_review_usd"]), ("1/1", 0, 0.5))
         self.assertIn("| held-review | recall | unknown | n/a |", (self.out / "report.md").read_text())
 
+    def test_ai_review_gives_each_sides_recall_over_the_whole_set(self):
+        def report(*runs):
+            each = [{"unknown": unknown, "passed": {}, "findings": [], "found": {"b": found}, "blocked": {"b": found}, "critical": [], "verdict": "PASS", "cost_usd": 1} for found, unknown in runs]
+            cases = [{"name": f"case-{n}", "failed": [], "reviews": [run], **score.totals([run])} for n, run in enumerate(each)]
+            return 0, {"cases": cases, "overall": score.totals(each), "total_usd": 1.0}
+
+        def shown(*sides):
+            side = {"ref": "main", "commit": "c", "uncommitted": False}
+            compared = promote.compared("ai-review", ["case-0", "case-1"], dict(zip(promote.SIDES, sides)))
+            return promote.markdown({"step": "ai-review", "baseline": side, "candidate": side, "model": "", "effort": "", "runs_per_case": 1, "digests": [], **compared})
+
+        text = shown(report((True, ""), (False, "")), report((True, ""), (True, "")))
+        for row in ("| case-0 | recall | 1/1 | 1/1 |\n", "| case-1 | recall | 0/1 | 1/1 |\n", "| **All cases** | recall | 1/2 | 2/2 |\n"):
+            self.assertIn(row, text)
+        self.assertIn("| **All cases** | recall | 1/1 (1 of 2 runs unknown) | no result |\n", shown(report((True, ""), (False, "it left its sandbox")), (1, None)))
+
     def test_it_exits_on_an_api_error_a_cap_stop_or_a_missing_report(self):
         self.answers("checkout", [plain()])
         self.answers("ref", [plain(error="You've hit your limit")])

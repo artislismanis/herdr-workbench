@@ -57,6 +57,11 @@ def digest(folder: Path) -> str:
     return f"sha256:{found.hexdigest()}"
 
 
+def held_out(cases: Path | None = None) -> Path:
+    data = Path(os.environ.get("XDG_DATA_HOME") or "~/.local/share") / "workshop" / "held-out"
+    return (cases or Path(os.environ.get("WORKSHOP_HELD_OUT") or data)).expanduser().resolve()
+
+
 def folders(root: Path) -> list[Path]:
     return sorted(p for p in root.iterdir() if p.is_dir() and p.name != "__pycache__")
 
@@ -202,6 +207,15 @@ def numbers(step: str, case: dict[str, Any]) -> dict[str, Any]:
     return {**said, "runs": len(runs), "unknown": len(runs) - len(graded), **leaks, "failed": case["failed"]}
 
 
+def recalled(report: dict[str, Any] | None) -> str:
+    """One arm's recall over the whole set, counted as one case, and how many runs that leaves out."""
+    if not report:
+        return "no result"
+    runs = [run for case in report["cases"] for run in case["reviews"]]
+    whole = numbers("ai-review", {**report["overall"], "reviews": runs, "failed": []})
+    return whole["recall"] + (f" ({whole['unknown']} of {whole['runs']} runs unknown)" if whole["unknown"] else "")
+
+
 def compared(step: str, names: list[str], sides: dict[str, tuple[int, dict[str, Any] | None]]) -> dict[str, Any]:
     """Both sides' numbers case by case, and what each arm cost and how it ended."""
     found = {side: {case["name"]: numbers(step, case) for case in (report or {}).get("cases", [])} for side, (_, report) in sides.items()}
@@ -210,7 +224,9 @@ def compared(step: str, names: list[str], sides: dict[str, tuple[int, dict[str, 
         code, report = sides.get(side, (None, None))
         why = {None: "didn't run", 3: "an API error stopped it", 2: "the cost cap stopped it, so it's partial", 1: "left no report", 0: ""}[code]
         arms[side] = {"total_usd": report["total_usd"] if report else None, "stopped": why}
-    return {"cases": [{"name": name, **{side: found.get(side, {}).get(name) for side in SIDES}} for name in names], "arms": arms}
+    cases = [{"name": name, **{side: found.get(side, {}).get(name) for side in SIDES}} for name in names]
+    recall = {"recall": {side: recalled(sides.get(side, (None, None))[1]) for side in SIDES}} if step == "ai-review" else {}
+    return {"cases": cases, **recall, "arms": arms}
 
 
 def cell(measure: str, numbers_: dict[str, Any] | None) -> str:
@@ -239,6 +255,8 @@ def markdown(report: dict[str, Any]) -> str:
     for case in report["cases"]:
         for measure in dict.fromkeys([*(case["baseline"] or {}), *(case["candidate"] or {})]) or ["failed"]:
             lines.append(f"| {case['name']} | {measure} | {cell(measure, case['baseline'])} | {cell(measure, case['candidate'])} |")
+    if recall := report.get("recall"):
+        lines.append(f"| **All cases** | recall | {recall['baseline']} | {recall['candidate']} |")
     lines.append("")
     for side in SIDES:
         arm = report["arms"][side]
@@ -282,8 +300,7 @@ def main(argv: list[str]) -> int:
         why = "implement isn't supported yet: check.py holds every implement case to the files dated-id may touch" if args.step == "implement" else f"--step is one of {', '.join(STEPS)}"
         print(f"promote.py: {why}", file=sys.stderr)
         return 2
-    data = Path(os.environ.get("XDG_DATA_HOME") or "~/.local/share") / "workshop" / "held-out"
-    held = (args.cases or Path(os.environ.get("WORKSHOP_HELD_OUT") or data)).expanduser().resolve() / args.step
+    held = held_out(args.cases) / args.step
     try:
         digests, cases, problems = intake(args.step, held)
         if problems:
