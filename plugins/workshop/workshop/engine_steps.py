@@ -909,7 +909,7 @@ class Steps:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
             elif self._replaces(run, step, status):
-                if climbed or run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
+                if run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
                     self._guard_pane(run, run.pane)  # a blocked pane at the trust prompt is replaced as it is
                 self._replace_agent(run, agent, step)
             elif hidden.in_pipeline(run.pipeline):

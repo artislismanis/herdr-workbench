@@ -8,6 +8,7 @@ from ..events import ID, NAME, NUMBER, Event, Field
 from ..pipeline import EFFORT, EFFORTS
 from ..profiles import MODELS, model_rank
 from ..store import Run
+from .second_check import SENDER as SECOND_CHECK
 
 BUILDS = ("implement", "fix-ci")  # the steps that climb
 PASSED = ("PASS", "SKIPPED", "UNVERIFIED", "APPROVED", "ANSWERED")  # what a step that sent work back says once it's content
@@ -107,6 +108,8 @@ def _settles(up: dict[str, Any], e: dict[str, Any]) -> bool | None:
         if kind == "step" and e["step"] == up["step"] and e["state"] == "done":
             return True
         return False if kind in ("stepped_up", "passed") and e["step"] == up["step"] else None
+    if by == SECOND_CHECK and kind in ("finished", "independent_verdict"):  # it judges after the run finishes
+        return e["verdict"] == "PASS" if kind == "independent_verdict" else None
     if kind == "finished" or kind == "step" and e["step"] == by and e["state"] == "done" and e.get("verdict", "PASS") in PASSED:
         return True
     if kind == "sent_back" and e["by"] == by or kind == "passed" and e["step"] == by:
@@ -118,7 +121,7 @@ def figures(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     """By rung number, how often it was taken, how often that fixed the problem and how many are still open."""
     runs: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for e in events:
-        runs.setdefault((e["repo"], e["key"]), []).append(e)
+        runs.setdefault((e["repo"], e.get("delivery") or e["key"]), []).append(e)  # a second check logs under its own key
     found: dict[int, dict[str, int]] = {}
     for mine in runs.values():
         for at, up in enumerate(mine):

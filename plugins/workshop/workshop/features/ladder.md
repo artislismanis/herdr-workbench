@@ -10,6 +10,8 @@ Answers to questions do not count. Restarts by a retry rule or herdr do not coun
 
 The next rung is the first entry above the current model or effort. With none above, the step stays where it is. A model rung keeps the effort reached so far.
 
+The agent of a CI fix can be busy when you retry. Where a rung is due, workshop closes its pane and starts a new agent.
+
 A step on a [trial](trial.md) does not climb.
 
 ## Set a ladder
@@ -50,5 +52,7 @@ With `budget_stop = false` the build stays on its rung instead. A run with no bu
 Each step up logs a `stepped_up` event. `workshop stats` counts each rung: times taken, fixed and open. The JSON field is `ladder_rungs`.
 
 Workshop counts a rung as fixed when the step that sent the build back passes. A second send-back from that step counts against the rung. A stop at the cap of that step does too.
+
+The [second check](second_check.md#the-second-check) can send a build back too. That rung counts as fixed once the check says `safe`. A later `not safe` counts against it.
 
 After a retry, the build has to end its round. After your own send-back, the run has to finish. An open rung has no result yet.
