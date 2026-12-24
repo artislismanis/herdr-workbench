@@ -1535,9 +1535,10 @@ class Board:
         self.timing.took(TABS[self.tab], kind, time.perf_counter() - started)
 
     def timed_mouse(self, x: int, y: int, state: int, width: int) -> bool:
+        acts = state & (curses.BUTTON4_PRESSED | curses.BUTTON5_PRESSED | curses.BUTTON1_PRESSED) or (self.grab and state & curses.BUTTON1_RELEASED)
         started = time.perf_counter()
         stays = self.mouse(x, y, state, width)
-        if not self.grab:  # a press that waits for its release, or a drag, has done nothing to time yet
+        if acts and not self.grab:  # a press that waits for its release, or a drag, has done nothing to time yet
             self.took("keys", started)
         return stays
 

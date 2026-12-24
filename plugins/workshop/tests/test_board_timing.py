@@ -190,6 +190,15 @@ class Looping(Case):
             self.board.timed_mouse(3, 1, curses.BUTTON1_PRESSED, 159)
         self.assertEqual(took[-1], ("Backlog", "keys"))
 
+    def test_a_pointer_move_or_a_release_with_no_drag_is_no_key(self):
+        took = []
+        with mock.patch.object(self.board.timing, "took", lambda tab, kind, seconds: took.append((tab, kind))):
+            self.board.timed_mouse(3, 5, curses.REPORT_MOUSE_POSITION, 159)
+            self.board.timed_mouse(3, 5, curses.BUTTON1_RELEASED, 159)
+            self.assertEqual(took, [])
+            self.board.timed_mouse(3, 5, curses.BUTTON5_PRESSED, 159)
+        self.assertEqual(took, [("Now", "keys")])
+
 
 if __name__ == "__main__":
     unittest.main()
