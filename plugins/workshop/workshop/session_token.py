@@ -10,9 +10,8 @@ from pathlib import Path
 
 from . import spacing
 from .livecheck import OUTER_STATE
+from .pipeline import ID
 from .tools import LOCAL_SETTINGS, TOKEN_KEYS, refuses_acting
-
-ID = r"[\w-]+"
 
 
 def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str]) -> None:

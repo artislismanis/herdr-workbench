@@ -1,0 +1,10 @@
+#!/usr/bin/python3 -BEP
+"""The `gh` that is first on PATH in the Lead tab: workshop/features/without_me.md."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workshop.label_check import stand_in  # noqa: E402
+
+sys.exit(stand_in(sys.argv[1:]))
