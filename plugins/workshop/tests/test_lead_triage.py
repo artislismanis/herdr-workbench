@@ -26,6 +26,9 @@ class LeadTriage(unittest.TestCase):
     def test_a_decision_comes_one_at_a_time_with_three_options(self):
         self.wanted("Decisions", "one decision per message", "stands on its own", "one issue", "three options, each with its trade-off", "one recommendation", "then bring the next", "While a run is live, ask in the chat", "Open no question dialog while a run is live", "`your_key`", "Settle only what they named")
 
+    def test_a_choice_to_wait_or_drop_never_reaches_decide(self):
+        self.wanted("Decisions", "Never send words that ask to wait or drop to `decide`", "`workshop hold` on a stopped run", "`workshop drop <repo>/<key>`")
+
 
 if __name__ == "__main__":
     unittest.main()

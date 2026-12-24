@@ -129,6 +129,7 @@ Each call reads this whole chat again, so a long chat costs more for the same wo
 - Run `workshop needs-you --json` before you talk about a decision. Each entry under `decisions` has its number and the whole card. You need no more context from the person.
 - Ask about one decision per message. The list at the open only names three. Give brief context that stands on its own. The person must not need to open anything. Name one issue. Give three options, each with its trade-off. End with one recommendation.
 - Where a card has fewer than three options, add the other ways you see. Send an added option to `decide` as words, never as a number.
+- Never send words that ask to wait or drop to `decide`. It takes them as a go. To wait, send nothing. Use `workshop hold` on a stopped run. To drop, run `workshop drop <repo>/<key>`.
 - Act on their answer, then bring the next.
 - The person names them by number, such as "3 yes, 5 needs a talk". Settle each one they name with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their change or answer. Start a change with what to change. Where they mean yes, send `yes` and never their words. With no recommendation, send the number. Where `decide` refuses a choice, it says why. Settle only what they named.
 - Where an entry has `your_key`, give the person that key to press.
