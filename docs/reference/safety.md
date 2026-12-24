@@ -186,11 +186,10 @@ The limits:
 - A fine-grained token covers one owner, so `doctor` fails, by name, for repos under another owner.
 - Agents already running keep the login they started with until they're restarted.
 - Take a key out, and a running agent that started with it fails at its next `gh` or `git` call. Put the key back, or start the agent again.
-- A step that reads can start on the agent token. With that key out, it gets the read-only token if you set one.
-- After a `/clear`, a session gets the read-only token, a builder too. If its agent started with no `read_only_token_file`, it gets the agent token. With the key out, its calls fail.
-- One rare case can gain rights. You take a key out, and another agent starts in the same worktree. A herdr restart then resumes the older agent, and you type `/clear` in it. That session goes by the settings of the later start. It can get the agent token or your login.
-- A `claude` that an agent starts outside its worktree gets the read-only token. With no `read_only_token_file`, its `gh` calls fail.
-- Agents at work keep their token when you add `read_only_token_file`.
+- With no `read_only_token_file`, a step that reads starts on the agent token. Take `agent_token_file` out, and its calls fail. Add `read_only_token_file` too, and they use that token.
+- Say an agent started with no `read_only_token_file`. After a `/clear` it gets the agent token. Take `agent_token_file` out, and its calls fail.
+- In one rare case, a session gains rights. You take a key out, and another agent starts in the same worktree. A herdr restart then resumes the older agent, and you type `/clear` in it. That session goes by the settings of the later start. With `read_only_token_file` out, it can get the agent token. With `agent_token_file` out, it can get your login.
+- An agent on a token can start a `claude` outside its worktree. That one gets the read-only token. With no `read_only_token_file`, its `gh` and `git` calls fail.
 - A command the agent in self-review runs through `workshop ci` gets that step's token, so one that needs write access to contents fails with the read-only token.
 - A talk opened in your main checkout gets the read-only token by flag alone, and workshop writes nothing to those settings. After a herdr restart it holds your own login.
 - The local settings of a run's worktree have `gh` and `git` use an agent token until the worktree goes. That holds for any Claude session there, yours too, also in a worktree you already had that a run used. Your `gh` writes and `hunk-pr-push` fail there. `prefix+shift+u` still works.
