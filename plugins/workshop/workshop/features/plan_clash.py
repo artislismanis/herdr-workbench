@@ -7,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .. import hidden, lead, learn
+from .. import answers, hidden, lead, learn
 from ..engine_base import HELD_CHECK, RETRY_AFTER, STOPS, delivers, files_of, planned, stack_of
 from ..events import ID, NAME, Event, Field
 from ..pipeline import contract_text, workflow_files
@@ -23,6 +23,14 @@ LEVELS = ("low", "medium", "high")
 WORDS = 15  # of a rule or a reason on the card, as the prompts ask for
 PAIR = re.compile(r"###\s+#?(\S+)\s+and\s+#?(\S+)")
 LINE = re.compile(r"[-*]\s+\**(?:Rule of #?(?P<rule>\S+?)|(?P<name>Risk|Recommendation|Settled)):\**\s*(?P<said>.*)")
+# What a run logs with nobody deciding a rule. Any other kind of event asks the person: plan_clash.md, "What you have decided". `decided` repeats an act that has its own event.
+SETTLE_NOTHING = frozenset(
+    "board_ask budget check_failed checked claimed committed decided denied design_note discarded downgraded files_held files_outside_plan finding held hidden_touched later lead_left lead_retried move_failed "
+    "new_model odd_cases offline panel parked plan_checked plan_clash_found premise_checked premise_compared profiled proof rated refused report_failed resumed retried review_skipped rule_retried "
+    "send_back_cause sent_back shadow size_flagged sized soft_limit spent stalled step stepped_up tested unanswered unparked waiting worktree write_retried"
+    .split()
+)
+WORDLESS = ("override", "pass", "restart", "resume", "retry")  # acts that settle nothing alone, as any words are in the log of answers
 RATED = re.compile(r"(low|medium|high)\b\W*(.*)", re.IGNORECASE)
 
 
@@ -238,7 +246,7 @@ def carry_on(engine: Any, run: Run) -> bool:
         rule = clash["ruling"]
         if rule["by"] == "lead" and (yours := decided(engine, live[clash["ticket"]] if rule["pick"] == run.key else run)):
             clash["ruling"] = rule = rule | {"by": "person", "risk": "high", "yours": yours}
-        if rule["by"] == "lead" and rule["pick"] == run.key and not merged(live[clash["ticket"]]):
+        if rule["by"] == "lead" and rule["pick"] == run.key:
             try:
                 pass_on(engine, run, live[clash["ticket"]], clash)
             except STOPS as failed:
@@ -271,13 +279,31 @@ def tell_picks(engine: Any, run: Run, live: dict[str, Run]) -> bool:
     return True
 
 
+def decides(event: dict[str, Any]) -> bool:
+    """Whether the person may have decided something by this event. A kind nobody has listed counts."""
+    if event["type"] == "intervened":
+        return event["what"] not in WORDLESS
+    if event["type"] == "note_left":
+        return event.get("by") != note.LEAD
+    if event["type"] == "plan_clash_settled":
+        return event["by"] == "person"
+    return event["type"] not in SETTLE_NOTHING
+
+
 def decided(engine: Any, run: Run) -> str:
-    """What the person has said on a ticket whose rule would give way, or nothing. Its planning run counts too."""
+    """Why a pick against this ticket is the person's, or nothing where the log shows no decision of theirs. Its planning run counts too."""
+    against = f"The pick goes against {run.key}"
     if any(step["kind"] == "gate" and step.get("report") == PLANNER for step in run.pipeline["steps"][: run.step + 1]):
-        return f"The pick goes against {run.key}, whose plan you approved or have been asked to"
-    on_it = [e for e in engine.store.history() if e["repo"] == run.repo and e["key"] in (run.key, f"prep-{run.key}")]
-    if any(e["type"] == "intervened" and e["what"] in ("answer", "reject") or e["type"] == "note_left" and e.get("by") != note.LEAD for e in on_it):
-        return f"The pick goes against {run.key}, where you gave an answer or a note"
+        return f"{against}, whose plan you approved or have been asked to"
+    log = [e for e in engine.store.history() if e["repo"] == run.repo]
+    ours = {run.key, f"prep-{run.key}"} | {e["key"] for e in log if e["type"] == "part_filed" and e["part"] == run.key}  # the talk that split it off planned it
+    if any(e["repo"] == run.repo and e["key"] in ours and e["answer"] != e["act"] for e in answers.entries(engine.store)):
+        return f"{against}, where you gave an answer or a note"
+    for e in log:
+        if e["key"] in ours and decides(e):
+            return f"{against}, where the log has `{e['what'] if e['type'] == 'intervened' else e['type']}`, which can hold a decision of yours"
+        if e["type"] == "plan_clash_settled" and e["by"] == "person" and (e["pick"] or e["other"]) == run.key:
+            return f"{against}, and you settled its clash with {e['key']}"
     return ""
 
 

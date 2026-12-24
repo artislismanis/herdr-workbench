@@ -34,7 +34,7 @@ The Lead looks at the next tick, so this works while you are away. `workshop sta
 - Where the Lead sees no clash at low or medium risk, the run goes on.
 - The wait ends if you drop the other run. It also ends if its PR closes or it returns to `tasks`.
 
-The Lead can pick the rule of the waiting run. The other run then gets a [note](note.md). Where its PR is open, you get the clash instead. A merged PR gets no note.
+The Lead can pick the rule of the waiting run. The other run then gets a [note](note.md). Where its PR is open or merged, you get the clash instead.
 
 Where you pick the rule of the waiting run yourself, tell the other run with `workshop note`.
 
@@ -50,11 +50,25 @@ The Lead can raise the rating the planner gave, never lower it. A clash is high 
 
 - It changes the design of workshop or the format of saved state. It changes a guard or a permission.
 - It changes what you see or have to do.
-- It reverses something you decided, or git can't undo it. Workshop looks for your say on the ticket that would lose. You get the clash if you approved its plan, or were asked to. An answer, rejection or note from you on it counts too.
+- It reverses something you decided, or git can't undo it. Workshop looks for [what you have decided](#what-you-have-decided) on the ticket that would lose.
 - Either ticket is high risk, or has no rating workshop can read.
 - The Lead is not sure.
 
 You also get the clash where the lead agent is off or over its daily budget. The same goes for a reply workshop can't read. At a usage limit, the run waits for the reset.
+
+## What you have decided
+
+The Lead never picks against a ticket where you may have decided something. You get the clash instead. Workshop reads the log of that ticket and of the talk that planned it.
+
+Any event there gives you the clash, unless its kind is known to settle nothing. Those kinds are in `SETTLE_NOTHING` in `plan_clash.py`. A new kind asks you until someone lists it. At worst, you get one question too many.
+
+You also get the clash after:
+
+- a plan you approved, or were asked to
+- any words you gave on that ticket, such as with `workshop retry`
+- a clash with it you settled on another ticket, unless you picked the other rule
+
+A retry with no words settles nothing. The same goes for a pass at a budget stop.
 
 ## The log
 

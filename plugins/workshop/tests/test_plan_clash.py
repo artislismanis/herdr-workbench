@@ -10,8 +10,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fakes import Case, to_draft  # noqa: E402
-from workshop import lead, tick  # noqa: E402
-from workshop.features import note, plan_clash, versions  # noqa: E402
+from workshop import events, lead, tick  # noqa: E402
+from workshop.features import asks, note, plan_clash, versions  # noqa: E402
 from workshop.pipeline import contract_text, expand, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run, run_from  # noqa: E402
@@ -478,13 +478,88 @@ class Decided(Clashes):
                         self.says(pick=winner)
                         run = self.look()
                         self.assertEqual(run.status, "waiting")
-                        self.assertIn(f"The pick goes against {loser}, where you gave an answer or a note", run.reason)
+                        self.assertIn(f"The pick goes against {loser}, where the log has `{more.get('what', kind)}`", run.reason)
 
     def test_an_answer_on_the_ticket_that_wins_changes_nothing(self):
         self.clashing()
         self.engine.store.note("repo", "DE-1", "intervened", what="answer", step="tasks")
         self.says(pick="DE-1")
         self.assertEqual(self.look().status, "running")
+
+    def weighed(self, *logged, pick="DE-2"):
+        """Why the pick is the person's, or nothing where the Lead settled it."""
+        self.tearDown()
+        self.doCleanups()
+        self.setUp()
+        self.clashing()
+        for key, kind, more in logged:
+            self.engine.store.note("repo", key, kind, **more)
+        self.says(pick=pick)
+        with mock.patch.object(note, "deliver"):
+            run = self.look()
+        self.assertEqual(run.status == "waiting", not self.logged("plan_clash_settled"))
+        return run.reason if run.status == "waiting" else ""
+
+    def test_each_kind_of_event_asks_unless_it_is_listed_and_so_does_a_new_one(self):
+        new = {"brand_new": events.Event("2026-12-24", "Nobody has listed it.")}
+        with mock.patch.dict(events.EVENTS, new):
+            kinds = events.table()
+            self.assertLessEqual(plan_clash.SETTLE_NOTHING, set(kinds))
+            run = self.ends(self.begin("DE-1"), plan())
+            for kind, event in kinds.items():
+                given = {name: "person" if name == "by" else "x" for name in event.required}
+                with self.subTest(kind=kind):
+                    path = self.engine.store.root / "events.jsonl"
+                    before = path.read_text(encoding="utf-8")
+                    self.assertEqual(plan_clash.decided(self.engine, run), "")
+                    self.engine.store.note("repo", "DE-1", kind, **given)
+                    self.assertEqual(bool(plan_clash.decided(self.engine, run)), kind not in plan_clash.SETTLE_NOTHING)
+                    path.write_text(before, encoding="utf-8")
+            self.assertIn("the log has `brand_new`", self.weighed(("DE-1", "brand_new", {})))
+
+    def test_a_design_you_signed_off_gives_the_person_the_clash(self):
+        signed = "signed_off", {"step": "design", "section": "Design"}
+        self.assertIn("the log has `signed_off`", self.weighed(("prep-DE-1", *signed)))
+        self.assertIn("which can hold a decision of yours", self.weighed(("prep-DE-7", "part_filed", {"part": "DE-1"}), ("prep-DE-7", *signed)))
+        self.assertEqual(self.weighed(("prep-DE-7", *signed)), "")
+
+    def test_a_clash_you_settled_on_another_ticket_stands(self):
+        for by, pick, other, asks in (("person", "DE-1", "DE-1", True), ("person", "", "DE-1", True), ("person", "DE-5", "DE-1", False), ("lead", "DE-1", "DE-1", False), ("person", "DE-5", "DE-6", False)):
+            with self.subTest(by=by, pick=pick, other=other):
+                said = self.weighed(("DE-5", "plan_clash_settled", {"clash": "a", "other": other, "by": by, "pick": pick, "risk": "low", "why": "x"}))
+                self.assertEqual("you settled its clash with DE-5" in said, asks)
+
+    def test_a_merged_ticket_that_would_lose_gives_the_person_the_clash(self):
+        self.clashing()
+        other = self.load("DE-1")
+        other.pr, other.landed, other.status = "https://github.com/o/r/pull/1", "merged", "done"
+        self.engine.store.save(other)
+        self.engine.store.event(other, "merged", by="me", approved=True, head="a", merged_at=self.now, ready_at=None, commit="b", changed=None)
+        self.says(pick="DE-2")
+        run = self.look()
+        self.assertEqual((run.status, self.logged("plan_clash_settled")), ("waiting", []))
+        self.assertIn("the log has `merged`", run.reason)
+
+    def test_a_retry_or_a_pass_asks_only_where_it_came_with_words(self):
+        for act in ("retry", "pass"):
+            for said in (act, "The lead starts agents."):
+                with self.subTest(act=act, said=said):
+                    self.weighed()
+                    run = self.load("DE-1")
+                    before = plan_clash.decided(self.engine, run)
+                    self.engine._intervened(run, act, said=said)
+                    self.assertEqual((before, bool(plan_clash.decided(self.engine, run))), ("", said != act))
+
+    def test_a_budget_pass_settles_nothing(self):
+        first = self.ends(self.begin("DE-1"), plan())
+        first.status, first.over_budget, first.reason = "waiting", True, "It has spent its budget."
+        self.engine.save(first)
+        self.engine.environ = {}
+        typed = asks.watch(self.engine, {}, self.engine.store, ["pass", "DE-1"], "")
+        self.engine.accept(self.load("DE-1"))
+        typed(0)
+        self.assertTrue(self.logged("budget", "DE-1") and self.logged("decided", "DE-1"))
+        self.assertEqual(plan_clash.decided(self.engine, self.load("DE-1")), "")
 
 
 class Again(Clashes):
