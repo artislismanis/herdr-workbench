@@ -1,0 +1,32 @@
+## The `Shipped` tab
+
+`Shipped` is the tab between `Operate` and `Usage` on the board. It lists what workshop delivered by week. The newest week comes first. A digest is at the top. It reads local files and makes no API or model call.
+
+### What gets a line
+
+Each merge of a PR for a ticket gets a line. A finished analysis run or sweep gets one too, as `reported` or `swept`. Dropped runs, PRs closed unmerged and PRs from outside workshop get none.
+
+### Fields on a line
+
+A line reads like `app/12 #34 Add the filter  $4.20   7r prod`.
+
+- `$4.20` is the cost of the line, with its prepare rounds.
+- The cost of a ticket takes in the `ci-`, `conflict-` and `reply-` runs on its PR. It takes in its `rev-`, `pr-` and `check-` runs too.
+- A `+` after a cost says a round had no price. The true cost is higher.
+- `7r` is seven rounds. Checks and grades add to the cost alone.
+- A ticket says where its last `deployed` event put it: `preprod` or `prod`. With no such event it says `merged`.
+
+The title comes from the folder of the run. Without that folder, the line has no title. Each week heading adds up its lines. `workshop stats` leaves `rev-`, `check-` and `pr-` runs out of the cost of a merged PR.
+
+### The digest
+
+The digest is for one week, which starts on Monday in UTC. It counts the lines of each kind, then adds up cost and rounds. With nothing yet this week, it takes the last week with a line.
+
+Next is the line with the most rounds, and each PR you had to undo. The top cost gets a line too, if it is over twice the median. The [`workshop digest`](digest.md) command is a separate thing that gives you next steps.
+
+### Keys
+
+- `enter` opens the run of a line, and `o` opens its PR.
+- With no run file, `enter` says so and gives the PR link if there is one.
+- `/` filters by ticket, PR number or title. It hides the digest, and the headings add up the lines left. `s` does nothing here.
+- A ticket merged twice under one key has two lines. Both open the newer run and PR, as they share one run file.
