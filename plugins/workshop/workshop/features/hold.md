@@ -16,7 +16,7 @@ While the hold stands:
 - The board lists the run under Parked with the reason. Where another run on its PR waits for you, the row is under Needs you instead.
 - `workshop status` and `workshop explain` give the reason. In `--json` it is `hold_reason`.
 - `workshop focus` prints no `stopped` line for it.
-- [Its reason code](../../../../docs/reference/run-files.md#the-reason-code-of-a-stop) is `on-hold`. It gets back the code it had once the hold ends.
+- [Its reason code](../../../../docs/reference/run-files.md#the-reason-code-of-a-stop) is `on-hold`. `workshop hold off` puts back the code of its last stop.
 
 Your own acts still work, by command, board or ticket comment. An act that sets the run going again ends the hold.
 

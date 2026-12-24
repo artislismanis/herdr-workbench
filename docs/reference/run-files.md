@@ -91,7 +91,7 @@ Workshop fills an empty or missing `outcome` of an ended run from its older fiel
 
 ## The reason code of a stop
 
-`reason_code` in the file of a run says why the run is stopped or held. It is one word from this list, for code to read. The text for you is in `reason` or `held`.
+`reason_code` in the file of a run says why the run is stopped or held. It is one word from this list, for code to read. The text for you is in `reason`, `held` or `hold_reason`.
 
 | `reason_code` | Meaning |
 |---|---|
@@ -113,11 +113,11 @@ Workshop fills an empty or missing `outcome` of an ended run from its older fiel
 | `report` | What an agent wrote is missing or can't be used |
 | `unknown` | Nothing gave a code |
 
-A stopped run always has a code. A run that goes on with no hold has none. The events `parked`, `waiting`, `held` and `files_held` hold the code of the stop or hold they log. The `held` event that ends a hold has an empty one.
+A stopped run always has a code. A run that goes on with no hold has none. The events `parked`, `waiting`, `held` and `files_held` hold the code of the stop or hold they log. The `held` event has an empty code once a limit lifts. `workshop hold` logs no event.
 
-A stop with the code `unknown` is yours. [The lead agent](lead-agent.md) takes no look at it, and no retry rule clears it. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.
+A stop with the code `unknown` waits for you. [The lead agent](lead-agent.md) takes no look at it, and no retry rule clears it. An answer you give in the pane of its agent still sets it going. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.
 
-`workshop hold` gives a run the code `on-hold`, and `workshop hold off` gives back the code it had. `code_before_hold` keeps that code in the meantime.
+`workshop hold` gives a run the code `on-hold`. `code_before_hold` keeps the code of the stop, or of a newer stop during the hold. `workshop hold off` puts that code back. A run that a note stopped has no other code, so it stays `on-hold` until it goes on.
 
 A command workshop refuses before a run starts has no code. A step that waits for a set time or a free slot has none either.
 
