@@ -47,9 +47,9 @@ def refusal(argv: list[str]) -> str:
 
 
 def in_lead_tab(root: Path) -> bool:
-    """Whether the Lead tab ran this command. Its session sits in the folder of the tab, or has the proof that only the first hook of that tab leaves."""
+    """Whether the Lead tab ran this command. Its session sits in the folder of the tab, or has the proof that only the first hook of that tab leaves. A session that names no folder counts as in the one the command runs in."""
     home = (root / "lead").resolve()
-    return any(cwd and Path(cwd).resolve() == home or session and (root / "agent-settings" / "sessions" / f"{session}.gh-check").exists() for session, cwd in _sessions())
+    return any(Path(cwd or os.getcwd()).resolve() == home or session and (root / "agent-settings" / "sessions" / f"{session}.gh-check").exists() for session, cwd in _sessions())
 
 
 def _sessions() -> list[tuple[str, str]]:

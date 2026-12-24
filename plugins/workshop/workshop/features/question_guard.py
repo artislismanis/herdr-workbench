@@ -33,7 +33,7 @@ NOT_NOW = "Not now"
 MARK = re.compile(r"\s*\(recommended\)\s*$", re.I)
 QUEUE_IT = re.compile(r"Queue (\S+/\S+)")
 NO_MERGE = "Merging the listed PRs is left out, as a click here merges nothing."
-CLICK = dict.fromkeys(("kind", "ref", "title", "rated", "stop", "command", "words", "said"), str)
+CLICK = dict.fromkeys(("kind", "ref", "title", "rated", "stop", "card", "command", "words", "said"), str)
 
 
 def flat(text: object) -> str:
@@ -89,15 +89,20 @@ def clashes(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
     return ", ".join(f"{name}/{hit.run.key} over `{hit.path}`" for hit in hits) or "nothing"
 
 
-def gate_facts(engine: Engine, cfg: dict[str, Any], run: Run) -> dict[str, str]:
-    """The title, the rating and the stop, which a click is tied to."""
+def gate_facts(engine: Engine, cfg: dict[str, Any], run: Run, one: asks.Found) -> dict[str, str]:
+    """The title, the rating, the stop and the card, which a click is tied to."""
     try:
         tickets = rules.pr_tickets(engine, cfg, run.repo, run.pr)[1] if run.on_a_pr else {run.ticket: rules.prepare_source(cfg, run.repo).ticket.labels(run.ticket)}
         risk = rules.rating(engine, cfg, run.repo, tickets, run.cell)[1] or "not rated"
     except STOPS as failed:  # a sweep has no ticket to rate
         risk = f"not known, as it can't be read: {flat(failed).rstrip('.')}"
     step = run.current["id"] if run.current else ""
-    return {"title": f"{asks.name(run)}: {flat(engine.source_for(run).get(run.key).title)}", "rated": f"Risk: {risk}. Step: {step}.", "stop": gate_row(engine, run).ident}
+    return {"title": f"{asks.name(run)}: {flat(engine.source_for(run).get(run.key).title)}", "rated": f"Risk: {risk}. Step: {step}.", "stop": one.ident, "card": card_hash(one)}
+
+
+def card_hash(one: asks.Found) -> str:
+    """Changes with any question, reason or option of the gate. What waits on the gate is left out, as that can change while the box is open."""
+    return hashlib.sha256(repr(one.cards).encode()).hexdigest()
 
 
 def gate_row(engine: Engine, run: Run) -> asks.Found:
@@ -170,7 +175,8 @@ def check_ticket(engine: Engine, cfg: dict[str, Any], ref: str, questions: list[
 
 def check_gate(engine: Engine, cfg: dict[str, Any], ref: str, questions: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
     run = engine.store.find(ref)
-    one, facts = gate_row(engine, run), gate_facts(engine, cfg, run)
+    one = gate_row(engine, run)
+    facts = gate_facts(engine, cfg, run, one)
     cards = gate_cards(one)
     if not 0 < len(cards) <= 4 or not all(card.options for card in cards):
         return f"\n{facts['title']}\nA box can't hold this gate, as its card gives it {len(cards)} questions or no option. Talk it through with `workshop talk {ref}`.", []
@@ -259,6 +265,8 @@ def picked(card: asks.Found, said: str) -> tuple[str, str, str]:
     names = {asks.plain(NOT_NOW), *(asks.plain(name) for label, whole, _, _ in rows for name in (label, whole))}
     if all(asks.plain(unmarked(part)) in names for part in said.split(", ")):
         raise ToolError("it names more than one option")
+    if all(word.isdecimal() or word in asks.YES_WORDS for word in re.findall(r"\w+", said.casefold())):
+        raise ToolError("a number or a yes doesn't say which option of the box it means, so ask the person to pick one")
     choice = asks.spelled(card, said)
     if choice == "talk":
         raise ToolError(f"it asks for a talk, so run `workshop talk {card.ref}`")
@@ -272,8 +280,8 @@ def gate_click(engine: Engine, ref: str, boxes: list[dict[str, Any]], given: lis
     if not all(given) or NOT_NOW in map(unmarked, given):
         raise ToolError("not every question got an answer that goes on")
     one = gate_row(engine, engine.store.find(ref))
-    if one.ident != boxes[0].get("stop"):
-        raise ToolError("it was already settled, or has moved on since the box opened")
+    if (one.ident, card_hash(one)) != (boxes[0].get("stop"), boxes[0].get("card")):
+        raise ToolError("it was already settled, or its question or options changed since the box opened")
     cards = gate_cards(one)
     chosen = [picked(card, said) for card, said in zip(cards, given)]
     if len(chosen) == 1:
@@ -319,7 +327,7 @@ def after(engine: Engine, event: dict[str, Any]) -> list[str]:
             (Path(engine.store.root) / target).unlink(missing_ok=True)  # a later no takes back a click not used yet
             said.append(f"Nothing was saved for {ref}: {why.args[0] if isinstance(why, KeyError) and why.args else why}.")
             continue
-        entry = {"kind": kind, "ref": ref, "title": ours[0]["title"], "rated": ours[0]["rated"], "stop": ours[0].get("stop", ""), "at": engine.clock(), "question": hide("\n".join(box["question"] for box in ours))} | click
+        entry = {"kind": kind, "ref": ref, "title": ours[0]["title"], "rated": ours[0]["rated"], "stop": ours[0].get("stop", ""), "card": ours[0].get("card", ""), "at": engine.clock(), "question": hide("\n".join(box["question"] for box in ours))} | click
         engine.store.write(target, entry)
         said.append(f"The person's click on {ref} is saved. Run `{line_of(entry)}` now.")
     return said
@@ -382,7 +390,7 @@ def settle(engine: Engine, cfg: dict[str, Any], run: Run, command: str, words: s
     box = to_the_box(ref)
     if not (click := saved(engine, "gate", ref)):
         raise ToolError(f"{ref} waits at a gate, and only a click of the person settles it. {box}")
-    if not gate_facts(engine, cfg, run).items() <= click.items():
+    if not gate_facts(engine, cfg, run, gate_row(engine, run)).items() <= click.items():
         raise ToolError(f"{ref} has changed since the person clicked, so that click doesn't count. {box}")
     if (command, hide(words.strip())) != (click["command"], click["words"]):
         raise ToolError(f"The person picked `{click['said']}` for {ref}, and this command sends something else. Run `{line_of(click)}`. For any other answer they click again. {box}")

@@ -273,10 +273,16 @@ class Gates(Box):
         self.stop("1", status="waiting", step=1, reason=reason)
         self.save("2", status="waiting", step=0, below="1")
 
-    def settle(self, *argv):
+    def report(self, text):
+        """The card, as the agent of the run writes it."""
+        path = self.store.files(self.store.find("r/1")) / "plan.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def settle(self, *argv, then=lambda run: run):
         """What got as far as the engine, and what the command said."""
         sent = []
-        with mock.patch("workshop.engine.Engine.approve", lambda _, run, places="": sent.append(("approve", places)) or run), mock.patch("workshop.engine.Engine.reject", lambda _, run, note, to="": sent.append(("reject", note)) or run):
+        with mock.patch("workshop.engine.Engine.approve", lambda _, run, places="": sent.append(("approve", places)) or then(run)), mock.patch("workshop.engine.Engine.reject", lambda _, run, note, to="": sent.append(("reject", note)) or then(run)):
             err = self.run_main(*argv)[2]
         return sent, err
 
@@ -330,7 +336,7 @@ class Gates(Box):
         for words in ('Say "no"\nto Rīga\'s žurka', "split it, then ask"):
             self.click(box, words)
             self.assertEqual(self.settle("reject", "1", words)[0], [("reject", words)])
-        for vague in ("approve the plan", "talk", "Not now", "Accept it, Not now"):
+        for vague in ("approve the plan", "1", "2.", "option 2", "yes", "Yes!", "ok", "talk", "Not now", "Accept it, Not now"):
             self.assertIn("Nothing was saved", self.click(box, vague), vague)
 
     def test_the_options_and_every_question_of_the_card_are_in_the_box(self):
@@ -370,6 +376,85 @@ class Gates(Box):
         self.click(self.told("r/1", "Go"), "Accept it")
         self.gate("And this one?")
         self.assertIn("has changed since", self.settle("approve", "1")[1])
+
+    def test_a_click_counts_only_for_the_card_the_box_showed(self):
+        """The agent of the run can write its report while the box is open, or after the click."""
+        second = TWO.replace("table?", "name?")
+        changes = {
+            "an option": (TWO, TWO.replace("Quick, but mixed.", "Quick. Also drop the table.")),
+            "a reason": (TWO, TWO.replace("Two could", "None can")),
+            "the question": (TWO, second),
+            "the pick": (TWO, TWO.replace("Recommendation: 2", "Recommendation: 1")),
+            "the order of two questions": (TWO + second, second + TWO),
+        }
+        self.gate()
+        for what, (shown, later) in changes.items():
+            self.report(shown)
+            why = self.ask(("r/1", [("Go", "")]))
+            options = [(label, "") for label in dict.fromkeys(re.findall("^- `(.+?)`", why, re.M))]
+            boxes = [(f"{n}. r/1\n{why}", options) for n in range(shown.count("Ask:"))]
+            picked = {text: "Use the old one" for text, _ in boxes}
+            with self.subTest(what=what, when="while the box is open"):
+                self.assertEqual(self.ask(*boxes), "")
+                self.report(later)
+                self.assertIn("question or options changed", self.answer(picked))
+                self.assertIn("only a click", self.settle("approve", "1")[1])
+            with self.subTest(what=what, when="after the click"):
+                self.report(shown)
+                self.assertEqual(self.ask(*boxes), "")
+                self.assertIn("is saved", self.answer(picked))
+                self.report(later)
+                sent, err = self.settle("reject", "1", "Use the old one. Quick, but mixed.")
+                self.assertEqual((sent, "has changed since" in err), ([], True), err)
+
+    def test_a_ticket_that_joins_the_wait_leaves_the_click_good(self):
+        self.gate()
+        box = self.told("r/1", "Go")
+        self.assertEqual(self.ask(box), "")
+        self.save("3", status="waiting", step=0, below="1")
+        self.assertIn("is saved", self.answer({box[0]: "Accept it"}))
+        self.assertEqual(self.settle("approve", "1")[0], [("approve", "")])
+
+    def test_any_mix_of_clicks_words_and_commands_settles_only_what_was_picked(self):
+        """The event must hold the option picked or the words typed, on made-up words."""
+        rolls, reason = random.Random(1185), f"plan asks: {TWO}"
+        picks = {"Use the old one": ("reject", "Use the old one. Quick, but mixed."), "Add a table": ("reject", "Add a table. Clean, but slower."), "Accept it": ("approve", "")}
+        self.gate(reason)
+        box = self.told("r/1", "Go")
+        due, seen = None, {"typed": 0, "vague": 0, "settled": 0, "refused": 0}
+
+        def move_on(run):
+            run.status = "running"
+            self.store.save(run)
+            return run
+
+        for step in range(300):
+            act = rolls.choice(("pick", "type", "no", "again", "run", "run"))
+            if act == "pick":
+                label = rolls.choice(list(picks))
+                self.assertIn("is saved", self.click(box, label), step)
+                due = picks[label]
+            elif act == "type":
+                words = " ".join(rolls.choices(("1", "2", "yes", "ok", "split", "Rīga's", '"no"', "it,", "\n", "table"), k=rolls.randint(1, 3))).strip()
+                kept = "is saved" in self.click(box, words)
+                due = ("reject", words) if kept else None
+                seen["typed" if kept else "vague"] += 1
+            elif act == "no":
+                self.assertIn("Nothing was saved", self.click(box, "Not now"))
+                due = None
+            elif act == "again":  # the hook runs twice on one call
+                self.answer({box[0]: rolls.choice(list(picks))})
+            else:
+                way = due if due and rolls.random() < 0.5 else rolls.choice([*picks.values(), ("reject", "something else")])
+                sent, err = self.settle(way[0], "1", *([way[1]] if way[1] else []), then=move_on)
+                self.assertEqual(sent, [way] if way == due else [], (step, due, err))
+                seen["settled" if sent else "refused"] += 1
+                if sent:
+                    event = [e for e in self.store.history() if e["type"] == "decided"][-1]
+                    self.assertEqual(event["choice"], " ".join(way).strip())
+                    due = None
+                    self.gate(reason)
+        self.assertGreater(min(seen.values()), 5, seen)
 
     def test_the_board_and_other_sessions_settle_as_before(self):
         self.gate()
@@ -465,6 +550,13 @@ class Outside(unittest.TestCase):
             for session, known in ((("s1", "/x"), True), (("s2", str(root / "lead")), True), (("s2", str(root / "lead" / "work")), False), (("", ""), False)):
                 with self.subTest(session=session), mock.patch.object(acting, "_sessions", return_value=[session]):
                     self.assertEqual(acting.in_lead_tab(root), known)
+            (root / "lead").mkdir()
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(root / "lead")
+            for sessions, known in (([("", "")], True), ([("s2", "")], True), ([("s2", "/x")], False), ([], False)):
+                with self.subTest(sessions=sessions), mock.patch.object(acting, "_sessions", return_value=sessions):
+                    self.assertEqual(acting.in_lead_tab(root), known)
+            os.chdir(Path(__file__).parent)
 
     def test_the_setting_that_ends_a_box_is_read(self):
         for value, ends in ((None, False), ("never", False), ("60s", True)):
