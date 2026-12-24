@@ -363,12 +363,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             print(f"workshop label-check: {failed}", file=sys.stderr)
         return 0  # with no proof, the guard on the text stays whole
     if command == "session-token":
-        try:
-            github = config().get("github", {})
-            token, read = (str(github.get(key, "")) for key in gh_login.FILE_KEYS[:2])  # where it is, not what it holds, as a file that can't be read must fail the call
-        except (OSError, ValueError, AttributeError):
-            token = read = ""  # the record of a run agent is written even where the config is broken, as the guard needs it
-        return session_token.main(state_root(), token, read, argv[1:] == ["lead"])
+        return session_token.main(state_root(), "", "", argv[1] if argv[1:] in (["lead"], ["read-build"]) else "")
     scans = command != "update"  # docs/reference/commands.md
     try:
         added = features.gather("COMMANDS", COMMANDS, "__main__.py") if scans else {}

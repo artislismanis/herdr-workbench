@@ -63,12 +63,12 @@ def session_records(root: Path) -> Path:
     return Path(os.environ.get(OUTER_STATE) or root) / "agent-settings" / "sessions"  # a resume runs the hook on the outer state
 
 
-def record_lead(session: str) -> None:
-    """Marks a session as a lead's, by its hook, as a resumed lead can be given no id. An agent that workshop started stays what it was."""
+def record_new(session: str, kind: str) -> None:
+    """Records a session that has no record, by its hook, as one after a `/clear` or a resumed lead has an id workshop didn't give it. An agent that workshop started stays what it was, and is never made a lead."""
     record = session_records(state_root()) / session
-    if not record.exists() and not record.with_name(f"{session}.guard").exists():
+    if not record.exists() and not (kind == "lead" and record.with_name(f"{session}.guard").exists()):
         record.parent.mkdir(parents=True, exist_ok=True)
-        record.write_text("lead", encoding="utf-8")
+        record.write_text(kind, encoding="utf-8")
 
 
 def read_token(cfg: Mapping[str, Any], key: str) -> str:
@@ -92,14 +92,14 @@ def read_token(cfg: Mapping[str, Any], key: str) -> str:
 
 
 def token_of(session: str) -> str:
-    """The token of a session, by the record of its kind that workshop wrote, or "" for "login", a builder that started on your login as only the read-only key was set. "read-build" is a reader that started with the token of a builder, as no other was set. Where the key a session started with is gone, it gets no token with more rights. One with no record gets the token that can do least."""
+    """The token of a session, by the record of its kind that workshop wrote, or "" for "login", a builder that started on your login as only the read-only key was set. "read-build" is a reader that started with the token of a builder, as no other was set. Where the key a session started with is gone, it gets no token with more rights. One with no record gets the read-only token or none."""
     record = session_records(state_root()) / session
     kind = record.read_text(encoding="utf-8").strip() if session and record.is_file() else ""
     build, read, lead = FILE_KEYS
     if kind == "login":
         return ""
     cfg = config()
-    for key in {"lead": (lead,), "build": (build,), "read": (read,), "read-build": (build, read)}.get(kind, (read, build)):
+    for key in {"lead": (lead,), "build": (build,), "read": (read,), "read-build": (build, read)}.get(kind, (read,)):
         if token := read_token(cfg, key):
             return token
     raise ValueError("the config names no token file for this agent, or not the one it started with")

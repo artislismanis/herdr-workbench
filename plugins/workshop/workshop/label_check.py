@@ -84,7 +84,7 @@ def set_up(stdin: str, environ: Mapping[str, str]) -> None:
     proof.parent.mkdir(parents=True, exist_ok=True)
     proof.unlink(missing_ok=True)  # a resume may drop the lines, so an old proof must not count
     if agent := gh_login.ours(environ):
-        gh_login.record_lead(session)
+        gh_login.record_new(session, "lead")
     if target := environ.get("CLAUDE_ENV_FILE"):
         gh, mark = (shlex.quote(str(path)) for path in (STAND_INS / "gh", proof))
         with open(target, "a", encoding="utf-8") as out:

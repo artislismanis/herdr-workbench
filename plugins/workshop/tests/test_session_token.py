@@ -143,7 +143,7 @@ class Resume(unittest.TestCase):
             Tools(BUILD).start_agent("a", "p1", Path("/runs/x"), flag=Path(tempfile.mkdtemp()) / "f.json", launch=Launch([], {"env": own}))
         args = called.call_args.args
         resumed = self.resume("", "", args[args.index("--session-id") + 1])
-        self.assertEqual(resumed, "export WORKSHOP_CONFIG=/s/c/config.toml XDG_STATE_HOME=/s/c/state WORKSHOP_OUTER_CONFIG=/real/config.toml\n")
+        self.assertEqual(resumed, shell_lines(BIN, True) + "export WORKSHOP_CONFIG=/s/c/config.toml XDG_STATE_HOME=/s/c/state WORKSHOP_OUTER_CONFIG=/real/config.toml\n")
         self.assertEqual(self.resume("", "", "builder-1"), "")
 
     def test_a_check_with_a_read_token_gets_both_back(self):
@@ -156,7 +156,7 @@ class Resume(unittest.TestCase):
         self.assertIn("WORKSHOP_CONFIG=/s/c/config.toml", resumed)
 
     def test_a_builder_with_no_token_of_its_own_gets_nothing_added(self):
-        self.start("", READ, "builder-1", "build")
+        self.start("", READ, "builder-1", "login")
         self.start("", READ, "lead-1", "read")
         self.assertEqual(self.resume("", READ, "builder-1"), "")
         self.assertEqual(self.resume("", READ, "lead-1"), shell_lines(BIN, True))
