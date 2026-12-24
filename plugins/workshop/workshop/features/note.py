@@ -7,7 +7,7 @@ from typing import Any
 from .. import hidden
 from ..engine import Engine
 from ..engine_base import REVIEW_CALL, STOPS
-from ..events import ID, NUMBER, Event, Field
+from ..events import ID, NAME, NUMBER, Event, Field
 from ..pipeline import is_security, moves_branch
 from ..shell import ToolError
 from ..store import Run
@@ -17,7 +17,10 @@ USAGE = "note <[repo/]key> <text> [--stop] [--no-done-line | --done-line <n> <ne
 PLANNER = "tasks"
 SHIPS = ("draft_pr", "ci", "copilot", "gate")
 HOLD = "your stop with `workshop note --stop`"
-OURS = re.compile(r"You stopped it at |Done line \d+ is saved|The note at ")  # how this file words its own stops
+LEAD = "lead"  # who left a note that is no word of a person
+LEAD_HOLD = "a done line the Lead changed"
+WEIGHED = "The Lead, an agent, settled a clash between two plans. No person decided it."
+OURS = re.compile(r"You stopped it at |The Lead changed its plan at |Done line \d+ is saved|The note at ")  # how this file words its own stops
 
 
 def builds(step: dict[str, Any]) -> bool:
@@ -30,22 +33,26 @@ def _owed(run: Run, step: dict[str, Any]) -> list[dict[str, Any]]:
     return unread if builds(step) else [one for one in unread if not one["planned"]] if step["id"] == PLANNER else []
 
 
-def _listed(notes: list[dict[str, Any]]) -> str:
-    return "\n\n".join(one["text"] for one in notes)
+def _worded(notes: list[dict[str, Any]], yours: str, leads: str) -> str:
+    """The notes of a person and those of the Lead, each under its own opening."""
+    kinds = ((yours, [one["text"] for one in notes if one.get("by") != LEAD]), (leads, [one["text"] for one in notes if one.get("by") == LEAD]))
+    return "\n\n".join("\n\n".join([opening, *texts]) for opening, texts in kinds if texts)
 
 
 def prompt_added(engine: Engine, run: Run, step: dict[str, Any]) -> str:
+    leads = f"## Notes of the Lead on this run\n\n{WEIGHED}"
     if notes := _owed(run, step):
-        return f"## A person's notes on this run\n\nFollow them. They win over the review findings where the two differ.\n\n{_listed(notes)}"
+        return _worded(notes, "## A person's notes on this run\n\nFollow them. They win over the review findings where the two differ.", f"{leads} Follow each pick. It rules out no review finding.")
     if run.guidance and (is_security(step) or step["id"] == "ai-review"):
-        return f"## A person's notes on this run\n\nThe builder is to follow these. Judge the change against them too, and never ask for what one of them rules out.\n\n{_listed(run.guidance)}"
+        return _worded(run.guidance, "## A person's notes on this run\n\nThe builder is to follow these. Judge the change against them too, and never ask for what one of them rules out.", f"{leads} The builder is to follow each pick. Judge the change against it too. It rules out no finding, so file each one you would file without it.")
     return ""
 
 
 def turn_ended(engine: Engine, run: Run, step: dict[str, Any]) -> str:
     if not (notes := _owed(run, step)):
         return ""
-    return f"A person left this before you finished. Follow it, then write `{engine._report(run, step)}` again.\n\n{_listed(notes)}"
+    then = f"Follow it, then write `{engine._report(run, step)}` again."
+    return _worded(notes, f"A person left this before you finished. {then}", f"The Lead left this before you finished. {WEIGHED} {then}")
 
 
 def got(run: Run, step: dict[str, Any], sent: str) -> None:
@@ -61,7 +68,8 @@ def deliver(engine: Engine, run: Run, step: dict[str, Any]) -> None:
     """Tells an agent at work what it has yet to get. A message that fails goes at the next look."""
     if run.phase != "prompted" or not (notes := _owed(run, step)):
         return
-    text = f"A person left you a note while you work. Follow it and carry on with the same step. It wins over the review findings where the two differ.\n\n{_listed(notes)}"
+    then = "Follow it and carry on with the same step."
+    text = _worded(notes, f"A person left you a note while you work. {then} It wins over the review findings where the two differ.", f"The Lead left you a note while you work. {WEIGHED} {then} It rules out no review finding.")
     agent = run.step_agent or run.agent
     try:
         if engine.tools.agent_status(agent) != "working":
@@ -129,9 +137,9 @@ def _stopped_for(run: Run) -> str:
     return f"{kept}\n\n" if kept else ""
 
 
-def _stop(engine: Engine, run: Run, reason: str) -> None:
-    engine._park(run, reason, yours=True)
-    run.hold_reason = HOLD
+def _stop(engine: Engine, run: Run, reason: str, by: str = "") -> None:
+    engine._park(run, reason, yours=by != LEAD)
+    run.hold_reason = LEAD_HOLD if by == LEAD else HOLD
     engine.save(run)
 
 
@@ -194,7 +202,8 @@ def _new_plan(engine: Engine, run: Run, same: bool, changed: tuple[str, str] | N
     return ""
 
 
-def note(engine: Engine, argv: list[str]) -> str:
+def note(engine: Engine, argv: list[str], by: str = "") -> str:
+    """Leaves a note. `by` is `LEAD` for a pick of the Lead, so no text gives it as the word of a person."""
     key, text, stop, same, changed = _parsed(argv[1:])
     run = engine.store.find(key)
     name, step = f"{run.repo}/{run.key}", run.current
@@ -211,15 +220,15 @@ def note(engine: Engine, argv: list[str]) -> str:
     before, wrong = _stopped_for(run), ""
     if going and stop or rewrite or going and run.diagnosis.get(at) == "asked":
         wrong = _end_work(engine, run)
-    run.guidance.append({"text": text, "read": False, "planned": False})
+    run.guidance.append({"text": text, "read": False, "planned": False, "by": by})
     engine._new_guidance(run)
-    engine.store.event(run, "note_left", step=at, stop=stop, line=int(changed[0]) if changed else 0)
+    engine.store.event(run, "note_left", step=at, stop=stop, line=int(changed[0]) if changed else 0, by=by)
     was = run.status, run.reason, run.hold_reason
     if going and stop or rewrite:  # note.md, "A note cut short can leave the run stopped"
         then = "Leave it again before you retry, or the build goes on with the old hidden tests." if rewrite else "A retry starts the step again."
-        run.status, run.reason, run.hold_reason = "parked", f"{before}The note at {at} was cut short. {then}", HOLD
+        run.status, run.reason, run.hold_reason = "parked", f"{before}The note at {at} was cut short. {then}", LEAD_HOLD if by == LEAD else HOLD
     engine.save(run)
-    engine._note(run, "answers.md", f"A person's note:\n\n{text}")  # note.md, "A note cut short can leave the run stopped"
+    engine._note(run, "answers.md", _worded(run.guidance[-1:], "A person's note:", f"A note of the Lead. {WEIGHED}"))  # note.md, "A note cut short can leave the run stopped"
     if plan:
         (engine.store.files(run) / "tasks.md").write_text(plan, encoding="utf-8")
     run.status, run.reason, run.hold_reason = was
@@ -227,7 +236,7 @@ def note(engine: Engine, argv: list[str]) -> str:
         try:
             engine._send_back(run, "", hidden.STEP, stopped=True, go=False)
         except STOPS as failed:
-            _stop(engine, run, f"{before}Done line {changed[0]} is saved, but the run couldn't go back to {hidden.STEP}: {failed}. `workshop retry {name} --to {hidden.STEP}` tries again. Start it no other way, or the build goes on with the old hidden tests.")
+            _stop(engine, run, f"{before}Done line {changed[0]} is saved, but the run couldn't go back to {hidden.STEP}: {failed}. `workshop retry {name} --to {hidden.STEP}` tries again. Start it no other way, or the build goes on with the old hidden tests.", by)
             raise ToolError(run.reason) from failed
         before = "" if before.startswith(REVIEW_CALL) else before  # note.md, "A note starts no stopped run"
         run.heed_note = False  # the text is in the prompts, and feedback.md has none of it
@@ -235,7 +244,8 @@ def note(engine: Engine, argv: list[str]) -> str:
         moved = f" It waits at {hidden.STEP}." if moves else ""
         way = "workshop answer" if run.current and run.current["kind"] == "agent" else "workshop retry"
         failed = f" {engine._failed_so_far(run)}".rstrip()
-        _stop(engine, run, f"{before}You stopped it at {at} with a note.{moved}{wrong}{failed} `{way} {name} \"<text>\"` sets it going again.")
+        did = "The Lead changed its plan" if by == LEAD else "You stopped it"
+        _stop(engine, run, f"{before}{did} at {at} with a note.{moved}{wrong}{failed} `{way} {name} \"<text>\"` sets it going again.", by)
         return f"{name} is stopped, and its next build step gets the note."
     if step and going and not rewrite:
         deliver(engine, run, step)
@@ -256,7 +266,8 @@ COMMANDS = {"note": Command(USAGE, 2, note_command)}
 EVENTS = {
     "note_left": Event(
         "2026-12-23",
-        "You left a note for a run with `workshop note`. Its text is never logged.",
+        "You left a note for a run with `workshop note`, or the Lead left one after a clash of two plans. Its text is never logged.",
         {"step": Field("the step the run was at", mark=ID), "stop": Field("whether you ended the step", mark=NUMBER), "line": Field("the number of the done line it changed, 0 where none", mark=NUMBER)},
+        {"by": Field("`lead` where the Lead left it, else empty", "2026-12-24", mark=NAME)},
     )
 }

@@ -372,7 +372,7 @@ EVENTS = {
         "2026-12-22",
         "A delivery opened its PR, and workshop compared the parts its branch changes with the ones its plan named. A part is `path#name`, or a bare path.",
         {
-            "planned": Field("the list the file hold read, from the design talk or the `FILES:` line, empty where there was none"),
+            "planned": Field("the list the file hold read, from the `FILES:` line or else the design talk, empty where there was none"),
             "changed": Field("the parts the branch changes"),
             "missed": Field("those in `changed` that no planned name holds"),
             "unused": Field("those in `planned` with nothing changed"),
