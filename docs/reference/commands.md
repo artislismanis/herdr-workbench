@@ -157,7 +157,7 @@ A `<key>` can also be `repo/key`, as the board names runs, which you need when t
 
 `needs-you`, `explain` and `list` take `--json`, before or after their other words, and print one JSON object. So do [`status`](../../plugins/workshop/workshop/features/status.md#json-output), [`stats`](../../plugins/workshop/workshop/features/stats.md#json-output) and [`catch-up`](../../plugins/workshop/workshop/features/catch_up.md#json-output), with their fields on their own pages. A session that drives workshop reads these rather than the text, which changes its wording. The `operate-workshop` skill (see the root README) tells such a session which commands only read and which act for you. The field names are stable: new fields may be added, and none are renamed or removed.
 
-Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on`, `held_since`, `hold_reason` and `unread_note`.
+Every run has the same fields wherever it appears: `repo`, `key`, `label`, `status`, `step`, `reason`, `held`, `pr`, `landed`, `outcome`, `outcome_text`, `branch`, `worktree`, `begun`, `your_turn`, `waits_on`, `held_since`, `hold_reason` and `unread_note`. [The outcome of a run](run-files.md#the-outcome-of-a-run) lists each `outcome`.
 
 | Command | Top-level keys | Each entry |
 |---|---|---|

@@ -11,6 +11,7 @@ from . import features
 from .boardview import WORK, Work, working
 from .engine_base import OUTLINE
 from .engine_planning import DEPTHS, TOPIC_STEP
+from .events import ended_as
 from .findings import OUTCOMES
 from .learn import ASKED, BUDGET, _kind, ledger
 from .outcomes import Merged, merged_prs
@@ -161,7 +162,7 @@ def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]
         run = (e["repo"], e["key"])
         if e["type"] in ("parked", "waiting", "finished"):
             stopped[run] = spent_at(e)
-        elif e["type"] in ("lead_answered", "lead_retried", "merged", "landed", "dropped"):  # it moved on without you
+        elif e["type"] in ("lead_answered", "lead_retried", "merged") or ended_as(e) in ("merged", "released", "dropped"):  # it moved on without you
             stopped.pop(run, None)
         elif e["type"] == "intervened" and run in stopped:
             start, end = stopped.pop(run), spent_at(e)
@@ -261,7 +262,7 @@ def _outcome(after: list[dict[str, Any]], step: str, head: str) -> str:
         return "changed" if "reject" in said else "unchanged" if "approve" in said else ""
     moved = False
     for e in after:  # the first merge decides, as dropping a run that's merged changes none of its code
-        if e["type"] in ("rework", "dropped") or e["type"] == "landed" and e.get("state") == "closed":
+        if e["type"] == "rework" or ended_as(e) == "dropped":
             return "changed"
         moved = moved or e["type"] == "restacked"
         if e["type"] == "merged":
@@ -497,7 +498,7 @@ def _outcomes(events: list[dict[str, Any]]) -> list[str]:
 
 def analysed(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
     """The runs that ended in a report, not a PR, which are counted apart so they don't skew the figures for PRs."""
-    return {(e["repo"], e["key"]) for e in events if e["type"] == "finished" and e.get("pipeline") == "analysis"}
+    return {(e["repo"], e["key"]) for e in events if e["type"] == "finished" and ended_as(e) == "analysed"}
 
 
 def _analysis(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> dict[str, Any]:

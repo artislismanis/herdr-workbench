@@ -1,4 +1,4 @@
-"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only leaks, pipeline, review, shell and store, as lead imports the engine and the engine imports this."""
+"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only events, leaks, pipeline, review, shell and store, as lead imports the engine and the engine imports this."""
 
 import json
 import re
@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from . import leaks
+from .events import ended_as
 from .pipeline import prompt_dirs, prompt_source, workflow_files
 from .review import finding_blocks, findings, load_notes, verdicts
 from .shell import ToolError, passes
@@ -333,26 +334,24 @@ def ledger(history: list[dict[str, Any]], repo: str, own: str = "") -> dict[str,
     for event in history:
         if event["repo"] != repo:
             continue
-        kind, key = event["type"], event["key"]
+        kind, key, outcome = event["type"], event["key"], ended_as(event)
         if kind == "correction" and event["state"] == "released":  # about the ticket, so the key's latest record stays its approval
             ended[event["ticket"]] = event["at"]
         elif kind == "correction" and not (key == own and event["state"] == "proposed"):
             records[event["correction"]].append(event)
             if event["state"] == "approved":
                 ended.pop(event.get("ticket"), None)
-        elif kind in ("dropped", "swept"):
+        elif outcome in ("dropped", "swept"):
             for found in records.values():
                 found[:] = [one for one in found if (one["key"], one["state"]) != (key, "proposed")]
-            if kind == "dropped":
+            if outcome == "dropped":
                 ended[key] = event["at"]
         elif kind == "claimed":  # a restart is building the guard again
             ended.pop(key, None)
         elif kind == "merged":
             merged.add(key)
-        elif kind == "landed" and event["state"] == "merged":
+        elif outcome in ("merged", "released"):
             landed.add(key)
-        elif kind == "landed" and event["state"] == "closed":
-            ended[key] = event["at"]
     latest = {}
     for correction, found in records.items():
         if not found:

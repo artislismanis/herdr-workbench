@@ -366,7 +366,7 @@ class Board:
 
     def schedule(self) -> list[dict[str, Any]]:
         seen = self.store.read(SWEEPS)
-        return [{"repo": name, "sweep": sweep, "cadence": cadence, "every": SWEEP_EVERY.get(cadence, 0), "last": seen.get(f"{name}/{sweep}", {}).get("last", 0), "going": any(r.repo == name and r.sweeping == sweep and not r.landed for r in self.runs)} for name, repo in self.cfg["repos"].items() for sweep, cadence in repo.get("sweeps", {}).items()]
+        return [{"repo": name, "sweep": sweep, "cadence": cadence, "every": SWEEP_EVERY.get(cadence, 0), "last": seen.get(f"{name}/{sweep}", {}).get("last", 0), "going": any(r.repo == name and r.sweeping == sweep and not r.outcome for r in self.runs)} for name, repo in self.cfg["repos"].items() for sweep, cadence in repo.get("sweeps", {}).items()]
 
     def pr_items(self) -> list[dict[str, Any]]:
         return pr_rows(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable)
@@ -432,7 +432,7 @@ class Board:
         if self.tab == USAGE:
             return usage_view(samples(self.store.root), self.events, self.meter.read(), self.clock(), width, self.engine.throttle.pace())
         if self.tab == BACKLOG:
-            return backlog(self.snapshot, self.skipped, self.store.exists, width, self.engine.queue_place, self.filter, {f"{r.repo}/{r.key.removeprefix('prep-')}": r for r in self.runs if r.preparing and not r.landed}, self.standing().asking)
+            return backlog(self.snapshot, self.skipped, self.store.exists, width, self.engine.queue_place, self.filter, {f"{r.repo}/{r.key.removeprefix('prep-')}": r for r in self.runs if r.preparing and not r.outcome}, self.standing().asking)
         if self.tab == SHIPPED:
             from .features import shipped  # here, as `workshop update` loads no feature file
 

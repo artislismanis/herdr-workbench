@@ -56,6 +56,31 @@ Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop w
 
 A new field with a default needs no raise. An older workshop ignores the field, and its next save drops it.
 
+## The outcome of a run
+
+`outcome` in the file of a run says how the run ended. `outcome_text` says more in plain words, such as why you dropped it. Both are empty until the run ends.
+
+| `outcome` | The run ended when |
+|---|---|
+| `merged` | Its PR merged, and that branch is no environment. A fix, review or reply takes this once its PR merges |
+| `released` | Its PR merged and reached prod |
+| `dropped` | Someone dropped it, or its PR closed without a merge |
+| `reviewed` | Its review or replies went out. An independent review and a second check end with their verdict |
+| `swept` | A sweep ended |
+| `analysed` | A report went on the ticket, or a talk about the ticket ended |
+
+The first outcome stands. A posted review stays `reviewed` once its PR merges. Workshop clears the outcome of a run it starts again.
+
+These have not ended, so the field is empty:
+
+- A delivery with an open PR, or one that has got no further than `preprod`
+- A run at its checks after the merge, its live check or its release steps
+- A fix whose checks passed, while its PR is open
+- A review or reply with nothing sent, until its PR closes or merges
+- An independent review that waits for you
+
+`Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. A file with no `outcome` gets one from its older fields as it loads. The event that ends a run holds the same `outcome`.
+
 ## Test copies
 
 Agents make test copies in `~/.herdr/worktrees/test-copies`, each with a file beside it that says whose it is. [Test copies](../../plugins/workshop/workshop/features/leftovers.md#test-copies) says when the tick removes them. `leftovers.json` in the state folder has the time of the last look and why each copy stayed.
