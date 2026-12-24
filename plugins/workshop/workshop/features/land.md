@@ -84,6 +84,17 @@ Once the tick has marked a PR ready, you are told of a failed check. You are als
 
 Where GitHub reads a PR as merged, the tick counts its merge as landed. That holds even after an error. Where GitHub can't be read then, the tick records the merge once it can.
 
+### Where the board lists it
+
+Each tick saves what it made of each finished PR in `landing-verdicts.json`, in the state folder. The board sorts by that file and asks GitHub nothing.
+
+- **Merging by itself**: the tick waits and tries again, except where the next bullet applies. The row says what it waits for. Red checks stay here too, as `checks red`. A PR stays here after one failed read. A second failed read in a row moves it to Needs you. An offline GitHub or a passing fault never does that. A PR under Needs you stays there after a failed read. A failed read of the events of the PR counts the same.
+- **Needs you**: a draft or a PR the tick marked ready is here once it is left to the Lead. A PR you marked ready yourself is not here for that reason. A failed merge, a cancel or a dropped go puts any PR here. A PR with a second check that only you can clear is also here. The check counts for a draft and for a PR the tick marked ready. A PR stays here while another in its repo merges first.
+
+A ticket that finished since the last tick is under Merging by itself, where your config lets the tick merge in that repo. Where no tick has ended for 15 minutes, each row without your go moves to Needs you. That way a stopped schedule can't hide it.
+
+### Your own go
+
 You give a go with `M`, `workshop merge` or `merge-listed`. The tick may have a merge of the PR waiting. Your go then reads the head from GitHub first. The saved merge of the tick ends where you named that head, or named no commit. Your go then runs like any other. The rules on this page don't hold it.
 
 A go at any other commit is refused as moved. It is refused even where the tick itself moved the head. Where GitHub can't be reached, the go isn't taken, so give it again. After either refusal, the merge of the tick waits as before. A go refused later leaves the PR to the next tick. Where the tick had updated the branch, it leaves the PR to the Lead unless a review passed on the new head.

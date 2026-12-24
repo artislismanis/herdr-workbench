@@ -13,19 +13,20 @@ from typing import Any
 
 from .. import followups, workstreams
 from ..backlog import SNAPSHOT
-from ..boardview import APPLY, DONE_HOURS, YOUR_MOVE, Standing, ago, doing, heading, moved_at, name, rank
+from ..boardview import APPLY, ASK_AGAIN, DONE_HOURS, LISTED, YOUR_MOVE, Row, Standing, ago, doing, heading, moved_at, name, next_move, number_of, rank, red_advice
 from ..card import parse
 from ..engine import Engine, Park
 from ..engine_base import DROPPED, LANDED, MERGES, MERGING, TICKET_CLOSED, listed_prs
 from ..events import NAME, NUMBER, Event, Field
 from ..finishing import here
 from ..launch import repo_of
+from ..merging import saved_landing
 from ..pipeline import PipelineError
 from ..shell import ToolError
 from ..stopcards import APPLY_EDIT, DROP_IT, SEND_BACK, TALK, TALK_ROW, Ask, cards, numbered
 from ..store import Run, Store, now, read_state, stamp
 from ..without_me import merge_refusal
-from . import Command
+from . import Command, second_check
 
 STATE, LOCK = "asks.json", "asks.lock"
 TOP = 999
@@ -40,6 +41,12 @@ UNREADABLE = (Park, PipelineError, ToolError, AttributeError, KeyError, IndexErr
 CLEAR_YES = frozenset("accept accepted agree agreed approve approved confirm confirmed lgtm ok okay y yeah yep yes yup".split())  # one of these first is a yes, whatever follows
 YES_WORDS = frozenset("all accept accepted agree agreed ahead approve approved as confirm confirmed correct do fine for go good great is it lgtm looks ok okay option please proceed recommendation right ship sounds sure that the this with works y yeah yep yes yup".split())
 YES_PHRASES = frozenset(("go with your recommendation", "i'm happy with it", "let's do it", "looks good to me", "perfect", "sounds good to me", "start it", "that works for me", "that's fine"))
+TO_DO = {  # by the word of a PR's row: the kind, what is asked, and the key or command that does it
+    "fix": ("fix", "Fix the failing checks on #{number}, {title}?", "Press a on it on the board, or run `workshop fix-ci {url}`."),
+    "respond": ("respond", "Respond to the review of #{number}, {title}?", "Press a on it on the board, or run `workshop reply {url}`."),
+    "review": ("review", "Review #{number}, {title}?", "Press a on it on the board, or run `workshop pr {url}`."),
+    "draft": ("ready", "Take #{number}, {title}, out of draft?", "Run `gh pr ready {url}`."),
+}
 DRAFT = {"number": int} | dict.fromkeys(("state", "repo", "key", "title", "problem", "fix"), str)
 CARD = {"ask": str, "why_now": list, "options": list, "picked": (int, type(None)), "why": str, "holds_up": str}
 
@@ -68,6 +75,8 @@ class Found:
     number: int = 0
     choice: str = ""
     your_key: str = ""
+    names: list[str] = field(default_factory=list)  # the PRs whose row on the board has its number
+    to_do: str = ""  # the key or command for one that `decide` can't answer
 
     def entry(self) -> dict[str, Any]:
         return {"number": self.number, "kind": self.kind, "ref": self.ref, "ask": self.ask, "why_now": self.why_now, "options": [{"number": n, "text": text} for n, text, _, _ in self.options], "recommendation": {"option": self.picked, "why": self.why}, "holds_up": self.holds_up, "holds": self.holds, "since": self.since, "choice": self.choice, "your_key": self.your_key}
@@ -135,17 +144,17 @@ def give_number(state: dict[str, Any]) -> int:
     return number
 
 
-def listing(engine: Engine, cfg: dict[str, Any]) -> list[Found]:
-    """Every open decision, in the order that unblocks most, each with its number."""
+def listing(engine: Engine, cfg: dict[str, Any], seen: tuple[Standing, list[Run], list[dict[str, Any]]] | None = None) -> list[Found]:
+    """Every open decision, in the order that unblocks most, each with its number. `seen` is what the board has read already. That can be old, so it takes no number away."""
     with locked_state(engine) as state:
         lead = [lead_row(ident, row) for ident, row in state["rows"].items() if "card" in row]
-        found = [*gather(engine, cfg, set(state.get("merged", []))), *lead]
+        found = [*gather(engine, cfg, set(state.get("merged", [])), seen), *lead]
         rows = state["rows"]
         for one in found:
             one.since = one.since or rows.get(one.ident, {}).get("since") or now()
-        count_held(engine, cfg, found)
+        count_held(engine, cfg, found, seen[1] if seen else engine.store.all())
         found.sort(key=lambda one: (one.order[0], -len(one.holds), one.order[1], one.since))
-        state["rows"] = {one.ident: rows[one.ident] for one in found if one.ident in rows}
+        state["rows"] = rows if seen else {one.ident: rows[one.ident] for one in found if one.ident in rows}
         for place, one in enumerate(found, 1):
             one.place = place
             row = state["rows"].get(one.ident) or state["rows"].setdefault(one.ident, {"number": give_number(state), "since": one.since})
@@ -156,6 +165,12 @@ def listing(engine: Engine, cfg: dict[str, Any]) -> list[Found]:
 
 def named_in(holds_up: str) -> set[str]:
     return {ref.rstrip(".:") for ref in NAMED.findall(holds_up)}
+
+
+def question(store: Store, number: str) -> str:
+    """Which open question from the Lead has this number, or nothing. Read with no lock, as in `held_up`."""
+    rows = read_state(store, STATE).get("rows")
+    return next((ident for ident, row in (rows.items() if isinstance(rows, dict) else ()) if sound_row(row) and "card" in row and str(row["number"]) == number), "")
 
 
 def held_up(store: Store) -> set[str]:
@@ -208,9 +223,8 @@ def held_by(runs: list[Run], after: dict[str, list[str]], tickets: dict[str, str
     return sorted(held)
 
 
-def count_held(engine: Engine, cfg: dict[str, Any], found: list[Found]) -> None:
+def count_held(engine: Engine, cfg: dict[str, Any], found: list[Found], runs: list[Run]) -> None:
     """Turns where each decision's count starts into the tickets it holds up."""
-    runs = engine.store.all()
     delivered = {run.pr: f"{run.repo}/{run.ticket}" for run in runs if run.pr and not run.on_a_pr}
     tickets = {name(run): delivered.get(run.pr if run.on_a_pr else "", f"{run.repo}/{run.ticket}") for run in runs}
     ended = {p["url"] for p in read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", []) if p.get("state") in ("merged", "closed")} | set(read_state(engine.store, LANDED))
@@ -226,18 +240,39 @@ def said_holding(waiting: list[str], what: str) -> str:
     return f"{', '.join(waiting)} {'waits' if len(waiting) == 1 else 'wait'} on this." if waiting else f"Only this {what} waits."
 
 
-def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]:
+def to_do(row: Row, runs: list[Run]) -> Found | None:
+    """A row that a key or a command clears, and no answer does: a red base, or a PR with no run waiting on you."""
+    asked = row.pr and row.pr["move"] == "you" and row.word in TO_DO and not any(heading(run) == "Needs you" for run in row.people)
+    if not (row.red or asked):
+        return None
+    url, number = row.url, number_of(row.url)
+    waiting = sorted({ref for run in runs if run.pr == url for ref in behind(runs, run.repo, run.key)})
+    starts = [*(name(run) for run in runs if run.pr == url and not run.on_a_pr), *waiting]
+    order = (row.group != "Needs you", rank(row.word))
+    if row.red:
+        way = "Press enter on it on the board to read what lifts it."
+        return Found(f"red|{url}|{row.red['commit']}", "red", f"{row.red['branch']} is red since #{number}. Fix it?", ref=url, why_now=[red_advice(row.red)], holds_up=f"Every merge into {row.red['branch']} waits on this.", since=row.since, order=order, holds=starts, repo=row.red["repo"], names=[url], to_do=way)
+    kind, ask, way = TO_DO[row.word]
+    way = way.replace("workshop reply", "workshop rerequest" if row.pr["state"] == ASK_AGAIN else "workshop reply").format(url=url)
+    return Found(f"todo|{url}|{kind}", kind, ask.format(number=number, title=row.pr["title"]), ref=url, why_now=[next_move(row.pr, None, "") or way], holds_up=said_holding(waiting, "PR"), since=row.since, order=order, holds=starts, repo=row.pr["repo"], names=[url], to_do=way)
+
+
+def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[Standing, list[Run], list[dict[str, Any]]] | None = None) -> list[Found]:
     """What waits on you by the files alone. The questions from the Lead are kept apart."""
-    standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
-    runs, events = engine.store.all(), engine.store.history()
+    standing, runs, events = seen or (Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS), saved_landing(engine.store, cfg)), engine.store.all(), engine.store.history())
     landed, dropped = (read_state(engine.store, file) for file in (LANDED, DROPPED))
     merging = entries(engine, MERGING)
     found: list[Found] = []
     covered: set[str] = set()  # PRs a run's row stands for, unless your go on one was dropped
     shown: set[str] = set()  # PRs a run's row names, so they get no row of their own
     for row in standing.rows:
-        if row.red or row.group not in ("Needs you", "Snoozed"):
+        if row.group not in LISTED:
             continue
+        if one := to_do(row, runs):
+            found.append(one)
+            shown.add(row.url)  # one decision for each PR: features/asks.md
+            if row.url in dropped:
+                one.why_now.append(f"Your go on #{number_of(row.url)} was dropped: {dropped[row.url]['why']}")
         for run in row.people:
             if heading(run) != "Needs you":
                 continue
@@ -245,35 +280,49 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str]) -> list[Found]
             folder = engine.store.files(run)
             if (folder / MERGES).exists() and (urls := listed(folder)) and any(merging.get(url, {}).get("run") == name(run) for url in urls):
                 continue  # your go is given, and one of them still waits for checks
-            one = run_row(engine, run, events, runs, row.group == "Snoozed")
+            one = run_row(engine, run, events, runs, row.group != "Needs you")
             names = set(listed(folder)) if any(command == "merge-listed" for card in one.cards for _, command, _ in card.options) else set()
             names |= {run.pr} if one.kind == "draft" else set()
             one.why_now += [f"Your go on #{url.rsplit('/', 1)[-1]} was dropped: {dropped[url]['why']}" for url in sorted(names & set(dropped))]
+            one.names = sorted(names)
             shown |= names
             found.append(one)
     prs = {p["url"]: p for p in read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", [])}
     ready = {url for url, pr in prs.items() if pr["mine"] and pr["move"] != "done" and YOUR_MOVE.get(pr["state"]) == "merge"}
-    for url in sorted(ready | set(dropped)):
+    on_board = {row.url for row in standing.rows if row.group in ("Needs you", "Snoozed")}
+    over = {run.pr for run in runs if run.merged_by}  # a merged PR soon leaves the snapshot
+    left = {url: why for url in {*prs, *on_board} - over if url not in dropped and prs.get(url, {}).get("move") != "done" and (why := standing.landing.left(url))}
+    for url in sorted(ready | set(dropped) | set(left)):
         pr = prs.get(url, {})
         working = any(run.pr == url and run.status == "running" for run in runs)
-        if url in shown or (url in covered and url not in dropped) or url in merging or url in merged or (url not in dropped and (working or url in landed)):
+        if url in shown or (url in covered and url not in dropped) or (url in merging and url not in left) or url in merged or (url not in dropped and (working or url in landed)):
             continue
         waiting = sorted({ref for run in runs if run.pr == url for ref in behind(runs, run.repo, run.key)})
         starts = [*(name(run) for run in runs if run.pr == url and not run.on_a_pr), *waiting]
         number = url.rsplit("/", 1)[-1]
-        why = dropped[url]["why"] if url in dropped else "It's ready to merge."
-        repo = pr.get("repo") or url.split("/pull/")[0].rsplit("/", 1)[-1]
-        ask = f"Your go on #{number} was dropped. Merge it?" if url in dropped else f"Merge #{number}, {pr['title']}?"
-        snoozed = any(row.key == url and row.group == "Snoozed" for row in standing.rows)
-        ident = f"pr|{url}|dropped|{pr.get('head', '')}|{why}" if url in dropped else f"pr|{url}|merge|{pr.get('head', '')}"
-        head = pr.get("head", "")
+        repo, head = pr.get("repo") or url.split("/pull/")[0].rsplit("/", 1)[-1], pr.get("head", "")
+        made = next((run.repo for run in runs if run.pr == url and not run.on_a_pr), "") or configured(cfg, url, repo)
+        barred = "" if url in left or url in dropped else second_check.bars(engine, cfg, made, url, head)
+        why = dropped[url]["why"] if url in dropped else left.get(url) or (f"Workshop holds it: {barred}." if barred else "It's ready to merge.")
+        ask = f"Your go on #{number} was dropped. Merge it?" if url in dropped else f"Workshop won't merge #{number}. Merge it?" if url in left else f"Merge #{number}, {pr['title']}?"
+        snoozed = any(row.key == url and row.group not in ("Needs you", "With people") for row in standing.rows)
+        ident = f"pr|{url}|dropped|{pr.get('head', '')}|{why}" if url in dropped else f"pr|{url}|left|{pr.get('head', '')}|{why}" if url in left else f"pr|{url}|merge|{pr.get('head', '')}"
+        advised = bool(head) and not (barred or url in left or url in dropped)
         options = [(1, "Merge it", "merge", head)] if head else []
-        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head else None, why=why if head else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head))
+        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if advised else None, why=why if advised else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head, names=[url]))
     drafts = followups.drafts_of(read_state(engine.store, followups.STATE))
     for draft in (d for d in (drafts if isinstance(drafts, list) else []) if sound(d, DRAFT) and d["state"] == "waiting"):
         ref = f"{draft['repo']}/{draft['key']}"
         found.append(Found(f"follow|{draft['number']}", "draft", f"{FOLLOW_ASK}{draft['title']}?", ref=ref, why_now=[draft["problem"], f"Fix: {draft['fix']}"], options=[(1, "File it", "file", str(draft["number"])), (2, "Skip it", "skip", str(draft["number"]))], holds_up="Only this draft waits.", order=(False, rank("check")), repo=draft["repo"], key=draft["key"]))
     return found
+
+
+def configured(cfg: dict[str, Any], url: str, repo: str) -> str:
+    """The name the config gives the repo of a PR, which can differ from repo, its name on GitHub."""
+    try:
+        return repo_of(cfg, url)[0]
+    except KeyError:
+        return repo
 
 
 def run_row(engine: Engine, run: Run, events: list[dict[str, Any]], runs: list[Run], snoozed: bool) -> Found:
@@ -486,6 +535,8 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
         raise ToolError("Say `yes`, the number of an option, `talk` or your own words.")
     if one.kind == "lead":
         return decide_lead(engine, one, choice)
+    if one.to_do:
+        raise ToolError(f"No answer clears decision {number}, so nothing was sent. {one.to_do}")
     if one.run and (one.kind == "talk" or one.kind == "draft" and choice == "talk"):
         if choice not in ("talk", "yes"):
             raise ToolError(f"{one.run.key} waits for you to talk, so say `talk` and answer in its pane.")
