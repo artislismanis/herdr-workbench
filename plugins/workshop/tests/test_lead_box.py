@@ -494,6 +494,24 @@ class Gates(Box):
                 self.assertEqual(self.settle("send-to", "1", step, words)[0], [], (step, words))
             self.assertEqual(self.settle("send-to", "1", "plan", "split it")[0], [("reject", "split it")])
 
+    def test_a_saved_click_with_an_old_command_asks_for_a_new_one(self):
+        self.gate()
+        box = self.told("r/1", "Go")
+        for old in ("reject", "reject --to plan"):
+            self.click(box, "split it")
+            [path] = self.files()
+            path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"command": old}), encoding="utf-8")
+            before = path.read_bytes(), self.store.find("r/1"), self.store.history()
+            for way in (("reject", "1", "split it"), ("reject", "1", "split it", "--to", "plan"), ("answer", "1", "split it"), ("send-to", "1", "plan", "split it"), ("approve", "1")):
+                with self.subTest(old=old, way=way):
+                    sent, err = self.settle(*way)
+                    self.assertEqual((sent, "Open a question box that names" in err, "workshop reject" in err), ([], True, False), err)
+                    self.assertEqual((path.read_bytes(), self.store.find("r/1"), self.store.history()), before)
+        self.click(box, "split it")
+        self.assertEqual(self.settle("answer", "1", "split it")[0], [("reject", "split it")])
+        self.sessions = [("other", "/x")]
+        self.assertNotIn("question box", self.settle("reject", "1", "split it")[1])
+
     def test_the_board_and_other_sessions_settle_as_before(self):
         self.gate()
         with mock.patch.dict(os.environ, {"WORKSHOP_VIA": "board"}):

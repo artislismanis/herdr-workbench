@@ -38,6 +38,7 @@ In the Lead tab, `approve`, `send-to`, `answer` and `decide` settle a gate only 
 - A typed number or yes settles nothing. It doesn't say which option you mean, so pick one.
 - As for a ticket, the Lead can use a click once, within 24 hours.
 - The click ends early if the question, a reason or an option changes. Workshop checks those when you click, and again when the command runs. It checks the title and the risk when the command runs.
+- An update of workshop can drop a command. A click saved with that command settles nothing, so click again.
 
 ### What proves the click
 

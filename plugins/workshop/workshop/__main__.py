@@ -341,6 +341,10 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
     if command == "reject" or command == "retry" and any(re.fullmatch(r"--to(=\S*)?", word) for word in argv):
         key, *_ = [*(word for at, word in enumerate(argv[1:], 1) if not word.startswith("--to") and argv[at - 1] != "--to"), "<[repo/]key>"]
         print(f"workshop: nothing was sent. Run `workshop send-to {key} <step> \"<note>\"` to move a run to a step, or `workshop answer {key} \"<note>\"` for a gate with no step to go to.", file=sys.stderr)
+        if command == "reject" and acting.in_lead_tab(state_root()):  # an old click: features/without_me.md
+            from .features.question_guard import to_the_box  # here, as `workshop update` loads no feature file
+
+            print(f"At a gate, a click for this command doesn't count. {to_the_box(key if '/' in key else f'<repo>/{key}')}", file=sys.stderr)
         return 2
     if argv == ["acting-guard", "lead"]:
         try:

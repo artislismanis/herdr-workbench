@@ -387,6 +387,8 @@ def settle(engine: Engine, cfg: dict[str, Any], run: Run, command: str, words: s
     box = to_the_box(ref)
     if not (click := saved(engine, "gate", ref)):
         raise ToolError(f"{ref} waits at a gate, and only a click of the person settles it. {box}")
+    if click["command"].partition(" ")[0] not in asks.RUN_ANSWERS:
+        raise ToolError(f"The click on {ref} holds a command that workshop has dropped, so that click doesn't count. {box}")
     if not gate_facts(engine, cfg, run, gate_row(engine, run)).items() <= click.items():
         raise ToolError(f"{ref} has changed since the person clicked, so that click doesn't count. {box}")
     if (command, hide(words.strip())) != (click["command"], click["words"]):
