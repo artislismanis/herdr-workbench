@@ -31,6 +31,7 @@ A reply run can end with nothing to send. It then needs no go from you, holds no
 - Git counts no commit left to push.
 - Workshop kept no fix back for your go.
 - The run drafted no new PR description.
+- No [independent review](../reference/workflow.md#the-path-of-a-ticket) started the run. Its findings are never on the PR, so you have to settle them.
 
 Workshop records whether a run ended with a reply or new PR description. If so, the run waits for your go. Emptying `replies.json` or deleting `pr-body.md` later changes nothing.
 

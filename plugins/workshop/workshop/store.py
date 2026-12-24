@@ -262,8 +262,8 @@ class Run:
         return self.replying and not self.replied and (self.status != "done" or self.with_you)
 
     def _nothing_to_send(self) -> bool:
-        """Whether a finished reply run left no answer, commit, edit or PR text for your go."""
-        if not self.replying or self.left_drafts or self.left_unpushed or self.push_waits or not self.folder:
+        """Whether a finished reply run has nothing for your go to settle."""
+        if not self.replying or self.review_findings or self.left_drafts or self.left_unpushed or self.push_waits or not self.folder:
             return False
         return not self.holds_drafts
 

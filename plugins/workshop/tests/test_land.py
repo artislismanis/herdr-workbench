@@ -155,6 +155,7 @@ class Lands(Case):
             ("not a list", "{}", {}),
             ("a file nested too deep", "[" * 200_000, {}),
             ("drafts when it ended", "[]", {"left_drafts": True}),
+            ("an independent review's finding", "[]", {"review_findings": "- blocking: the token is logged"}),
             ("commits not pushed", "[]", {"left_unpushed": 1}),
             ("a draft and commits not pushed", draft, {"left_unpushed": 1}),
             ("commits git couldn't count", "[]", {"left_unpushed": -1}),
