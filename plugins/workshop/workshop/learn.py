@@ -311,18 +311,18 @@ def _escaped(history: list[dict[str, Any]], repo: str, floor: float) -> list[tup
     return list(found.values())
 
 
-def _escape(event: dict[str, Any], by: str, read: Callable[[str, str], tuple[str, list[str]]]) -> tuple[Round, list[str], str]:
-    """A revert or follow-up as a round, with the files it changed, and why it couldn't be read or nothing."""
+def _escape(event: dict[str, Any], by: str, read: Callable[[str, str], tuple[Any, ...]]) -> tuple[Round, list[str], str, str]:
+    """A revert or follow-up as a round, with the files it changed, why it couldn't be read or nothing, and the PR that made the change."""
     what = f"reverted by commit {by}" if event["type"] == "reverted" else f"followed by the fix {by}"
-    reason, files, failed = "", [], ""
+    reason, files, change, failed = "", [], [], ""
     try:
-        reason, files = read(event["type"], by)
+        reason, files, *change = read(event["type"], by)
     except (ToolError, OSError, ValueError, KeyError) as error:
         if passes(error):  # or the sweep ends as swept, and these never count as new again
             raise
         failed = f"{by} couldn't be read, so it counts toward no key: {error}"
     told = failed or f"Reason given: {reason or 'none'}\n\nFiles it changed: {', '.join(files) or 'none'}"
-    return Round(event["type"].replace("_", " "), stamp(event["at"]), f"{event['pr']} was {what}.\n\n{told}", True), files, failed
+    return Round(event["type"].replace("_", " "), stamp(event["at"]), f"{event['pr']} was {what}.\n\n{told}", True), files, failed, next(iter(change), "") or by
 
 
 def ledger(history: list[dict[str, Any]], repo: str, own: str = "") -> dict[str, dict[str, Any]]:
@@ -477,7 +477,7 @@ def _entry(one: Round, copies: Path, clean: Callable[[str, bool], str]) -> str:
     return f"- {one.name}, {_day(one.at)}{verdict}, {copy.stat().st_size:,} bytes: `{copy}`{note}"
 
 
-def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable[[str, bool], str]], read: Callable[[Path, str, str], tuple[str, list[str]]]) -> None:
+def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable[[str, bool], str]], read: Callable[[Path, str, str], tuple[Any, ...]]) -> None:
     """Writes this repo's failed rounds of the last 90 days into the sweep's folder: each report whole, an index of those since the last sweep, one of the rest, and the PR each run counts as."""
     files = store.files(run)
     history = store.history()
@@ -503,8 +503,8 @@ def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable
         for into, wanted in ((new, True), (earlier, False)):
             if some := [_entry(one, files / COPIES / key, clean) for one in rounds if (one.at >= since) is wanted]:
                 into[key] = [f"## Run {key}, counts as PR {pr}", *some]
-    counted: set[str] = set()  # one fix that follows several PRs is one fault
-    for event, by, one, changed, failed in escapes:
+    counted: set[str] = set()  # one PR that reverts or fixes is one fault, however it was logged
+    for event, by, one, changed, failed, change in escapes:
         key, pr = event["key"], event["pr"]
         # A restarted ticket has two PRs, and each escape counts under its own.
         name = key if index.get(key, {}).get("pr", pr) == pr else f"{key}-pr-{pr.rsplit('/', 1)[-1]}"
@@ -513,11 +513,11 @@ def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable
         entry = index.setdefault(name, {"pr": pr, "new": False})
         entry["new"] = entry["new"] or one.at >= since
         keys = seen.setdefault(name, {})
-        for file in [] if by in counted else changed:
+        for file in [] if change in counted else changed:
             found = _key("escape", file)
             keys[found] = max(one.at, keys.get(found, one.at))
         if changed:
-            counted.add(by)
+            counted.add(change)
         into = new if one.at >= since else earlier
         into.setdefault(name, [f"## Run {name}, counts as PR {pr}"]).append(_entry(one, files / COPIES / name, cleaner(runs.get(key, run))))
     records = ledger(history, run.repo)

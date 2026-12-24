@@ -7,6 +7,7 @@ from typing import Any
 from .shadow import claims
 from .usage import spent_at
 from .store import stamp
+from .tools import came_in
 
 DAY = 86400
 WINDOW = 14 * DAY  # how long after its merge a revert, a fix or a reopened ticket counts against a PR
@@ -64,8 +65,7 @@ def reverts(commits: list[tuple[str, float, str]], owner_repo: str, number: str,
 
 def fixes(timeline: list[dict[str, Any]], owner_repo: str, number: str, merge_commit: str, merged_at: float, reverted: list[tuple[str, str]]) -> list[str]:
     """PRs in the same repo, merged inside the window, that mention this one or its ticket and are titled as a fix. A revert counts only as a revert."""
-    # The PR a reverting commit came in by, as a squash or a merge commit names it.
-    reverting = {n for _, message in reverted for found in re.findall(r"\A[^\n]*\(#(\d+)\)(?=\n|\Z)|\AMerge pull request #(\d+) ", message) for n in found if n}
+    reverting = {n for _, message in reverted for n in came_in(message)}
     found = []
     for item in timeline:
         issue = (item.get("source") or {}).get("issue") or {}

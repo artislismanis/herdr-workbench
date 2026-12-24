@@ -269,6 +269,11 @@ STOCK = re.compile(
 )
 
 
+def came_in(message: str) -> list[str]:
+    """The numbers of the PR a commit came in by, as a squash or a merge commit names it."""
+    return [n for found in re.findall(r"\A[^\n]*\(#(\d+)\)(?=\n|\Z)|\AMerge pull request #(\d+) ", message) for n in found if n]
+
+
 def revert_reason(message: str) -> str:
     """The revert's own words, or nothing."""
     return STOCK.sub("", message.replace("\r\n", "\n")).strip()
@@ -1424,14 +1429,15 @@ class Tools:
         found = run("git", "log", "-z", "--format=%H%x1f%ct%x1f%B", f"--since={after}", f"origin/{base}", "--", cwd=repo)
         return [(commit, float(at), message) for commit, at, message in (record.split("\x1f", 2) for record in found.split("\0") if record)]
 
-    def escape(self, repo: Path, kind: str, by: str) -> tuple[str, list[str]]:
-        """The reason a revert's commit or a fix's PR gives, and the files it changed."""
+    def escape(self, repo: Path, kind: str, by: str) -> tuple[str, list[str], str]:
+        """The reason a revert's commit or a fix's PR gives, the files it changed, and that PR's number, empty for a commit with no PR."""
         if kind == "followed_up":
             fix = run_json("gh", "pr", "view", by, "--json", "title,body,files")
-            return fix_reason(fix), [file["path"] for file in fix["files"]]
+            return fix_reason(fix), [file["path"] for file in fix["files"]], by.rsplit("/", 1)[-1]
         message = run("git", "log", "-1", "--format=%B", by, "--", cwd=repo)
         changed = run("git", "diff", "--name-only", "--no-renames", "-z", f"{by}^1", by, "--", cwd=repo)
-        return revert_reason(message), [file for file in changed.split("\0") if file]
+        numbers = came_in(message) or [str(pr["number"]) for pr in run_json("gh", "api", f"repos/{{owner}}/{{repo}}/commits/{by}/pulls", cwd=repo) if pr["merged_at"]]
+        return revert_reason(message), [file for file in changed.split("\0") if file], next(iter(numbers), "")
 
     def approve(self, url: str, body: str) -> None:
         try:

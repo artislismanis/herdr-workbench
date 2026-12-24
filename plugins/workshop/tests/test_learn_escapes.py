@@ -8,7 +8,8 @@ from unittest import mock
 from test_engine_planning import Learning
 from test_learn import DAY, NOW, Gathering, a_run, log
 
-from workshop.shell import ToolError
+from workshop.merging import required_by
+from workshop.shell import Offline, ToolError
 from workshop.tools import Tools
 
 PRS = {n: f"https://github.com/o/r/pull/{n}" for n in (1, 2)}
@@ -103,6 +104,15 @@ class Proposing(unittest.TestCase):
         self.assertEqual(self.refused(), ["it names no correction from the rounds"])
 
 
+class Waiting(unittest.TestCase):
+    def test_a_merge_waits_where_its_required_checks_read_gets_no_answer(self):
+        for said in ("HTTP 403: You have exceeded a secondary rate limit.", 'Post "https://api.github.com/graphql": Bad Gateway'):
+            engine = mock.Mock()
+            engine.tools.required_checks.side_effect = ToolError(f"gh pr failed: {said}")
+            with self.assertRaises(Offline):
+                required_by(engine, "r", PRS[1], "main")
+
+
 class Reading(unittest.TestCase):
     def test_a_revert_gives_its_own_words_and_its_files(self):
         repo = Path(tempfile.mkdtemp())
@@ -117,11 +127,17 @@ class Reading(unittest.TestCase):
         (repo / "a b.py").write_text("2\n")
         git("add", "-A")
         git("commit", "-qm", 'Revert "count" (#10)\n\nReverts o/r#9\n\nIt breaks on a blank.')
-        self.assertEqual(Tools().escape(repo, "reverted", git("rev-parse", "HEAD")), ("It breaks on a blank.", ["a b.py"]))
+        self.assertEqual(Tools().escape(repo, "reverted", git("rev-parse", "HEAD")), ("It breaks on a blank.", ["a b.py"], "10"))
+
+    def test_a_revert_commit_that_names_no_pr_asks_github_for_it(self):
+        found = [{"number": 7, "merged_at": None}, {"number": 30, "merged_at": "2026-01-02T00:00:00Z"}]
+        with mock.patch("workshop.tools.run", side_effect=["Revert the count", "a.py\0"]), mock.patch("workshop.tools.run_json", return_value=found) as asked:
+            self.assertEqual(Tools().escape(Path("."), "reverted", "c1"), ("Revert the count", ["a.py"], "30"))
+        self.assertEqual(asked.call_args.args, ("gh", "api", "repos/{owner}/{repo}/commits/c1/pulls"))
 
     def test_a_fix_gives_its_title_body_and_files(self):
         with mock.patch("workshop.tools.run_json", return_value={"title": "Fix count", "body": "Off by one.", "files": [{"path": "a.py"}]}) as asked:
-            self.assertEqual(Tools().escape(Path("."), "followed_up", FIX), ("Fix count\n\nOff by one.", ["a.py"]))
+            self.assertEqual(Tools().escape(Path("."), "followed_up", FIX), ("Fix count\n\nOff by one.", ["a.py"], "9"))
         self.assertEqual(asked.call_args.args, ("gh", "pr", "view", FIX, "--json", "title,body,files"))
 
 

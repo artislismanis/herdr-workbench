@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 OFFLINE = re.compile(r"error connecting to|no such host|connection refused|TLS handshake timeout|dial tcp.*(i/o timeout|connection timed out)")  # before the request leaves, so a retry can't post twice
 RATE_LIMIT = re.compile(r"API rate limit (already )?exceeded")  # the hourly limit, not the secondary one
 # What GitHub or the network gets over by itself, once the request has left. A post may have landed, so `run` retries none of these.
-PASSING = re.compile(r"HTTP 5\d\d|secondary rate limit|connection reset by peer|unexpected EOF|i/o timeout|Something went wrong while executing")
+PASSING = re.compile(r"(?:Get|Post) \"https?:|HTTP 5\d\d|secondary rate limit|connection reset by peer|unexpected EOF|i/o timeout|Something went wrong while executing")
 UNCHANGED = re.compile(r"^gh: .*\bHTTP 304\b", re.MULTILINE)
 METER: Any = None  # holds calls and counts their points, set by features/github_limit.py
 CALLER = "command"  # who the points of the next call go to
