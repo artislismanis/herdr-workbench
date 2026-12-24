@@ -41,6 +41,16 @@ class Verdicts(test_land.Lands):
         self.assertEqual(self.kind(), "leave")
         self.assertEqual(self.kind(), "leave", "and the tick after it says the same")
 
+    def test_a_pr_left_to_the_person_stays_so_when_this_tick_merges_another(self):
+        self.other("DE-2", pr=TOP)
+        against = self.tools.against_base
+        self.tools.against_base = lambda url, head: against(url, head) | ({"files": [".github/workflows/ci.yml"]} if url == TOP else {})
+        self.tip = RUNNING
+        left = self.saved()[TOP]
+        self.assertEqual((left["kind"], self.merged), ("leave", []))
+        self.tip = GREEN
+        self.assertEqual((self.saved()[TOP], self.merged), (left, [(URL, "a1")]))
+
     def test_a_pr_github_cannot_be_asked_about_is_a_wait(self):
         def offline(url):
             raise Offline("offline")

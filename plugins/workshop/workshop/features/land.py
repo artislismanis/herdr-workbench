@@ -120,6 +120,7 @@ def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
     """At most one new merge in each repo. GitHub is read only for runs that pass on local state."""
     engine.tools.cool()
     tried, cancelled, saved = engine.store.read(LANDING), engine.store.read(CANCELLED), engine.store.all()
+    before = engine.store.read(VERDICTS).get("prs", {})
     for name in cfg["repos"]:
         if not allowed(cfg, name, "merge"):
             continue
@@ -143,4 +144,6 @@ def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
         for run in runs:  # those the tick didn't get to
             if run.pr not in waiting:
                 engine.holds[run.pr] = "another merge in this repo goes first"
-                judge(engine, [run.pr], "wait", engine.holds[run.pr])
+                last = before.get(run.pr, {})
+                kind, why = (last["kind"], last["why"]) if last.get("kind") in ("leave", "refuse") else ("wait", engine.holds[run.pr])
+                judge(engine, [run.pr], kind, why)
