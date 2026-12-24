@@ -2,6 +2,7 @@
 import isolation  # noqa: F401
 import contextlib
 import io
+import itertools
 import json
 import os
 import shutil
@@ -114,7 +115,8 @@ class Lead(unittest.TestCase):
     def test_the_check_on_the_text_gives_up_only_what_the_stand_in_sees(self):
         for command, final in (
             ("gh issue edit $n --add-label size-s", False), ('gh issue create --label "$L"', False), ("gh issue edit 5 $F", False), ("echo x | xargs gh issue edit 5 --add-label", False),
-            ("/usr/bin/gh issue edit $n --add-label size-s", True), ('"$HOME/bin/gh" issue edit $n', True), ("gh issue edit $n --add-label ai", True), ("gh label edit x --name ai", True),
+            ("/usr/bin/gh issue edit $n --add-label size-s", True), ('"$HOME/bin/gh" issue edit $n', True),
+            ('gh.exe issue edit 5 --add-label "$L"', True), ('GH.EXE pr create -l "$L"', True), ("gh issue edit $n --add-label ai", True), ("gh label edit x --name ai", True),
         ):
             with self.subTest(command=command):
                 self.assertTrue(adds_label(command, {"ai"}))
@@ -142,9 +144,11 @@ class Lead(unittest.TestCase):
             "label edit queued --name ai", "label clone o/r", "api repos/o/r/issues/5/labels -f labels[]=x", "api -X POST repos/o/r/labels", "api graphql -f query=addLabelsToLabelable",
             "issue edit 5 --milestone -t --add-label ai", "issue edit 5 --title --body --add-label ai", "issue create --body -t -l ai", "issue edit 5 -m -t --add-label ai", "pr create -a -b --label ai", "issue create -w=t --label ai", "pr create -d=F -l ai",
             "issue --help edit 5 --help=false --add-label ai", "--help pr edit 5 --help=false --add-label ai", "--help api repos/o/r/issues/5/labels --help=false -f labels[]=x", "label --help edit queued --help=false --name ai",
+            "pr -dl create ai -t t", "pr -dt create -b --label ai --body x", "issue -wl create ai -t t", "issue -w -l create ai -t t",
+            "issue create -t --remove-label --label=ai", "issue create -t --remove-label -lai", "issue create --title ai",
         )
         allowed = (
-            "issue edit 5 --remove-label ai", "issue list --label ai", "issue list -l ai", "pr list --label=ai", "issue edit 5 --add-label size-s,risk-low", "issue view ai", "search issues --label ai", "api repos/o/r/labels", "label create ai",
+            "issue edit 5 --remove-label ai", "issue edit 5 --remove-label=ai", "issue list --label ai", "issue list -l ai", "pr list --label=ai", "issue edit 5 --add-label size-s,risk-low", "issue view ai", "search issues --label ai", "api repos/o/r/labels", "label create ai",
         )
         for words in refused:
             with self.subTest(words=words):
@@ -156,7 +160,27 @@ class Lead(unittest.TestCase):
         for flag in ("--title", "-t", "--body", "-b", "-wt"):
             with self.subTest(flag=flag):
                 self.assertFalse(judged(["issue", "create", flag, "--add-label ai", "-l", "bug"], {"ai"}))
-                self.assertFalse(judged(["issue", "create", flag, "-lai"], {"ai"}))
+                self.assertTrue(judged(["issue", "create", flag, "-lai"], {"ai"}))  # no order is read, so this counts
+
+    def test_no_order_of_the_words_gets_through(self):
+        from workshop.label_check import refused
+
+        for words in (
+            ("pr", "create", "-dl", "ai", "-t"), ("issue", "edit", "--add-label", "ai", "--title", "5"), ("issue", "new", "--label=bug,AI", "-R", "o/r", "-w"),
+            ("pr", "create", "-wlai", "--help", "--body", "x"), ("label", "edit", "--name", "ai", "--help"), ("api", "repos/o/r/labels", "-f", "x", "--help"),
+        ):
+            with self.subTest(words=words):
+                self.assertEqual([order for order in itertools.permutations(words) if not refused(list(order), {"ai"})], [])
+
+    def test_with_no_labels_to_go_by_any_label_flag_counts(self):
+        from workshop.label_check import refused
+
+        for words in ("issue create --label bug", "issue edit 5 --add-label=bug", "pr create -l bug", "pr create -dlbug", "issue -l create bug"):
+            with self.subTest(words=words):
+                self.assertTrue(refused(words.split(), None))
+        for words in ("issue edit 5 --remove-label bug", "issue edit 5 --title bug", "issue list --label bug"):
+            with self.subTest(words=words):
+                self.assertFalse(refused(words.split(), None))
 
     def test_any_other_call_is_the_same_call(self):
         done = self.shell("gh pr view '9 9' ''", stdin="in\n", CODE="3")

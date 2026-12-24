@@ -42,11 +42,23 @@ That `gh` reads the words after the shell fills in each variable. It refuses:
 - `gh label edit` and `gh label clone`, as a new name can turn another label into this one.
 - A write through `gh api` that mentions a label.
 
-To tell a flag from the value of a flag, it keeps a list in `label_check.py`. Add each new `gh` flag that takes a value to that list. A missing one lets a value such as `-t` pass for a flag.
-
 Each other call goes to your own `gh` as it is. `workshop` steps past this check, so `workshop queue` still adds the label.
 
 The check on the text refuses those four uses too, where it can read them. It reads the text alone, so it can refuse a harmless command. One such command lists tickets by that label and says `edit`.
+
+### The check on the words ignores word order
+
+`gh` lets a flag before `create` take a word from after it. So the check reads no order. It looks anywhere for `issue` or `pr` plus `create`, `new` or `edit`.
+
+Any word there can then count as the label. The one after `--remove-label` is spared. With the default label `ai`, that refuses harmless commands such as these:
+
+- `--title ai`, `--title -lai` or `--title --add-label=ai`.
+- A body with a line or a comma part that is only `ai`.
+- A body such as `x=ai`, where `ai` is all that follows the `=`.
+- A body such as `- email ai`, which starts with `-` and has `l` before `ai`.
+- A list by that label, as in `gh issue list -l ai --search edit`.
+
+Give such a body with `--body-file`.
 
 ### The check on the text starts stricter
 
@@ -56,7 +68,7 @@ When a session starts, a hook writes lines for the shell. The shell runs them be
 
 The check eases from then on. So the first command after a start, resume or compaction meets the stricter check. If it is refused, run a plain command and try again.
 
-A command that names `gh` by its path always meets the stricter check. So does a tab where setup failed. Close it and open the Lead tab again.
+A command that names `gh` by its path or as `gh.exe` always meets the stricter check. So does a tab where setup failed. Close it and open the Lead tab again.
 
 ### The rules for a merge without you
 
@@ -103,9 +115,10 @@ The settings of the Lead tab refuse the merge commands of `gh`. They refuse the 
 
 The check on the words `gh` gets stops mistakes, not someone who goes round it. These get past it:
 
-- `gh` by its path, or a changed `PATH`. `sudo` or a login file can replace it. The check on the text still refuses a label it can read.
+- `gh` by its path, `gh.exe` or a changed `PATH`. `sudo` or a login file can replace it. The check on the text still refuses a label it can read.
 - An alias or an extension, as `gh` expands or runs it after the check.
 - A file that `gh api` reads, such as through `--input`. The check reads no file.
+- `-l "$L"` on a create, where `L` is `--remove-label=x,ai`.
 - A command sent to another pane, or to another program that has its own `PATH`.
 
 The check on the text doesn't see a `!` command you type in the tab. The check on the words can refuse one.

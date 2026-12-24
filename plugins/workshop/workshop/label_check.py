@@ -17,63 +17,41 @@ from .pipeline import ID, config, state_root
 STAND_INS = Path(__file__).resolve().parents[1] / "lead-bin"
 REFUSED = "Refused: queue a ticket with `workshop queue <repo>/<key>`, which holds it to the settings of the repo."
 API_WRITES = re.compile(r"\bapi\b.*(?:\s-[a-z]*[fx]|--(?:raw-)?field|--input|--method|graphql)", re.S)
-VALUED = "abBFHmpRrTt"  # the short flags of a create or an edit that take a value, `-l` aside
-# The long ones, `--label` and `--add-label` aside: features/without_me.md.
-VALUED_LONG = frozenset(
-    "--add-assignee --add-blocked-by --add-blocking --add-project --add-reviewer --add-sub-issue --assignee --attach --base --blocked-by --blocking --body --body-file --head --milestone "
-    "--parent --project --recover --remove-assignee --remove-blocked-by --remove-blocking --remove-label --remove-project --remove-reviewer --remove-sub-issue --repo --reviewer --template --title --type".split()
-)
 
 
 def labels_in(cfg: Mapping[str, Any]) -> set[str]:
     return {str(entry.get("label", repo.get("label", "ai"))).lower() for repo in cfg.get("repos", {}).values() for entry in repo.get("sources", [repo])}
 
 
-def _command(words: list[str]) -> tuple[str, str]:
-    """The two words that name the command. As in `gh`, `--flag` or `-f` on its own takes the next word, `--help` aside."""
-    found: list[str] = []
-    rest = iter(words)
-    for word in rest:
-        if word and not word.startswith("-"):
-            found.append(word)
-        elif word != "--help" and "=" not in word and (word.startswith("--") or len(word) == 2):
-            next(rest, None)
-    first, second = (*found, "", "")[:2]
-    return first, second
+def _values(word: str) -> Iterator[str]:
+    """All that a word could give a label flag as its value."""
+    yield word
+    yield word.partition("=")[2]
+    if word.startswith("-") and not word.startswith("--"):
+        yield from (word[at:] for at, letter in enumerate(word, 1) if letter == "l")
 
 
-def _added(words: list[str]) -> Iterator[str]:
-    """Each value of a `--label` or `--add-label` flag, in any of its forms. The value of another flag is no flag, whatever it holds."""
-    rest = iter(words)
-    for word in rest:
-        flag, equals, value = word.partition("=")
-        if flag in ("--label", "--add-label"):
-            yield value if equals else next(rest, "")
-        elif word in VALUED_LONG:
-            next(rest, None)
-        elif word.startswith("-") and not word.startswith("--"):
-            for at, letter in enumerate(word[1:], 2):
-                if letter == "l":
-                    yield word[at:].removeprefix("=") if word[at:] else next(rest, "")
-                    break
-                if letter in VALUED and not word[at:]:
-                    next(rest, None)
-                if letter in VALUED or letter == "=":  # `-w=t` is one flag and its value
-                    break
+def _removed(before: str, word: str) -> bool:
+    """Whether a word is the label that `--remove-label` takes off."""
+    return word.startswith("--remove-label=") or before == "--remove-label" and not word.startswith("-")
+
+
+def _label_flag(word: str) -> bool:
+    return word.partition("=")[0] in ("--label", "--add-label") or word.startswith("-") and not word.startswith("--") and "l" in word
 
 
 def refused(words: list[str], labels: set[str] | None) -> bool:
-    """Whether `gh` with these words could put a delivery label on a ticket or PR. With no labels to go by, any label counts."""
-    noun, verb = _command(words)
-    if noun == "api":
-        text = f"api {' '.join(words)}".lower()
-        return "label" in text and bool(API_WRITES.search(text))
-    if noun == "label":
-        return verb in ("edit", "clone")
-    if noun not in ("issue", "pr") or verb not in ("create", "new", "edit"):
+    """Whether `gh` with these words could put a delivery label on a ticket or PR. It reads no order, as `gh` can give a flag a word from past the command words. With no labels to go by, any label flag counts."""
+    held = set(words)
+    text = f"api {' '.join(words)}".lower()
+    if "api" in held and "label" in text and API_WRITES.search(text) or "label" in held and held & {"edit", "clone"}:
+        return True
+    if not (held & {"issue", "pr"} and held & {"create", "new", "edit"}):
         return False
-    added = {name.strip().lower() for value in _added(words) for row in csv.reader(value.splitlines()) for name in row}  # gh reads a list as CSV
-    return bool(added if labels is None else added & labels)
+    if labels is None:
+        return any(map(_label_flag, words))
+    values = (value for before, word in zip(["", *words], words) if not _removed(before, word) for value in _values(word))
+    return any(name.strip().lower() in labels for value in values for row in csv.reader(value.splitlines()) for name in row)  # gh reads a list as CSV
 
 
 def past(path: str) -> str:
