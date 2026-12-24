@@ -23,6 +23,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop import settle, stopcards, workstreams  # noqa: E402
 from workshop.boardview import moved_at  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
+from workshop.engine_base import TICKET_CLOSED  # noqa: E402
 from workshop.features import asks  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -676,6 +677,12 @@ class Listed(unittest.TestCase):
         self.pr(state="merged", move="done", url="https://github.com/o/r/pull/8")
         self.store.write("follow-ups.json", {"drafts": [{"number": 1, "state": "waiting", "repo": "r", "key": "1", "title": "t", "problem": "p", "fix": "f"}]})
         self.assertEqual([one["holds"] for one in self.listed()], [[], []])
+
+    def test_a_named_ticket_that_was_closed_holds_nothing(self):
+        self.save("1", status="done", landed="dropped", reason=TICKET_CLOSED)
+        (self.tmp / "card.md").write_text(CARD + "Holds up: r/1\n", encoding="utf-8")
+        self.run_main("ask", str(self.tmp / "card.md"))
+        self.assertEqual(self.only()["holds"], [])
 
     def test_a_loop_of_waits_ends_with_each_ticket_once(self):
         self.stop("1", below="2")

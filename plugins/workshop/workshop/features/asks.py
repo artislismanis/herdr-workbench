@@ -16,7 +16,7 @@ from ..backlog import SNAPSHOT
 from ..boardview import APPLY, DONE_HOURS, YOUR_MOVE, Standing, ago, doing, heading, moved_at, name, rank
 from ..card import parse
 from ..engine import Engine, Park
-from ..engine_base import DROPPED, LANDED, MERGES, MERGING, listed_prs
+from ..engine_base import DROPPED, LANDED, MERGES, MERGING, TICKET_CLOSED, listed_prs
 from ..events import NAME, NUMBER, Event, Field
 from ..finishing import here
 from ..launch import repo_of
@@ -206,7 +206,7 @@ def count_held(engine: Engine, cfg: dict[str, Any], found: list[Found]) -> None:
     delivered = {run.pr: f"{run.repo}/{run.ticket}" for run in runs if run.pr and not run.on_a_pr}
     tickets = {name(run): delivered.get(run.pr if run.on_a_pr else "", f"{run.repo}/{run.ticket}") for run in runs}
     ended = {p["url"] for p in read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", []) if p.get("state") in ("merged", "closed")} | set(read_state(engine.store, LANDED))
-    gone = {tickets[name(run)] for run in runs if not run.preparing and (run.pr in ended or not run.on_a_pr and (run.landed or run.merged_by))}
+    gone = {tickets[name(run)] for run in runs if not run.preparing and (run.pr in ended or not run.on_a_pr and (run.landed in ("merged", "closed") or run.merged_by or run.reason == TICKET_CLOSED))}
     repos = set(cfg.get("repos", {})) | {run.repo for run in runs}
     after = workstreams.after(engine.store)
     for one in found:

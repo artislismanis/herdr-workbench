@@ -18,7 +18,7 @@ A decision holds up these:
 - Each later part of its split design that has no run yet
 - For a question from the Lead, the tickets it names and those that wait on them
 
-A ticket whose PR has merged or closed does not count. A drafted follow-up ticket holds up nothing.
+A ticket whose PR has merged or closed does not count. Nor does one whose run workshop dropped because someone closed the ticket. A drafted follow-up ticket holds up nothing.
 
 A number stays while its decision waits. A new stop gets a new number, and so does a push to a listed PR. Numbers run to 999, then start at 1 again.
 
