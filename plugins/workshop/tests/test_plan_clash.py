@@ -235,9 +235,10 @@ class Wait(Clashes):
     def test_a_run_saved_before_this_check_goes_on(self):
         self.ends(self.begin("DE-1"), plan())
         run = self.begin("DE-2")
-        saved = json.loads(self.engine.store.path("repo", "DE-2").read_text(encoding="utf-8"))
+        path = self.engine.store.path("repo", "DE-2")
+        saved = json.loads(path.read_text(encoding="utf-8"))
         del saved["plan_clash"]
-        run = run_from(json.dumps(saved))
+        run = run_from(json.dumps(saved), path)
         run.folder = str(self.engine.store.files(run))
         self.assertEqual(self.ends(run, plan(block())).current["id"], "implement")
 
