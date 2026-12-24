@@ -778,7 +778,7 @@ class Standing:
     def settle(self, run: Run, hours: float) -> None:
         ref, key = (run.repo, run.key), f"{run.repo}/{run.key}"
         if key in self.hold.settled:
-            if run.status == "running" or (run.merged_by and not run.landed) or self.stopped_anew(run, self.hold.settled[key]):
+            if run.status == "running" or (run.merged_by and not run.outcome) or self.stopped_anew(run, self.hold.settled[key]):
                 self.lapsed.add(key)
             else:
                 self.settled[ref] = self.hold.settled[key]

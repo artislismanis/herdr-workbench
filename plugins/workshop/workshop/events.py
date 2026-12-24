@@ -2,6 +2,7 @@
 
 from collections.abc import Collection
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from . import features
 
@@ -39,6 +40,7 @@ REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
 STEP = Field("the step's id", mark=ID)
 TICKET = Field("the ticket's key", mark=ID)
+ENDED = {"outcome": Field("how the run ended, on the event that ended it: `merged`, `released`, `dropped`, `reviewed`, `swept` or `analysed`", "2026-12-24", mark=NAME, sent_as="run_outcome")}  # `outcome` on a `finding` is another thing
 MOVE = {name: Field(meaning, "2026-12-17", mark) for name, mark, meaning in (("below", ID, "the key of the layer it sat on"), ("was", ID, "the commit of that layer it sat on"), ("now", ID, "the commit it moved, or tried to move, onto"), ("merged", NUMBER, "whether that layer had merged"))}
 ONTO = Field("the branch it moved onto, or tried to", mark=ID)
 PROPOSAL = Field("the proposal's number in its run, from 1", mark=NUMBER)
@@ -46,7 +48,7 @@ PROPOSAL = Field("the proposal's number in its run, from 1", mark=NUMBER)
 EVENTS = {
     "adrs_written": Event("2026-12-16", "Workshop committed the glossary entries and ADRs a ticket's design talk agreed, before its builder started.", {"paths": Field("the files written")}),
     "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
-    "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane", mark=NAME)}),
+    "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the ticket or the lead agent.", optional={"where": Field("`pane` when you answered in the agent's pane", mark=NAME), **ENDED}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL", mark=ID), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
     "auto_approved": Event(
@@ -115,7 +117,7 @@ EVENTS = {
     "decision_kept": Event("2026-11-22", "You kept an answer as a standing decision for the repo, or a sweep wrote or removed one you agreed."),
     "deployed": Event("2026-11-01", "A merged PR was first seen in an environment.", {"environment": Field("`preprod` or `prod`", mark=NAME)}),
     "discarded": Event("2026-12-01", "A read-only step changed files that were clean before it, so workshop put them back and took its report.", {"step": STEP, "paths": Field("the files put back or removed")}),
-    "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}),
+    "dropped": Event("2026-10-31", "A stopped run was ended without finishing.", {"reason": REASON}, ENDED),
     "files_outside_plan": Event("2026-12-17", "A split part's PR was opened, with how many of the files its branch changes are outside the files its design talk gave it, as `OWNS:` lines.", {"outside": Field("the count, 0 where all are inside", mark=NUMBER)}),
     "finding": Event(
         "2026-12-13",
@@ -134,7 +136,7 @@ EVENTS = {
         "2026-10-31",
         "A run delivered its PR, or an analysis run posted its report.",
         {"pr": Field("the PR's URL, empty for an analysis run", mark=ID)},
-        {"head": Field("the commit handed over, empty on a run on a PR", "2026-12-01", mark=ID), "fork": Field("the commit it branched from, empty on a run on a PR", "2026-12-01", mark=ID), "pipeline": Field("the pipeline's name, such as `ticket` or `analysis`", "2026-12-19", mark=NAME)},
+        {"head": Field("the commit handed over, empty on a run on a PR", "2026-12-01", mark=ID), "fork": Field("the commit it branched from, empty on a run on a PR", "2026-12-01", mark=ID), "pipeline": Field("the pipeline's name, such as `ticket` or `analysis`", "2026-12-19", mark=NAME), **ENDED},
     ),
     "follow_up_filed": Event("2026-12-02", "A follow-up ticket was filed for work the person left out of the run, or for a finding the person picked.", {"ticket": Field("the key of the new ticket", mark=ID, sent_as="other_ticket")}),
     "followed_up": Event("2026-12-01", "A fix was merged within 14 days of a PR it mentions, or whose GitHub ticket it mentions.", {"pr": Field("the PR followed", mark=ID), "fix": Field("the fixing PR's URL", mark=ID)}),
@@ -149,10 +151,10 @@ EVENTS = {
     ),
     "kept_notice": Event("2026-12-22", "You got the notice that a worktree stays.", {"reason": REASON}),
     "kept_worktree": Event("2026-11-01", "A finished run's worktree couldn't be removed, or holds work, so it stays.", {"reason": REASON}),
-    "landed": Event("2026-10-31", "A run's PR closed, or merged with nothing left to follow: a delivery to environments waits until prod.", {"state": Field("`merged` or `closed`", mark=NAME)}),
+    "landed": Event("2026-10-31", "A run's PR closed, or merged with nothing left to follow: a delivery to environments waits until prod.", {"state": Field("`merged` or `closed`", mark=NAME)}, ENDED),
     "files_held": Event("2026-12-21", "A run waits for another with the same part. That is a run labelled priority. A run that ended `tasks` with no talk also waits for a building run, or one that listed the part first. Past `implement`, a run has the parts its branch changes, and before that the parts in its plan. A part on `never_holds` holds nothing, and nor does a run stopped for the person for an hour. A run that names a class or dict doesn't wait for one that only adds to it. The wait ends when that PR merges or opens, or nothing shared holds.", {"reason": REASON}),
     "independent_review": Event("2026-12-20", "A fresh review of a delivery's draft PR started, which reads its ticket and diff alone.", {"delivery": Field("the key of the run that built the PR", mark=ID), "pr": Field("the PR's URL", mark=ID)}),
-    "independent_verdict": Event("2026-12-20", "An independent review ended. A clean one was offered for merge at the commit it read.", {"verdict": Field("`PASS` or `CHANGES_NEEDED`", mark=NAME), "blocking": Field("the ids of its blocking findings", mark=ID), "head": Field("the commit it read", mark=ID)}, {"delivery": Field("the key of the run a second check read", "2026-12-23", mark=ID)}),
+    "independent_verdict": Event("2026-12-20", "An independent review ended. A clean one was offered for merge at the commit it read.", {"verdict": Field("`PASS` or `CHANGES_NEEDED`", mark=NAME), "blocking": Field("the ids of its blocking findings", mark=ID), "head": Field("the commit it read", mark=ID)}, {"delivery": Field("the key of the run a second check read", "2026-12-23", mark=ID), **ENDED}),
     "independent_reply": Event("2026-12-20", "A reply run started on a PR, as its independent review found something blocking. Its brief has every finding of that review.", {"pr": Field("the PR's URL", mark=ID), "findings": Field("the ids of the blocking findings", mark=ID)}),
     "later": Event("2026-11-23", "A step asked to run again after a wait.", {"step": STEP, "until": Field("when it runs again, in seconds since 1970", mark=NUMBER)}),
     "lead_acted": Event("2026-12-20", "The lead did a chore that `[lead] act` hands it.", {"act": Field("`fix`, `merge` or `resume`", mark=NAME)}, {"pr": Field("the PR's URL, for a conflict fix or a merge", mark=ID), "step": Field("the step it ran again, for a resume or a fix at the review cap", mark=ID)}),
@@ -193,13 +195,13 @@ EVENTS = {
     "unanswered": Event("2026-12-17", "herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
     "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13", mark=NUMBER), "step": Field("the step, where it has a trial", "2026-12-22", mark=ID)}),
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
-    "posted": Event("2026-11-01", "A review was posted to its PR."),
+    "posted": Event("2026-11-01", "A review was posted to its PR.", optional=ENDED),
     "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
     "premise_checked": Event("2026-12-13", "A diagnostic run after two fixes failed on one premise was checked, before any third fix.", {"step": STEP, "supported": Field("whether the fix went ahead", mark=NUMBER), "reason": Field("why, from the judge or workshop's own check")}),
     "premise_compared": Event("2026-12-13", "The premises of a step's last two failed fixes were compared.", {"step": STEP, "same": Field("whether they match, so a diagnostic comes first", mark=NUMBER)}),
     "placed": Event("2026-12-19", "You approved an analysis report, which settled where it goes.", {"places": Field("the places, one text each, empty for the ticket alone"), "changed": Field("true where your go named other places than the report proposed", mark=NUMBER)}),
     "published": Event("2026-12-19", "A publisher posted an approved analysis report to a place you confirmed.", {"place": Field("the place as confirmed, `<publisher>: <where>`"), "publisher": Field("the publisher's name", mark=NAME), "link": Field("the link it gave back")}),
-    "prepared": Event("2026-11-01", "A talk to prepare a ticket ended."),
+    "prepared": Event("2026-11-01", "A talk to prepare a ticket ended.", optional=ENDED),
     "pushed": Event(
         "2026-10-31",
         "Workshop pushed fixes to a run's PR. A CI or conflict fix has the three fields.",
@@ -242,7 +244,7 @@ EVENTS = {
     "ready": Event("2026-10-31", "You marked a draft PR ready for review."),
     "rejected": Event("2026-10-31", "You said no at a gate.", {"note": NOTE}),
     "released": Event("2026-12-13", "The run that got a ticket quarantined was dropped by you or finished, so the quarantine was lifted.", {"reason": REASON}),
-    "replied": Event("2026-11-01", "Your replies went out to a PR's comments.", {"replies": Field("how many have gone out", mark=NUMBER)}),
+    "replied": Event("2026-11-01", "Your replies went out to a PR's comments.", {"replies": Field("how many have gone out", mark=NUMBER)}, ENDED),
     "report_failed": Event("2026-10-31", "A comment couldn't be posted on the ticket or PR.", {"reason": REASON}),
     "rerequest_failed": Event("2026-11-01", "Asking for another review after your replies failed.", {"reason": REASON}),
     "rerequested": Event("2026-11-01", "Those who asked for changes were asked to review again, after your replies, or on your go along with those a push cost an approval."),
@@ -347,7 +349,7 @@ EVENTS = {
         {"verdict": Field("how it ended, which may be empty", mark=NAME), "usage": Field("the usage limits as they stood, by window", mark=NUMBER), "pr": Field("the PR's URL, from the step that opens it", mark=ID), "peak_context": Field("the largest `peak_context` of an agent step's rounds, on `done`", "2026-12-16", mark=NUMBER), "arm": Field("`main` or `trial`, on a step with a trial", "2026-12-22", safe=True, mark=NAME), "model": Field("the model that arm was set to, empty for Claude Code's own", "2026-12-22", safe=True, mark=NAME, sent_as="arm_model"), "share": Field("the percentage of runs the trial takes", "2026-12-22", safe=True, mark=NUMBER), "together": Field("true on `done` of a review, where `security` reads before anything goes back", "2026-12-23", mark=NUMBER)},
     ),
     "suite_hung": Event("2026-12-22", "`workshop suite` stopped a command that made no progress or ran past its total limit, and freed the line for full test suites.", {"command": Field("the program's name, or `qa`, without its arguments"), "held": Field("the seconds it had the line", mark=NUMBER)}, {"why": Field("`idle` for no progress, or `limit` for the total limit", "2026-12-23", mark=NAME)}),
-    "swept": Event("2026-11-01", "A scheduled look at a repo ended."),
+    "swept": Event("2026-11-01", "A scheduled look at a repo ended.", optional=ENDED),
     "thread_held": Event("2026-12-04", "The watch stopped answering one thread on a PR.", {"thread": Field("`pr` for the PR's own comments, else the id of the thread's first comment", mark=ID), "reason": Field("`three tries` or `needs you`")}),
     "tidied": Event("2026-11-01", "A finished run's worktree and workspace were removed.", {"path": Field("the worktree that went", "2026-12-23")}),
     "unparked": Event("2026-12-01", "A run parked on a prompt in its agent's pane went on by itself, as the agent had since finished its step.", {"step": STEP, "reason": Field("why it had parked")}),
@@ -375,6 +377,18 @@ def check(kind: str, given: Collection[str]) -> None:
         raise Refused(f"{kind!r} isn't an event: add it to a file in workshop/features/")
     if missing := [name for name in known[kind].required if name not in given]:
         raise Refused(f"a {kind} event needs {', '.join(missing)}: see `workshop events`")
+
+
+def ended_as(event: dict[str, Any]) -> str:
+    """The outcome of the run this event ended, or nothing. A line from before the field is read by its shape, and so is a `dropped` after the merge."""
+    kind = event["type"]
+    if kind not in EVENTS or "outcome" not in EVENTS[kind].optional:  # a `finding` always has one, of its own
+        return ""
+    if kind == "landed":
+        shape = "dropped" if event.get("state") == "closed" else "merged"
+    else:
+        shape = "analysed" if kind == "finished" and event.get("pipeline") == "analysis" else kind if kind in ("dropped", "swept") else ""
+    return str(event.get("outcome") or shape)
 
 
 def _table(rows: list[tuple[str, Field, str]]) -> list[str]:

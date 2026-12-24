@@ -44,8 +44,8 @@ class Landing:
                 self._merged(run, pr)
                 return run
             if pr["state"] != "OPEN":
-                run.landed = pr["state"].lower()
-                self.store.event(run, "landed", state=run.landed)
+                state = pr["state"].lower()
+                self.store.event(run, "landed", state=state, **run.conclude(state))
             if pr["state"] != "CLOSED":
                 # A draft is still self-review, so the ticket stays in progress until the PR opens.
                 self._move(run, "merged" if pr["state"] == "MERGED" else "working" if pr["isDraft"] else "approved" if pr["reviewDecision"] == "APPROVED" else "review")
@@ -64,8 +64,7 @@ class Landing:
             self.store.event(run, "check_failed", reason=str(failed))
             return run
         if state != "OPEN":
-            run.landed = state.lower()
-            self.store.event(run, "landed", state=run.landed)
+            self.store.event(run, "landed", state=state.lower(), **run.conclude(state.lower()))
             self.save(run)
         return run
 
@@ -87,10 +86,10 @@ class Landing:
             self._end_wait(run)
             if left := self._count_unpushed(run):
                 self.tools.notify(f"Workshop: {run.key} {how}", f"{run.pr} {left}")
-            run.status, run.landed, run.reason, run.phase = "done", how, "", ""
+            run.reason, run.phase = "", ""
             self._end_github_wait(run)
             run.blocked_at, run.command_pid, run.preflighting = 0.0, 0, False
-            self.store.event(run, "landed", state=how)
+            self.store.event(run, "landed", state=how, **run.conclude(how))
             self.save(run)
             self._release(run)
         except STOPS as failed:
@@ -207,7 +206,8 @@ class Landing:
         if any(s["id"] == "after-merge" for s in run.pipeline["steps"]) or not AFTER_MERGE.search(pr.get("body", "")):
             return False
         run.pipeline["steps"].append(dict(AFTER_MERGE_STEP))
-        run.step, run.status, run.phase, run.landed = len(run.pipeline["steps"]) - 1, "running", "", ""
+        run.step, run.status, run.phase = len(run.pipeline["steps"]) - 1, "running", ""
+        run.reopen()
         self.store.event(run, "after_merge")
         self.save(run)
         return True
@@ -243,7 +243,8 @@ class Landing:
         livecheck.write_config(where, check["repo"], cfg["repos"][check["repo"]], livecheck.overlay_of(check["overlay"]), cfg.get("github"))
         (where / "check.json").write_text(json.dumps({**check, "by_hand": by_hand, "commit": commit, "installed": livecheck.installed_commit()}), encoding="utf-8")
         run.pipeline["steps"].append(dict(LIVE_CHECK_STEP))
-        run.step, run.status, run.phase, run.landed = len(run.pipeline["steps"]) - 1, "running", "", ""
+        run.step, run.status, run.phase = len(run.pipeline["steps"]) - 1, "running", ""
+        run.reopen()
         self.store.event(run, "live_check", scratch=check["repo"], recipe=check["recipe"], budget=check["budget"])
         self.save(run)
         return None
@@ -338,8 +339,7 @@ class Landing:
         self.save(run)
 
     def _landed(self, run: Run) -> None:
-        run.status, run.landed = "done", "merged"
-        self.store.event(run, "landed", state=run.landed)
+        self.store.event(run, "landed", state="merged", **run.conclude("merged"))
         self._move(run, "merged")
         self.save(run)
 
