@@ -1239,7 +1239,7 @@ class Cli(unittest.TestCase):
             with self.subTest(text=text), mock.patch.object(cli.Tools, "open_lead") as opened:
                 self.config.write_text(text, encoding="utf-8")
                 self.assertEqual(self.run_main("lead"), (0, ""))
-                opened.assert_called_once_with(cli.state_root() / "lead", [], [], name, "", fresh=False)
+                opened.assert_called_once_with(cli.state_root() / "lead", [], [], name, "", fresh=False, remote_control=False)
 
     def test_lead_fresh_asks_for_a_fresh_chat_and_another_word_is_refused(self):
         self.config.write_text("[repos]\n", encoding="utf-8")
