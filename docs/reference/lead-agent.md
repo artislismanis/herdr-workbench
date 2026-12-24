@@ -13,7 +13,7 @@ Otherwise the question stays with you, and the detail on the board shows what th
 
 ### Clashes between two plans
 
-The lead agent also weighs [two plans that set opposite rules](../../plugins/workshop/workshop/features/plan_clash.md), before either is built. It picks a rule at low or medium risk, and you get the rest. Here it can pick from its own judgement. It answers every other question from the standing decisions and the repo's guidance alone. These looks are paid from `daily_usd`.
+The lead agent also weighs [two plans that set opposite rules](../../plugins/workshop/workshop/features/plan_clash.md), before the waiting run builds. It picks a rule at low or medium risk, and you get the rest. Here it can pick from its own judgement. It answers every other question from the standing decisions and the repo's guidance alone. These looks are paid from `daily_usd`.
 
 ### What it keeps, and what it proposes
 

@@ -232,6 +232,8 @@ def carry_on(engine: Any, run: Run) -> bool:
         engine.save(run)
     if state["open"]:
         state.pop("told", None)
+        for clash in state["open"]:
+            clash["merged"] = merged(live[clash["ticket"]])
         ask(engine, run, card(run, state["open"]))
         return True
     if owed := [(ticket, one) for ticket, one in state.get("settled", {}).items() if one.pop("owed", False)]:
@@ -306,7 +308,7 @@ def card(run: Run, clashes: list[dict[str, Any]]) -> str:
             "Why now: Their plans set opposite rules for one behaviour, and neither may build the wrong one.",
             f"Why now: The risk is {rule['risk']}. {short(clash['why'])}",
             f"Why now: {one_line(rule['yours'])}.",
-            f"Option 1: {run.key} holds: {short(clash['ours'])}. You then tell {other}, with `workshop note`.",
+            f"Option 1: {run.key} holds: {short(clash['ours'])}. {f'{other} has merged, so it needs a new ticket' if clash.get('merged') else f'You then tell {other}, with `workshop note`'}.",
             f"Option 2: {other} holds: {short(clash['theirs'])}. The plan of {run.key} then changes.",
             *(["Option 3: Both stand, as the Lead sees no clash. Neither plan changes."] if clear else []),
             f"Recommendation: {3 if clear else 1 if pick == run.key else 2}, {advised}",
@@ -377,7 +379,7 @@ def weigh(engine: Any, run: Run, settings: dict[str, Any]) -> dict[str, Any] | N
         return found | {"failed": "The lead agent has spent its budget for today"}
     live = plans(engine, run)
     tickets = [run, *(live[clash["ticket"]] for clash in state["open"] if clash["ticket"] in live)]
-    clashes = [{"ticket": one["ticket"], f"rule of {run.key}": one["ours"], f"rule of {one['ticket']}": one["theirs"], "risk": one["risk"], "why": one["why"], "advice": f"{one['advice']} {one['advised']}"} for one in state["open"]]
+    clashes = [{"ticket": one["ticket"], "its PR": "none" if (other := live.get(one["ticket"])) is None or not other.pr else "merged" if merged(other) else "open", f"rule of {run.key}": one["ours"], f"rule of {one['ticket']}": one["theirs"], "risk": one["risk"], "why": one["why"], "advice": f"{one['advice']} {one['advised']}"} for one in state["open"]]
     fills = {"key": run.key, "clashes": json.dumps(clashes, indent=1, ensure_ascii=False), "decisions": learn.standing(workflow_files(Path(run.repo_path), run.repo)) or "None yet.", "tickets": "\n\n".join(ticket_text(engine, one) for one in tickets)}
     try:
         reply = engine.tools.claude(filled("weigh-clash.md", run.repo, fills), settings.get("model", lead.MODEL), ["Read"], tags={"repo": run.repo, "ticket": run.key, "step": "lead"})
