@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 from . import leaks
 from .pipeline import prompt_dirs, prompt_source, workflow_files
 from .review import finding_blocks, findings, load_notes, verdicts
-from .shell import ToolError
+from .shell import Offline, ToolError
 from .store import Run, Store, stamp
 
 DECISIONS = "## Standing decisions"
@@ -317,6 +317,8 @@ def _escape(event: dict[str, Any], by: str, read: Callable[[str, str], tuple[str
     reason, files, failed = "", [], ""
     try:
         reason, files = read(event["type"], by)
+    except Offline:  # or the sweep ends as swept, and these never count as new again
+        raise
     except (ToolError, OSError, ValueError, KeyError) as error:
         failed = f"{by} couldn't be read, so it counts toward no key: {error}"
     told = failed or f"Reason given: {reason or 'none'}\n\nFiles it changed: {', '.join(files) or 'none'}"
@@ -366,8 +368,22 @@ def ledger(history: list[dict[str, Any]], repo: str, own: str = "") -> dict[str,
     return latest
 
 
-def held(correction: dict[str, Any], record: dict[str, Any] | None, index: dict[str, Any]) -> str:
-    """Why a correction can't be proposed now, or nothing."""
+def _same(key: str, other: str, corrections: dict[str, Any]) -> bool:
+    """Whether two files' keys are one guard: the PRs of one hold those of the other, with fewer than two more."""
+    if not (key.startswith("escape:") and other.startswith("escape:")):
+        return False
+    one, two = corrections[key]["prs"].keys(), corrections[other]["prs"].keys()
+    return (one <= two or one >= two) and abs(len(one) - len(two)) < 2
+
+
+def held(key: str, corrections: dict[str, Any], records: dict[str, Any], index: dict[str, Any]) -> str:
+    """Why a key can't be proposed now, by its own record or one for the same guard, or nothing."""
+    alike = [key, *(other for other in corrections if _same(key, other, corrections))]
+    return next((why for other in alike if (why := _held(corrections[key], records.get(other), index))), "")
+
+
+def _held(correction: dict[str, Any], record: dict[str, Any] | None, index: dict[str, Any]) -> str:
+    """Why this record holds a correction back, or nothing."""
     state = record["state"] if record else ""
     if state == "proposed":
         return "it's already proposed and waiting for you"
@@ -397,7 +413,7 @@ def _corrected(seen: dict[str, dict[str, float]], index: dict[str, Any], records
 
 
 def _corrections_table(corrections: dict[str, dict[str, Any]], index: dict[str, Any], records: dict[str, dict[str, Any]]) -> str:
-    rows = [f"| `{key}` | {len(one['prs'])} | {', '.join(one['runs'])} | {one['last_seen']} | {f'no: {why}' if (why := held(one, records.get(key), index)) else 'yes'} |" for key, one in corrections.items()]
+    rows = [f"| `{key}` | {len(one['prs'])} | {', '.join(one['runs'])} | {one['last_seen']} | {f'no: {why}' if (why := held(key, corrections, records, index)) else 'yes'} |" for key, one in corrections.items()]
     return _listed("Corrections", ["| Key | PRs | Runs | Last seen | Proposable |", "|---|---|---|---|---|", *rows] if rows else [])
 
 
@@ -479,6 +495,7 @@ def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable
         for into, wanted in ((new, True), (earlier, False)):
             if some := [_entry(one, files / COPIES / key, clean) for one in rounds if (one.at >= since) is wanted]:
                 into[key] = [f"## Run {key}, counts as PR {pr}", *some]
+    counted: set[str] = set()  # one fix that follows several PRs is one fault
     for event, by in _escaped(history, run.repo, floor):
         key, pr = event["key"], event["pr"]
         # A restarted ticket has two PRs, and each escape counts under its own.
@@ -489,9 +506,11 @@ def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable
         entry = index.setdefault(name, {"pr": pr, "new": False})
         entry["new"] = entry["new"] or one.at >= since
         keys = seen.setdefault(name, {})
-        for file in changed:
+        for file in [] if by in counted else changed:
             found = _key("escape", file)
             keys[found] = max(one.at, keys.get(found, one.at))
+        if changed:
+            counted.add(by)
         into = new if one.at >= since else earlier
         into.setdefault(name, [f"## Run {name}, counts as PR {pr}"]).append(_entry(one, files / COPIES / name, cleaner(runs.get(key, run))))
     records = ledger(history, run.repo)
@@ -551,13 +570,12 @@ def _why_no_guard(found: dict[str, Any], corrections: dict[str, Any], records: d
     key = str(found.get("key", ""))
     if key not in corrections:
         return "it names no correction from the rounds"
-    if why := held(corrections[key], records.get(key), index):
+    if why := held(key, corrections, records, index):
         return why
     if key in taken:
         return "another proposal here has the same key"
     # Two PRs that share several files have a key for each, and one cause needs one guard.
-    prs = corrections[key]["prs"].keys()
-    if key.startswith("escape:") and any(one.startswith("escape:") and (prs <= corrections[one]["prs"].keys() or prs >= corrections[one]["prs"].keys()) for one in taken):
+    if any(_same(key, one, corrections) for one in taken):
         return "another proposal here is for the same PRs"
     if missing := [name for name in ("guard", "test", "check") if not found.get(name)]:
         return f"it has no {', '.join(missing)}"
