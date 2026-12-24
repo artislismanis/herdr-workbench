@@ -42,9 +42,11 @@
 "lead agent" = "Operator"
 "Lead agent" = "Operator"
 "a lead agent" = "an Operator"
+"A lead agent" = "An Operator"
 "the-lead-agent" = "the-operator"
 "workstream lead" = "Lead"
 "Workstream lead" = "Lead"
+"workstream leads" = "Leads"
 "the-workstream-lead" = "the-lead"
 
 [files]

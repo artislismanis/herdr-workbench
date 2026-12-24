@@ -19,6 +19,18 @@
 "independent_review" = "second_ai_review"
 "independent review" = "second AI review"
 "an independent review" = "a second AI review"
+"An independent review" = "A second AI review"
+"Independent review" = "Second AI review"
+"independent reviews" = "second AI reviews"
+"Independent reviews" = "Second AI reviews"
+"independent reviewer" = "second AI reviewer"
+"an independent reviewer" = "a second AI reviewer"
+"an implement" = "a build"
+"An implement" = "A build"
+"an `implement`" = "a `build`"
+"Your self-review" = "Your review"
+"self-reviews" = "your-reviews"
+"your self-reviews" = "your reviews"
 
 [files]
 "implement" = "build"

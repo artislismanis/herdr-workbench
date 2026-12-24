@@ -97,6 +97,18 @@ class Swaps(Repo):
         self.assertEqual(self.run_script(root)[0], 0)
         self.assertEqual(self.read(root), AFTER)
 
+    def test_a_keyword_rule_leaves_an_unpacking_and_a_lambda_and_lists_their_lines(self):
+        table = self.table('[kwargs]\nstatus = { to = "state", values = ["done"] }\n')
+        kept = ('a, status = "done", 1\n'
+                'f = lambda a, status="done": status\n'
+                'g(key=lambda a, status="done": status)\n')
+        calls = 'h(a, status="done")\nh(key=lambda: 1, status="done")\nh(x[1:], {a: 1}, status="done")\n'
+        root = self.repo({"a.py": kept + calls})
+        out = self.run_script(root, table)[1]
+        self.assertEqual(self.read(root), {"a.py": kept + calls.replace("status", "state")})
+        self.assertEqual([line for line in out.splitlines() if line.startswith("left")],
+                         [f"left as it is: a.py:{n}: `status` in an unpacking or a `lambda`, so edit it by hand" for n in (1, 2, 3)])
+
     def test_a_second_apply_changes_nothing(self):
         root = self.repo(BEFORE)
         self.run_script(root)
@@ -209,6 +221,18 @@ class Tables(Repo):
             self.assertIn("bad.toml: ", out)
             self.assertIn(key, out)
         self.assertEqual(self.read(root), {"implement.md": "implement\n"})
+
+    def test_the_real_tables_swap_each_article_plural_and_capital_of_a_word(self):
+        tables = rename_words.load(sorted(rename_words.TABLES.glob("*.toml")))[0]
+        for old, new in (("An independent review", "A second AI review"), ("Independent review", "Second AI review"),
+                         ("independent reviews", "second AI reviews"), ("Independent reviews", "Second AI reviews"),
+                         ("an implement run", "a build run"), ("An implement run", "A build run"),
+                         ("the independent reviewer", "the second AI reviewer"), ("an independent reviewer", "a second AI reviewer"),
+                         ("A lead agent", "An Operator"),
+                         ("an `implement` run", "a `build` run"),
+                         ("Your self-review", "Your review"), ("self-reviews", "your-reviews"),
+                         ("your self-reviews", "your reviews"), ("workstream leads", "Leads")):
+            self.assertEqual(rename_words.swap(old, False, tables), new)
 
     def test_the_five_real_tables_pass(self):
         paths = sorted(rename_words.TABLES.glob("*.toml"))

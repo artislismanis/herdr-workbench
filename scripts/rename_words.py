@@ -76,31 +76,37 @@ def load(paths):
     return tables, faults
 
 
-def renamed(tokens, at, tables, parameter):
-    """The new word for the Python name at `tokens[at]`, or "" to leave it. A `parameter` of a `def` is no keyword."""
+def renamed(tokens, at, tables, within):
+    """The new word for the Python name at `tokens[at]`, "" to leave it, or None to leave it and list its line.
+
+    `within` is the innermost thing open around it.
+    """
     old = tokens[at].string
     before = tokens[at - 1].string if at else ""
     after = [token.string for token in tokens[at + 1:at + 3]]
-    if not parameter and old in tables["kwargs"] and before in ("(", ",") and after[:1] == ["="] and (value := QUOTED.match(after[-1])):
+    if within != "def" and old in tables["kwargs"] and before in ("(", ",") and after[:1] == ["="] and (value := QUOTED.match(after[-1])):
         new, values = tables["kwargs"][old]
         if value[3] in values:
-            return new
+            return new if within == "(" else None
     if old in tables["attrs"] and before == ".":
         new, owners = tables["attrs"][old]
         return "" if tokens[at - 2].string in owners else new
     return tables["names"].get(old, ("",))[0]
 
 
-def python_edits(text, tables):
-    """The (start, end, new) of each name and whole string to swap, and a mask of where a word may not."""
+def python_edits(text, tables, odd):
+    """The (start, end, new) of each name and whole string to swap, and a mask of where a word may not.
+
+    It adds to `odd` the (line, word) of each name to edit by hand.
+    """
     starts = [0, *(found.end() for found in re.finditer("\n", text))]
     tokens = [token for token in tokenize.generate_tokens(io.StringIO(text).readline) if token.type not in (tokenize.COMMENT, tokenize.NL)]
     edits, taken = [], bytearray(len(text))
-    opened = []  # for each open bracket, whether it starts the parameters of a `def`
+    opened = []  # each open bracket, `def` for that of its parameters, and each `lambda` up to its `:`
     for at, token in enumerate(tokens):
-        if token.string in ("(", "[", "{"):
-            opened.append(at > 1 and tokens[at - 2].string == "def")
-        elif token.string in (")", "]", "}") and opened:
+        if token.string in ("(", "[", "{", "lambda"):
+            opened.append("def" if at > 1 and tokens[at - 2].string == "def" else token.string)
+        elif token.string in (")", "]", "}") and opened or token.string == ":" and opened[-1:] == ["lambda"]:
             opened.pop()
         if token.type not in (tokenize.NAME, tokenize.STRING):
             continue
@@ -109,7 +115,9 @@ def python_edits(text, tables):
         if text[start:end] != token.string:
             raise SyntaxError(f"tokenize misplaced a token on line {token.start[0]}")
         if token.type == tokenize.NAME:
-            new = renamed(tokens, at, tables, opened[-1:] == [True])
+            new = renamed(tokens, at, tables, "".join(opened[-1:]))
+            if new is None:
+                odd.append((token.start[0], token.string))
         elif (found := QUOTED.match(token.string)) and found[3] in tables["strings"]:
             new = tables["strings"][found[3]][0]
             start, end = start + found.start(3), start + found.end(3)
@@ -121,8 +129,8 @@ def python_edits(text, tables):
     return edits, taken
 
 
-def swap(text, python, tables):
-    edits, taken = python_edits(text, tables) if python else ([], bytearray(len(text)))
+def swap(text, python, tables, odd=None):
+    edits, taken = python_edits(text, tables, [] if odd is None else odd) if python else ([], bytearray(len(text)))
     edits += [(found.start(), found.end(), tables["words"][found[0]][0])
               for found in bounded(tables["words"]).finditer(text) if not any(taken[found.start():found.end()])]
     for start, end, new in sorted(edits, reverse=True):
@@ -145,13 +153,15 @@ def plan(root, tables):
         try:
             old = path.read_bytes().decode("utf-8")
             python = path.suffix == ".py" or bool(re.match("#!.*python", old))
-            new = swap(old, python, tables)
+            odd = []
+            new = swap(old, python, tables, odd)
             if swap(new, python, tables) != new:  # the words beside a new one can spell another old one
                 left.append(f"{name}: one swap leads to another, so edit it by hand")
                 continue
         except (UnicodeDecodeError, SyntaxError, tokenize.TokenError) as error:
             left.append(f"{name}: {error}")
             continue
+        left += [f"{name}:{line}: `{word}` in an unpacking or a `lambda`, so edit it by hand" for line, word in odd]
         if new != old:
             writes.append((name, old, new))
         if path.stem in tables["files"]:
