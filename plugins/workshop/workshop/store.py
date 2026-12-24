@@ -503,9 +503,13 @@ class Store:
     def path(self, repo: str, key: str) -> Path:
         return self.root / "runs" / f"{repo}--{key}.json"
 
+    def folder(self, run: Run) -> Path:
+        """Where `files` are, made or not."""
+        return self.root / "runs" / f"{run.repo}--{run.key}"
+
     def files(self, run: Run) -> Path:
         """Briefs, reports and notes: the plugin's, so they outlive the worktree."""
-        path = self.root / "runs" / f"{run.repo}--{run.key}"
+        path = self.folder(run)
         path.mkdir(exist_ok=True)
         return path
 

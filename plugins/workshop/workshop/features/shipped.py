@@ -91,10 +91,8 @@ def build(board: Any) -> list[Row]:
 
 
 def rows_of(board: Any) -> list[Row]:
-    """Kept on the board until the log grows or is read afresh, as the board redraws about once a second."""
-    if not board.shipped or board.shipped[0] is not board.events or board.shipped[1] != len(board.events):
-        board.shipped = (board.events, len(board.events), build(board))
-    return board.shipped[2]
+    """Kept on the board until the log, the clock hour or the set of runs changes, as the board redraws about once a second."""
+    return board.from_log("shipped", lambda: build(board), frozenset((run.repo, run.key) for run in board.runs))
 
 
 def money(usd: float, unpriced: bool) -> str:
