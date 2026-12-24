@@ -126,7 +126,7 @@ class Reading(unittest.TestCase):
         git("commit", "-qm", "base")
         (repo / "a b.py").write_text("2\n")
         git("add", "-A")
-        git("commit", "-qm", 'Revert "count" (#10)\n\nReverts o/r#9\n\nIt breaks on a blank.')
+        git("commit", "-qm", 'Revert "Add count (#9)" (#10)\n\nReverts o/r#9\n\nIt breaks on a blank.')
         self.assertEqual(Tools().escape(repo, "reverted", git("rev-parse", "HEAD")), ("It breaks on a blank.", ["a b.py"], "10"))
 
     def test_a_revert_commit_that_names_no_pr_asks_github_for_it(self):
