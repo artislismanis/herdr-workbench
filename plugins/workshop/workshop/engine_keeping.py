@@ -77,6 +77,9 @@ class Keeping:
         run.below_head = tip if run.below else ""
         self.store.event(run, "restacked", onto=onto, below=layer, was=was, now=tip, merged=merged, head=head)
         self.save(run)
+        from .features import protected_edit  # here, as `workshop update` loads no feature file
+
+        protected_edit.list_files(self, run)
         if merged and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             self._new_start(run)
         return run
@@ -643,6 +646,9 @@ class Keeping:
                 self.store.event(run, "pushed")
             else:
                 self._push_fix(run, work, theirs)
+        from .features import protected_edit  # here, as `workshop update` loads no feature file
+
+        protected_edit.list_files(self, run)  # on a retry too, as a stop can come between the push and this
         if pushed or not run.fixing:
             self._start_draft_ci(run, work)
         run.phase, run.started_at, run.watch_until, run.clash_head = "pushed", self.clock(), 0.0, ""

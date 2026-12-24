@@ -1,10 +1,11 @@
 """What a person does to a stopped run: answer, retry, pass, drop, approve, reject or talk, and what each stop offers them."""
 
 import re
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import answers, hidden, ticket_copy
+from . import answers, features, hidden, ticket_copy
 from .cost import figures, summary
 from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
@@ -268,6 +269,8 @@ class Interventions:
                 self._take_out_hidden(run)
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
+        for name, module in features.having("step_passed").items():
+            self._feature_hook(run, name, "step_passed", partial(module.step_passed, self, run, step))
         self._post(run, f"Passed {step['id']} by hand. {spoken(note)}".strip())
         self.store.event(run, "passed", step=step["id"], note=spoken(note))
         run.ended(step["id"], "passed by hand")

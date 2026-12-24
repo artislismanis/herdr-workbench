@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import acting, answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
+from . import acting, answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
@@ -91,6 +91,7 @@ from .launch import (
 )
 from .launch import waited as take_turn
 from .merging import cancel, merge, merge_listed
+from .open_prs import shared
 from .pipeline import PROSE_SKILLS, RISKS, PipelineError, load
 from .publishers import publishers
 from .remind import remind
@@ -278,6 +279,10 @@ def show_refresh(cfg: dict[str, Any], store: Store) -> None:
     for name, repo in snapshot["repos"].items():
         print(f"{name}: {repo['error'] or str(len(repo['items'])) + ' open'}")
     print(f"PRs: {snapshot['prs']['error'] or len(snapshot['prs']['items'])}")
+    try:
+        shared(store.root, cfg)
+    except STOPS as failed:
+        print(f"Checks and clashes of open PRs: {failed}")
 
 
 def show_doctor(cfg: dict[str, Any], launch: bool, probe: bool) -> int:
@@ -340,6 +345,8 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             refusal = f"Refused: the guard can't read this call or the config ({failed})."
         print(refusal, end="\n" if refusal else "", file=sys.stderr)
         return 2 if refusal else 0
+    if command == "acting-guard" and argv[1:]:
+        return spacing.main(argv[1])
     if command == "acting-guard":
         try:
             allow = config().get("agents", {}).get("allow", [])

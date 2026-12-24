@@ -5,6 +5,7 @@
 * [Deploy](deploy.md) - A branch is an environment: a merge to `main` or `master` is prod, and to `dev` or `preprod` is preprod.
 * [Review a PR](review-a-pr.md) - Review a PR with the reviewer's notes in hunk, answer comments on your PR, and fix its CI.
 * [Run on a schedule](run-on-a-schedule.md) - Run workshop on a timer, and what its maintenance sweeps do.
+* [See delivery over time](see-delivery-over-time.md) - Import the Delivery over time dashboard in Grafana, to see speed, waits, review quality and spend by day.
 * [Send work back](send-work-back.md) - Send a run back to an earlier step, conclude a stopped run, and deal with a ticket that keeps failing.
 * [Track Claude Code spend](track-claude-code-spend.md) - Run a telemetry collector and Grafana in Docker, and point Claude Code on each machine at it, to see spend by model, repo, ticket and step.
 * [Write a qa command](write-a-qa-command.md) - Write the command a repo's qa step runs.

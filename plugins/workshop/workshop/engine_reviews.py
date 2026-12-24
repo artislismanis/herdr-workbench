@@ -340,6 +340,9 @@ class Reviews:
         self._commit(run, work, f"{run.key}: Address review comments")
         self._push(run, work)
         self.store.event(run, "pushed")
+        from .features import protected_edit  # here, as `workshop update` loads no feature file
+
+        protected_edit.list_files(self, run)
         self.self_review(run)
 
     def ready(self, run: Run) -> Run:
@@ -415,6 +418,9 @@ class Reviews:
         except (Park, *STOPS) as failed:
             raise Park(f"The fixes in {work} may not be on GitHub: {str(failed).rstrip('.')}. Settle that there, then run workshop retry {run.repo}/{run.key}.") from failed
         self.store.event(run, "pushed")
+        from .features import protected_edit  # here, as `workshop update` loads no feature file
+
+        protected_edit.list_files(self, run)
 
     def _hold_reply_approvals(self, run: Run) -> None:
         """Under the delivery's key where there is one, as the layers above sit on it."""
@@ -433,10 +439,14 @@ class Reviews:
             self.tools.push(work, run.branch)
             self.store.event(run, "pushed")
         run.left_unpushed = 0
+        from .features import protected_edit  # here, as `workshop update` loads no feature file
+
         if (body := self.store.files(run) / PR_BODY).exists():
-            self.tools.edit_pr_body(work, run.pr, body.read_text(encoding="utf-8"))
+            self.tools.edit_pr_body(work, run.pr, protected_edit.with_files(self, run, body.read_text(encoding="utf-8")))
             self.store.event(run, "pr_body_updated")
             self._keep_earlier(body)  # sent once, so a retry or a later round doesn't send it again
+        else:
+            protected_edit.list_files(self, run)
         source = self.source_for(run)
         fix = self.tools.head(work)[:7]
         for reply in self.replies(run)[run.sent:]:
@@ -462,6 +472,9 @@ class Reviews:
                 break
         if run.replying and run.left_unpushed:
             said = [f"- When it ended: {unpushed_line(run.left_unpushed, run.branch)} {run.push_waits} prefix+shift+u pushes what's left with the replies.", *said]
+        from .features.big_diff import flag  # here, as feature files are imported late
+
+        said = [*said, *(f"- {line}" for line in [flag(run)] if line)]
         said = [*said, *self._security_handover(run)]
         said = [*said, *(f"- {line}" for lines in run.left_red.values() for line in lines)]
         events = self.store.events(run) if events is None else events

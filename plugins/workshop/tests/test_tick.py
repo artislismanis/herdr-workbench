@@ -1128,7 +1128,7 @@ class Watching(unittest.TestCase):
         self.save("8", pr="building", status="running")
         engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
         cli.warm_watched(engine, self.cfg)
-        engine.tools.read_watched.assert_called_once_with([self.URL], [])
+        engine.tools.read_watched.assert_called_once_with([self.URL], [], [])
 
     def test_approvals_due_this_tick_join_the_batched_read(self):
         later = self.URL[:-1] + "8"

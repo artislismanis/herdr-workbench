@@ -90,7 +90,7 @@ class SettingsFile(unittest.TestCase):
         with reading() as (_, found):
             Tools().claude("hi", "haiku", ["Read"])
             Tools().claude("hi", "haiku", ["mcp__slack__search"])
-        self.assertEqual(found[0], wanted)
+        self.assertEqual(found[0]["permissions"], wanted["permissions"])
         self.assertEqual(found[1]["permissions"]["deny"], [rule for rule in wanted["permissions"]["deny"] if rule != "mcp__*"])
 
 

@@ -26,9 +26,10 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
+from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, spacing, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
+from .spacing import glob as _glob
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 from .store import run_from, stamp
 
@@ -60,10 +61,11 @@ SAID = """
   comments(last: 30) { nodes { databaseId body author { login __typename } } }
   reviewThreads(first: 100) { nodes { isResolved path line comments(first: 20) { nodes { databaseId body author { login __typename } } } } }"""
 CONVERSATION = f"query($owner: String!, $repo: String!, $number: Int!) {{ viewer {{ login }} repository(owner: $owner, name: $repo) {{ pullRequest(number: $number) {{{SAID} }} }} }}"
-# One watched PR in the batched read: its health, its conversation and whose approval stands.
-WATCHED = f"""fragment watched on PullRequest {{
-  state isDraft mergeable headRefOid
-  commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ __typename ... on CheckRun {{ name status conclusion detailsUrl }} ... on StatusContext {{ context state targetUrl }} }} }} }} }} }} }}{SAID}
+# A PR's health, for a query of many PRs. `_rollup` and `_health` read it.
+HEALTH = """state isDraft mergeable headRefOid
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt } ... on StatusContext { context state targetUrl createdAt } } } } } } }"""
+# One watched PR in the batched read: its conversation and whose approval stands. HEALTH goes beside it where a PR needs that.
+WATCHED = f"""fragment watched on PullRequest {{{SAID}
   author {{ login }}
   approvals: {APPROVAL_REVIEWS} }}"""
 PR_CONTEXT = """query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
@@ -129,6 +131,7 @@ BASES: list[str] = []  # the base branch of every repo in the config, which no a
 BASE_STARTS = (" ", '"', "'", ":", "+", "refs/heads/")
 BASE_ENDS = ("", " *", '"*', "'*", ">*", "<*", "&*")
 LOCAL_SETTINGS = ".claude/settings.local.json"
+LEAD_FLAG = ".claude/settings.flag.json"  # a name the deny list keeps the lead from editing
 SHARED_SETTINGS = ".claude/settings.json"
 ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
 # Files that set the rules for agents, reviews or checks, so a change to one is worth your look first.
@@ -233,6 +236,20 @@ def owner_repo(url: str) -> str:
 
 def _health(pr: dict[str, Any]) -> dict[str, Any]:
     return {"state": pr["state"], "draft": pr["isDraft"], "mergeable": pr.get("mergeable") or "UNKNOWN", "head": pr["headRefOid"], "checks": _checks(pr)}
+
+
+def _rollup(pr: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The checks in a PR that HEALTH read. None where they run past one page, so `gh pr view` has to read them all."""
+    commits = pr["commits"]["nodes"]
+    rollup = commits[-1]["commit"]["statusCheckRollup"] if commits else None
+    if not rollup:
+        return []
+    return None if rollup["contexts"]["pageInfo"]["hasNextPage"] else rollup["contexts"]["nodes"]
+
+
+def _finished(checks: list[dict[str, Any]]) -> float:
+    """When the last of the checks finished, or 0 where GitHub gives no time."""
+    return max((stamp(at) for c in checks if (at := c.get("completedAt") or c.get("startedAt") or c.get("createdAt"))), default=0.0)
 
 
 def _approved(pr: dict[str, Any]) -> list[str]:
@@ -640,9 +657,14 @@ def _flagged(drives: Iterable[str]) -> list[str]:
     return ["".join(gap + word for gap, word in zip(gaps, words)).lstrip() + "*" for words in map(str.split, drives) for gaps in product((" ", " -* "), repeat=len(words)) if " -* " in gaps]
 
 
+def _spacings(command: str) -> tuple[str, ...]:
+    """The command as typed, then with single spaces, then with its joined lines as one too. The second keeps the line breaks, as a comment that ends in a backslash joins nothing."""
+    return command, re.sub(r"[ \t]+", " ", command), spacing.fold(command)
+
+
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
-    forms = (command, re.sub(r"[ \t]+", " ", command))
+    forms = [*_spacings(command), *(map(spacing.fold, spacing.commands(command)) if "\\\n" in command else ())]
     split = (part.strip() for form in forms for part in [*_parts(form), *re.split(r"[&|;()\n]", form)])  # docs/reference/safety.md: both splits, as the finer one cuts through quotes
     parts = {part for part in split if "workshop" in part or "herdr" in part}  # every acting rule names one
     patterns = [rule[len("Bash("):-1] for rule in behind_suite(rule for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW))]
@@ -672,34 +694,18 @@ def denied_label(tool: str, kind: str, command: str, rules: list[str]) -> str:
     """A denied call as its program and rule. Nothing else of the command goes in: the program is named only where the rule that matched names it too. Claude Code doesn't write which rule it was, so it is matched here."""
     if tool != "Bash":
         return f"`{tool}`, denied by {DENIED_BY[kind]}"
-    for part in _parts(command) if kind == "bash_rule" else ():
+    parts = (part for form in reversed(_spacings(command)) for part in _parts(form))
+    for part in parts if kind in ("bash_rule", "guard") else ():
         bare = re.sub(r"""^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+)+""", "", part)
         for rule in rules:
             pattern = re.sub(r":\*$", "*", rule[len("Bash("):-1])
-            if rule.startswith("Bash(") and (_glob(pattern, part) or _glob(pattern, bare)):
+            if rule.startswith("Bash(") and any(_glob(one, text) for one in (pattern, *spacing.patterns(rule)) for text in (part, bare)):
                 name = next(iter(bare.split()), "").rsplit("/", 1)[-1]
                 named = re.fullmatch(r"[\w.+-]+", name) and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", pattern)
                 shown = rule.replace(f"/{Path.home()}", "~").replace(str(Path.home()), "~")
                 who = f"`{name}`" if named else "a program that can't be told"
                 return f"{who}, denied by `{shown}`"
     return f"a Bash command, denied by {DENIED_BY[kind]}"
-
-
-def _glob(pattern: str, text: str) -> bool:
-    """Whether `text` fits `pattern`, where a * takes any text. It takes the first place each piece fits, so the time grows with the text and not with its cube, as a regex with many `.*` does."""
-    first, *rest = pattern.split("*")
-    if not rest:
-        return text == first
-    last = rest.pop()
-    if not text.startswith(first) or len(text) - len(first) < len(last) or not text.endswith(last):
-        return False
-    at, end = len(first), len(text) - len(last)
-    for piece in rest:
-        found = text.find(piece, at, end)
-        if found < 0:
-            return False
-        at = found + len(piece)
-    return True
 
 
 # Besides the writes in DENY and ISSUE_WRITES.
@@ -902,6 +908,13 @@ def with_session_hook(settings: dict[str, Any], on: bool) -> dict[str, Any]:
     return {**{k: v for k, v in settings.items() if k != "hooks"}, **({"hooks": {k: v for k, v in hooks.items() if v}} if any(hooks.values()) else {})}
 
 
+def with_guard(settings: dict[str, Any], flag: Path) -> dict[str, Any]:
+    """Settings with the guard on spacing, which reads the deny rules from `flag`, the file these settings go to."""
+    hooks = settings.get("hooks", {})
+    guard = {"matcher": "Bash", "hooks": [{"type": "command", "command": f"{GUARD_HOOK} {shlex.quote(str(flag))}"}]}
+    return settings | {"hooks": hooks | {"PreToolUse": [*hooks.get("PreToolUse", []), guard]}}
+
+
 def token_vars(agent: str, read: str, read_only: bool) -> dict[str, str]:
     """The token variables for an agent that only reads, or one that builds. Without a read-only token, both get the agent token. A builder with none of its own gets none."""
     return token_env(read if read and read_only else agent)
@@ -1067,8 +1080,8 @@ class Tools:
         """How many calls this process has made to GitHub for PR health, conversations and approvals, by owner/repo."""
         return self.__dict__.setdefault("counted", Counter())
 
-    def read_watched(self, urls: Sequence[str], approvals: Collection[str]) -> dict[str, str]:
-        """Warms the watch's reads with one query per repo, and says why each repo that failed did. A PR it misses is read on its own."""
+    def read_watched(self, urls: Sequence[str], approvals: Collection[str], healths: Collection[str]) -> dict[str, str]:
+        """Warms the conversation of each PR with one query per repo, and the approvals and health of those named. Says why each repo that failed did. A PR it misses is read on its own."""
         repos: dict[str, list[str]] = {}
         for url in dict.fromkeys(urls):
             if re.search(r"[^/]+/[^/]+/pull/[0-9]+/?$", url):
@@ -1076,14 +1089,14 @@ class Tools:
         failed = {}
         for name, group in repos.items():
             owner, repo = name.split("/")
-            aliases = " ".join(f"p{n}: pullRequest(number: {int(url.rstrip('/').rsplit('/', 1)[-1])}) {{ ...watched }}" for n, url in enumerate(group))
+            aliases = " ".join(f"p{n}: pullRequest(number: {int(url.rstrip('/').rsplit('/', 1)[-1])}) {{ {HEALTH if url in healths else ''} ...watched }}" for n, url in enumerate(group))
             query = f"query($owner: String!, $repo: String!) {{ viewer {{ login }} repository(owner: $owner, name: $repo) {{ {aliases} }} }}\n{WATCHED}"
             self.reads[name] += 1
             try:
                 data = run_json("gh", "api", "graphql", "-f", f"owner={owner}", "-f", f"repo={repo}", "-f", f"query={query}")["data"]
                 seeds = [
                     seed for n, url in enumerate(group) if (pr := data["repository"].get(f"p{n}"))
-                    for seed in self._seeds(url, pr, data["viewer"]["login"], url in approvals)
+                    for seed in self._seeds(url, pr, data["viewer"]["login"], url in approvals, url in healths)
                 ]
             except (ToolError, OSError, KeyError, TypeError, ValueError) as refused:  # a reply of the wrong shape mustn't stop the tick
                 failed[name] = str(refused)
@@ -1092,13 +1105,10 @@ class Tools:
                 self._seed(found, read, url)
         return failed
 
-    def _seeds(self, url: str, pr: dict[str, Any], viewer: str, approvals: bool) -> list[tuple[Any, str, str]]:
+    def _seeds(self, url: str, pr: dict[str, Any], viewer: str, approvals: bool, health: bool) -> list[tuple[Any, str, str]]:
         found = []
-        commits = pr["commits"]["nodes"]
-        rollup = commits[-1]["commit"]["statusCheckRollup"] if commits else None
-        contexts = rollup["contexts"] if rollup else {"nodes": [], "pageInfo": {"hasNextPage": False}}
-        if not contexts["pageInfo"]["hasNextPage"]:  # more checks than one page holds are left to gh, which reads them all
-            found.append((_health(pr | {"statusCheckRollup": contexts["nodes"]}), "health", url))
+        if health and (checks := _rollup(pr)) is not None:
+            found.append((_health(pr | {"statusCheckRollup": checks}), "health", url))
         found.append(({part: pr[part] for part in ("reviews", "comments", "reviewThreads")} | {"viewer": viewer}, "conversation", url))
         if approvals:
             found.append((_approved({"author": pr["author"], "reviews": pr["approvals"]}), "approvers", url))
@@ -1293,6 +1303,7 @@ class Tools:
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = behind_suite([*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())])
         settings["hooks"] |= LEAD_HOOK if resume else {}
+        settings = with_guard(settings, home / LEAD_FLAG)
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
@@ -1302,7 +1313,7 @@ class Tools:
             write_private(home / LOCAL_SETTINGS, text)  # a resume reads it, so it holds the Lead token
         else:
             (home / LOCAL_SETTINGS).write_text(text, encoding="utf-8")
-        flag = settings_file(home / ".claude" / "settings.flag.json", settings)  # a name the deny list keeps the lead from editing
+        flag = settings_file(home / LEAD_FLAG, settings)
         made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", label, "--focus")
         talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
@@ -1649,8 +1660,7 @@ class Tools:
 
     def checks_done(self, url: str) -> float:
         """When the last of the PR's checks finished, or 0 where GitHub gives no time."""
-        found = run_json("gh", "pr", "view", url, "--json", "statusCheckRollup")["statusCheckRollup"] or []
-        return max((stamp(at) for c in found if (at := c.get("completedAt") or c.get("startedAt"))), default=0.0)
+        return _finished(run_json("gh", "pr", "view", url, "--json", "statusCheckRollup")["statusCheckRollup"] or [])
 
     def commit_checks(self, repo: str, sha: str, *, stored: bool = False) -> list[dict[str, str]]:
         """A commit's checks, check runs and commit statuses alike, without its failed Dependabot update jobs. `stored` is for a caller that only shows them, as in `etags.read`."""
@@ -1941,7 +1951,7 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
+        write_private(flag, json.dumps(with_guard(with_token(settings, self.env_for(read_only)), flag)))
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only, own)
             if wrote:
@@ -2062,7 +2072,9 @@ class Tools:
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
         extra = "".join(f" {part}" for part in self.record_session(True, role="talk"))
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(prepare=False, acting=False), self.env_for(True)))}{extra}", env=clean_env())
+        flag = files / "talk-settings.json"
+        settings = with_guard(with_token(agent_settings(prepare=False, acting=False), self.env_for(True)), flag)
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(flag, settings)}{extra}", env=clean_env())
 
     def _clear_offer(self, name: str) -> None:
         """Closes the offer to teach auto mode, or its dialog, that Claude Code can put over an idle agent. The Enter that ends a prompt would pick `1. Yes` on it and drop the text. Keys go only to an agent that shows one of them."""
@@ -2315,7 +2327,7 @@ class Tools:
         try:
             flag.parent.mkdir(parents=True, exist_ok=True)
             try:
-                write_private(flag, json.dumps(settings))
+                write_private(flag, json.dumps(with_guard(settings, flag)))
                 done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", str(flag), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
             finally:
                 flag.unlink(missing_ok=True)
@@ -2496,6 +2508,21 @@ class Tools:
     def changed_lines(self, work: Path, base: str) -> list[tuple[str, int | None, int | None]]:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
         return _numstat(work, f"origin/{base}...HEAD")
+
+    def sized_lines(self, work: Path, base: str) -> int:
+        """Lines the branch adds and deletes, committed or not, with lockfiles and generated files left out: features/big_diff.md."""
+        from .app_evidence import LOCKFILES  # here, as it imports a module that imports this one
+
+        fork = self.fork_point(work, base)
+        rows = _numstat(work, fork, self.proof_snapshot(work))  # not `snapshot`, which drops tracked files in the folders it skips
+        # The marks are read at the fork point, so the branch can't mark its own files.
+        asked = subprocess.run(["git", "check-attr", f"--source={fork}", "-z", "--stdin", "linguist-generated"], cwd=work, input=os.fsencode("".join(f"{path}\0" for path, _, _ in rows)), capture_output=True)
+        if asked.returncode != 0:
+            raise ToolError(f"git check-attr failed: {asked.stderr.decode(errors='replace').strip()}")
+        fields = os.fsdecode(asked.stdout).split("\0")
+        generated = {path for path, value in zip(fields[::3], fields[2::3]) if value in ("set", "true")}
+        locks = LOCKFILES - {"requirements.txt"}  # often written by hand
+        return sum((added or 0) + (deleted or 0) for path, added, deleted in rows if path not in generated and Path(path).name not in locks)
 
     def changed_parts(self, work: Path, base: str, ref: str = "HEAD") -> list[str]:
         """Each part of a file the branch changes, as `path#name` or a bare path. A new class field, method or dict row ends in `NEW`."""

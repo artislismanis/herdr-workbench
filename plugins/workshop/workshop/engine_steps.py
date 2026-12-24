@@ -1256,6 +1256,9 @@ class Steps:
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
+        from .features import model_mark  # here, as `workshop update` loads no feature file
+
+        model_mark.record(self, run, step["id"], spent.get("model", ""))
         self.store.event(run, "spent", step=step["id"], asked=self._asks(run), launch="trimmed", round=run.rounds, **spent)
         self._log_hidden_touched(run, step, since, until)
         from .features import test_minutes  # here, as `workshop update` loads no feature file

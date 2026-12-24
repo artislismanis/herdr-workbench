@@ -408,7 +408,7 @@ class FakeTools:
 
     standing = {}  # by PR URL: who approves it
 
-    def read_watched(self, urls, approvals):
+    def read_watched(self, urls, approvals, healths):
         self.batched.append((list(urls), list(approvals)))
         return {}
 
@@ -851,6 +851,11 @@ class FakeTools:
 
     def planned_parts(self, work, planned):
         return plan_check.planned_parts(work, planned) if (work / ".git").exists() else planned
+
+    size = 0  # the lines the size flag counts
+
+    def sized_lines(self, work, base):
+        return self.size
 
     def changed_lines(self, work, base):
         if isinstance(self.diff, Exception):
