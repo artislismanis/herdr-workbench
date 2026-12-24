@@ -224,7 +224,7 @@ def note(engine: Engine, argv: list[str], by: str = "") -> str:
     run.guidance.append({"text": text, "read": False, "planned": False, "by": by})
     engine._new_guidance(run)
     engine.store.event(run, "note_left", step=at, stop=stop, line=int(changed[0]) if changed else 0, by=by)
-    was = run.status, run.reason, run.hold_reason, run.reason_code, run.code_before_hold
+    was = run.status, run.reason, run.hold_reason, run.reason_code
     if going and stop or rewrite:  # note.md, "A note cut short can leave the run stopped"
         then = "Leave it again before you retry, or the build goes on with the old hidden tests." if rewrite else "A retry starts the step again."
         run.status, run.reason, run.hold_reason, run.reason_code = "parked", f"{before}The note at {at} was cut short. {then}", LEAD_HOLD if by == LEAD else HOLD, ON_HOLD
@@ -232,7 +232,7 @@ def note(engine: Engine, argv: list[str], by: str = "") -> str:
     engine._note(run, "answers.md", _worded(run.guidance[-1:], "A person's note:", f"A note of the Lead. {WEIGHED}"))  # note.md, "A note cut short can leave the run stopped"
     if plan:
         (engine.store.files(run) / "tasks.md").write_text(plan, encoding="utf-8")
-    run.status, run.reason, run.hold_reason, run.reason_code, run.code_before_hold = was
+    run.status, run.reason, run.hold_reason, run.reason_code = was
     if moves:
         try:
             engine._send_back(run, "", hidden.STEP, stopped=True, go=False)

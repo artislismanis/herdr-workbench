@@ -15,6 +15,7 @@ import test_diff_rules
 import test_lead
 import test_note
 import test_plan_clash
+import test_protected_edit
 from fakes import Case, stacked_on_a_conflict
 from test_events import sources
 from test_run_outcome import figures, log, writes
@@ -266,6 +267,16 @@ class Codes(Case):
         hold.hold(self.engine, ["hold", "off", run.key])
         self.assertEqual(self.saved(run).reason_code, "conflict")
 
+    def test_a_finished_run_on_hold_keeps_its_code_until_the_hold_ends(self):
+        run = self.start()
+        run.status, run.pr = "done", "https://example.test/pr/1"
+        self.engine.save(run)
+        hold.hold(self.engine, ["hold", run.key, "Design is open"])
+        self.engine.save(self.saved(run))
+        self.assertEqual((self.saved(run).status, self.saved(run).reason_code), ("done", ON_HOLD))
+        hold.hold(self.engine, ["hold", "off", run.key])
+        self.assertEqual((self.saved(run).status, self.saved(run).reason_code), ("done", ""))
+
     def test_the_events_of_a_stop_list_the_code(self):
         listed = {part.split("`")[1] for part in render().split("\n## ") if "`reason_code` | sometimes" in part}
         self.assertEqual(listed, {"parked", "waiting", "held", "files_held"})
@@ -360,6 +371,18 @@ class DiffRules(Case):
             self.assertEqual(waits, ["rule"] * (1 + again))
 
 
+class ProtectedEdit(test_protected_edit.Edits):
+    def test_a_yes_that_gets_stuck_moves_the_code_from_rule_to_broken(self):
+        self.assertEqual(self.ask().reason_code, "rule")
+        with mock.patch.object(test_protected_edit.protected_edit, "_write", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.yes()
+        self.assertEqual(self.now_run().reason_code, "rule")
+        self.put(test_protected_edit.SETTINGS, "mine\n")
+        self.assertEqual(self.yes()[0], 1)
+        run = self.now_run()
+        self.assertEqual((run.status, "holds neither" in run.reason, run.reason_code), ("waiting", True, "broken"))
+
+
 class Clash(test_plan_clash.Clashes):
     def test_a_clash_of_plans_holds_with_a_code_and_a_settled_one_has_none(self):
         self.clashing()
@@ -384,6 +407,25 @@ class Notes(test_note.Noted):
             self.leave("--done-line", "1", test_note.NEW)
         run = self.load()
         self.assertEqual((run.status, "cut short" in run.reason, run.reason_code), ("parked", True, ON_HOLD))
+
+    def test_a_note_gives_a_stopped_run_its_code_back_with_its_text(self):
+        """The send-back saves the run where it takes the hidden tests out, which here works only the second time."""
+        stopped = self.park_gone(self.to_implement())
+        stopped.hidden_laid = ["tests/test_lock.py"]
+        self.engine.save(stopped)
+        with mock.patch.object(self.tools, "unlay", side_effect=[ToolError("locked"), []]), mock.patch.object(Engine, "_set_aside", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.leave("--done-line", "1", test_note.NEW)
+        run = self.load()
+        self.assertEqual((run.hidden_laid, run.status, run.reason, run.reason_code), ([], "parked", stopped.reason, "broken"))
+
+    def test_a_note_leaves_no_code_on_a_run_that_goes_on(self):
+        run = self.engine._send_back(self.to_implement(), "", "acceptance-tests", stopped=True, go=False)
+        self.throttle.held = "Week at 95%."
+        self.engine.advance(run)
+        self.assertEqual(self.load().reason_code, "usage")
+        self.throttle.held = ""
+        run = self.leave("--done-line", "1", test_note.NEW)
+        self.assertEqual((run.status, run.current["id"], run.held, run.reason_code), ("running", "acceptance-tests", "", ""))
 
 
 class GitHub(Case):
