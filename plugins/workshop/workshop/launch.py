@@ -20,7 +20,7 @@ from .engine import STOPS, SWEEPS, Engine, Park
 from .engine_base import has_priority, holding, sharing, size_named, waits_reason, note_left_out
 from .keep import WATCH_DAYS
 from .pipeline import RISKS, PipelineError, config, config_path, load, state_root, whole
-from .profiles import RISK, analysis, cell_for, cell_of, check, choose, floor_in, preparing, raise_to, stand_in, where_of
+from .profiles import RISK, analysis, can_prepare, cell_for, cell_of, check, choose, floor_in, preparing, raise_to, stand_in, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CheckSource, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
 from .store import SIZING, Run, Store
@@ -589,6 +589,8 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
         rated, rated_by = risk or held or RISK, "you" if risk else "label" if held else "default"
         talks = preparing(repo, chosen, rated, path, name)
     pipeline = None if talks == "none" else load(talks, path, name)  # before the label, as a broken file stops here
+    if pipeline:
+        can_prepare(talks, pipeline, path, name)
     if new and talks == "small" and pipeline["steps"][0]["id"] == "queue":
         pipeline = None
     if pipeline is None:

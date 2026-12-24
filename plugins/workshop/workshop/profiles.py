@@ -208,3 +208,9 @@ def preparing(repo: dict[str, Any], size: str, risk: str, path: Path | None = No
         check(cell_name, cell)
         name = cell.get("prepare", shipped()[cell_name]["prepare"])
     return stand_in(repo, name, path, repo_name)
+
+
+def can_prepare(name: str, pipeline: dict[str, Any], path: Path | None = None, repo_name: str = "") -> None:
+    """Refuses your own small, medium or large that doesn't end in `queue`. It's a delivery pipeline that happens to have the name, and its build agent would start on a ticket you only meant to prepare."""
+    if name in ("small", *OLDER) and pipeline["steps"][-1]["id"] != "queue":
+        raise PipelineError(f"{name}.toml from {pipeline_source(name, path, repo_name)} can't prepare a ticket, as its last step isn't queue. Workshop prepares tickets with the pipelines small, medium and large. Rename your file and each setting that names it, or make queue its last step.")

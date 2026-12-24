@@ -28,6 +28,7 @@ ONE, DRAFT = [("interview-work-item", "sonnet", "medium")], [("write-work-item",
 TWO = [("interview-work-item-requirements", "opus", "medium"), ("interview-work-item-design", "opus", "medium")]
 STAGED = [("outline", "sonnet", "medium"), ("join", "opus", "medium")]
 QUEUE = [("queue", "opus", "medium")]
+DELIVERY = 'steps = ["implement", "qa", "open-pr"]\n'
 # What a new ticket's run lists before `queue`, for S, M and L at low, medium and high risk. None is no run.
 TODAY = (
     ({}, (None, None, ONE, ONE, ONE, TWO, TWO, TWO, TWO)),
@@ -154,6 +155,20 @@ class BySize(Sized):
             self.begun({"without_me": {"queue": ["M-low"]}}, "S", "low")
         self.assertEqual(self.tagged(), [])
 
+    def test_your_own_delivery_pipeline_under_one_of_the_three_names_is_refused_before_any_label(self):
+        for name, size, labels in (("small", "S", ()), ("medium", "M", ()), ("large", "L", ()), ("large", "", ("planned",))):
+            with self.subTest(name, labels=labels):
+                (self.own / f"{name}.toml").write_text(DELIVERY)
+                self.inner.reset_mock()
+                with self.assertRaisesRegex(PipelineError, f"^{name}.toml from yours for this repo can't prepare a ticket"):
+                    self.begun({}, size, labels=labels)
+                self.assertEqual(self.tagged(), [])
+                self.engine.start.assert_not_called()
+
+    def test_your_own_delivery_pipeline_under_another_name_is_left_alone(self):
+        (self.own / "quick.toml").write_text(DELIVERY)
+        self.assertEqual(self.begun({"medium_pipeline": "quick"}, "M")[0]["name"], "quick")
+
     def test_a_cell_that_names_no_pipeline_is_refused_before_any_label(self):
         with self.assertRaisesRegex(PipelineError, "no pipeline called smal"):
             self.begun({"profiles": {"S-low": {"prepare": "smal"}}}, "S")
@@ -175,6 +190,18 @@ class Doctor(unittest.TestCase):
         (self.own / "medium.toml").write_text('steps = ["write-work-item", "queue"]\nskips = ["interview-work-item"]\n')
         found = self.found()
         self.assertEqual((found["r pipelines"].note, found["r pipeline steps"].note), ("medium from yours for this repo", ""))
+
+    def test_it_fails_your_own_delivery_pipeline_only_where_it_would_prepare_a_ticket(self):
+        for name in ("small", "medium", "large"):
+            with self.subTest(name):
+                (self.own / f"{name}.toml").write_text(DELIVERY)
+                found = self.found()["r pipelines"]
+                self.assertFalse(found.ok)
+                self.assertRegex(found.detail, f"^{name}.toml from yours for this repo can't prepare a ticket")
+                (self.own / f"{name}.toml").unlink()
+        (self.own / "small.toml").write_text(DELIVERY)
+        none = {cell: {"pipeline": "small", "steps": ["implement", "qa", "open-pr"], "prepare": "none"} for cell in ("S-low", "S-medium")}
+        self.assertTrue(self.found(profiles=none)["r pipelines"].ok)
 
     def test_it_names_the_cell_whose_prepare_is_no_pipeline(self):
         found = self.found(profiles={"S-low": {"prepare": "smal"}})["r profiles"]
