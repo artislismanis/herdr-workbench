@@ -360,12 +360,14 @@ class KeptFigures(World):
         board.filter = "r/2"
         self.assertNotIn("r/1 ", joined(board.lines(120)))
         board.filter = ""
+        (self.store.files(one) / "brief.md").write_text("# 1: Edited by hand\n", encoding="utf-8")
+        self.assertIn("Edited by hand", joined(board.lines(120)))  # no event and no reload
         self.store.path(one.repo, one.key).unlink()
         self.touched(self.store.root / "runs")
         board.reload()
         shown = next(line for line in board.lines(120) if "r/1 " in line.text)
         self.assertEqual(shown.spans[0].action[0], shipped.GONE)
-        self.assertNotIn("Kept words", shown.text)
+        self.assertNotIn("Edited by hand", shown.text)
 
 
 class NothingKeptOutlivesItsSource(World):
@@ -397,12 +399,11 @@ class NothingKeptOutlivesItsSource(World):
             if (folder := self.store.root / "runs" / f"r--{key}").exists():
                 (folder / "brief.md").write_text(f"# {key}: {'word ' * chance.randrange(1, 9)}中\n", encoding="utf-8")
                 self.touched(folder / "brief.md")
-                self.log("step", key, step="plan", state="running")
 
         def save():
             key = str(chance.randrange(8))
             self.keep(key, chance.choice(("done", "running")), f"Saved {chance.randrange(99)}", pr=chance.choice(("", URL.format(key))))
-            self.log("step", key, step="plan", state="running")  # workshop logs what it does where it writes a brief
+            self.log("step", key, step="plan", state="running")  # workshop logs what it does where it saves a run
 
         def gone():
             self.store.path("r", str(chance.randrange(8))).unlink(missing_ok=True)

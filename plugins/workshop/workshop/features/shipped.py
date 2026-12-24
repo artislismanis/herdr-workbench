@@ -91,8 +91,8 @@ def build(board: Any) -> list[Row]:
 
 
 def rows_of(board: Any) -> list[Row]:
-    """Kept on the board until the log, the clock hour or the set of runs changes, as the board redraws about once a second."""
-    return board.from_log("shipped", lambda: build(board), frozenset((run.repo, run.key) for run in board.runs))
+    """Kept on the board until the log, the clock hour, a run or a title changes, as the board redraws about once a second."""
+    return board.from_log("shipped", lambda: build(board), tuple((run.repo, run.key, board.title(run)) for run in board.runs))
 
 
 def money(usd: float, unpriced: bool) -> str:
