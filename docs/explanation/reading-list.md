@@ -17,19 +17,20 @@ Build and review apart, leaving out the cost of writing the lists:
 
 | Arm | Step | Runs compared | Arm billed | Control billed | Saving |
 | --- | --- | --- | --- | --- | --- |
-| Reading list | Build | 3 | $2.70 | $2.91 | +7% |
-| Reading list | Review | 3 | $1.39 | $1.46 | +5% |
-| Search tool | Build | 3 | $3.00 | $2.91 | -3% |
-| Search tool | Review | 3 | $1.34 | $1.46 | +8% |
+| Reading list | Build | 5 | $3.97 | $4.06 | +2% |
+| Reading list | Review | 5 | $2.25 | $2.51 | +10% |
+| Search tool | Build | 5 | $4.46 | $4.06 | -10% |
+| Search tool | Review | 5 | $2.32 | $2.51 | +8% |
 
 | Arm | Runs compared | Arm billed | Control billed | Saving | Faults missed | Control missed | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Reading list | 6 | $6.80 ($2.71 of it lists) | $4.36 | -56% | 2 of 3 | 0 of 3 | drop |
-| Search tool | 6 | $4.34 | $4.36 | +1% | 1 of 3 | 0 of 3 | drop |
+| Reading list | 10 | $10.52 ($4.29 of it lists) | $6.57 | -60% | 3 of 5 | 1 of 5 | drop |
+| Search tool | 10 | $6.78 | $6.57 | -3% | 1 of 5 | 1 of 5 | drop |
 
-- Reading list: its reviews missed more faults. With the cost of writing the lists, it billed far more. One run a cell is thin, but both sums point the same way.
-- Search tool: agents made 1 Serena calls in 6 runs. This trial says little about what code search can do. One run can flip this verdict.
+- Reading list: its reviews missed more faults. With the cost of writing the lists, it billed far more. One or two runs a cell is thin. Both sums still point the same way.
+- Search tool: agents called it once in 10 runs. This trial says little about what code search can do. One run can flip this verdict.
 - Cost: the cost of a step can differ threefold between runs.
+- Reading: neither arm cut what agents read in builds.
 
 ## Rules set before the first paid run
 
@@ -76,7 +77,7 @@ Totals of the first run on each of the three tickets. [Every run](#every-run) ha
 | Search tool | Build | 3 | $3.00 | 5.15M | 58 | 13.4 |
 | Search tool | Review | 3 | $1.34 | 2.69M | 45 | 4.4 |
 
-Writing the three lists cost $2.71, at one list a ticket. The verdict counts that cost once for each pass over a ticket.
+Writing the three lists cost $2.71, at one list a ticket. A second run reused the list. The verdict counts its cost again.
 
 ## Found and missed
 
@@ -85,12 +86,20 @@ Writing the three lists cost $2.71, at one list a ticket. The verdict counts tha
 | 1013 | Control | 1 | found | 0 |
 | 1013 | Reading list | 1 | missed | 1 |
 | 1013 | Search tool | 1 | found | 0 |
+| 1013 | Control | 2 | missed | 0 |
+| 1013 | Reading list | 2 | missed | 0 |
+| 1013 | Search tool | 2 | found | 0 |
 | 1129 | Control | 1 | found | 0 |
 | 1129 | Reading list | 1 | found | 0 |
 | 1129 | Search tool | 1 | found | 0 |
+| 1129 | Control | 2 | found | 0 |
+| 1129 | Reading list | 2 | found | 0 |
+| 1129 | Search tool | 2 | found | 0 |
 | 1056 | Control | 1 | found | 0 |
 | 1056 | Reading list | 1 | missed | 0 |
 | 1056 | Search tool | 1 | missed | 0 |
+
+The control missed the 1013 fault on its second run. One run can flip a row.
 
 ## Builds
 
@@ -99,9 +108,15 @@ Writing the three lists cost $2.71, at one list a ticket. The verdict counts tha
 | 1013 | Control | 1 | failed | 163 passed, 32 failed, 0 new |
 | 1013 | Reading list | 1 | failed | 163 passed, 32 failed, 0 new |
 | 1013 | Search tool | 1 | failed | 164 passed, 32 failed, 0 new |
+| 1013 | Control | 2 | failed | 163 passed, 32 failed, 0 new |
+| 1013 | Reading list | 2 | failed | 163 passed, 32 failed, 0 new |
+| 1013 | Search tool | 2 | failed | 164 passed, 32 failed, 0 new |
 | 1129 | Control | 1 | failed | 279 passed, 0 failed |
 | 1129 | Reading list | 1 | passed | 279 passed, 0 failed |
 | 1129 | Search tool | 1 | passed | 282 passed, 0 failed |
+| 1129 | Control | 2 | passed | 278 passed, 0 failed |
+| 1129 | Reading list | 2 | passed | 279 passed, 0 failed |
+| 1129 | Search tool | 2 | failed | 280 passed, 0 failed |
 | 1056 | Control | 1 | failed | 143 passed, 0 failed |
 | 1056 | Reading list | 1 | failed | 167 passed, 0 failed |
 | 1056 | Search tool | 1 | failed | 116 passed, 0 failed |
@@ -118,7 +133,7 @@ Characters that tools gave back, over the first run on each ticket. The counts t
 | Reading list | 311k | 363k |
 | Search tool | 328k | 342k |
 
-Agents made 1 Serena calls, in 1 of 6 search runs. They kept to Bash and `Read`, as in the control. A run with no call says nothing about the tool.
+Agents called Serena in 1 of 10 search runs. They kept to Bash and `Read`, as in the control. A run with no call says nothing about the tool.
 
 ## Every run
 
@@ -150,14 +165,24 @@ Agents made 1 Serena calls, in 1 of 6 search runs. They kept to Bash and `Read`,
 | 1013 | Search tool | Review | 1 | $0.461 | 1009k | 15 | 1.4 |
 | 1129 | Search tool | Review | 1 | $0.457 | 987k | 16 | 1.6 |
 | 1013 | Reading list | Build | 2 | $0.581 | 1217k | 19 | 3.4 |
+| 1129 | Control | Build | 2 | $0.742 | 1557k | 19 | 4.7 |
+| 1129 | Reading list | Build | 2 | $0.690 | 1554k | 21 | 3.7 |
+| 1013 | Control | Build | 2 | $0.406 | 1247k | 16 | 5.9 |
+| 1129 | Reading list | Review | 2 | $0.452 | 872k | 13 | 1.5 |
+| 1013 | Control | Review | 2 | $0.524 | 1491k | 22 | 1.8 |
+| 1013 | Reading list | Review | 2 | $0.413 | 999k | 15 | 1.3 |
+| 1129 | Control | Review | 2 | $0.531 | 1379k | 20 | 3.2 |
+| 1013 | Search tool | Review | 2 | $0.454 | 908k | 13 | 1.4 |
+| 1013 | Search tool | Build | 2 | $0.485 | 877k | 12 | 2.9 |
+| 1129 | Search tool | Review | 2 | $0.525 | 1489k | 20 | 1.7 |
+| 1129 | Search tool | Build | 2 | $0.978 | 2257k | 23 | 4.7 |
 
-Total spend: $17.90 of the $30 cap. One review was cut off when the session that ran it ended. No bill came back. The total counts its $1.80 cap.
+Total spend: $24.11 of the $30 cap. One review was cut off when the session that ran it ended. No bill came back. The total counts its $1.80 cap.
 
 ## Left out
 
 - Second runs of 1056 in all arms. They cost about $7 and the money left was less.
 - Third runs of any ticket.
-- These second runs did not finish: 1013 control build, 1013 control review, 1013 reading list review, 1013 search tool build, 1013 search tool review, 1129 control build, 1129 control review, 1129 reading list build, 1129 reading list review, 1129 search tool build, 1129 search tool review.
 
 ## Limits of the trial
 
