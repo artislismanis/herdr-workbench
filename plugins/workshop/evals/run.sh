@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs one step's eval cases against a real Claude, then scores them. CI and local runs both use this.
 # The step is ai-review unless --step names another. Model, effort and tools default to the step's in steps.toml.
+# interview-work-item-requirements takes them from prepare, as steps.toml has no step of that id.
 # --step solo plans and builds in one session, with what ticket-solo's shared agent gets.
 # --step walk is no step: a fresh agent reads a run folder at implement's model and effort, with Write to answer.
 # It costs real usage. It exits 3 when a run ended on an API error, which no score can show, so rerun it.
@@ -49,9 +50,10 @@ setting() {
   python3 -I -B -c 'import sys, tomllib
 sys.path.insert(0, sys.argv[1])
 from workshop.pipeline import SHIPPED, blocks, expand
-if sys.argv[2] == "solo":
-    solo = expand(tomllib.loads((SHIPPED / "ticket-solo.toml").read_text()), "ticket-solo")
-    step = next(s for s in solo["steps"] if s["id"] == "implement")
+listed = {"solo": ("ticket-solo", "implement"), "interview-work-item-requirements": ("prepare", "interview-work-item-requirements")}
+if sys.argv[2] in listed:
+    name, id = listed[sys.argv[2]]
+    step = next(s for s in expand(tomllib.loads((SHIPPED / f"{name}.toml").read_text()), name)["steps"] if s["id"] == id)
 elif sys.argv[2] == "walk":
     step = {**blocks()["implement"], "tools": ["Write"]}
 else:

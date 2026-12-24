@@ -875,10 +875,12 @@ class Board(BoardCase):
             with self.subTest(listed=bool(listed)):
                 self.put(prs=listed)
                 self.board.reload()
-                self.assertIn("main is red: ci failed", self.screen(OPERATE))
+                self.assertIn("main is red since #1. Fix it?", self.screen(OPERATE))
                 self.assertEqual([w.ref for w in self.board.waiting()], [("#pr", ONE)])
                 self.board.press(ord("j"), WIDE)
-                self.assertIn("No more PRs merge into main", " ".join(line.text for line in self.board.detail(("#pr", ONE), WIDE)))
+                said = " ".join(line.text for line in self.board.detail(("#pr", ONE), WIDE))
+                self.assertIn("failed after this merge: ci.", said)
+                self.assertIn("No more PRs merge into main", said)
                 self.assertEqual(self.board.standing().row_of(("#pr", ONE)).group, "Needs you")
                 self.board.filter = "r"
                 self.assertIn("r#1", self.screen(OPERATE))

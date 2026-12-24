@@ -134,7 +134,7 @@ class Etags(unittest.TestCase):
         self.answer(ISSUE, risky)
         run = SimpleNamespace(key="2", pr="u", cell="", on_a_pr=False, solo=False, independent=False)
         none = lambda *_: ""
-        engine = SimpleNamespace(person=False, store=SimpleNamespace(all=lambda: [run], exists=none, sized=none, rated=none))
+        engine = SimpleNamespace(person=False, store=SimpleNamespace(root=self.root, all=lambda: [run], exists=none, sized=none, rated=none))
         cfg = {"repos": {"one": {"path": str(self.source.repo), "source": "github", "without_me": {"queue": ["S-low"]}}}}
         shown = lambda: self.source.backlog()[0].labels
         self.assertEqual((shown(), self.source.ready()), (["size-s", "risk-high"], []))

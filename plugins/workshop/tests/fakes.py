@@ -337,6 +337,16 @@ class FakeTools:
     def touched(self, work, before, after):
         self.touched_between = (before, after)
         return self.touched_files
+
+    blames = {}  # by file, the lines the branch changed, None where it holds no such line. The rest are old
+
+    def blamed(self, work, since, path, first, last):
+        self.blamed_since = since
+        changed = self.blames.get(path, [])
+        if isinstance(changed, Exception):
+            raise changed
+        return None if changed is None else [n for n in changed if first <= n <= last]
+
     def identity_ok(self, repo):
         return self.identity
 

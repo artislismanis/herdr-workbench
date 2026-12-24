@@ -18,7 +18,7 @@ from .engine_base import MERGING
 from .engine_reviews import blocking_ids
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
-from .merging import finish_merges, forget_updates
+from .merging import finish_merges, forget_updates, saved_landing
 from .open_prs import TICK_AGE, shared
 from .pipeline import PipelineError
 from .remind import notice, remind
@@ -571,7 +571,9 @@ def start_reviews(engine: Engine, cfg: dict[str, Any]) -> None:
 def look_after(engine: Engine, cfg: dict[str, Any]) -> None:
     """Every 5 minutes, with no API calls: reminds you of what's waited, and puts each run's state back in herdr's sidebar, which forgets it on a restart."""
     now = time.time()
-    standing = Standing.of(engine.store, engine.reviewable, now, cfg.get("done_hours", DONE_HOURS))
+    from .features import asks  # here, as features load this module
+
+    standing = Standing.of(engine.store, engine.reviewable, now, cfg.get("done_hours", DONE_HOURS), saved_landing(engine.store, cfg)).take(asks.listing(engine, cfg))
     standing.keep(engine.store)
     for run in engine.store.all():
         engine.show(run, standing.sidebar(run))

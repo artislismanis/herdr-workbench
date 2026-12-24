@@ -146,7 +146,7 @@ class InTheEngine(unittest.TestCase):
         return text_of(engine).replace(str(self.root), "ROOT")
 
     def agree(self, engine, run, text):
-        (engine.store.files(run) / f"{run.current['id']}.md").write_text(text)
+        engine._report(run, run.current).write_text(text)
         self.tools.statuses[run.step_agent] = "idle"
         return engine.advance(run)
 

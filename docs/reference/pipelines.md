@@ -25,9 +25,9 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 | `fix-conflict` | `fix-conflict`, an agent merging the base into your conflicting PR, then `qa`, then `ci`, as for `fix-ci` |
 | `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
 | `sweep-learn` | The same, from the rounds that failed on the repo, which workshop gathers for it. It proposes guards and standing decisions |
-| `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L, or a high-risk M |
-| `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M, or a high-risk S |
-| `prepare-draft` | `draft-plan`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
+| `prepare` | `interview-work-item-requirements` and `interview-work-item-design`, two fresh agents that ask you one question at a time, each with your go after it, for a ticket sized L, or a high-risk M |
+| `prepare-medium` | `interview-work-item`, one fresh agent that asks you about requirements and design together, for a ticket sized M, or a high-risk S |
+| `prepare-draft` | `write-work-item`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
 | `prepare-staged` | `outline`, then a `light-<n>` draft or an `explore-<n>` talk for each sub-topic not settled, then `join`, in `prepare`'s place where a repo names it |
 | `analysis` | `tasks` plans the questions, `investigate` reads the sources in a fresh read-only agent, and `write-up` writes `report.md`. `report-review`, another fresh agent, checks each claim against its source. Then your go at `approve`. A ticket with the `analysis` label runs it, and gets no PR. See [Analysis tickets](#analysis-tickets) |
 
@@ -175,7 +175,9 @@ A run that names the class or dict doesn't wait for a run that only adds to it. 
 
 A run that names the whole file or its folder waits for an addition too. Naming a field that exists holds the whole file, so name the class to change one.
 
-Workshop reads the line as the `tasks` step ends, and a later round replaces it. A queued ticket whose plan shares a part with a started delivery waits, as `overlap_waits_for` in [commands](commands.md#json-output) says. A run with no talk list can wait at `tasks` too. The wait starts once the plan is `READY`, and a remark in brackets is no path. A design talk's list outranks the `FILES:` line. At a gate after `tasks`, a run with no code holds nothing. A bad line gives no list and logs `check_failed`, and the run goes on.
+The `tasks` step also compares the plan with the other plans in the repo. Where one sets the opposite rule, the run [waits for the Lead](../../plugins/workshop/workshop/features/plan_clash.md).
+
+Workshop reads the `FILES:` line as the `tasks` step ends, and a later round replaces it. A queued ticket whose plan shares a part with a started delivery waits, as `overlap_waits_for` in [commands](commands.md#json-output) says. A run with no talk list can wait at `tasks` too. The wait starts once the plan is `READY`, and a remark in brackets is no path. [Commands](commands.md#json-output) says when the line replaces the list of a design talk. At a gate after `tasks`, a run with no code holds nothing. A bad line gives no list and logs `check_failed`, and the run goes on.
 
 The base run swaps files in the worktree and puts them back before anything else reads them. It leaves the branch and the index alone, and a file that's the same on both sides, so your ignored files stay. Where the base has a file that's ignored or otherwise not the change's, the run stops and names it before anything moves. A file changed while the base's were laid is kept as a git blob before the change's goes back over it, and the run stops and names both. A test that writes a new file stops the run too. If workshop can't put the files back, the run stops and says how to.
 
@@ -192,7 +194,7 @@ A read-only step that comes round again in a delivery, such as after a CI rerun,
 | `blocking` | A bug, a security problem, data loss, a requirement not met, or tests that test nothing. A fault the reviewer reproduced, or one that loses data, blocks however rare its input, in every round | `CHANGES_NEEDED` sends it back to `implement`, which fixes only these |
 | `note` | Something that doesn't change behaviour, such as naming, comments, docs or structure, or a suspected fault the reviewer couldn't confirm, marked `Unconfirmed:` | Nothing is sent back. It waits in hunk at self-review, for you to keep or drop |
 | `needs you` | A redesign, a bigger scope, or a security fix the reviewer can't see how to make | `NEEDS_YOU` stops the run for you. Go with its recommendation, pass it as it is, or say what to do instead, and the review runs again with your answer |
-| `pre-existing` | A fault already there at the base, whatever the change does, as the reviewer finds it with git. A line outside the diff isn't the test: a change that breaks a caller it didn't touch still blocks | Nothing is sent back. It's in the handover and the notes, and once the PR merges the lead agent [drafts a follow-up ticket](lead-agent.md#follow-up-tickets) for it. Nothing files it yet |
+| `pre-existing` | A fault already there at the base, whatever the change does, as the reviewer finds it with git. A line outside the diff isn't the test: a change that breaks a caller it didn't touch still blocks | Workshop [checks its lines with `git blame`](../../plugins/workshop/workshop/features/pre_existing.md). Where the branch changed one, the finding becomes `blocking`. Otherwise nothing is sent back. The finding is in the handover and the notes, and once the PR merges the lead agent [drafts a follow-up ticket](lead-agent.md#follow-up-tickets) for it. You choose whether to file it |
 
 The reviewer probes a suspected fault before filing it. One that reproduces is `blocking`. One it can't confirm never blocks: a first review files it as a `note` starting `Unconfirmed:`, saying what was tried, and a later one, which raises no new notes, says it in a sentence under what it checked.
 
@@ -229,12 +231,12 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp`, `workshop_commands`, `t
 | `ai-review` | `sonnet` | `high` | fresh |
 | `security` | `opus` | `high` | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | fresh |
-| `requirements`, `design`, `queue`, `explore`, `join` | `opus` | `medium` | fresh |
-| `grill-plan`, `draft-plan`, `outline`, `light` | `sonnet` | `medium` | fresh |
+| `queue`, `explore`, `join` | `opus` | `medium` | fresh |
+| `interview-work-item`, `write-work-item`, `outline`, `light` | `sonnet` | `medium` | fresh |
 | `reply` | `opus` | `medium` | shared |
 | `fix-ci`, `fix-conflict` | `sonnet` | `medium` | shared |
 
-`ticket-solo` runs `tasks` and `implement` on `opus` at `medium`, as one shared agent that can edit. The restack agent, which resolves a conflict with the branch below, is a Sonnet. So is the after-merge agent. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
+`prepare` runs its two talks on `opus`. `ticket-solo` runs `tasks` and `implement` on `opus` at `medium`, as one shared agent that can edit. The restack agent, which resolves a conflict with the branch below, is a Sonnet. So is the after-merge agent. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
 
 Steps that aren't `fresh` share one agent, so they must agree on the model, the effort, `tools`, `skills`, `subagent_model` and `read_only`. An unset effort counts as `medium`. Two steps that name an `advisor` must name the same one.
 

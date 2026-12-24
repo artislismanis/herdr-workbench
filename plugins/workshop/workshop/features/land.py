@@ -4,10 +4,10 @@ from typing import Any
 
 from ..doctor import Result
 from ..engine import STOPS, Engine
-from ..engine_base import CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGING, ci_state, unfinished
+from ..engine_base import CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGING, VERDICTS, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
-from ..merging import StackChanged, delivered, give_up, hold_green, hold_stack, in_its_stack, landing_on, local_hold, look_again, note_landing, read_layers, tick_merge
+from ..merging import UNREAD, StackChanged, delivered, give_up, hold_green, hold_stack, in_its_stack, judge, landing_on, local_hold, look_again, note_landing, read_layers, tick_merge, unread
 from ..shell import Offline
 from ..tools import HeadMoved, Shadowed
 from ..without_me import allowed
@@ -20,14 +20,16 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
     url, landing = layers[-1], engine.store.read(LANDING)
     entry = landing.get(url)
 
-    def left(layer: str, why: str) -> bool:
+    def left(layer: str, why: str, kind: str = "leave") -> bool:
+        judge(engine, layers, kind, in_its_stack(layers, layer, why))
         for held in layers:  # each needs a line, and a reason of its own from start_merges stays
             engine.holds.setdefault(held, in_its_stack(layers, layer, why))
         return False
 
     for layer in layers if not entry else []:  # before any read of GitHub
-        if why := local_hold(engine, cfg, layer)[1]:
-            return left(layer, why)
+        kind, why = local_hold(engine, cfg, layer)
+        if kind:
+            return left(layer, why, kind)
     seen = read_layers(engine, layers)
     if seen[url].state != "OPEN":
         if not (entry and entry.get("sent")):  # finish_merges records that one
@@ -54,6 +56,7 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
             since = entry["since"] if entry.get("on") == now_at else engine.clock()
             if engine.clock() - since < CI_MINUTES * 60:
                 note_landing(engine, url, "", on=now_at, since=since)
+                judge(engine, layers, "wait", "its checks haven't passed")
                 return True
             tried()
             give_up(engine, cfg, url, ended, f"Its checks hadn't finished {CI_MINUTES} minutes after the tick started to wait for them.")
@@ -72,6 +75,7 @@ def land(engine: Engine, cfg: dict[str, Any], layers: list[str]) -> bool:
         return left(told or url, why)
     kind, why = hold_stack(engine, cfg, heads)
     if kind:
+        judge(engine, layers, kind, why)
         hold_green(engine, {layer: at.checks for layer, at in seen.items()}, why)
     if kind == "leave" and entry and not entry["head"] and marks:
         tried()
@@ -104,17 +108,20 @@ def doctor(cfg: dict[str, Any]) -> list[Result]:
 
 
 def tick_ended(engine: Engine, cfg: dict[str, Any]) -> None:
-    """Writes afresh why this tick holds each PR, so `workshop status` says no old reason."""
+    """Writes afresh why this tick holds each PR, so `workshop status` and the board say no old reason."""
     if landing_on(cfg):
         start_merges(engine, cfg)
     engine.store.write(LANDING_HELD, engine.holds)
-    engine.holds = {}
+    engine.store.write(VERDICTS, {"at": engine.clock(), "prs": engine.verdicts})
+    engine.holds, engine.verdicts = {}, {}
 
 
 def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
     """At most one new merge in each repo. GitHub is read only for runs that pass on local state."""
     engine.tools.cool()
     tried, cancelled, saved = engine.store.read(LANDING), engine.store.read(CANCELLED), engine.store.all()
+    before = engine.store.read(VERDICTS).get("prs", {})
+
     for name in cfg["repos"]:
         if not allowed(cfg, name, "merge"):
             continue
@@ -122,6 +129,7 @@ def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
         runs = [r for r in saved if r.repo == name and r.pr and delivered(saved, name, r.pr) == r]
         for run in [r for r in runs if r.below or r.merge_after or r.pr in cancelled]:  # said from local state, so it costs no call
             engine.holds[run.pr] = cancelled.get(run.pr) or (f"it sits on {run.below}" if run.below else f"it merges only after: {run.merge_after}")
+            judge(engine, [run.pr], "held", engine.holds[run.pr])
             runs.remove(run)
         runs.sort(key=lambda r: r.pr not in tried)  # one already set out on goes first
         while runs and not waiting:
@@ -133,6 +141,10 @@ def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
                     break
             except STOPS as failed:  # one PR that can't be read holds up no other
                 engine.store.event(run, "check_failed", reason=f"landing {run.pr}: {failed}")
+                judge(engine, [run.pr], *unread(engine, run.pr, failed))
         for run in runs:  # those the tick didn't get to
             if run.pr not in waiting:
                 engine.holds[run.pr] = "another merge in this repo goes first"
+                last = before.get(run.pr, {})  # a PR left to you or a failed read stands: features/land.md
+                kept = last.get("kind") in ("leave", "refuse") or last.get("why", "").startswith(UNREAD)
+                judge(engine, [run.pr], *((last["kind"], last["why"]) if kept else ("wait", engine.holds[run.pr])))

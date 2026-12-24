@@ -7,7 +7,7 @@
     {
       "prepare": "DE-1",
       "agent": {
-        "design": [
+        "interview-work-item-design": [
           {
             "design.md": "### Summary\n\nOne file for the list.\n\n### Glossary and ADRs\n\n```glossary\n- **Widget**: a thing on the list.\n```\n\n```adr one-widget-file\n# Keep the widget list in one file\nPaths: src/widgets.py\nContext: two copies drifted.\nDecision: one file holds the list.\nAlternatives: a database, which is more to run.\nConsequences: edits to it can collide.\n```\n\nQUEUE: hold\nVERDICT: READY\n"
           }

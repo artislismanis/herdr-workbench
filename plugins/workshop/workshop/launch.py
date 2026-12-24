@@ -689,7 +689,7 @@ def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below
     if first(key):
         return ""
     hit = next((hit for hit in found if first(hit.run.key)), found[0])
-    return waits_reason(hit.run.key, hit.path, hit.built, until, first(hit.run.key))
+    return waits_reason(hit, until, first(hit.run.key))
 
 
 def never_holds(cfg: dict[str, Any], name: str) -> list[str]:

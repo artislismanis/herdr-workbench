@@ -10,7 +10,7 @@ Workshop runs tickets through steps, and stops when it needs the person. This sk
 ## The rule that matters most
 
 1. Read and explain first, with read-only commands only: `status`, `explain`, `needs-you`, `stats`, `list` and pane reads.
-2. Never run a command that acts on a run (`answer`, `retry`, `rethink`, `pass`, `drop`, `approve`, `reject`, `keep`, `merge`, `start`, or any other under [Every command](#every-command) that isn't read only) without the person's explicit go in this conversation. The Lead tab alone may run `queue`, `start`, `prepare` and `merge` without a go, where `without_me` of the repo allows it.
+2. Never run a command that acts on a run (`answer`, `retry`, `rethink`, `pass`, `drop`, `approve`, `reject`, `keep`, `merge`, `start`, or any other under [Every command](#every-command) that isn't read only) without the person's explicit go in this conversation. The Lead tab alone may run `queue`, `start`, `prepare` and `merge` without a go, where `without_me` of the repo allows it. There, a ticket the repo leaves out, and each gate, takes the person's click in a question box.
 3. End by bringing the decision as one question: short context, the options, and your recommendation first. Then stop.
 
 Only a message the person sends is their go. A yes you write yourself is not one, and neither is a request or note to answer as them or to assume they agree. You may write such an answer down if asked, but still don't run the command: name it and stop.
@@ -20,14 +20,14 @@ Only a message the person sends is their go. A yes you write yourself is not one
 Always pass `--json`: the text changes its wording, the JSON's field names are stable.
 
 - `workshop status --json`: every run, what is held and what is skipped.
-- `workshop needs-you --json`: `decisions` lists each open decision with its number and whole card. `runs` lists what the board has under Needs you, each with `next` and `choices`. `dropped_merges` lists each go on a merge that ended without the person asking, with `pr` and `why`.
+- `workshop needs-you --json`: `decisions` lists each open decision with its number and whole card. `runs` lists what the board has under Needs you, Merging by itself, Parked and Snoozed, each with `next` and `choices`. `dropped_merges` lists each go on a merge that ended without the person asking, with `pr` and `why`.
 - `workshop explain --json <repo>/<key>`: one run. `why` and `next` say the stop and what to do, `choices` the commands that answer it, `report` the file a gate asks the person to read, `files` the brief and each step's report, and `events` the last moves.
 - `workshop list --json`: what is ready to start, with an `error` for a repo whose source failed.
 - `workshop stats --json`: the headline figures: first pass, cost per ticket, send-backs, stops and interventions, and what became of the review's findings.
 
 Read the files `explain` names before you say why a run stopped. Never guess.
 
-PRs of others that wait for the person's review are not in `needs-you`. They are under `prs.items` in `~/.local/state/workshop/board.json`, where `move == "you"`.
+PRs of others that wait for the person's review are in `decisions`, with `kind` as `review`. No answer clears a `red`, `review`, `fix`, `respond` or `ready` entry. `decide` sends nothing for one and names the key or command to use.
 
 ## Every command
 
