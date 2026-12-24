@@ -123,6 +123,42 @@ class Lands(Case):
             with self.subTest(why), mock.patch.object(self.engine.store, "all", return_value=[self.run_, self.other("DE-7", **fields)]):
                 self.assertEqual((self.tick(), self.tools.notes), ([], []))
 
+    def reply(self, replies="[]", **fields):
+        run = self.other("reply-9", **{"status": "done", "replying": True} | fields)
+        if replies is not None:
+            (self.engine.store.files(run) / "replies.json").write_text(replies)
+        return run
+
+    def test_a_finished_reply_run_with_nothing_to_send_holds_nothing(self):
+        self.reply()
+        saved = self.engine.store.path("repo", "reply-9")
+        saved.write_text(json.dumps({name: value for name, value in json.loads(saved.read_text()).items() if name != "folder"}))  # as saved before runs kept it
+        self.assertEqual(self.tick(), [(URL, "a1")])
+
+    def test_a_reply_run_with_something_to_send_or_still_going_holds_it(self):
+        draft = '[{"comment": 12, "reply": "Fixed"}]'
+        for why, replies, fields in (
+            ("a draft", draft, {}),
+            ("asks for you", '[{"comment": 12, "needs_you": true, "reply": ""}]', {}),
+            ("no file", None, {}),
+            ("a broken file", "[", {}),
+            ("not a list", "{}", {}),
+            ("commits not pushed", "[]", {"left_unpushed": 1}),
+            ("a draft and commits not pushed", draft, {"left_unpushed": 1}),
+            ("commits git couldn't count", "[]", {"left_unpushed": -1}),
+            ("fixes kept back", "[]", {"push_waits": "The PR isn't a draft."}),
+            ("a PR description", "[]", {}),
+            ("working", "[]", {"status": "running"}),
+            ("parked", "[]", {"status": "parked"}),
+            ("waiting", "[]", {"status": "waiting"}),
+        ):
+            with self.subTest(why):
+                self.setUp()
+                run = self.reply(replies, **fields)
+                if why == "a PR description":
+                    (self.engine.store.files(run) / "pr-body.md").write_text("New words")
+                self.assertEqual((self.tick(), self.status()), ([], ["unlanded repo/DE-1 reply-9 isn't finished with it"]))
+
     def status(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

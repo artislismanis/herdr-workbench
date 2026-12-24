@@ -18,6 +18,8 @@ class PushTools(dropping.RealGit):
 
 
 class ReplyCase(dropping.Case):
+    replies = '[{"comment": 12, "reply": "Fixed", "fixed": true}]'
+
     def fix(self):
         """What the agent does between its start and its report."""
 
@@ -30,7 +32,7 @@ class ReplyCase(dropping.Case):
     def answer(self, run):
         files = self.engine.store.files(run)
         (files / "reply.md").write_text("## Decision\nAsk: post them?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\n## Handover\n- Read it\n\nVERDICT: REPLIED\n")
-        (files / "replies.json").write_text('[{"comment": 12, "reply": "Fixed", "fixed": true}]')
+        (files / "replies.json").write_text(self.replies)
         self.tools.statuses[run.agent] = "idle"
         return self.engine.advance(run)
 
@@ -137,6 +139,16 @@ class WhatWaits(ReplyCase):
                 self.assertEqual((run.status, self.tools.pushes, run.left_unpushed), ("done", 0, 2), run.reason)
                 for said in (self.engine.handover(run), self.engine.next_action(run), self.tools.bodies[-1]):
                     self.assertIn("2 commits on their-branch aren't pushed.", said)
+
+    def test_a_run_with_no_reply_is_finished_unless_a_fix_is_kept_back(self):
+        for kept, shown in (([], (False, "done")), ([" M a.py"], (True, "drafted"))):
+            with self.subTest(kept=kept):
+                self.setUp()
+                self.replies, self.tools.behind = "[]", 0
+                self.fix = lambda kept=kept: setattr(self.tools, "changed", kept)
+                run = self.finish(self.root, isDraft=False)
+                self.assertEqual((run.status, (run.with_you, run.label), run.replied), ("done", shown, False), run.reason)
+                self.assertNotIn("replied", [e["type"] for e in self.engine.store.events(run)])
 
     def test_github_at_another_head_after_the_push_stops_the_run(self):
         self.tools.push = lambda work, branch: setattr(self.tools, "tips", {branch: "other"})

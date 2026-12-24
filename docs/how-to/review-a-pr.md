@@ -25,6 +25,13 @@ On a draft, workshop pushes the fixes before the run ends. It then checks that G
 
 `prefix+shift+u` in the workspace shows every reply, and each fix still to push. One go pushes those fixes, committing anything left over first. Then it posts the replies, each marked with your `comment_prefix`. Before any push, workshop notes who has approved the PR. It tells you if the push cost an approval.
 
+A reply run can end with nothing to send. It then needs no go from you, holds no merge and lets the next reply start. That takes all of these:
+
+- The list of replies of the run, `replies.json`, is there and empty.
+- Git counts no commit left to push.
+- Workshop kept no fix back for your go.
+- The run drafted no new PR description.
+
 ## Fixing CI on your PR
 
 `a` on your own PR when its checks fail, in the Review tab or on the Delivery row of a draft workshop made, or `workshop fix-ci <url>`, sets an agent on it. CI comes before comments, as a fix can change what they're about. Workshop lists the failing checks for the agent, which reads their logs and finds each cause. A fault in the code it fixes, and the repo's `qa` command runs before anything is pushed. A flaky GitHub Actions or Azure Pipelines check workshop reruns on the agent's word, once the other checks have finished, and a flaky check of another CI the agent reruns with that CI's tool. Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do. Workshop then pushes the fix and watches the checks until they pass, going back to the agent up to twice more. A fix that adds a skip, xfail, retry or sleep to an existing test goes back before `qa` runs or anything is pushed, and `workshop pass` at `qa` lets those lines through. One that changes check config, as listed under `Changes checks`, waits for your go before the push, even on a draft. Where the agent finds no safe fix, [the run stops for you](#when-a-ci-fix-stops-for-you) with no push.

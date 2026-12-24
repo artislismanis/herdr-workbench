@@ -1090,6 +1090,17 @@ class Watching(unittest.TestCase):
         self.save("reply-7", replying=True, replied=True)
         self.assertEqual(len(self.look()), 1)
 
+    def test_only_a_reply_with_drafts_holds_a_second_reply(self):
+        for replies, started in (('[{"comment": 1, "reply": "Yes"}]', 0), ("[]", 1)):
+            with self.subTest(replies=replies):
+                self.setUp()
+                self.tools.ci = []
+                self.look()
+                self.comment(1)
+                self.save("reply-7", replying=True)
+                (self.engine.store.files(self.engine.store.load("r", "reply-7")) / "replies.json").write_text(replies)
+                self.assertEqual(len(self.look()), started)
+
     def test_a_third_try_tells_you_once_and_holds_the_thread(self):
         self.tools.ci = []
         self.look()
