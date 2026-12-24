@@ -23,7 +23,8 @@ from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, branch_cleanup, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks, load  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import KILLS, ToolError, Tools, acting_rules, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch  # noqa: E402
+from workshop.gh_login import NEW_SESSION, agent_env  # noqa: E402
+from workshop.tools import KILLS, ToolError, Tools, acting_rules, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch, with_token  # noqa: E402
 
 
 LOOKED = mock.patch("workshop.updates.missing", return_value=[])
@@ -95,11 +96,12 @@ class Launch(unittest.TestCase):
         tools.launched_settings.return_value = full if process is None else process
         tools.local_settings.return_value = json.dumps(full if local is None else local)
         tools.offered_tools.return_value = None if offered is None else list(offered)
+        tools.launched_session.return_value = ("s1", "")
         tools.unread_fields.side_effect = [*unread, *[unread[-1]] * 100]
         if status:
             tools.agent_status.side_effect = list(status)
         clock = itertools.count(step=10)
-        with mock.patch("workshop.doctor.Tools", return_value=tools) as self.started_with, mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
+        with mock.patch("workshop.doctor.Tools", return_value=tools) as self.started_with, mock.patch("workshop.gh_login.token_of", return_value=token), mock.patch("workshop.doctor.run"), mock.patch("workshop.doctor.subprocess.run"), mock.patch("workshop.doctor.time.monotonic", lambda: next(clock)), mock.patch("workshop.doctor.time.sleep"):
             found = launch_test(Path("/r"), "r", "main", token)
         self.looked = tools.unread_fields.call_count
         self.tools = tools
@@ -159,13 +161,13 @@ class Launch(unittest.TestCase):
 
     def test_with_a_token_fails_where_the_agent_didnt_get_it(self):
         full = trimmed()
-        holding = full | {"env": {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}}
+        holding = with_token(full, token_env(TOKEN))
         self.assertTrue(self.launch(process=holding, local=holding, token=TOKEN).ok)
         self.assertEqual(self.started_with.call_args_list.count(mock.call(TOKEN, "")), 1)
         for process, local, where in ((full, holding, "its process"), (holding, full | {"env": {"GH_TOKEN": "yours"}}, "settings.local.json")):
             found = self.launch(process=process, local=local, token=TOKEN)
             self.assertFalse(found.ok)
-            self.assertIn("the agent token is missing from", found.detail)
+            self.assertIn("lacks what has gh and git use the agent token", found.detail)
             self.assertIn(where, found.detail)
             self.assertNotIn(TOKEN, found.detail)
 
@@ -204,6 +206,7 @@ class Probe(unittest.TestCase):
         tools.saw.side_effect = saw
         tools.local_settings.return_value = local
         tools.launched_settings.return_value = {}
+        tools.launched_session.return_value = ("s1", "")
         tools.start_agent.side_effect = start_error
         tools.prompt.side_effect = prompt_error
         tools.agent_status.side_effect = itertools.chain(statuses, itertools.repeat(statuses[-1]))
@@ -778,7 +781,7 @@ class Prompts(unittest.TestCase):
 
 
 TOKEN = "agent-token-for-tests"
-BOTH = {"GH_TOKEN": TOKEN, "GITHUB_TOKEN": TOKEN}
+SENT = agent_env() | {NEW_SESSION: "read-build"}
 
 
 def mode(path):
@@ -805,12 +808,12 @@ class AgentToken(unittest.TestCase):
         work, flag = self.repo(), flag_file()
         before = json.dumps({"env": {"MINE": "1", "GH_TOKEN": "yours"}})
         given_, kept = self.start(Tools(TOKEN), work, flag, before=before)
-        self.assertEqual(given_["env"], BOTH)
-        self.assertEqual(kept["env"], {"MINE": "1", **BOTH})
+        self.assertEqual(given_["env"], SENT)
+        self.assertEqual(kept["env"], {"MINE": "1", **SENT})
         # The file a later step rewrites, from the same start.
         with mock.patch("workshop.tools.permission_mode", return_value="auto"):
             again = json.loads(Tools(TOKEN).keep_settings(work, before=before))
-        self.assertEqual(again["env"], {"MINE": "1", **BOTH})
+        self.assertEqual(again["env"], {"MINE": "1", **SENT})
 
     def test_without_one_no_settings_name_it(self):
         work, flag = self.repo(), flag_file()
@@ -875,16 +878,16 @@ class AgentToken(unittest.TestCase):
             Tools(TOKEN).talk("p1", Path(files), "hello")
             typed = called.call_args.args[-1]
             path = Path(shlex.split(typed)[shlex.split(typed).index("--settings") + 1])
-            self.assertEqual((json.loads(path.read_text())["env"], mode(path)), (BOTH, 0o600))
+            self.assertEqual((json.loads(path.read_text())["env"], mode(path)), (SENT, 0o600))
         self.assertNotIn(TOKEN, typed)
 
-    def test_a_single_call_gets_it_in_its_environment_and_never_on_the_command_line(self):
+    def test_a_single_call_has_it_in_neither_its_environment_nor_its_command_line(self):
         done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
         with mock.patch("workshop.tools.subprocess.run", return_value=done) as called, mock.patch.dict(os.environ, {"GH_TOKEN": "yours"}):
             Tools(TOKEN).claude("hi", "haiku", ["Read"])
             self.assertEqual(os.environ["GH_TOKEN"], "yours")
         env = called.call_args.kwargs["env"]
-        self.assertEqual({name: env[name] for name in BOTH}, BOTH)
+        self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN"} & set(env))
         self.assertNotIn(TOKEN, " ".join(called.call_args.args[0]))
 
 
@@ -961,7 +964,7 @@ class TokenChecks(unittest.TestCase):
         for filled in (done(out="password=yours\n"), done(128, err="fatal: could not read Username")):
             found, _ = self.asked(check, https, filled)
             self.assertFalse(found.ok)
-            self.assertIn("gh auth setup-git", found.detail)
+            self.assertIn("the push URL of origin", found.detail)
         for url in ("git@github.com:o/r.git", "ssh://git@github.com/o/r.git"):
             found, calls = self.asked(check, done(out=url))
             self.assertEqual((found.ok, len(calls)), (True, 1))

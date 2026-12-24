@@ -33,6 +33,7 @@ NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a drop
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
 BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
 COMMITTED_SECRET = "committed what looks like a secret"
+RULED = "the diff rules"  # in a stop's reason: only a person clears it
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
 AGENT_NAME = 32  # herdr's limit
 AGENT_MARK = 9  # how much of the run's own name, `ws-` and its hash, each step's agent must keep

@@ -87,7 +87,23 @@ class Interventions:
     def _act(self, run: Run, word: str, note: str) -> Run:
         if word == "retry":
             return self.retry(run, note, replied=True)  # the comment is the reply
-        return {"pass": self.accept, "drop": self.drop}[word](run, note)
+        self.comment = True
+        try:
+            return {"pass": self.accept, "drop": self.drop}[word](run, note)
+        finally:
+            self.comment = False
+
+    def _log_answer(self, run: Run, what: str) -> None:
+        """Puts the answer in the decision log before anything acts on it. Raises where the log can't be written, so the run stays where it is."""
+        self.store.decided(run.worktree, run.repo, run.key, what, step=run.current["id"] if run.current else "", by=self.answered_by())
+
+    def log_go(self, url: str) -> None:
+        """Puts your go on a merge by its link in the decision log, before it merges."""
+        repo, key = next(((r.repo, r.key) for r in self.store.all() if r.pr == url), ("", "merge"))
+        self.store.decided("", repo, key, "approved", step="merge", by=self.answered_by(), pr=url)
+
+    def answered_by(self) -> str:
+        return "comment" if self.comment else "session" if not self.person else "board" if self.via == "board" else "terminal"
 
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
@@ -244,6 +260,7 @@ class Interventions:
             return self._check_again(run, "pass")
         step = run.current
         assert step is not None  # _check made sure of it
+        self._log_answer(run, "passed")
         self._intervened(run, "pass", said=note or "pass")
         if _on_files(run):  # the pass ends the wait on shared files, not the step after it
             others = holding(self.store, run.repo, self.overlap_waits_for(run), self.tools)
@@ -263,9 +280,10 @@ class Interventions:
             run.diagnosis.pop(step["id"])  # the round it was asked in is passed, so nothing waits on it
         if step["kind"] == "agent":
             try:
-                self._check_secrets(run, step)  # passing a step that stopped partway ends it too
+                run.rules_hit = dict.fromkeys(run.rules_hit, True)  # the pass takes what you were told of, and nothing new
+                self._check_secrets(run, step, told=run.reason)  # passing a step that stopped partway ends it too
+                self._check_rules(run, step, passing=True)
             except (Park, *STOPS) as stop:
-                run.unchecked = ""  # told once, so the next pass goes on
                 self._park(run, str(stop))
                 self.save(run)
                 return run
@@ -457,6 +475,7 @@ class Interventions:
         step = self._at_gate(run)
         run.on_data = False
         if step["kind"] == "ci":
+            self._log_answer(run, "approved")
             try:
                 self._push_ci(run)
             except Park as stop:  # nothing around a go catches it, as advance does for a step
@@ -466,6 +485,18 @@ class Interventions:
                 return run
             self._intervened(run, "approve", said="approve")
             run.status, run.reason = "running", ""
+            self.store.event(run, "approved")
+            self.save(run)
+            return self.advance(run)
+        if step.get("rules"):
+            from .features import diff_rules  # here, as `workshop update` loads no feature file
+
+            self._log_answer(run, "approved")
+            self._intervened(run, "approve", said="approve")
+            self._post(run, "Approved.")
+            diff_rules.release(run)
+            run.rules_hit = dict.fromkeys(run.rules_hit, True)
+            run.status, run.reason, run.phase, run.stopped_at = "running", "", "finished", 0.0  # its report still says where the run goes
             self.store.event(run, "approved")
             self.save(run)
             return self.advance(run)
@@ -479,6 +510,8 @@ class Interventions:
             page = self.store.files(run) / PAGE / "index.html"
             if (theirs := for_lead(chosen, self.publishers)) and not page.is_file():
                 raise KeyError(f"{'; '.join(theirs)} needs a page to publish, and {page} is missing. Send the report back with a note that asks for the page, or answer `{PLACES_ANSWER}` with other places")
+        self._log_answer(run, "approved")
+        if run.analysing:
             (self.store.files(run) / PLACES).write_text("".join(f"{place}\n" for place in chosen), encoding="utf-8")
             self.store.event(run, "placed", places=chosen, changed=bool(places.strip()))
         if "section" in step:
@@ -506,12 +539,15 @@ class Interventions:
         return list(dict.fromkeys(s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"))
 
     def reject(self, run: Run, note: str, to: str = "") -> Run:
+        if run.current and run.current.get("rules"):
+            to = to or run.current["report"]
         if run.analysing and not to and note.strip().lower().startswith(PLACES_ANSWER):  # the one typed answer at the report's gate that isn't a no
             return self.approve(run, note.strip()[len(PLACES_ANSWER):])
         if to:
             return self._send_back(run, note, to)
         step = self._at_gate(run)
         run.on_data = False
+        self._log_answer(run, "rejected")
         self._intervened(run, "reject", said=None if step.get("proposals") else note)
         if step.get("proposals"):
             return self._answer(run, note)
@@ -539,9 +575,12 @@ class Interventions:
         if gate and gate.get("proposals"):
             raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no --to")
         afresh = what == "rethink" and to == "tasks"  # a new plan, which the step the run stopped at may be making
-        if not afresh and to not in (valid := self.targets(run)):
+        own = bool(gate and gate.get("rules") and to == gate["report"])  # the step a rule held, whichever it is
+        if not afresh and not own and to not in (valid := self.targets(run)):
             raise KeyError(f"{run.key} can't be sent back to {to}. Choose from: {', '.join(valid) or 'none'}")
-        at = run.index_of(to)
+        at = run.step - 1 if own else run.index_of(to)
+        if not stopped:
+            self._log_answer(run, "rejected")
         by = gate["id"] if gate else run.current["id"] if stopped and run.current else "self-review"
         if stopped:
             read = ticket_copy.live(self.source_for(run), run.key)  # before anything changes, so a ticket that can't be read leaves the run as it was
@@ -573,6 +612,10 @@ class Interventions:
             self._new_guidance(run)
         else:
             self._take_back(run, f"Sent back to {to}. {spoken(note)}")
+        if run.current and run.current.get("rules"):  # whichever command sends it back
+            from .features import diff_rules  # here, as `workshop update` loads no feature file
+
+            diff_rules.release(run)
         if note:
             self._note(run, "feedback.md", note)
         later = run.pipeline["steps"][at:]

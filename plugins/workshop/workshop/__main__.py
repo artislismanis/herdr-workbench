@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import acting, answers, autoapprove, causes, events, features, followups, label_check, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, tools, updates, workstream_lead
+from . import acting, answers, autoapprove, causes, events, features, followups, gh_login, label_check, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, LISTED, Standing, Work, heading, red_advice, red_merges
@@ -305,7 +305,8 @@ NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "m
 
 
 def main(argv: list[str]) -> int:
-    os.environ["PATH"] = label_check.past(os.environ.get("PATH", os.defpath))  # workshop labels tickets itself: features/without_me.md
+    path = gh_login.past(os.environ.get("PATH", os.defpath))  # workshop labels tickets itself: features/without_me.md
+    os.environ["PATH"] = f"{gh_login.BIN}{os.pathsep}{path}" if gh_login.ours(os.environ) else path  # run by an agent, it acts with the token of that agent
     if refused := acting.refusal(argv):  # here alone: what a command runs inside itself was checked with it
         print(refused, file=sys.stderr)
         return 2
@@ -363,11 +364,11 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         return 0  # with no proof, the guard on the text stays whole
     if command == "session-token":
         try:
-            cfg = config()
-            token, read = agent_token(cfg), read_only_token(cfg)
-        except (OSError, ValueError, AttributeError):
-            token = read = ""  # the record of a run agent is written even where the config is broken, as the guard needs it
-        return session_token.main(state_root(), token, read)
+            build = config().get("github", {}).get(gh_login.FILE_KEYS[0], "")
+        except Exception as failed:
+            print(f"workshop session-token: {failed}", file=sys.stderr)
+            build = ""  # the hook still has to run, as every other record needs no config
+        return session_token.main(state_root(), build, "")
     scans = command != "update"  # docs/reference/commands.md
     try:
         added = features.gather("COMMANDS", COMMANDS, "__main__.py") if scans else {}
@@ -529,7 +530,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 waited(root, lambda: rerequest(engine, cfg, argv[1]))
             case "merge":
                 shas = dict(merge_asks(argv[1:]))
-                return each(root, "merge", list(shas), lambda url: (engine.store.all(), print(merge(engine, cfg, url, shas[url]))))
+                return each(root, "merge", list(shas), lambda url: (engine.store.all(), engine.log_go(url), print(merge(engine, cfg, url, shas[url]))))
             case "reply":
                 waited(root, lambda: print(engine.explain(begin_reply(engine, cfg, argv[1]))))
             case "fix-ci":

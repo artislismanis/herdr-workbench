@@ -17,10 +17,13 @@ from test_one_off_settings import reading  # noqa: E402
 from workshop import launch  # noqa: E402
 from workshop.doctor import Result, doctor, push_refused, read_token_checks, token_file, token_gap  # noqa: E402
 from workshop.shell import Unanswered  # noqa: E402
-from workshop.tools import Tools, token_env, token_vars  # noqa: E402
+from workshop.gh_login import NEW_SESSION, agent_env  # noqa: E402
+from workshop.tools import Tools, token_env, token_vars, with_token  # noqa: E402
 
 BUILD, READ = "build-token-for-tests", "read-token-for-tests"
 BUILDS, READS = token_env(BUILD), token_env(READ)
+SENT = agent_env() | {NEW_SESSION: "read"}  # what the settings of any agent with a token hold in its place
+SENT_BUILD = SENT | {NEW_SESSION: "read-build"}  # the same with no read-only key
 
 
 def repo():
@@ -73,17 +76,17 @@ class Who(unittest.TestCase):
             self.assertEqual(token_vars(agent, read, read_only), wanted, (agent, read, read_only))
             self.assertEqual(Tools(agent, read).env_for(read_only), wanted)
 
-    def test_each_kind_of_start_holds_its_own_token_in_both_files(self):
-        for read_only, wanted, kind in ((True, READS, "read"), (False, BUILDS, "build")):
+    def test_each_kind_of_start_is_sent_to_the_stand_in_by_both_files(self):
+        for read_only in (True, False):
             _, flag, local = started(Tools(BUILD, READ), repo(), read_only)
-            self.assertEqual((flag, local), (wanted, READS))  # a resume has no flag, so the hook gives the builder its own
+            self.assertEqual((flag, local), (SENT, SENT))
 
     def test_with_only_the_read_key_a_builder_never_holds_it_even_where_an_earlier_run_left_it(self):
         _, flag, local = started(Tools("", READ), repo(), True)
-        self.assertEqual((flag, local), (READS, READS))
-        left = json.dumps({"env": {**READS, "MINE": "1"}})
-        _, flag, local = started(Tools("", READ), repo(), False, before=left)
-        self.assertEqual((flag, local), (None, {"MINE": "1"}))
+        self.assertEqual((flag, local), (SENT, SENT))
+        for left in (READS, SENT):
+            _, flag, local = started(Tools("", READ), repo(), False, before=json.dumps({"env": {**left, "MINE": "1"}}))
+            self.assertEqual((flag, local), (None, {"MINE": "1"}))
 
     def test_a_token_you_put_in_the_settings_survives_for_an_agent_that_gets_none(self):
         _, flag, local = started(Tools("", READ), repo(), False, before=json.dumps({"env": {"GH_TOKEN": "yours"}}))
@@ -103,14 +106,15 @@ class Who(unittest.TestCase):
         with tempfile.TemporaryDirectory() as files, mock.patch("workshop.tools.run") as called:
             Tools(BUILD, READ).talk("p1", Path(files), "hello")
             typed = called.call_args.args[-1]
-            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], READS)
+            self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], SENT)
         self.assertNotIn(READ, typed)
         own = own_home()
-        for tools, writes, wanted in ((Tools(BUILD, READ), False, READS), (Tools(BUILD, READ), True, BUILDS), (Tools("", READ), True, None), (Tools(BUILD), False, BUILDS)):
-            with reading() as (called, _), mock.patch.dict(os.environ, own | {"GH_TOKEN": "yours"}, clear=True):
+        for tools, writes, wanted, kind in ((Tools(BUILD, READ), False, SENT, "read"), (Tools(BUILD, READ), True, SENT, "build"), (Tools("", READ), True, None, "build"), (Tools(BUILD), False, SENT_BUILD, "")):
+            with reading() as (called, found), mock.patch.dict(os.environ, own | {"GH_TOKEN": "yours"}, clear=True), mock.patch.object(tools, "record_session", wraps=tools.record_session) as record:
                 tools.claude("hi", "haiku", ["Read"], writes=writes)
-            env = {k: v for k, v in called.call_args.kwargs["env"].items() if k not in own}
-            self.assertEqual({k: env[k] for k in BUILDS} if wanted else env, wanted or {})
+            self.assertEqual({k: v for k, v in called.call_args.kwargs["env"].items() if k not in own}, {})
+            self.assertEqual(found[-1].get("env"), wanted)
+            self.assertEqual((record.call_args.args, tools.kind(not writes), "--session-id" in called.call_args.args[0]), ((not writes,), kind, bool(kind)))
             self.assertNotIn(READ, " ".join(called.call_args.args[0]))
 
     def test_a_one_shot_call_carries_its_tags_in_its_settings_after_yours_and_none_without(self):
@@ -124,7 +128,7 @@ class Who(unittest.TestCase):
         with reading() as (called, found), mock.patch("workshop.tools.claude_settings", return_value={}), mock.patch.dict(os.environ, own | {"OTEL_RESOURCE_ATTRIBUTES": "mine=1"}, clear=True):
             Tools(BUILD, READ).claude("hi", "haiku", [], writes=True, tags=tags)
         self.assertEqual(found[-1]["env"]["OTEL_RESOURCE_ATTRIBUTES"], "mine=1,repo=r,ticket=T-1,step=pr%20text")
-        self.assertEqual(called.call_args.kwargs["env"]["GH_TOKEN"], BUILD)
+        self.assertEqual(found[-1]["env"]["GH_TOKEN"], SENT["GH_TOKEN"])
 
     def test_the_copy_of_changed_settings_holds_no_token(self):
         self.assertEqual(Tools(BUILD, READ).redacted(f"a {BUILD} b {READ}"), "a <token> b <token>")
@@ -332,11 +336,31 @@ class Doctor(unittest.TestCase):
         self.assertNotIn(READ, repr(found))
         self.assertNotIn(BUILD, repr(found))
 
-    def test_a_launched_agent_that_holds_the_other_kinds_token_fails(self):
-        for settings in (READS, BUILDS):
-            with mock.patch("workshop.doctor.Tools") as tools:
-                tools.return_value.launched_settings.return_value = {"env": settings}
-                tools.return_value.local_settings.return_value = json.dumps({"env": settings})
-                held = token_gap(Path("/w"), "p", {}, READ) if settings is READS else token_gap(Path("/w"), "p", {}, BUILD)
-                self.assertIn("other kind", held)
-                self.assertEqual(token_gap(Path("/w"), "p", settings), "")
+    def gap(self, token, settings, session="s1", environ="", gives=BUILD):
+        with mock.patch("workshop.doctor.Tools") as tools, mock.patch("workshop.gh_login.token_of", return_value=gives):
+            tools.return_value.launched_session.return_value = (session, environ)
+            tools.return_value.launched_settings.return_value = settings
+            tools.return_value.local_settings.return_value = json.dumps(settings)
+            return token_gap(Path("/w"), "p", token, (BUILD, READ, ""))
+
+    def test_a_launched_agent_fails_for_each_way_its_token_can_be_wrong(self):
+        good = with_token({}, BUILDS)
+        self.assertEqual(self.gap(BUILD, good), "")
+        self.assertEqual(self.gap("", {}), "")
+        for token, settings, options, why in (
+            (BUILD, good, {"environ": f"A=1\0GH_TOKEN={READ}\0"}, "its process holds a token"),
+            (BUILD, good | {"env": {**good["env"], "OTHER": READ}}, {}, "holds a token in its environment"),
+            (BUILD, {}, {}, "your gh login"),
+            (BUILD, good | {"env": {**good["env"], "GIT_CONFIG_VALUE_1": "x"}}, {}, "your gh login"),
+            (BUILD, good | {"hooks": {}}, {}, "lacks the hook"),
+            (BUILD, good, {"gives": READ}, "the other kind"),
+            ("", good, {}, "the other kind"),
+        ):
+            with self.subTest(why=why):
+                said = self.gap(token, settings, **options)
+                self.assertIn(why, said)
+                self.assertNotIn(READ, said)
+
+
+if __name__ == "__main__":
+    unittest.main()

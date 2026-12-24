@@ -2242,7 +2242,7 @@ class Stacked(Case):
 
     def stacked(self, **changes):
         run = self.start()
-        run.phase, run.status = "", "done"
+        run.phase, run.unvetted, run.status = "", "", "done"  # as a clean end leaves it
         for name, value in changes.items():
             setattr(run, name, value)
         self.engine.save(run)

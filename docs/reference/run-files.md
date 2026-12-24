@@ -40,6 +40,10 @@ An analysis run can hold `page/`, with an `index.html` and its files. It is the 
 
 `protected-edit.md` is a [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md) that waits for you. An applied one stays as `protected-edit-<n>.md`, and the last one not applied is `refused-edit.md`.
 
+## The decision log
+
+`audit.jsonl` in the state folder has an entry for each verdict and each yes or no. `audit.json` beside it holds the count and the last hash. [The decision log](../../plugins/workshop/workshop/features/audit.md) says what `workshop audit verify` checks.
+
 ## The format number of a run
 
 The state of each run is in `~/.local/state/workshop/runs/<repo>--<key>.json`, beside its folder. `format` in that file says which shape it has. A file without it has format 1, and the next save adds the number.

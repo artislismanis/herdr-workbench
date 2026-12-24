@@ -149,6 +149,25 @@ def denied_commands(folder: Path) -> dict[str, str]:
     return {call: command for call, _, _, command in _denied(folder, 0, float("inf"))}
 
 
+def ran(folder: Path, since: float, until: float) -> dict[str, str] | None:
+    """Each command run in this window by the session and its subagents, by the call's id, without those a rule denied. None where no agent has a line in it. For memory only: a command can hold a token."""
+    found: dict[str, str] = {}
+    seen = False
+    for path in folder.glob("**/*.jsonl"):
+        if path.stat().st_mtime < since:
+            continue
+        for entry in entries(path):
+            if entry.get("type") != "assistant" or (at := when(entry)) is None or not since <= at <= until:
+                continue
+            seen = True
+            for block in blocks(entry):
+                if block.get("type") == "tool_use" and isinstance(command := fields(block.get("input")).get("command"), str):  # Monitor runs one too
+                    found[str(block.get("id"))] = command
+    for call, *_ in _denied(folder, since, until):
+        found.pop(call, None)
+    return found if seen else None
+
+
 def _denied(folder: Path, since: float, until: float) -> Iterator[tuple[str, str, str, str]]:
     for path in folder.glob("**/*.jsonl"):
         if path.stat().st_mtime < since:

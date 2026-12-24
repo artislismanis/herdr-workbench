@@ -374,6 +374,7 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
             leave(engine, run)
             engine.answer(run, f"Nothing was applied: {bad} {run.edit_told}", who=YES, guided=False, where="with workshop apply-edit")
             return f"Nothing was applied, and the agent was told why: {bad}"
+        engine._log_answer(run, "protected_edit_applied")
         run.edit_write = True
         engine.save(run)  # before any file changes, so the card can say so after a stop partway
     try:
