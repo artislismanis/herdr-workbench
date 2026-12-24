@@ -93,14 +93,14 @@ def read_token(cfg: Mapping[str, Any], key: str) -> str:
 
 
 def token_of(session: str) -> str:
-    """The token of a session, by the record of its kind that workshop wrote, or "" for "login", a builder that started on your login as only the read-only key was set. "read-build" is a reader that started with the token of a builder, as no other was set. Where the key a session started with is gone, it gets no token with more rights. One with no record gets the read-only token or none."""
+    """The token of a session, by the record of its kind that workshop wrote, or "" for "login", a builder that started on your login as only the read-only key was set. "read-build" is a reader that started with the token of a builder, as no other was set. "build" is a builder from an older version. With the agent key gone it gets the read-only token, as its settings gave it there. Where the key a session started with is gone, it gets no token with more rights. One with no record gets the read-only token or none."""
     record = session_records(state_root()) / session
     kind = record.read_text(encoding="utf-8").strip() if session and record.is_file() else ""
     build, read, lead = FILE_KEYS
     if kind == "login":
         return ""
     cfg = config()
-    for key in {"lead": (lead,), "build": (build,), "read": (read,), "read-build": (build, read)}.get(kind, (read,)):
+    for key in {"lead": (lead,), "builder": (build,), "build": (build, read), "read": (read,), "read-build": (build, read)}.get(kind, (read,)):
         if token := read_token(cfg, key):
             return token
     raise ValueError("the config names no token file for this agent, or not the one it started with")

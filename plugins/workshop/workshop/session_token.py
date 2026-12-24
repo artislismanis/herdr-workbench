@@ -15,7 +15,7 @@ from .tools import LOCAL_SETTINGS, refuses_acting
 
 
 def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str]) -> None:
-    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. A resume has no flags and can lack those settings, so a recorded agent gets them here, with its key gone or the config broken too. Its calls then fail and never use your login. NEW_SESSION in the settings is what a session with no record is recorded as: "lead", "read-build", or "read" where they give no other. Any other session, such as yours, is left as it is. `build` and `read` decide nothing, as the config of the moment says nothing of the start."""
+    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. A resume has no flags and can lack those settings, so a recorded agent gets them here, with its key gone or the config broken too. Its calls then fail and never use your login. NEW_SESSION in the settings is what a session with no record is recorded as: "lead", "read-build", or "read" where they give no other. Any other session, such as yours, is left as it is. With a read-only key set, an older version recorded every builder as "build", one on your login too. The argument `build` is `agent_token_file` in the config. Where it is empty, such a session keeps what its settings give it. `read` decides nothing."""
     given = json.loads(stdin or "{}")
     session = str(given.get("session_id", ""))
     if not re.fullmatch(ID, session):
@@ -28,7 +28,7 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
         return
     lines = ""
     recorded = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
-    if gh_login.ours(environ) or recorded in ("read", "read-build", "build"):
+    if gh_login.ours(environ) or recorded in ("read", "read-build", "builder") or (recorded == "build" and build):
         lines += gh_login.shell_lines(gh_login.BIN, True)
     if (extra := record.with_name(f"{session}.env")).is_file():
         lines += f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}\n"

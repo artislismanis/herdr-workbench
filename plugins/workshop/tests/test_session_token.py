@@ -157,8 +157,10 @@ class Resume(unittest.TestCase):
 
     def test_a_builder_with_no_token_of_its_own_gets_nothing_added(self):
         self.start("", READ, "builder-1", "login")
+        self.start("", READ, "builder-2", "build")
         self.start("", READ, "lead-1", "read")
-        self.assertEqual(self.resume("", READ, "builder-1"), "")
+        for builder in ("builder-1", "builder-2"):
+            self.assertEqual(self.resume("", READ, builder), "")
         self.assertEqual(self.resume("", READ, "lead-1"), shell_lines(BIN, True))
 
     def test_the_environment_never_makes_a_record_or_picks_a_kind(self):
@@ -171,7 +173,7 @@ class Resume(unittest.TestCase):
 
     def test_a_start_writes_the_record_of_its_kind_under_the_id_it_gives_the_agent(self):
         state = Path(tempfile.mkdtemp())
-        for read_only, kind in ((True, "read"), (False, "build")):
+        for read_only, kind in ((True, "read"), (False, "builder")):
             with mock.patch("workshop.tools.state_root", return_value=state), mock.patch("workshop.tools.run") as called, mock.patch("workshop.tools.permission_mode", return_value="auto"):
                 Tools(BUILD, READ).start_agent("a", "p1", Path("/runs/x"), flag=Path(tempfile.mkdtemp()) / "f.json", read_only=read_only)
             args = called.call_args.args

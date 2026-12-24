@@ -202,6 +202,30 @@ class Starts(Case):
         for command in (f"gh x; {FILL}", Commands.workshop(self, 'print(run("gh", "x"), run("gh", "x"))')):
             self.assertEqual([self.said(([shared], one[1], {}), command) for one in (builder, reader)], [[YOURS] * 2, [READ] * 2])
 
+    def before_the_update(self, *keys):
+        """A builder with these keys, under the record an older version wrote. It said "build" for each of them, the ones on your login too."""
+        self.use(*keys)
+        files, session, seen = self.start("builder")
+        (self.home / "state" / "workshop" / "agent-settings" / "sessions" / session).write_text("build", encoding="utf-8")
+        return files, session, seen
+
+    def test_a_builder_from_before_the_update_keeps_your_login(self):
+        files, session, seen = self.before_the_update("", READ)
+        for config in (None, "[github"):
+            if config:
+                self.config.write_text(config, encoding="utf-8")
+            with self.subTest(config=config):
+                self.assertEqual(self.said((files[1:], session, seen), f"gh x; {FILL}"), [YOURS] * 2)
+
+    def test_a_builder_from_before_the_update_never_moves_from_a_token_to_your_login(self):
+        files, session, seen = self.before_the_update(BUILD, READ)
+        self.assertEqual(self.said((files[1:], session, seen), f"gh x; {FILL}"), [BUILD] * 2)
+        self.use("", READ)
+        for settings in (files[1], self.start("reader")[0][1]):
+            self.assertEqual(self.said(([settings], session, seen), f"gh x; {FILL}"), [READ] * 2)
+        self.use()
+        self.assertEqual(self.shell((files[1:], session, seen), f"gh x; {FILL}").stdout, "")
+
     def test_a_builder_whose_keys_are_gone_fails_the_call(self):
         started = self.start("builder")
         self.config.write_text("", encoding="utf-8")

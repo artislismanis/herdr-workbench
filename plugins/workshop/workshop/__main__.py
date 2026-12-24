@@ -363,7 +363,12 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             print(f"workshop label-check: {failed}", file=sys.stderr)
         return 0  # with no proof, the guard on the text stays whole
     if command == "session-token":
-        return session_token.main(state_root(), "", "")
+        try:
+            build = config().get("github", {}).get(gh_login.FILE_KEYS[0], "")
+        except (OSError, ValueError, AttributeError) as failed:
+            print(f"workshop session-token: {failed}", file=sys.stderr)
+            build = ""  # the hook still has to run, as every other record needs no config
+        return session_token.main(state_root(), build, "")
     scans = command != "update"  # docs/reference/commands.md
     try:
         added = features.gather("COMMANDS", COMMANDS, "__main__.py") if scans else {}
