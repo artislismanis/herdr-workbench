@@ -12,7 +12,7 @@ PLAIN = re.compile(rf"""
     {_SKIP} | '[^']*' | \$'(?:\\.|[^'\\])*' | <<< | [<>]+[&|] | &>+
     | (?P<comment>(?<![^\s;&|()])\#[^\n]*)
     | <<(?P<tabs>-?)[ \t]*(?P<heredoc>(?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s;&|<>()'"\\])+)
-    | (?P<open>[$<>]?\(|\$\{{) | (?P<mark>["`)}}]) | (?P<end>\n|[;&|]+)
+    | (?P<open>[$<>]?\(|\$\{{) | (?P<mark>["`)}}]) | (?P<end>\n|[;&|]+) | (?P<stray>')
 """, re.VERBOSE | re.DOTALL)
 QUOTED = re.compile(rf"""{_SKIP} | (?P<open>\$[({{]) | (?P<mark>["`)}}])""", re.VERBOSE | re.DOTALL)
 DEEPEST = 50  # brackets and quotes inside each other, as each level is read again whole
@@ -27,8 +27,8 @@ def fold(command: str) -> str:
     return re.sub(r"[ \t]+", " ", joined)
 
 
-def commands(text: str) -> Iterator[str]:
-    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out."""
+def commands(text: str, closed: bool = False) -> Iterator[str]:
+    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out. With `closed`, it raises where a quote or bracket never closes."""
     kept, size, at = [], 0, 0
     spans, bodies = [], []
     frames = [("", 0, False)]  # what closes it, where its command starts, and whether it is quoted
@@ -37,6 +37,8 @@ def commands(text: str) -> Iterator[str]:
         closer, start, quoted = frames[-1]
         kept.append(text[at:found.start() if kind == "comment" else found.end()])
         before, size, at = size + found.start() - at, size + len(kept[-1]), found.end()
+        if kind == "stray" and closed:
+            raise ValueError("a quote in it never closes")
         if kind == "heredoc":
             bodies.append((found["tabs"], re.sub(r"""['"\\]""", "", found["heredoc"])))
         elif kind == "open" or kind == "mark" and said in '"`' and said != closer:
@@ -54,6 +56,8 @@ def commands(text: str) -> Iterator[str]:
                 tabs, word = bodies.pop(0)
                 last = re.compile(rf"^{chr(9) + '*' if tabs else ''}{re.escape(word)}$", re.MULTILINE).search(text, at)
                 at = last.end() if last else len(text)
+    if closed and len(frames) > 1:
+        raise ValueError("a quote or bracket in it never closes")
     whole = "".join([*kept, text[at:]])
     for start, end in [*spans, *((start, len(whole)) for _, start, _ in frames)]:
         yield whole[start:end]
@@ -89,8 +93,8 @@ def _unwrapped(parts: set[str]) -> set[str]:
 
 
 def forms(command: str) -> set[str]:
-    """Each command in the text as a deny rule reads it, with and without a wrapper such as `sudo`."""
-    return _unwrapped({fold(part).strip() for part in commands(command)})
+    """Each command in the text as a deny rule reads it, with and without a wrapper such as `sudo`. Raises where it can't be taken apart."""
+    return _unwrapped({fold(part).strip() for part in commands(command, closed=True)})
 
 
 def spaced_rule(command: str, deny: Iterable[str]) -> str:

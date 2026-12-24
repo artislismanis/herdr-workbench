@@ -177,6 +177,22 @@ class Rules(Case):
                 self.tools.ran = calls
                 self.assertEqual(self.finish(run).status, status)
 
+    def test_a_command_with_a_quote_or_bracket_left_open_stops_the_run(self):
+        for command in ("echo 'one", 'echo "one', "echo $(ls", "echo `ls", "(ls", "echo ${one", "cat <(ls"):
+            self.setUp()
+            run = self.building(PUSH)
+            self.tools.ran = {"a": command}
+            run = self.finish(run)
+            self.assertEqual(run.status, "parked", command)
+            self.assertIn("a command workshop can't take apart", run.reason)
+            self.assertNotIn(command, run.reason)
+
+    def test_a_quote_or_bracket_that_only_looks_open_stops_nothing(self):
+        run = self.building(PUSH)
+        whole = ("ls # it's", 'echo "it\'s ("', "echo it\\'s", "case a in a) ls ;; esac", "cat <<'EOF'\nit's (\nEOF", "git commit -m \"$(cat <<'EOF'\nit's (a \"test\nEOF\n)\"")
+        self.tools.ran = dict(enumerate(whole))
+        self.assert_goes_on(self.finish(run))
+
     def test_a_bad_rules_file_or_an_unread_base_parks_and_names_it(self):
         bad = ("nonsense", rule(paths=["a"], extra=1), rule("stop"), rule(paths=["/a"]), rule(paths=[]), rule(commands="git"), "[[rules]]\naction = 'gate'\npaths = ['a']", rule(purpose="x", commands=["Bash(ls)"]), "other = 1")
         for text in bad:

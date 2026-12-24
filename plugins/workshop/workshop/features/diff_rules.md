@@ -46,7 +46,9 @@ Workshop compares the worktree at the start of the step with the worktree at its
 - What an open PR held before the run.
 - Files in a read-only step, as [another check](../../../../docs/reference/safety.md#safety) stops one that edits.
 
-The commands come from the transcripts of the step and its subagents. A denied command never counts. Where a repo has a command rule, a step with no transcript stops the run. A command that workshop can't take apart does too.
+The commands come from the transcripts of the step and its subagents. A denied command never counts.
+
+Where a repo has a command rule, a step with no transcript stops the run. A command that workshop can't take apart does too. One with a quote left open is such a command.
 
 Workshop reads the rules from the base branch, at the foot of a stack. A branch can't relax its own rules. The run stops where git can't read them or a file doesn't load.
 
