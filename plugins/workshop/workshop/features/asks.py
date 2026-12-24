@@ -299,7 +299,7 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
         ident = f"pr|{url}|dropped|{pr.get('head', '')}|{why}" if url in dropped else f"pr|{url}|left|{pr.get('head', '')}|{why}" if url in left else f"pr|{url}|merge|{pr.get('head', '')}"
         head = pr.get("head", "")
         options = [(1, "Merge it", "merge", head)] if head else []
-        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head and url not in left else None, why=why if head and url not in left else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head, names=[url]))
+        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head and url not in {*left, *dropped} else None, why=why if head and url not in {*left, *dropped} else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head, names=[url]))
     drafts = followups.drafts_of(read_state(engine.store, followups.STATE))
     for draft in (d for d in (drafts if isinstance(drafts, list) else []) if sound(d, DRAFT) and d["state"] == "waiting"):
         ref = f"{draft['repo']}/{draft['key']}"
