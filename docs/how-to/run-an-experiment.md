@@ -41,7 +41,27 @@ Run both from the repo root. Use at least three runs, as one run of a case can f
 
 A trial sends some runs to each arm over the same weeks.
 
-Each run gets a version hash from its pipeline, prompts and settings. The hash leaves out the code of workshop. Compare a change to code by date. Run `workshop stats --share` before you merge. Later, run `workshop stats --share --since <date of merge>`. Compare the two files.
+Each run gets a version hash from its pipeline, prompts and settings. The hash leaves out the code of workshop, so `--by-version` can't compare a change to code.
+
+### Compare a change to code by date
+
+For figures on tickets, make two exports. Each prints the path of its JSON file. [Field stats](../reference/field-stats.md) explains the fields.
+
+1. Before your workshop takes the change, run `workshop stats --share --since <first day to count>`. Copy the file elsewhere, as another export that day replaces it.
+2. Let all runs that began on the old code finish. A ticket counts on the day it finishes, with all its spend.
+3. Some weeks later, run `workshop stats --share --since <day after the last old run finished>`.
+4. Compare the field that holds your measure.
+
+Those files hold no figures for the board. Read its `board_ask` and `board_session` events instead. `workshop events` prints what each one holds. Here are the reports opened per answer, before and after a day in UTC:
+
+```bash
+jq -s --arg day '<first full day on the new code, as YYYY-MM-DD>' '
+  map(select(.type == "board_ask" and .what == "answered"))
+  | group_by(.at[:10] >= $day)[]
+  | {from: .[0].at[:10], answers: length,
+     reports_per_answer: (map(.reports) | add / length)}
+' ~/.local/state/workshop/events.jsonl
+```
 
 ## Stop when more stops helping
 
