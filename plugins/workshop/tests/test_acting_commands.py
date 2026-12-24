@@ -18,7 +18,7 @@ from workshop import features, tools  # noqa: E402
 from workshop.__main__ import COMMANDS  # noqa: E402
 from workshop.doctor import unguarded  # noqa: E402
 from workshop.pipeline import ACTING, PipelineError, expand, validate  # noqa: E402
-from workshop.tools import agent_settings, keep_on_resume, launch_profile  # noqa: E402
+from workshop.tools import agent_settings, keep_on_resume, launch_profile, protected_edits  # noqa: E402
 
 SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "operate-workshop" / "SKILL.md"
 # Commands that read, or that workshop's timer and the board run, or that only open something. None acts for the person.
@@ -155,7 +155,7 @@ class Grant(unittest.TestCase):
     def test_doctor_finds_no_gap_for_an_agent_that_holds_one(self):
         work = Path(tempfile.mkdtemp())
         launch = launch_profile(self.STEP, work, skills=False)
-        held = {"permissions": {"deny": agent_settings(work, base="main", grant=launch.grant)["permissions"]["deny"]}, "autoMemoryEnabled": False}
+        held = {"permissions": {"deny": [*agent_settings(work, base="main", grant=launch.grant)["permissions"]["deny"], *protected_edits(work)]}, "autoMemoryEnabled": False}
         with mock.patch("workshop.doctor.Tools") as fake, mock.patch("workshop.doctor.token_gap", return_value=""):
             fake().launched_settings.return_value = held
             fake().local_settings.return_value = json.dumps(held)
