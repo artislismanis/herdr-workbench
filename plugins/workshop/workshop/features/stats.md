@@ -13,6 +13,8 @@ These features add their own lines:
 
 `workshop stats --by-arm` splits each step on [trial](trial.md) by arm. It counts the bugs found after the review too.
 
+`workshop stats --by-version` compares runs by their [version](versions.md).
+
 `workshop stats --share` writes a file you can [carry to another machine](../../../../docs/reference/cost-and-trust.md). `--since <date>` leaves out tickets that finished before that day. It needs `--share`, which takes no `--json`. With either flag, a wrong word or date exits with 2 and writes nothing.
 
 ## JSON output
@@ -26,6 +28,8 @@ These features add their own lines:
 - Which sources can have automatic approval
 
 `workshop stats --by-arm --json` has one field, `arms`. It is a list of [the rows by arm](trial.md#read-the-result).
+
+`workshop stats --by-version --json` has one field, `versions`. It is a list of [the rows by version](versions.md#read-the-result).
 
 ### Tickets and runs
 
