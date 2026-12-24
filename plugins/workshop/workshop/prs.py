@@ -156,8 +156,8 @@ def ask_stands(pr: dict[str, Any], me: str, asked_at: float) -> bool:
     return me not in since and not any(r["state"] == "APPROVED" for r in since.values())
 
 
-def ask(body: str, fragment: str = "") -> Any:
-    return run_json("gh", "api", "graphql", "-f", f"query=query {{ rateLimit {{ cost }} {body}}}\n{fragment}")["data"]
+def ask(body: str, fragment: str = "", **how: Any) -> Any:
+    return run_json("gh", "api", "graphql", "-f", f"query=query {{ rateLimit {{ cost }} {body}}}\n{fragment}", **how)["data"]
 
 
 def with_said(prs: list[dict[str, Any]]) -> None:

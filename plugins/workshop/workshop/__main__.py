@@ -91,6 +91,7 @@ from .launch import (
 )
 from .launch import waited as take_turn
 from .merging import cancel, merge, merge_listed
+from .open_prs import shared
 from .pipeline import PROSE_SKILLS, RISKS, PipelineError, load
 from .publishers import publishers
 from .remind import remind
@@ -278,6 +279,10 @@ def show_refresh(cfg: dict[str, Any], store: Store) -> None:
     for name, repo in snapshot["repos"].items():
         print(f"{name}: {repo['error'] or str(len(repo['items'])) + ' open'}")
     print(f"PRs: {snapshot['prs']['error'] or len(snapshot['prs']['items'])}")
+    try:
+        shared(store.root, cfg)
+    except STOPS as failed:
+        print(f"Checks and clashes of open PRs: {failed}")
 
 
 def show_doctor(cfg: dict[str, Any], launch: bool, probe: bool) -> int:
