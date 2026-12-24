@@ -1124,7 +1124,7 @@ class Tools:
         """The flag that gives a start its own session id, after writing under that id what the hooks of a resume read: the record of its kind, for a live check the four paths of its own config and state, and the role of a step agent or a talk with the commands its step grants. Nothing where there is none of these."""
         env = launch.settings.get("env", {}) if launch else {}
         own = {key: env[key] for key in livecheck.OWN if key in env} if livecheck.OUTER_CONFIG in env else {}
-        kind = self.kind(read_only)
+        kind = self.kind(read_only) or (("read-build" if read_only else "build") if self.agent_token and role else "")
         if not kind and not own and not role:
             return []
         session = str(uuid.uuid4())
@@ -2463,8 +2463,6 @@ class Tools:
                 done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", str(flag), *reach, *only, *cap, *session, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=clean_env())
             finally:
                 flag.unlink(missing_ok=True)
-                for name in session[1:]:
-                    (_session_records() / name).unlink(missing_ok=True)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         return claude_reply(done.stdout, done.stderr, model)

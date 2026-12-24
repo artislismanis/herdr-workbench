@@ -92,12 +92,12 @@ def read_token(cfg: Mapping[str, Any], key: str) -> str:
 
 
 def token_of(session: str) -> str:
-    """The token of a session, by the record of its kind that workshop wrote, or "" for a builder where only the read-only key is set, as that one uses your login. One with no record gets the token that can do least."""
+    """The token of a session, by the record of its kind that workshop wrote, or "" for a builder where only the read-only key is set, as that one uses your login. "read-build" is a reader that started with the token of a builder, as no other was set. One with no record gets the token that can do least."""
     record = session_records(state_root()) / session
     kind = record.read_text(encoding="utf-8").strip() if session and record.is_file() else ""
     build, read, lead = FILE_KEYS
     cfg = config()
-    for key in {"lead": (lead,), "build": (build,)}.get(kind, (read, build)):
+    for key in {"lead": (lead,), "build": (build,), "read-build": (build, read)}.get(kind, (read, build)):
         if token := read_token(cfg, key):
             return token
     if kind == "build" and read_token(cfg, read):

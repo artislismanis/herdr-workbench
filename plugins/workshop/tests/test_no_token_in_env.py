@@ -58,6 +58,11 @@ class Case(unittest.TestCase):
         os.environ["WORKSHOP_CONFIG"] = self.base["WORKSHOP_CONFIG"] = str(self.config)
         self.tools = Tools(build, read, lead)
 
+    def token_file(self, token):
+        file = Path(tempfile.mkdtemp()) / "token"
+        file.write_text(token, encoding="utf-8")
+        return file
+
     def start(self, kind, before=None):
         """The settings files an agent of this kind starts with, its session id, and the environment and words of its process."""
         home, work = Path(tempfile.mkdtemp()), repo()
@@ -89,7 +94,7 @@ class Case(unittest.TestCase):
                 self.tools.talk("p1", home, "hello")
                 files = [home / "talk-settings.json"]
             elif kind in ("call", "publisher"):
-                with reading() as (called, found), mock.patch.object(Path, "unlink", lambda path, missing_ok=False: None):  # so the record of the call stays for its shell
+                with reading() as (called, found):
                     self.tools.claude("hi", "haiku", ["Bash"], writes=kind == "publisher")
                 seen.update(words=called.call_args.args[0], env=called.call_args.kwargs["env"])
                 return [found[-1]], self.session(seen["words"]) or f"{kind}-1", seen
@@ -203,15 +208,30 @@ class Starts(Case):
         self.assertEqual(self.shell(started, "gh x").stdout, "")
 
     def test_a_run_agent_cant_be_recorded_as_a_lead(self):
-        self.use(BUILD, "", LEAD)  # a builder then has no record of its kind
+        self.use(BUILD, "", LEAD)
         _, session, _ = self.start("builder")
         self.lines({"hooks": {"SessionStart": [{"hooks": [{"command": "workshop session-token lead"}]}]}}, session, {})
         self.assertEqual(token_of(session), BUILD)
 
-    def test_the_record_of_a_single_call_goes_with_it(self):
-        with reading():
-            self.tools.claude("hi", "haiku", ["Bash"], writes=True)
-        self.assertEqual(list((self.home / "state" / "workshop" / "agent-settings" / "sessions").iterdir()), [])
+    def test_a_key_added_later_changes_no_token_of_an_agent_at_work(self):
+        self.use(BUILD, "")
+        started = {kind: self.start(kind) for kind in ("builder", "reader", "reviewer", "talk")}
+        with self.config.open("a", encoding="utf-8") as out:
+            out.write(f'read_only_token_file = "{self.token_file(READ)}"\n')
+        for kind, one in started.items():
+            self.assertEqual(self.said(one, f"gh x; {FILL}"), [BUILD] * 2, kind)
+
+    def test_with_its_own_key_gone_a_reader_never_gets_your_login(self):
+        self.use(BUILD, "")
+        started = self.start("reader")
+        self.config.write_text(f'[github]\nread_only_token_file = "{self.token_file(READ)}"\n', encoding="utf-8")
+        self.assertEqual(self.said(started, f"gh x; {FILL}"), [READ] * 2)
+
+    def test_what_a_single_call_leaves_running_keeps_its_token(self):
+        for writes, token in ((True, BUILD), (False, READ)):
+            with reading() as (called, found):
+                self.tools.claude("hi", "haiku", ["Bash"], writes=writes)
+            self.assertEqual(self.said(([found[-1]], self.session(called.call_args.args[0]), {}), f"gh x; {FILL}"), [token] * 2)
 
 
 class Files(Case):

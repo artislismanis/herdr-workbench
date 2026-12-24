@@ -145,7 +145,7 @@ Who gets which token, with this key set:
 | The call of an agent publisher | `agent_token_file`, or your login, as it writes |
 | The agent in self-review | The token of its own step. In `ticket` that is `tasks`, so read-only |
 
-Without `read_only_token_file`, each of these gets what it did before. The run's own agent starts again, as a new agent, where its next step needs the other kind, including after the key is removed. Workshop records the kind of each session by its id, in `agent-settings/sessions/`, before the agent starts. In a live check, the outer workshop keeps the record. The kind comes from that record alone, on a start and on a resume. An agent that points `XDG_STATE_HOME` or `WORKSHOP_CONFIG` at files of its own can still change it on purpose.
+Without `read_only_token_file`, each of these gets what it did before. The run's own agent starts again, as a new agent, where its next step needs the other kind, including after the key is removed. Workshop records the kind of each session by its id, in `agent-settings/sessions/`, before the agent starts. In a live check, the outer workshop keeps the record. The kind comes from that record alone, on a start and on a resume. The record stays after the session ends, so a command left running keeps its token. An agent that points `XDG_STATE_HOME` or `WORKSHOP_CONFIG` at files of its own can still change it on purpose.
 
 After a `/clear` the session has a new id and no record. With both keys it then gets the read-only token. With only `read_only_token_file`, a cleared builder runs on your `gh` login, as it did before the clear. With that key and no `agent_token_file`, `workshop doctor` warns that builders use your full `gh` login. A talk is closed when any builder starts in the worktree, including a fix run's, and when you answer a live agent. A restart of the run keeps the record of its talk. With both keys set, a Claude session of yours in a delivered worktree gets the read-only token. It can't push with it.
 
@@ -186,6 +186,7 @@ The limits:
 - A fine-grained token covers one owner, so `doctor` fails, by name, for repos under another owner.
 - Agents already running keep the login they started with until they're restarted.
 - Taking a key out changes running agents at their next `gh` or `git` call. Without `agent_token_file`, a builder can use your login. Without `read_only_token_file`, a read-only step gets the agent token, which can write. With neither key, the call fails.
+- Agents at work keep their token when you add `read_only_token_file`. Two get the read-only token instead: a session after a `/clear`, and one of workshop's single calls.
 - A command the agent in self-review runs through `workshop ci` gets that step's token, so one that needs write access to contents fails with the read-only token.
 - A talk opened in your main checkout gets the read-only token by flag alone, and workshop writes nothing to those settings. After a herdr restart it holds your own login.
 - The local settings of a run's worktree have `gh` and `git` use an agent token until the worktree goes. That holds for any Claude session there, yours too, also in a worktree you already had that a run used. Your `gh` writes and `hunk-pr-push` fail there. `prefix+shift+u` still works.
