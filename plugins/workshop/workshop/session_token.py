@@ -1,4 +1,4 @@
-"""The SessionStart hook that gives a resumed agent the token of its own kind."""
+"""The SessionStart hook that has the `gh` and `git` of an agent use the token of its own kind."""
 
 import json
 import os
@@ -8,31 +8,53 @@ import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import spacing
+from . import gh_login, spacing
 from .livecheck import OUTER_STATE
 from .pipeline import ID
-from .tools import LOCAL_SETTINGS, TOKEN_KEYS, refuses_acting
+from .tools import LOCAL_SETTINGS, refuses_acting
+
+SETTINGS_LEAD = 5  # seconds. An older version wrote the record well within this of the settings
 
 
 def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str]) -> None:
-    """Workshop records the kind of each agent it starts by session id. A resume has no flags, so the hook finds the record and gives the token of that kind. A session with no record, such as yours, is left as it is, and the environment is never asked."""
+    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. A resume has no flags and can lack those settings, so a recorded agent gets them here, with its key gone or the config broken too. Its calls then fail and never use your login. NEW_SESSION in the settings is what a session with no record is recorded as: "lead", "read-build", or "read" where they give no other. Any other session, such as yours, is left as it is. With a read-only key set, an older version recorded every builder as "build", one on your login too. The argument `build` is `agent_token_file` in the config. Where it is empty, such a session keeps what its settings give it only if it began on your login. `read` decides nothing."""
     given = json.loads(stdin or "{}")
     session = str(given.get("session_id", ""))
     if not re.fullmatch(ID, session):
         return
     record = root / "agent-settings" / "sessions" / session
-    if not (target := environ.get("CLAUDE_ENV_FILE")):
-        return
-    lines = []
-    kind = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
-    if kind in ("read", "build") and (token := read if kind == "read" else build):  # a builder with no token of its own holds what the local settings give it, as it did before
-        lines.append(f"export {' '.join(f'{key}={shlex.quote(token)}' for key in TOKEN_KEYS)}")
-    if (extra := record.with_name(f"{session}.env")).is_file():
-        lines.append(f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}")
-    if lines:
-        with os.fdopen(os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as out:
-            os.fchmod(out.fileno(), 0o600)  # a file made earlier at 0644 keeps its mode
-            out.write("\n".join(lines) + "\n")
+    target = environ.get("CLAUDE_ENV_FILE")
+    if target and (gh_login.ours(environ) or not keeps_its_settings(record, build)):
+        append(target, gh_login.shell_lines(gh_login.BIN, True))  # docs/reference/safety.md: before the steps below, as either can fail
+    if gh_login.ours(environ):
+        kind = environ.get(gh_login.NEW_SESSION)
+        gh_login.record_new(session, kind if kind in ("lead", "read-build") else "read")
+    if target and (extra := record.with_name(f"{session}.env")).is_file():
+        append(target, f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}\n")
+
+
+def append(target: str, lines: str) -> None:
+    with open(target, "a", encoding="utf-8") as out:
+        out.write(lines)
+
+
+def keeps_its_settings(record: Path, build: str) -> bool:
+    """Whether this session is left with what its settings give it. That takes no record at all, as for yours, or one that says so in full. An empty, odd or unreadable record is one of an agent, so its calls never use your login. Only a missing record means yes. An error of any other type means no."""
+    try:
+        try:
+            kind = record.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return True
+        return kind in ("login", "lead") or (kind == "build" and not build and began_on_your_login(record))
+    except Exception:
+        return False
+
+
+def began_on_your_login(record: Path) -> bool:
+    """Whether the builder with this "build" record started on your login. An older version wrote the settings of an agent just before its record, with any token in them. Where those settings are gone, the answer is no. Broken ones raise an error. The settings of a single call never held its token, so they show nothing."""
+    written = record.stat().st_mtime
+    near = {at: settings for settings in record.parents[1].glob("*.json") if not settings.name.startswith("one-off-") and 0 <= written - (at := settings.stat().st_mtime) <= SETTINGS_LEAD}
+    return bool(near) and {*gh_login.TOKEN_KEYS}.isdisjoint({**json.loads(near[max(near)].read_text(encoding="utf-8")).get("env", {})})
 
 
 def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
@@ -82,6 +104,6 @@ def guard_main(root: Path) -> int:
 def main(root: Path, build: str, read: str) -> int:
     try:
         session_token(root, build, read, sys.stdin.read(), dict(os.environ))
-    except (OSError, ValueError) as failed:
+    except Exception as failed:
         print(f"workshop session-token: {failed}", file=sys.stderr)
-    return 0  # a hook that fails leaves the agent on the token in the local settings, which can't write
+    return 0  # a hook that fails leaves the made-up token of the settings, which gets no answer from GitHub

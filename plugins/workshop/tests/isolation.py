@@ -63,6 +63,11 @@ os.environ.update(HOME=HOME, XDG_CONFIG_HOME=os.path.join(HOME, ".config"), XDG_
 for name in ("WORKSHOP_CONFIG", "CLAUDE_CONFIG_DIR"):
     os.environ.pop(name, None)
 
+# An agent that runs the tests is sent to a stand-in for gh, by its PATH and these. Its own session must not reach a test either.
+for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "WORKSHOP_NEW_SESSION", "CLAUDE_CODE_SESSION_ID", *(name for name in os.environ if name.startswith("GIT_CONFIG_"))):
+    os.environ.pop(name, None)
+os.environ["PATH"] = os.pathsep.join(folder for folder in os.environ.get("PATH", os.defpath).split(os.pathsep) if Path(folder).name not in ("agent-bin", "lead-bin"))
+
 # Keeps the tests off your own ~/.config/workshop pipelines and prompts, for every repo or one, which would otherwise replace the shipped ones under test.
 for name in ("WORKSHOP_PIPELINES", "WORKSHOP_PROMPTS", "WORKSHOP_REPOS"):
     os.environ[name] = tempfile.mkdtemp()

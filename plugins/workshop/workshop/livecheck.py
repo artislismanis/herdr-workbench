@@ -8,7 +8,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .pipeline import config_path, state_root
+from .pipeline import OUTER_STATE, config_path, state_root
 from .store import Store
 
 LINE = re.compile(r"^\s*[-*+] Live check: `(?P<recipe>[^`]+)` on `(?P<repo>[^`]+)`, \$(?P<budget>\d+(?:\.\d+)?)(?P<spans>(?:, with(?: `[^`]+`(?:,| and)?)+)?)\s*$")
@@ -88,7 +88,7 @@ def inner(where: Path) -> Store:
     return Store(state_home(where) / "workshop")
 
 
-OUTER_CONFIG, OUTER_STATE = "WORKSHOP_OUTER_CONFIG", "WORKSHOP_OUTER_STATE_ROOT"
+OUTER_CONFIG = "WORKSHOP_OUTER_CONFIG"
 OWN = ("WORKSHOP_CONFIG", "XDG_STATE_HOME", OUTER_CONFIG, OUTER_STATE)  # what a resumed agent of a check gets back from the session hook
 
 
