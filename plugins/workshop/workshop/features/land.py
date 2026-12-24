@@ -7,12 +7,11 @@ from ..engine import STOPS, Engine
 from ..engine_base import CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGING, VERDICTS, ci_state, unfinished
 from ..events import ID, Event, Field
 from ..launch import acts_of, repo_of
-from ..merging import StackChanged, delivered, give_up, hold_green, hold_stack, in_its_stack, judge, landing_on, local_hold, look_again, note_landing, read_layers, tick_merge
-from ..shell import Offline, passes
+from ..merging import UNREAD, StackChanged, delivered, give_up, hold_green, hold_stack, in_its_stack, judge, landing_on, local_hold, look_again, note_landing, read_layers, tick_merge, unread
+from ..shell import Offline
 from ..tools import HeadMoved, Shadowed
 from ..without_me import allowed
 
-UNREAD = "it can't be read: "  # starts the verdict on a PR whose look failed: land.md
 EVENTS = {"landed_by_tick": Event("2026-12-23", "The tick merged the PR of a finished run.", {"pr": Field("the PR's URL", mark=ID)})}
 
 
@@ -123,11 +122,6 @@ def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
     tried, cancelled, saved = engine.store.read(LANDING), engine.store.read(CANCELLED), engine.store.all()
     before = engine.store.read(VERDICTS).get("prs", {})
 
-    def asked(url: str) -> tuple[str, str] | None:
-        """The last verdict on a PR that was left to the person, which a tick that learns nothing new keeps."""
-        last = before.get(url, {})
-        return (last["kind"], last["why"]) if last.get("kind") in ("leave", "refuse") else None
-
     for name in cfg["repos"]:
         if not allowed(cfg, name, "merge"):
             continue
@@ -147,9 +141,10 @@ def start_merges(engine: Engine, cfg: dict[str, Any]) -> None:
                     break
             except STOPS as failed:  # one PR that can't be read holds up no other
                 engine.store.event(run, "check_failed", reason=f"landing {run.pr}: {failed}")
-                again = before.get(run.pr, {}).get("why", "").startswith(UNREAD)
-                judge(engine, [run.pr], *(asked(run.pr) or (("wait", str(failed)) if passes(failed) else ("leave" if again else "wait", f"{UNREAD}{failed}"))))
+                judge(engine, [run.pr], *unread(engine, run.pr, failed))
         for run in runs:  # those the tick didn't get to
             if run.pr not in waiting:
                 engine.holds[run.pr] = "another merge in this repo goes first"
-                judge(engine, [run.pr], *(asked(run.pr) or ("wait", engine.holds[run.pr])))
+                last = before.get(run.pr, {})  # a PR left to you or a failed read stands: features/land.md
+                kept = last.get("kind") in ("leave", "refuse") or last.get("why", "").startswith(UNREAD)
+                judge(engine, [run.pr], *((last["kind"], last["why"]) if kept else ("wait", engine.holds[run.pr])))

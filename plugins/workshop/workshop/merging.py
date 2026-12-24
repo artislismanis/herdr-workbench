@@ -23,6 +23,8 @@ from .store import Run, Store, read_state
 from .tools import owner_repo, sets_checks
 from .without_me import allowed, alone, merge_check, merge_refusal, not_ready, review_hold, skips_review
 
+UNREAD = "it can't be read: "  # starts the verdict on a PR whose look failed: features/land.md
+
 
 class Updating(str):
     """What a merge says where it merged nothing yet, as it waits for checks: on a branch brought up to date, or started by leaving draft."""
@@ -390,6 +392,16 @@ def judge(engine: Engine, layers: Iterable[str], kind: str, why: str) -> None:
         engine.verdicts.setdefault(layer, {"kind": kind, "why": said})
 
 
+def unread(engine: Engine, url: str, failed: BaseException) -> tuple[str, str]:
+    """The verdict on a PR where a read of it failed: features/land.md."""
+    last = engine.store.read(VERDICTS).get("prs", {}).get(url, {})
+    if last.get("kind") in ("leave", "refuse"):
+        return last["kind"], last["why"]
+    if passes(failed):
+        return "wait", str(failed)
+    return "leave" if last.get("why", "").startswith(UNREAD) else "wait", f"{UNREAD}{failed}"
+
+
 def worked_since(engine: Engine, run: Run) -> bool:
     """Whether a reply run you haven't sent has a commit or edit in its checkout that never left."""
     if not run.replying or run.replied or not run.worktree or not (work := Path(run.worktree)).is_dir():
@@ -487,7 +499,9 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         return "refuse", str(why)
     try:  # last, so it's read only for a PR that passes all else
         events = engine.tools.timeline(url)
-    except STOPS as failed:
+    except STOPS as failed:  # the merge only waits: features/land.md
+        for layer in layers or [url]:
+            judge(engine, [layer], *unread(engine, layer, failed))
         return "wait", f"GitHub's events for it can't be read: {failed}"
     return ("leave", "it was put back to draft") if any(e.get("event") == "convert_to_draft" for e in events) else ("", "")
 

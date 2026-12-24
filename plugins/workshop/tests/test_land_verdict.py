@@ -90,6 +90,27 @@ class Verdicts(test_land.Lands):
             with self.subTest(failed), self.failing(failed):
                 self.assertEqual((left["kind"], self.saved()[URL]), ("leave", left))
 
+    def no_events(self, failed):
+        def fails(url):
+            raise failed
+
+        return mock.patch.object(self.tools, "timeline", fails)
+
+    def test_events_that_fail_to_be_read_twice_in_a_row_are_left(self):
+        with self.no_events(ToolError("gh api failed: HTTP 404")):
+            self.assertEqual(self.saved()[URL], {"kind": "wait", "why": "it can't be read: gh api failed: HTTP 404"})
+            self.assertEqual(self.kind(), "leave")
+        with self.no_events(ToolError("gh api failed: HTTP 502")):
+            self.assertEqual([self.kind() for _ in range(2)], ["leave"] * 2, "and it stays left")
+        self.assertEqual(self.merged, [])
+
+    def test_events_that_fail_to_be_read_keep_a_pr_put_back_to_draft(self):
+        with mock.patch.object(self.tools, "timeline", lambda url: test_land.TO_DRAFT):
+            left = self.saved()[URL]
+        for failed in (Offline("offline"), ToolError("gh api failed: HTTP 502"), ToolError("gh api failed: HTTP 404")):
+            with self.subTest(failed), self.no_events(failed):
+                self.assertEqual((left["why"], self.saved()[URL]), ("it was put back to draft", left))
+
     def test_a_waiting_merge_over_a_red_base_says_so(self):
         self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", [*GREEN, {"name": "eval", "state": "IN_PROGRESS", "link": ""}]))
         self.tick()
