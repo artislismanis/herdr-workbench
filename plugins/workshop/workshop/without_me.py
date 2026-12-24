@@ -1,16 +1,21 @@
 """Who a merge is for, and what each repo lets workshop merge without a person: features/without_me.md."""
 
+import itertools
 import json
+import os
 import re
+import shlex
 import sys
 from collections.abc import Mapping
 from typing import Any
 
+from . import acting
 from .engine import STOPS, Engine, Park, ci_state
 from .label_check import API_WRITES, REFUSED, labels_in, proven
 from .launch import acts_of, prepare_source
 from .pipeline import RISKS, SIZES
 from .shell import Offline, ToolError
+from .tools import LEAD_TAB
 
 
 def by_person(command: str, via: str, environ: Mapping[str, str]) -> bool:
@@ -24,19 +29,25 @@ def allowed(cfg: Mapping[str, Any], name: str, act: str) -> list[str]:
     return cfg["repos"][name].get("without_me", {}).get(act, [])
 
 
-def cell_now(engine: Engine, cfg: dict[str, Any], name: str, tickets: dict[str, list[str]], began: str = "") -> str:
-    """The cell of the tickets a PR is for, given each one's labels: the highest size and risk in them, chosen at prepare or in the cell a run started with. Empty where a ticket has no size or no risk from a label or prepare."""
+def rating(engine: Engine, cfg: dict[str, Any], name: str, tickets: dict[str, list[str]], began: str = "") -> tuple[str, str]:
+    """The highest size and risk of these tickets, given the labels of each, chosen at prepare or in the cell a run started with. Each is empty where a ticket has none from a label or prepare."""
     source = prepare_source(cfg, name)
     start = set(began.split("-"))
-    sizes, risks = start & set(SIZES), start & set(RISKS)
+    found = {"size": start & set(SIZES), "risk": start & set(RISKS)}
     for key, labels in tickets.items():
-        held = {label.lower() for label in labels}
-        its = {size for size in SIZES if source._size_label(size).lower() in held} | {engine.store.sized(name, key)} - {""}
-        own = {risk for risk in RISKS if source._risk_label(risk).lower() in held} | {engine.store.rated(name, key)} - {""}
-        if not its or not own:
-            return ""
-        sizes, risks = sizes | its, risks | own
-    return f"{max(sizes, key=SIZES.index)}-{max(risks, key=RISKS.index)}" if tickets else ""
+        ours = source.held(labels)
+        for kind, prepared in (("size", engine.store.sized(name, key)), ("risk", engine.store.rated(name, key))):
+            its = {*ours[kind], prepared} - {""}
+            found[kind] = found[kind] | its if its and found[kind] is not None else None
+    if not tickets:
+        return "", ""
+    return max(found["size"] or [""], key=("", *SIZES).index), max(found["risk"] or [""], key=("", *RISKS).index)
+
+
+def cell_now(engine: Engine, cfg: dict[str, Any], name: str, tickets: dict[str, list[str]], began: str = "") -> str:
+    """The cell of the tickets a PR is for, or nothing where one of them has no size or no risk."""
+    size, risk = rating(engine, cfg, name, tickets, began)
+    return f"{size}-{risk}" if size and risk else ""
 
 
 def pr_tickets(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[str, dict[str, list[str]], str]:
@@ -163,6 +174,9 @@ def queue_refusal(engine: Engine, cfg: dict[str, Any], name: str, key: str, size
     given = tuple(label for label in (size and source._size_label(size), risk and source._risk_label(risk)) if label)
     if not (why := off_list(engine, cfg, name, list(keys or (key,)), given, key)):
         return ""
+    if acting.in_lead_tab(engine.store.root):
+        waiting = [f"{name}/{one}" for one in keys or (key,) if off_list(engine, cfg, name, [one], given)]
+        return f"{key} waits for a click of the person: {why}. Open a question box now, with one question for each of these: {', '.join(waiting)}. The options are `Queue {waiting[0]}`, by its own name, and `Not now`. Workshop then gives the lines it needs."
     press = "Press Q on its card on the Backlog tab" if "designed" in source.stages(key) else "Press p on the Backlog tab"
     return f"{key} waits for you: {why}. {press}, or add the delivery label yourself."
 
@@ -201,10 +215,36 @@ def adds_label(command: str, labels: set[str], final: bool = False) -> bool:
     return any(not (final or PLAIN.fullmatch(value)) or labels & set(re.split(r"[,\s]+", value)) for value in LABELS.findall(text))
 
 
+TYPES = {"agent": ("send-keys", "prompt"), "pane": ("run", "send")}  # each herdr command that types into a pane
+
+
+def drives_itself(command: str, environ: Mapping[str, str], name: str) -> bool:
+    """Whether a command types into the pane it runs in, where a key could answer the person's box."""
+    mine = {environ.get("HERDR_PANE_ID", ""), "$HERDR_PANE_ID", "${HERDR_PANE_ID}", name} - {""}
+    lexer = shlex.shlex(command.replace("\\\n", " "), posix=True, punctuation_chars=";&|()\n")
+    lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
+    try:
+        words = list(lexer)
+    except ValueError:  # an open quote, such as in a here-document
+        words = QUOTES.sub("", command).split()
+    for at, word in enumerate(words):
+        if " " in word and "herdr" in word and word != command and drives_itself(word, environ, name):  # behind a shell
+            return True
+        if word.rpartition("/")[2] != "herdr":
+            continue
+        rest = list(itertools.takewhile(lambda one: not set(one) <= set(";&|()\n"), words[at + 1:]))
+        verbs = [n for noun, kinds in TYPES.items() if noun in rest for n, one in enumerate(rest) if n > rest.index(noun) and one.startswith(kinds)]
+        if verbs and any(one.rpartition("=")[2] in mine for one in rest):
+            return True
+    return False
+
+
 def label_guard(stdin: str, cfg: Mapping[str, Any]) -> str:
     """The PreToolUse hook of the Lead tab. A deny rule can't do this, as GitHub reads a label in any case and `gh` takes it in many forms."""
     event = json.loads(stdin or "{}")
     command = (event.get("tool_input") or {}).get("command", "")
+    if drives_itself(command, os.environ, str(cfg.get("lead", {}).get("name", LEAD_TAB))):
+        return "Refused: this types into your own pane, where a key could answer a box that only the person answers."
     final = proven(str(event.get("session_id", "")))
     if not adds_label(command, labels_in(cfg), final):
         return ""

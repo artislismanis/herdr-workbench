@@ -3,14 +3,16 @@
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from .. import acting
 from ..doctor import Result
 from ..engine import Engine
+from ..events import Event, Field
 from ..launch import acts_of, prepare_source
 from ..pipeline import RISKS, SIZES
 from ..profiles import CELLS
 from ..shell import ToolError
 from ..without_me import allowed, queue_refusal
-from . import Command
+from . import Command, question_guard
 
 LISTS = ("queue", "merge", "admin")
 
@@ -62,9 +64,16 @@ def queue(engine: Engine, cfg: dict[str, Any], ticket: str) -> str:
     elif key not in taken:
         raise ToolError(f"{key} is closed, so nothing was queued.")
     unqueued = tuple(one for one in taken if one not in queued)  # a label alone is no pass for the lead
-    if why := queue_refusal(engine, cfg, name, key, keys=unqueued):
+    clicks = {}
+    if not engine.person and acting.in_lead_tab(engine.store.root):
+        clicks = {one: click for one in unqueued if (click := question_guard.ticket_click(engine, cfg, name, one))}
+    left = tuple(one for one in unqueued if one not in clicks)
+    if left and (why := queue_refusal(engine, cfg, name, key, keys=left)):
         raise ToolError(why)
-    engine.put_in_queue(source, taken, new)
+    with question_guard.using(engine, list(clicks.values())):
+        engine.put_in_queue(source, taken, new)
+    for one, click in clicks.items():
+        engine.store.note(name, one, "queued_by_go", words=f"{click['question']}\n{click['said']}")
     return f"Queued {', '.join(f'{name}/{one}' for one in taken)}."
 
 
@@ -73,3 +82,4 @@ def command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callab
 
 
 COMMANDS = {"queue": Command("queue <repo>/<key>", 1, command)}
+EVENTS = {"queued_by_go": Event("2026-12-24", "The Lead queued a ticket on a click of yours in a question box. It is logged under the ticket.", {"words": Field("the question in the box, then the option you picked")})}

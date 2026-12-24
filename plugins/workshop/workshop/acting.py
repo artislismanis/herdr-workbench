@@ -46,6 +46,12 @@ def refusal(argv: list[str]) -> str:
     return ""
 
 
+def in_lead_tab(root: Path) -> bool:
+    """Whether the Lead tab ran this command. Its session sits in the folder of the tab, or has the proof that only the first hook of that tab leaves."""
+    home = (root / "lead").resolve()
+    return any(cwd and Path(cwd).resolve() == home or session and (root / "agent-settings" / "sessions" / f"{session}.gh-check").exists() for session, cwd in _sessions())
+
+
 def _sessions() -> list[tuple[str, str]]:
     """The id and folder of each Claude session this process runs under: every parent Claude Code holds a session file for, and the one the environment names. Either alone can be shaken off."""
     usual = Path.home() / ".claude" / "sessions"  # looked in too, so a CLAUDE_CONFIG_DIR set on the command hides no parent
