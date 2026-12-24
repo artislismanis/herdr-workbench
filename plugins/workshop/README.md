@@ -35,6 +35,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [The lines that make a finding block](workshop/features/blocking_lines.md) | The three lines and the four faults that always block · What workshop turns into a note |
 | [The check of pre-existing findings](workshop/features/pre_existing.md) | Which lines `git blame` checks · Three answers: old, touched or unchecked |
 | [Odd cases and causes](workshop/features/odd_cases.md) | The list the planner reads · What caused a finding · Compare before and after |
+| [When two plans clash](workshop/features/plan_clash.md) | The plans it compares · Who picks the rule · A new pair of rules is a new clash · What counts as high · The log |
 | [The reviewer panel](workshop/features/panel.md) | `reviewers` and `reviewer_models` |
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
 | [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |

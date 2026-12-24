@@ -73,6 +73,7 @@ class PlanAtAGate(Case):
         first = self.begin("DE-1")
         second = self.planned("DE-2", "tasks", "implement")
         self.assertEqual(second.waits_on, "DE-1")
+        self.assertEqual(self.ends(first, "tasks").current["id"], "tasks")  # told once of the plan of DE-2, written meanwhile
         self.ends(first, "tasks")
         self.assertEqual(self.at(self.later(second)), ("running", "implement", ""))
 

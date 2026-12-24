@@ -14,7 +14,7 @@ from typing import Any
 
 from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, pack, rules, ticket_copy, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
+from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out, stack_of
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
 from .publishers import PAGE
 from .proof import bug_flag, form_problems
@@ -366,7 +366,7 @@ class Steps:
         ) if line)
 
     def _agent(self, run: Run, step: dict[str, Any]) -> None:
-        from .features import note as guidance  # here, as `workshop update` loads no feature file
+        from .features import note as guidance, plan_clash  # here, as `workshop update` loads no feature file
 
         if run.phase in ("finished", "signed"):  # the agent is done and you said yes: only the write to the ticket is left
             self._agent_finished(run, step)
@@ -381,6 +381,8 @@ class Steps:
                 return
             if not self._held(run):
                 self._prompt_agent(run, step)
+            return
+        if plan_clash.holds(self, run, step):
             return
         agent = run.step_agent or run.agent
         status = self.tools.agent_status(agent)
@@ -1172,9 +1174,10 @@ class Steps:
         return self.tools.changes(work) != run.baseline
 
     def _agent_done(self, run: Run, step: dict[str, Any]) -> None:
-        from .features import note as guidance  # here, as `workshop update` loads no feature file
+        from .features import note as guidance, plan_clash  # here, as `workshop update` loads no feature file
 
-        self._log_spent(run, step)
+        if not plan_clash.released(run):  # its last turn is logged already
+            self._log_spent(run, step)
         run.model_refused.pop(step["id"], None)  # only this turn's end says whether it was refused
         if run.arms.get(step["id"], {}).get("arm") == "trial" and "model" in step.get("trial", {}) and not self._report(run, step).exists() and (said := self.tools.model_refused(Path(run.worktree), run.started_at)):
             run.model_refused[step["id"]] = said  # read when the step next starts
@@ -1231,6 +1234,8 @@ class Steps:
             run.loops[f"{step['id']}~"] = 1
             run.started_at = self.clock()
             self._new_turn(run, run.step_agent or run.agent, told)
+            return
+        if plan_clash.stops(self, run, step):  # called here and not as a hook, as a hook that fails would let the run go on to its build
             return
         # Done with this attempt: if it parks below, a resume runs the step afresh.
         run.phase = ""
@@ -1413,7 +1418,7 @@ class Steps:
             return "", ""
         until = self.overlap_waits_for(run)
         others = holding(self.store, run.repo, until, self.tools)
-        stack = {run.key, *(layer.key for layer in self.store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in self.store.stacked_on(r)})}
+        stack = stack_of(self.store, run, others)
         if all(r.key in stack for r in others):
             run.left_out = []
             return "", ""
@@ -1433,7 +1438,7 @@ class Steps:
         if due:  # behind the runs that are past their own wait, or had their list first
             found += [hit for hit in hits if hit.run.key not in run.files_passed and not (hit.run.files_due and hit.run.files_at >= run.files_at)]
         hit = next((hit for hit in found if not hit.left_out), None)
-        return (hit.run.key, waits_reason(hit.run.key, hit.path, hit.built, until, self._priority(hit.run))) if hit else ("", "")
+        return (hit.run.key, waits_reason(hit, until, self._priority(hit.run))) if hit else ("", "")
 
     def _priority(self, run: Run) -> bool:
         return has_priority(self.store, lambda: self.source_for(run), run.repo, run.key, self.clock())
