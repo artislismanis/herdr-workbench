@@ -29,8 +29,8 @@ Build and review apart, leaving out the cost of writing the lists:
 
 - Reading list: its reviews missed more faults. With the cost of writing the lists, it billed far more. One or two runs a cell is thin. Both sums still point the same way.
 - Search tool: agents called it once in 10 runs. This trial says little about what code search can do. One run can flip this verdict.
-- Cost: the cost of a step can differ threefold between runs.
-- Reading: neither arm cut what agents read in builds.
+- Cost: reruns of the same ticket, step and arm differed up to 1.5 times.
+- Reading: search did not cut what agents read in builds. The list cut it over all five builds, but not on first runs.
 
 ## Rules set before the first paid run
 
@@ -55,7 +55,8 @@ Each ticket had a blocking fault in its first review, with its own test on `main
 Each arm replays two steps. The build step (`implement`) starts from the base. The AI review (`ai-review`) reads the old reviewed commit, to hunt the same fault. Each step keeps the model and effort it first had. Each replay also gets the review pack that workshop builds today.
 
 - Control: the step as it first ran.
-- Reading list: the planner wrote one list a ticket at the base. Each held under 60 lines of functions and line ranges, with why each matters. The list went in the first message with "Start there". The reviewer was also told that a fault can be outside the list.
+- Reading list: a fresh agent wrote one list a ticket at the base. Its prompt said that it had planned the ticket. It got the brief and the plan, and had to read the code first. A real planner has read the code already. The cost of a list here is not what that planner would pay.
+- Each list held under 60 lines. It gave functions, line ranges and why each matters. It went in the first message with "Start there". The reviewer was also told that a fault can be outside the list.
 - List models: `claude-sonnet-5-6` at `medium` wrote the list for 1013. `claude-opus-5-6` at `high` wrote the other two.
 - Search tool: Serena `2.1.0` over pyright `1.1.403`. It offered `find_symbol`, `find_referencing_symbols` and `get_symbols_overview`. The first message said to use it in place of reading whole files. The replay lifted the `mcp__*` deny rule in its own settings.
 
@@ -133,6 +134,8 @@ Characters that tools gave back, over the first run on each ticket. The counts t
 | Reading list | 311k | 363k |
 | Search tool | 328k | 342k |
 
+Over all five builds, agents in the control read 521k. With the reading list they read 485k. With the search tool they read 592k.
+
 Agents called Serena in 1 of 10 search runs. They kept to Bash and `Read`, as in the control. A run with no call says nothing about the tool.
 
 ## Every run
@@ -191,7 +194,7 @@ This trial can't show these things.
 - A small saving. One or two runs a cell are too few to prove 10%.
 - What heavy use of search does. A prompt line alone did not get agents to call Serena.
 - How large tickets behave. All three are small and from one repo.
-- What the engine would bill. The engine billed these steps for less than the replays did. Compare arms with each other.
+- What the engine would bill. Take the first build and review of all three tickets. The engine billed $4.44 for them and the control replays $4.37. The engine was higher in five of those six, and double on the 1013 build. Compare arms with each other.
 - True minutes. Some runs ran side by side on one machine.
 
 ## Method, to rebuild it
