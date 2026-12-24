@@ -103,15 +103,19 @@ class Safety:
         except Shadowed as found:
             raise Park(str(found)) from found  # the bare reason, which the lead and learn read from its start
 
-    def _check_secrets(self, run: Run, step: dict[str, Any]) -> None:
-        """An agent's own commits get past what workshop leaves out of its own, so they're looked at as the step ends."""
+    def _check_secrets(self, run: Run, step: dict[str, Any], told: str = "") -> None:
+        """An agent's own commits get past what workshop leaves out of its own, so they're looked at as the step ends. A look that fails raises, unless you were `told` of that failure and passed the step again."""
         since = run.unchecked
         if not since:
             return
-        found = self.tools.secrets_committed(Path(run.worktree), since, run.base)
+        try:
+            found = self.tools.secrets_committed(Path(run.worktree), since, run.base)
+        except STOPS as failed:
+            if str(failed) != told:
+                raise
+            found = []
         run.unchecked = ""  # told once: a retry or pass goes on
         if found:
-            run.unvetted = run.unvetted or step["id"]
             raise Park(
                 f"{step['id']} {COMMITTED_SECRET}: {', '.join(found)}. To take it out, rewrite the commits in {run.worktree}, "
                 f"such as with git reset --soft {since}, then commit again without the secret. Then retry. A retry or pass without that keeps it. "
@@ -122,7 +126,6 @@ class Safety:
         """Whether a rule of the repo now holds the run for your yes. A rule that refuses parks it, as does any new hit where you pass the step."""
         from .features import diff_rules  # here, as `workshop update` loads no feature file
 
-        run.unvetted = run.unvetted or step["id"]  # ahead of the look, which can raise
         if not (hits := diff_rules.find(self, run, step)):
             if not step.get("read_only") or run.rules_from[2:3] == [step["id"]]:
                 run.rules_from = []

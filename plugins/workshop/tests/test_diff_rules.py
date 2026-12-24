@@ -212,6 +212,55 @@ class Rules(Case):
             self.assert_goes_on(getattr(self.engine, answer)(self.stack(self.built(rule(action)))))
             self.assertEqual(len(self.tools.forced), 1)
 
+    def reviewer_commits(self):
+        run = self.finish(self.stack(self.building(rule())))
+        self.assert_goes_on(run)
+        self.tools.moved, self.tools.forced, self.tools.tips = [], [], {"workshop/de-0": "newer"}
+        self.start_head, self.tools.heads = self.tools.heads[0], ["its own commit"]
+        run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+        self.assertIn("read-only but changed files", run.reason)
+        return run
+
+    def test_a_commit_of_a_read_only_step_never_moves_until_it_is_read(self):
+        run = self.reviewer_commits()
+        self.assert_unmoved(run)
+        self.tools.secret_checks, self.tools.secrets = [], [".env"]
+        run = self.engine.retry(run)
+        run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+        self.assertIn(COMMITTED_SECRET, run.reason)
+        self.assertEqual(self.tools.secret_checks, [(self.start_head, run.base)])
+        self.assert_unmoved(run)
+
+    def test_a_read_only_step_that_ends_clean_or_is_passed_lets_the_branch_move(self):
+        for again in (True, False):
+            self.setUp()
+            run = self.reviewer_commits()
+            if again:
+                run = self.engine.retry(run)
+                run = self.finish_agent(run, run.step_agent, "ai-review", "VERDICT: PASS\n")
+            else:
+                run = self.engine.accept(run)
+            self.assertNotEqual(run.status, "parked", run.reason)
+            self.engine.restack(run)
+            self.assertEqual((run.unvetted == "ai-review", len(self.tools.moved)), (False, 1))
+
+    def test_a_retry_after_a_failed_look_at_a_pass_reads_every_commit(self):
+        run = self.stack(self.building(rule()))
+        began = self.tools.heads[0]
+        with mock.patch.object(self.tools, "secrets_committed", side_effect=ToolError("git log timed out")):
+            run = self.engine.accept(self.finish(run))
+            self.assertEqual((run.status, run.reason), ("parked", "git log timed out"))
+        self.tools.heads, self.tools.secrets, self.tools.secret_checks = ["later"], [".env"], []
+        run = self.finish(self.engine.retry(run))
+        self.assertEqual(self.tools.secret_checks, [(began, run.base)])
+        self.assert_unmoved(run)
+
+    def test_a_second_pass_goes_on_where_the_look_still_fails(self):
+        run = self.building(rule())
+        with mock.patch.object(self.tools, "secrets_committed", side_effect=ToolError("git log timed out")):
+            run = self.engine.accept(self.engine.accept(self.finish(run)))
+        self.assert_goes_on(run)
+
     def test_a_pass_of_another_stop_tells_of_a_hit_once(self):
         run = self.building(rule())
         self.tools.touched_files = [SQL]

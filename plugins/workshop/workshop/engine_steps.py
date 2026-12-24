@@ -904,7 +904,8 @@ class Steps:
             self._commit_adrs(run)  # before the step's own commits are told apart
         run.baseline = self.tools.changes(work) if step.get("read_only") else []
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
-        if not step.get("read_only"):
+        run.unvetted = run.unvetted or step["id"]  # before the agent can commit, so only a clean end or your answer lets `restack` go on
+        if not step.get("read_only") or run.below:
             run.unchecked = run.unchecked or self.tools.head(work)  # a step that stopped partway is checked from where it first began
         run.rules_from = run.rules_from or diff_rules.begin(self, run, step)
         if step.get("fresh"):
@@ -1084,10 +1085,10 @@ class Steps:
         wrong, _, why = self._left_problems(run, step)
         if wrong:  # after it was told once
             raise Park(why)
-        if not step.get("read_only"):
-            self._check_secrets(run, step)
-        elif self._kept_edits(run, step):
+        if step.get("read_only") and self._kept_edits(run, step):
             raise Park(f"{step['id']} is read-only but changed files.")
+        if not step.get("read_only") or run.unvetted == step["id"]:
+            self._check_secrets(run, step)
         if self._check_rules(run, step):
             return
         if not report.exists():

@@ -58,7 +58,7 @@ class Run:
     baseline: list[str] = field(default_factory=list)
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
-    unvetted: str = ""  # the step stopped for a secret or the diff rules, until they let it go on, so its branch stays put
+    unvetted: str = ""  # the step whose agent started, until the looks for secrets and the diff rules let it go on, so its branch stays put
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
     hooks_changed: bool = False  # they differ from what an earlier stop had, which each stop says until you accept them or they go
     edit_shown: dict[str, Any] = field(default_factory=dict)  # all that a yes to a diff to a protected file covers, as `_record` in features/protected_edit.py gives it

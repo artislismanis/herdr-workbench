@@ -281,10 +281,9 @@ class Interventions:
         if step["kind"] == "agent":
             try:
                 run.rules_hit = dict.fromkeys(run.rules_hit, True)  # the pass takes what you were told of, and nothing new
-                self._check_secrets(run, step)  # passing a step that stopped partway ends it too
+                self._check_secrets(run, step, told=run.reason)  # passing a step that stopped partway ends it too
                 self._check_rules(run, step, passing=True)
             except (Park, *STOPS) as stop:
-                run.unchecked = ""  # told once, so the next pass goes on
                 self._park(run, str(stop))
                 self.save(run)
                 return run
