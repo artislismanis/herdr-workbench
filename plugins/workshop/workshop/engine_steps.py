@@ -910,6 +910,8 @@ class Steps:
                 self._replace_agent(run, agent, step)
             elif hidden.in_pipeline(run.pipeline):
                 self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
+            else:
+                self._lock_protected(run, True)  # a handover took it out, and a rework is with the same agent
         if step.get("again"):
             self._keep_disputed(run, step)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes

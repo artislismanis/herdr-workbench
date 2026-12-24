@@ -579,6 +579,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.store.event(run, "finished", pr=run.pr, head=head, fork=fork, pipeline=run.pipeline.get("name", ""))
         self._maybe_quarantine(run)
         self.save(run)
+        try:
+            self._lock_protected(run, False)  # here, as a review or reply has no lead to brief, and neither has a draft marked ready for you
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=str(failed))
         if auto and self._auto_ready(run, auto):
             return
         try:
