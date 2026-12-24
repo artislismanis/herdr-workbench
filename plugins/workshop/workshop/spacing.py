@@ -7,14 +7,14 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 _VALUE = r"""(?:'[^']*'|"[^"]*"|[^\s'"])*"""
-_SKIP = r"\\. | \$?\(\((?:[^()]|\([^()]*\))*\)\)"  # an escape, or a sum, whose << starts no heredoc
+_SUM = r"\(\((?P<sum>(?:[^()]|\([^()]*\))*)\)\)"  # its << starts no heredoc
 PLAIN = re.compile(rf"""
-    {_SKIP} | '[^']*' | \$'(?:\\.|[^'\\])*' | <<< | [<>]+[&|] | &>+
+    \\. | \$?{_SUM} | '[^']*' | \$'(?:\\.|[^'\\])*' | <<< | [<>]+[&|] | &>+
     | (?P<comment>(?<![^\s;&|()])\#[^\n]*)
-    | <<(?P<tabs>-?)[ \t]*(?P<heredoc>(?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s;&|<>()'"\\])+)
+    | <<(?P<tabs>-?)[ \t]*(?P<heredoc>(?:\\.|'[^'\n]*'|"[^"\n]*"|[^ \t\n;&|<>()'"\\])+)
     | (?P<open>[$<>]?\(|\$\{{) | (?P<mark>["`)}}]) | (?P<end>\n|[;&|]+) | (?P<stray>')
 """, re.VERBOSE | re.DOTALL)
-QUOTED = re.compile(rf"""{_SKIP} | (?P<open>\$[({{]) | (?P<mark>["`)}}])""", re.VERBOSE | re.DOTALL)
+QUOTED = re.compile(rf"""\\. | \${_SUM} | (?P<open>\$[({{]) | (?P<mark>["`)}}])""", re.VERBOSE | re.DOTALL)
 DEEPEST = 50  # brackets and quotes inside each other, as each level is read again whole
 CLOSERS = {"(": ")", "{": "}", '"': '"', "`": "`"}
 # What Claude Code looks past to the command it runs.
@@ -27,11 +27,11 @@ def fold(command: str) -> str:
     return re.sub(r"[ \t]+", " ", joined)
 
 
-def commands(text: str, closed: bool = False) -> Iterator[str]:
-    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out. With `closed`, it raises where a quote or bracket never closes."""
+def commands(text: str, closed: bool = False, quoted: bool = False) -> Iterator[str]:
+    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out. With `closed`, it raises where a quote, bracket or heredoc never ends, and takes the commands inside a sum too. `quoted` is for text that Bash reads as if in double quotes."""
     kept, size, at = [], 0, 0
     spans, bodies = [], []
-    frames = [("", 0, False)]  # what closes it, where its command starts, and whether it is quoted
+    frames = [("", 0, quoted)]  # what closes it, where its command starts, and whether it is quoted
     while found := (QUOTED if frames[-1][2] else PLAIN).search(text, at):
         said, kind = found[0], found.lastgroup
         closer, start, quoted = frames[-1]
@@ -39,7 +39,11 @@ def commands(text: str, closed: bool = False) -> Iterator[str]:
         before, size, at = size + found.start() - at, size + len(kept[-1]), found.end()
         if kind == "stray" and closed:
             raise ValueError("a quote in it never closes")
-        if kind == "heredoc":
+        if kind == "sum" and closed:
+            yield from commands(found["sum"], closed=True, quoted=True)
+        elif kind == "heredoc":
+            if closed and any(one[0] == two[0] == ")" and two[1] - one[1] == 1 for one, two in zip(frames, frames[1:])):
+                raise ValueError("a sum in it has too many brackets to tell a shift from a heredoc")
             bodies.append((found["tabs"], re.sub(r"""['"\\]""", "", found["heredoc"])))
         elif kind == "open" or kind == "mark" and said in '"`' and said != closer:
             if len(frames) > DEEPEST:
@@ -55,6 +59,8 @@ def commands(text: str, closed: bool = False) -> Iterator[str]:
             while said == "\n" and bodies:
                 tabs, word = bodies.pop(0)
                 last = re.compile(rf"^{chr(9) + '*' if tabs else ''}{re.escape(word)}$", re.MULTILINE).search(text, at)
+                if closed and not last:
+                    raise ValueError("a heredoc in it never ends")
                 at = last.end() if last else len(text)
     if closed and len(frames) > 1:
         raise ValueError("a quote or bracket in it never closes")

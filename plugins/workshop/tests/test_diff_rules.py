@@ -132,6 +132,8 @@ class Rules(Case):
         self.assertEqual(self.finish(run).status, "parked")
 
     def test_a_read_only_step_is_not_blamed_and_the_change_is_still_found(self):
+        self.assertEqual(self.building(rule()).rules_from[2], "implement")  # `tasks` ended, so the next step has a start of its own
+        self.setUp()
         run = self.engine.retry(self.built(rule("refuse")), to="tasks")
         self.assertTrue(run.current["read_only"])
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "VERDICT: READY\n")
@@ -189,9 +191,47 @@ class Rules(Case):
 
     def test_a_quote_or_bracket_that_only_looks_open_stops_nothing(self):
         run = self.building(PUSH)
-        whole = ("ls # it's", 'echo "it\'s ("', "echo it\\'s", "case a in a) ls ;; esac", "cat <<'EOF'\nit's (\nEOF", "git commit -m \"$(cat <<'EOF'\nit's (a \"test\nEOF\n)\"")
+        whole = ("ls # it's", 'echo "a \\" b"', 'echo "it\'s ("', "echo it\\'s", "case a in a) ls ;; esac", "cat <<'EOF'\nit's (\nEOF", "git commit -m \"$(cat <<'EOF'\nit's (a \"test\nEOF\n)\"")
         self.tools.ran = dict(enumerate(whole))
         self.assert_goes_on(self.finish(run))
+
+    def test_a_command_inside_a_sum_or_after_one_is_held_to_the_rules(self):
+        push = "git push origin +x"
+        hidden = (f"echo $(( $({push}; echo 1) + 1 ))", f"(( $({push}; echo 1) ))", f'echo "$(( $({push}; echo 1) ))"', f"echo $((`{push}`))", f"echo $(( 1 #$({push})\n))", f'echo "((" ; {push}; echo "))"', f"cat <<EOF\r\nhi\r\nEOF\r\n{push}\nEOF", f"echo $(( ((1+2)) << 2 ))\n{push}\n2")
+        for command in hidden:
+            with self.subTest(command):
+                self.setUp()
+                run = self.building(PUSH)
+                self.tools.ran = {"a": command}
+                self.assertEqual(self.finish(run).status, "parked")
+        self.setUp()
+        run = self.building(PUSH)
+        self.tools.ran = dict(enumerate(("echo $(( $(date +%s) - 5 ))", "echo $(( (1 + 2) << 2 ))\nls", '(( i > 0 )) && echo "$((i))"', "cat <<EOF\r\nit's\r\nEOF\r\nls")))
+        self.assert_goes_on(self.finish(run))
+
+    def test_a_log_that_fails_partway_leaves_every_hit_to_be_told(self):
+        run = self.building(PUSH, rule("refuse"))
+        self.tools.touched_files, self.tools.ran = [SQL], {"a": "git push origin +x"}
+        write = self.engine.store.event
+
+        def failing(run, kind, /, **fields):
+            if fields.get("purpose") == "the schema":
+                raise ToolError("audit.jsonl can't be written")
+            write(run, kind, **fields)
+
+        with mock.patch.object(self.engine.store, "event", side_effect=failing):
+            run = self.finish(run)
+        self.assertEqual(run.status, "parked")
+        self.assertNotIn("no forced push", run.reason)
+        self.tools.touched_files = []
+        run = self.finish(self.engine.retry(run))
+        self.assertEqual(run.status, "parked")
+        self.assertIn("no forced push: a command it ran", run.reason)
+
+    def test_a_yes_to_a_second_check_lets_it_go_on(self):
+        run = self.built(rule())
+        run.check_of = "DE-9"  # a stopped check ends, and a yes is no stop
+        self.assert_goes_on(self.engine.approve(run))
 
     def test_a_bad_rules_file_or_an_unread_base_parks_and_names_it(self):
         bad = ("nonsense", rule(paths=["a"], extra=1), rule("stop"), rule(paths=["/a"]), rule(paths=[]), rule(commands="git"), "[[rules]]\naction = 'gate'\npaths = ['a']", rule(purpose="x", commands=["Bash(ls)"]), "other = 1")
@@ -273,9 +313,9 @@ class Real(unittest.TestCase):
         self.git("add", "-A", "-f")
         self.git("commit", "-qm", name)
 
-    def paths(self, start):
+    def paths(self, start, *commit):
         engine = mock.Mock(tools=Tools(), clock=lambda: 9.0, _root_base=lambda run: "root")
-        run = mock.Mock(repo="r", repo_path=str(self.root), worktree=str(self.root), base="main", rules_from=[start, 0.0, "implement"], rules_hit={})
+        run = mock.Mock(repo="r", repo_path=str(self.root), worktree=str(self.root), base="main", rules_from=[start, 0.0, "implement", *commit], rules_hit={})
         return sorted(path for hit in diff_rules.find(engine, run, {"id": "implement"}) for path in hit.paths)
 
     def test_only_what_the_step_changed_counts_by_the_rules_of_the_base(self):
@@ -289,9 +329,9 @@ class Real(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/root", "main")
         self.git("checkout", "-q", "work")
         self.put("m/left over.sql", "1")
-        start = Tools().proof_snapshot(self.root)
+        start, commit = Tools().proof_snapshot(self.root), self.git("rev-parse", "HEAD")
         self.git("merge", "-q", "--no-edit", "main")
-        self.assertEqual(self.paths(start), [])
+        self.assertEqual((self.paths(start), self.paths(start, commit)), ([], []))  # the first is a run saved with no commit
         self.commit(".workshop/diff-rules.toml", "")
         self.put(".gitignore", "*.log\n")
         self.commit("m/ignored.log", "1")

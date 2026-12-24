@@ -122,7 +122,7 @@ class Safety:
         from .features import diff_rules  # here, as `workshop update` loads no feature file
 
         if not (hits := diff_rules.find(self, run, step)):
-            if not step.get("read_only") or run.rules_from[2:] == [step["id"]]:
+            if not step.get("read_only") or run.rules_from[2:3] == [step["id"]]:
                 run.rules_from = []
             return False
         if passing or diff_rules.outcome(hit.rule for hit in hits) == "refuse":

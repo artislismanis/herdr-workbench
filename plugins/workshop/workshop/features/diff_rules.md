@@ -42,13 +42,14 @@ Workshop compares the worktree at the start of the step with the worktree at its
 
 - A file that git ignores, unless someone committed it.
 - A new file in a folder of tool output, such as `node_modules` or `.venv`.
-- A file that matches the base, such as one a merge brought in.
+- A file that matches the branch the PR goes to, such as one a merge brought in.
+- In a stack, a file that a merge brought in from the foot and nobody changed since. A file the step itself set back to what the foot holds still counts.
 - What an open PR held before the run.
 - Files in a read-only step, as [another check](../../../../docs/reference/safety.md#safety) stops one that edits.
 
 The commands come from the transcripts of the step and its subagents. A denied command never counts.
 
-Where a repo has a command rule, a step with no transcript stops the run. A command that workshop can't take apart does too. One with a quote left open is such a command.
+Where a repo has a command rule, a step with no transcript stops the run. A command that workshop can't take apart does too. One with a quote or a heredoc left open is such a command.
 
 Workshop reads the rules from the base branch, at the foot of a stack. A branch can't relax its own rules. The run stops where git can't read them or a file doesn't load.
 
@@ -56,4 +57,5 @@ Workshop reads the rules from the base branch, at the foot of a stack. A branch 
 
 - It looks once the step has ended. A push from inside the step has gone out by then. Use the [deny list](../../../../docs/reference/safety.md#what-an-agent-is-kept-from) to stop a command before it runs.
 - A command inside a script or in the quotes of `bash -c` can get past a rule. Another wording such as `git -C` needs a rule of its own.
+- A command in the body of a heredoc gets past a rule. One with a redirect, `eval` or `sudo -u <name>` in front does too.
 - The first rule you add while a step runs starts with the next step. Where rules were on already, a new one applies to the running step.

@@ -91,24 +91,30 @@ def _load(engine: Engine, run: Run) -> list[Rule]:
 
 
 def begin(engine: Engine, run: Run, step: dict[str, Any]) -> list[Any]:
-    """The worktree, the time and the step as it starts, or nothing in a repo with no rules."""
+    """The worktree, the time, the step and the commit as it starts, or nothing in a repo with no rules."""
     try:
         if not _load(engine, run):
             return []
     except (ToolError, OSError, ValueError):
         pass  # the end of the step says why, and stops
-    return [engine.tools.proof_snapshot(Path(run.worktree)), engine.clock(), step["id"]]
+    work = Path(run.worktree)
+    return [engine.tools.proof_snapshot(work), engine.clock(), step["id"], engine.tools.head(work)]
 
 
 def _changed(engine: Engine, run: Run) -> dict[str, str]:
-    """What each file changed since the start holds, by path. A file as a base has it came in with a merge or a move of the branch."""
+    """What each file changed since the start holds, by path. One as the base has it is no part of the PR. One as the foot of a stack has it came in with a merge, where the foot changed it since the start."""
     work, tools = Path(run.worktree), engine.tools
     now = tools.proof_snapshot(work)
     if not (touched := tools.touched(work, run.rules_from[0], now)):
         return {}
     here = tools.blobs(work, now)
-    bases = [tools.blobs(work, tools.fork_point(work, base)) for base in {run.base, engine._root_base(run)}]
-    return {path: here.get(path, "") for path in touched if all(here.get(path) != base.get(path) for base in bases)}
+    base, root = tools.blobs(work, tools.fork_point(work, run.base)), engine._root_base(run)
+    merged: set[str] = set()
+    if root != run.base:
+        foot = tools.blobs(work, tools.fork_point(work, root))
+        was = tools.blobs(work, tools.fork_point(work, root, run.rules_from[3])) if run.rules_from[3:] else {}  # a run saved before this kept no commit
+        merged = {path for path in touched if here.get(path) == foot.get(path) != was.get(path)}
+    return {path: here.get(path, "") for path in touched if path not in merged and here.get(path) != base.get(path)}
 
 
 def match(rules: list[Rule], paths: Iterable[str], ran: dict[str, set[str]]) -> list[tuple[Rule, list[str], list[str]]]:
@@ -149,17 +155,17 @@ def find(engine: Engine, run: Run, step: dict[str, Any]) -> list[Hit]:
                 ran[call] = forms(command)
             except ValueError:
                 found.append((Rule("a command workshop can't take apart, so no rule can clear it", "refuse"), [], [call]))
-    hits, seen = [], set()
+    hits, seen, told_of = [], set(), dict(run.rules_hit)  # the run keeps it once each hit is logged, or a failed write hides one from the person
     for rule, paths, made in [*match(rules, changed, ran), *found]:
         name = f"{rule.action}\n{rule.purpose}\n"
         keys = {f"{name}{path}\n{changed[path]}": path for path in paths} | {f"{name}{call}": "" for call in made}
         seen |= keys.keys()
-        if left := {key: path for key, path in keys.items() if not run.rules_hit.get(key)}:
+        if left := {key: path for key, path in keys.items() if not told_of.get(key)}:
             hits.append(Hit(rule, [path for path in left.values() if path], "" in left.values()))
-            if not left.keys() <= run.rules_hit.keys():
+            if not left.keys() <= told_of.keys():
                 engine.store.event(run, "rule_hit", step=step["id"], purpose=rule.purpose, action=rule.action, paths=hits[-1].paths)
-            run.rules_hit |= {key: not path and calls is not None for key, path in left.items()}  # a command can't be undone, so it's told once
-    run.rules_hit = {key: taken for key, taken in run.rules_hit.items() if taken or key in seen}  # an undone change is no part of a later yes
+            told_of |= {key: not path and calls is not None for key, path in left.items()}  # a command can't be undone, so it's told once
+    run.rules_hit = {key: taken for key, taken in told_of.items() if taken or key in seen}  # an undone change is no part of a later yes
     return hits
 
 

@@ -610,12 +610,12 @@ class Interventions:
             run.rounds += 1
             self._fresh_rounds(run)
             self._new_guidance(run)
-            if gate.get("rules"):
-                from .features import diff_rules  # here, as `workshop update` loads no feature file
-
-                diff_rules.release(run)
         else:
             self._take_back(run, f"Sent back to {to}. {spoken(note)}")
+        if run.current and run.current.get("rules"):  # whichever command sends it back
+            from .features import diff_rules  # here, as `workshop update` loads no feature file
+
+            diff_rules.release(run)
         if note:
             self._note(run, "feedback.md", note)
         later = run.pipeline["steps"][at:]
