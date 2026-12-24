@@ -193,8 +193,26 @@ class Places(unittest.TestCase):
             with self.subTest(body):
                 self.assertEqual([place if pre_existing.PLACE.fullmatch(place) else None for place in pre_existing.places({"location": ""}, body)], want)
 
+    def test_a_number_left_over_comes_as_no_place_however_it_is_joined(self):
+        rng = random.Random(697)
+        joins = [" as well as ", " & ", " or ", "/", "..", "+", "\u2014", " \u2192 ", "#L", " then the ", "\n", ".\n\nThe other is ", " (and ", " **", " _", "="]
+        for _ in range(300):
+            place, join, tail = rng.choice(["a.py:3", "`a.py:3`", "`a.py` line 3", "lines 3-4 in a.py:3"]), rng.choice(joins) + rng.choice(["", " ", "`"]), rng.choice(["9", "9th", "9-12", "L9"])
+            with self.subTest(place + join + tail):
+                named = pre_existing.places({"location": ""}, f"See {place}{join}{tail} there.")
+                self.assertIn("a.py:3", named)
+                self.assertIsNone(pre_existing.PLACE.fullmatch(named[-1]))
+
+    def test_a_number_in_a_name_and_a_decimal_are_no_lines(self):
+        self.assertEqual(pre_existing.places({"location": ""}, "### F1 pre-existing: x\n\nAt `a.py:7` in sha256, `86be40c1` and test_9_x, after 2.5 seconds or 30ms."), ["a.py:7"])
+
+    def test_a_changed_line_that_was_read_blocks_beside_a_number_left_over(self):
+        engine = SimpleNamespace(tools=SimpleNamespace(blamed=lambda work, since, path, first, last: [7]), _judged_from=lambda run: "base")
+        text, (seen,) = pre_existing.checked(engine, SimpleNamespace(worktree=".", reviewing=False), {}, report(finding("", body="At a.py:7 it waits 30 seconds.")), [])
+        self.assertEqual((findings(text)[0]["kind"], seen["lines"]), ("blocking", "touched"))
+
     def test_a_long_report_is_read_in_one_pass(self):
-        for text in ("a" * 50000, "a." * 50000, "`a:" * 20000, "a.py:" + "3, " * 20000 + "x", "line 3 of " * 5000):
+        for text in ("a" * 50000, "a." * 50000, "`a:" * 20000, "a.py:" + "3, " * 20000 + "x", "line 3 of " * 5000, "a.py:3 " + "9 " * 50000, "a.py:3 " + "_" * 50000, "a.py:3 " + "1." * 50000, "a.py:3, 2 and " * 5000):
             with self.subTest(text[:10]):
                 code = f"import sys; sys.path[:0] = {sys.path[:2]!r}; from workshop.features import pre_existing; pre_existing.places({{'location': ''}}, sys.stdin.read())"
                 subprocess.run([sys.executable, "-c", code], input=text, text=True, check=True, timeout=20)

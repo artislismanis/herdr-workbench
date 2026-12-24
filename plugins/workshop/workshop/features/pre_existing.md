@@ -10,19 +10,24 @@ A finding can give the end of a path, such as `a.py` for `pkg/a.py`. Workshop ta
 
 It compares those lines with the commit where the branch left its base. A fix on an open PR uses the PR branch on `origin`. There, a fault the PR added reads as `old`. Edits with no commit count too.
 
-## How it reads a line with no file
+## A number workshop did not read makes the finding unchecked
 
-A line with no file belongs to the last file given with a line. If the same sentence names another file after that, it belongs to that one. So after `a.py:3`, workshop reads these as lines of `a.py`:
+Where the heading gives a place, workshop skips the text. Without one, it reads these forms alone in the text:
 
-- `:7`, or `line 7` in the text
-- A number in a list, as in `a.py:3, 7`
-- `:7` to `:9`, as the range `7-9`
+- `a.py:7`, `:7`, `line 7` or `lines 7-8`
+- A list in one pair of backticks, as in `a.py:3, 7`
+- A list after `a.py:3` or `:3` in plain text. A `.`, `;` or `)` must end it, or "and" with a place such as `b.py:4`
+- A range, as in `:7` to `:9` or "lines 7 to 9"
 
-Some numbers can be a count or a line of something else. These make the finding `unchecked`:
+Any other number there makes the finding `unchecked`, never `old`. In "a.py:7 to 9" the `9` can be a line. In "lines 7-8, 2 callers" the `2` is a count, and it never blocks.
 
-- The end of a list with a word after it, as in `a.py:7, 2 callers`. Each number in backticks or after `lines` is a line
-- `a.py:7 to 9`, with no colon before the `9`
-- `line 4 of` or `line 4 in` anything, even a file
+`9th` and `L9` are numbers too. A decimal such as `2.5` is not. Nor are digits joined to other letters, as in `F1` or `30ms`.
+
+Workshop leaves the `4` unread in "line 4 of 9" and "line 4 in `b.py`".
+
+## Which file a line with no file belongs to
+
+A line with no file belongs to the last file given with a line. If the same sentence names another file after that, it belongs to that one. After `a.py:3`, workshop reads `:7` as a line of `a.py`.
 
 ## Three answers: old, touched or unchecked
 
@@ -40,7 +45,8 @@ Workshop can't check these:
 - A file or line that isn't there, or a link that loops
 - The end of a path that fits more than one file
 - A path that leads out of the worktree
-- A place in a form it can't read
+- A place in the heading in a form it can't read
+- A text with [a number it did not read](#a-number-workshop-did-not-read-makes-the-finding-unchecked)
 - A `git blame` that fails or takes over 10 seconds, which also logs `check_failed`
 
 ## A finding that becomes blocking

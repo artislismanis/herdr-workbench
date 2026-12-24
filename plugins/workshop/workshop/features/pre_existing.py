@@ -13,9 +13,10 @@ from ..store import Run
 
 SPAN = r"\d+(?:[-–]\d+)?(?![\w%]|[.–-]\d)"
 JOIN = r"(?: *[,;] *(?:and +)?| +and +)"
-LINES = rf"{SPAN}(?:{JOIN}{SPAN})*"
-SURE = rf"{SPAN}(?:(?:{JOIN}{SPAN})+(?! +(?!and +`?[^\s`]*:\d)[\w`*]))?"  # not each number in a list, as the last can be a count: pre_existing.md
-IN_BODY = re.compile(rf"(?P<other>\b[Ll]ines? {LINES} (?:of|in)\b)|`[^`\n]+:{LINES}`|\b[Ll]ines {LINES}|(?:{ledger.NAMED.pattern.removesuffix(r'\d+')}|(?<![^\s`(]):|\b[Ll]ine ){SURE}(?P<doubt>(?:{JOIN}| to ){SPAN})?")
+LIST = rf"{SPAN}(?:{JOIN}{SPAN})*"
+ENDED = r"(?=[.;)]|\s*\Z| +and +`?[^\s`]*:\d)"
+READ = re.compile(rf"`[^`\n]+:{LIST}`|(?:{ledger.NAMED.pattern.removesuffix(r'\d+')}|(?<![^\s`(]):)(?:{LIST}{ENDED}|{SPAN})|\b[Ll]ines? {SPAN}(?! (?:of|in)\b)")
+NUMBER = re.compile(r"(?<![^\s`(])\d+(?:\.\d+)+\b|(\b_*L?\d+(?:st|nd|rd|th)?_*\b)")  # a decimal is no line, so only the group counts
 RANGE = re.compile(r"((?<![^\s`(])([^\s`(]*):\d+)`?(?: to |[-–])`?\2?:(?=\d)|(\b[Ll]ines \d+) to (?=\d)")
 FILE = re.compile(r"(?<![\w.@+/-])[\w.@+/-]*\w\.[a-z]\w*")
 BETWEEN = re.compile(rf"(?<=[\d`]){JOIN}")
@@ -24,21 +25,17 @@ OLD, TOUCHED, UNCHECKED = "old", "touched", "unchecked"
 
 
 def places(finding: dict[str, str], block: str) -> list[str]:
-    """What the heading gives as its place, or else each line in the text, with its file. One that can be a count comes as written, which no look can read: pre_existing.md."""
+    """What the heading gives as its place, or else each line in the text, with its file. Any number left over comes last, as text no look can read: pre_existing.md."""
     text = RANGE.sub(lambda at: f"{at[1] or at[3]}-", finding["location"] or block)
     if finding["location"]:
         return _with_files(text, "")[0]
     named, path, end = [], "", 0
-    for match in IN_BODY.finditer(text):
+    for match in READ.finditer(text):
         since = FILE.findall(re.split(r"\.\s|\n", text[end : match.start()])[-1])
-        path, end = since[-1] if since else path, match.end()
-        if match["other"]:
-            named.append(match[0])
-            continue
-        doubt = match["doubt"] or ""
-        found, path = _with_files(re.sub(r"^[Ll]ines? ", "", match[0].removesuffix(doubt)), path)
-        named += [*found, doubt] if doubt else found
-    return named
+        found, path = _with_files(re.sub(r"^[Ll]ines? ", "", match[0]), since[-1] if since else path)
+        named, end = named + found, match.end()
+    left = ", ".join(filter(None, NUMBER.findall(READ.sub("|", text))))
+    return [*named, left] if named and left else named
 
 
 def _with_files(text: str, path: str) -> tuple[list[str], str]:
