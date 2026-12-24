@@ -65,22 +65,24 @@ class Stopped(Case):
         [one] = json.loads(out)["decisions"]
         return str(one["number"])
 
+    WAYS = ((False, ("retry", "repo/DE-1")), (False, ("retry", "repo/DE-1", "They're", "fine")), (True, ("send-to", "repo/DE-1", "implement")))
+
     def test_the_leads_retry_accepts_nothing(self):
-        for later, argv in ((False, ()), (False, ("They're", "fine")), (True, ("--to", "implement"))):
+        for later, argv in self.WAYS:
             with self.subTest(argv=argv):
                 self.setUp()
                 self.stopped(later)
-                code, _, err = self.run_main("retry", "repo/DE-1", *argv)
+                code, _, err = self.run_main(*argv)
                 self.assertEqual(code, 0, err)
                 self.assert_nothing_accepted()
 
     def test_your_retry_accepts_them_and_the_run_goes_on(self):
         for who in (BOARD, TERMINAL):
-            for later, argv in ((False, ()), (False, ("They're", "fine")), (True, ("--to", "implement"))):
+            for later, argv in self.WAYS:
                 with self.subTest(who=who, argv=argv):
                     self.setUp()
                     self.stopped(later)
-                    code, _, err = self.run_main("retry", "repo/DE-1", *argv, **who)
+                    code, _, err = self.run_main(*argv, **who)
                     self.assertEqual(code, 0, err)
                     self.assertEqual((self.now_at().status, len(self.accepted())), ("running", 1))
 
@@ -93,12 +95,12 @@ class Stopped(Case):
 
     def test_hooks_swapped_before_your_retry_stop_it_again_and_say_so(self):
         for who in (BOARD, TERMINAL):
-            for later, argv in ((False, ()), (False, ("They're", "fine")), (True, ("--to", "implement"))):
+            for later, argv in self.WAYS:
                 with self.subTest(who=who, argv=argv):
                     self.setUp()
                     self.stopped(later)
                     self.change_hooks(SWAPPED)
-                    code, _, err = self.run_main("retry", "repo/DE-1", *argv, **who)
+                    code, _, err = self.run_main(*argv, **who)
                     self.assertEqual(code, 0, err)
                     self.assert_stopped_over_swapped_hooks()
 

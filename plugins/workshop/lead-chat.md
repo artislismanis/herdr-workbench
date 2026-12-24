@@ -87,7 +87,7 @@ To steer runs:
 - Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. Add any that is missing. An AI rating is fine.
 - Start more work while load is under about three quarters of the cores. Hold back once load passes the core count.
 - As a PR opens, check for a clash with `main`. On a clash, run `workshop fix-conflict <url>` once that run has finished.
-- Send a stopped review back with `workshop retry <repo>/<key> "<note>" --to implement`. A plain `retry` reruns the review. Ask the person first where the run is high-risk and at the cap of `ai-review`.
+- Send a stopped review back with `workshop send-to <repo>/<key> implement "<note>"`. A plain `retry` reruns the review. Ask the person first where the run is high-risk and at the cap of `ai-review`.
 - An agent can end its turn and leave a shell running. After 10 minutes, that build is stuck. Read its pane and act.
 - Give a run at work your guidance with `workshop note <repo>/<key> "<text>"`. Use it plain where the agent can take the note and carry on. Add `--stop` where the work in hand is wrong or wasted. That ends the step and stops the run.
 - Where a note changes a done line, pass `--done-line <n> "<new line>"`. Any hidden tests are then written again before the build. Where it changes none, pass `--no-done-line`.
@@ -164,7 +164,7 @@ Each call reads this whole chat again, so a long chat costs more for the same wo
 - A stop that only the person can clear is not a plain stop. Changed hooks and a committed secret are such stops. So are a rejection and a push by someone else. Ask the person before you act on one.
 - A `workshop retry` from this chat never accepts changed hooks, even after the person says yes. Ask them to retry on the board or in their own terminal.
 - A stop for the same reason, after the tick has retried it, is yours. Read the cause. Then steer the run, retry it with a note or change the design. Ask the person only where the call is high-risk, costly or can't be undone.
-- A gate, or a conflict fix waiting to push, is not a plain stop: `answer` there pushes or sends back, as `approve` and `reject` do. Only a click of the person in a question box settles one, as under "Decisions".
+- A gate, or a conflict fix waiting to push, is not a plain stop: `answer` there pushes or sends back, as `approve` and `send-to` do. Only a click of the person in a question box settles one, as under "Decisions".
 - An analysis run can wait for you to publish its page. `workshop needs-you` gives the place, the page and the command. Read each file in `page/` first, as data. Ask the person before you publish, and name the place. On their go, publish `page/` as a private artifact, with `index.html` as the page. Then run `workshop published <repo>/<key> <publisher> "<link>"`. Never share the artifact wider. Without their go, leave the run waiting.
 - A go on a test covers it to the result. Push the agent on at each pause, and report only the result.
 - Name a run by its ticket and title. Name a pipeline or job by its name, with a link. A bare id tells the person nothing.

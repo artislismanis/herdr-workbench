@@ -16,6 +16,7 @@ from ..basewatch import BASE_RED
 from ..boardview import change_of
 from ..engine import Engine
 from ..engine_base import STOPS, _sorts_findings, ci_state, delivers
+from ..events import came_back
 from ..launch import being_prepared, prepare_source, running
 from ..open_prs import FOCUS_AGE, shared
 from ..pipeline import whole
@@ -31,7 +32,7 @@ from .asks import held_up
 TOP = "top.json"  # {"item": "repo/key"}. focus.json is the board's
 # Minutes, but for the counts `send_backs`, `rework` and `growing`
 DEFAULTS = {"send_backs": 2, "quiet": 15, "held": 10, "stopped": 10, "top_item": 10, "slow_step": 30, "ready": 5, "rework": 6, "growing": 6}
-MOVES = ("claimed", "step", "sent_back", "passed", "answered", "approved", "finished", "intervened")
+MOVES = ("claimed", "step", "sent_back", "sent_to", "passed", "answered", "approved", "finished", "intervened")
 STEERS = ("answer", "retry", "pass", "reject", "override", "talk")
 BUSY = ("running", "waiting")
 BROKEN = (*STOPS, TypeError, AttributeError)  # the last two are a file of the wrong shape
@@ -118,6 +119,9 @@ class Look:
 
     def of(self, run: Run, kind: str) -> list[dict[str, Any]]:
         return [e for e in self.events if e["type"] == kind and (e["repo"], e["key"]) == (run.repo, run.key) and stamp(e["at"]) >= int(run.begun)]
+
+    def backs(self, run: Run) -> list[dict[str, Any]]:
+        return sorted(filter(None, map(came_back, self.of(run, "sent_back") + self.of(run, "sent_to"))), key=lambda e: e["at"])
 
     @cached_property
     def snapshot(self) -> dict[str, Any]:
@@ -305,13 +309,13 @@ def not_asked(look: Look) -> Iterator[str]:
 
 def send_backs(look: Look) -> Iterator[str]:
     for run in look.runs:
-        if run.status == "running" and (count := len(look.of(run, "sent_back"))) >= max(look.limits["send_backs"], 1):
+        if run.status == "running" and (count := len(look.backs(run))) >= max(look.limits["send_backs"], 1):
             yield f"{ref(run)} was sent back {count} times: ship it, change the design or drop it"
 
 
 def growing(look: Look) -> Iterator[str | ToolError]:
     for run in look.runs:
-        if run.landed or not (sent := look.of(run, "sent_back")):
+        if run.landed or not (sent := look.backs(run)):
             continue
         by, at = sent[-1]["by"], sent[-1]["at"]
         if sent[-1].get("verdict") == "REJECTED":  # a steer sent it back: focus.md
@@ -331,7 +335,7 @@ def growing(look: Look) -> Iterator[str | ToolError]:
 
 
 def rework(look: Look) -> Iterator[str]:
-    count = sum(e["type"] == "sent_back" and look.now - stamp(e["at"]) <= 3600 for e in look.events)
+    count = sum(bool(came_back(e)) and look.now - stamp(e["at"]) <= 3600 for e in look.events)
     if count > look.limits["rework"]:
         yield f"{count} send-backs in the last hour: find what they share before you start more"
 

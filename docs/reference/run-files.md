@@ -14,7 +14,7 @@ Briefs, reports and notes live in `~/.local/state/workshop/runs/<repo>--<key>/`,
 These replace the copy with the live ticket:
 
 - A restart or a `rethink`
-- A retry with `--to`
+- A stopped run sent to an earlier step
 - A `workshop note` that sends the run back to write its hidden tests again
 - A note from `workshop reconcile apply`
 

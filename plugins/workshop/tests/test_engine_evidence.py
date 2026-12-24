@@ -65,7 +65,7 @@ class AppEvidence(Case):
         run = self.finish(self.to_evidence(), said(MISSING, "NOT_SHOWN"), ())
         self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
         self.assertIn(str(self.kept() / "app-evidence.md"), self.tools.prompts[-1][1])
-        self.assertEqual([(e["step"], e["by"]) for e in self.events(run, "sent_back")], [("implement", "evidence")])
+        self.assertEqual([(e["step"], e["sender"]) for e in self.events(run, "sent_to")], [("implement", "evidence")])
 
     def test_each_round_starts_with_no_captures(self):
         run = self.finish(self.to_evidence(), said(MISSING, "NOT_SHOWN"), ("old.png",))
@@ -91,7 +91,7 @@ class AppEvidence(Case):
                 run = self.finish(self.to_evidence(), said(rows, "COULD_NOT_RUN"), ())
                 self.assertEqual((run.status, run.current["id"]), ("parked", "evidence"))
                 self.assertIn("couldn't be run", run.reason)
-                self.assertEqual(self.events(run, "sent_back"), [])
+                self.assertEqual(self.events(run, "sent_to"), [])
 
     def test_a_missing_capture_or_line_is_said_once_then_stops(self):
         for report, told in ((said(), "`save.png` isn't a file"), (said(unseen=""), "Criterion 2 has no row")):

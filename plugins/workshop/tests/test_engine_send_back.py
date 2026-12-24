@@ -54,7 +54,7 @@ class SendBack(Case):
         self.assert_set_aside()
         self.assertIn("A person rejected your task list", (self.kept() / "prompt-tasks-2.md").read_text())
         self.assertEqual([(e["id"], e["outcome"], e["reason"]) for e in self.events("finding")], [("F1", "open", "sent back to tasks")])
-        self.assertEqual([(e["step"], e["by"], e["verdict"]) for e in self.events("sent_back")], [("tasks", "approve", "REJECTED")])
+        self.assertEqual([(e["step"], e["sender"], e["verdict"]) for e in self.events("sent_to")], [("tasks", "approve", "REJECTED")])
         self.assertEqual(acted(self.engine)[-1], ("reject", "approve"))
         self.assertEqual(stats_data(self.engine.store.history(), {})["sent_back"], {"you": 1})
 
@@ -168,7 +168,7 @@ class SendBack(Case):
     def test_a_proposals_no_takes_no_step(self):
         run = self.at_gate()
         run.current["proposals"] = True
-        with self.assertRaisesRegex(KeyError, "takes no --to"):
+        with self.assertRaisesRegex(KeyError, "takes no step. Say it with `workshop answer"):
             self.engine.reject(run, "No", to="tasks")
 
     def test_the_boards_rounds_include_what_was_set_aside(self):

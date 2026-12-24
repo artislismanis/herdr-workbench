@@ -29,7 +29,7 @@ The run's detail on the board shows its spend against the budget, and the sideba
 |---|---|
 | First pass | Finished tickets where no step ran twice. A round that stopped to ask you something doesn't count |
 | First pass by the machine | Finished tickets no step sent back on its own verdict, such as `ai-review`, `qa`, `ci` or `copilot`. Your feedback doesn't count against it |
-| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews, `--to` included. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
+| Sent back, by sender | Each time a step sent work back. `you` is your rejections at gates and the rework from your self-reviews, `send-to` included. Per ticket divides by every ticket with agent rounds, counting sweeps and runs on a PR |
 | Average cost per ticket | Delivery and preparing, shown apart, each over the tickets finished |
 | Rounds per ticket | Agent rounds in delivery, per finished ticket. The lead agent's looks count, as do both halves of a round split by a question |
 | Prepare cost by size | For each size, drafted and staged tickets apart from talked ones and from drafts that became a talk, how many tickets, what preparing one cost on average, the size and risk reads included, and how many had a `tasks` step end `BLOCKED`. The size is the last chosen at `p` or `workshop prepare`. `unsized` is a ticket with preparing costs and no size chosen |

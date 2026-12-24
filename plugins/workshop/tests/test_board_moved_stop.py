@@ -237,7 +237,7 @@ class MovedStop(unittest.TestCase):
         found.reason = "Still right?"
         self.store.save(found)
         self.opened("1")
-        self.assertEqual((self.board.asking.command, self.board.typed), ("reject", ""))
+        self.assertEqual((self.board.asking.command, self.board.typed), ("send-to b", ""))
 
     def test_picks_of_a_stale_queued_set_are_not_printed(self):
         self.gate(reason=f"Dev asks: {GOOD}{GOOD}")
@@ -451,7 +451,7 @@ class MovedStop(unittest.TestCase):
         self.board.follow["r/1"] = offer
         self.saved(step=1)
         self.enter()
-        self.assertEqual(self.board.asking.command, "reject")
+        self.assertEqual(self.board.asking.command, "answer")
         self.assertEqual(self.board.follow["r/1"], offer)
 
     def test_a_queued_answer_that_goes_is_logged(self):

@@ -432,7 +432,7 @@ class Run:
                 stops.append(one)
         # A reviewer left out of a round reads before a stop, or once nothing is left to send back.
         if reads := due or (behind if stops or not pending else []):
-            return "read", [one for one in reads if one == self.current] or reads  # as after `retry --to security`
+            return "read", [one for one in reads if one == self.current] or reads  # as after `send-to security`
         if stops:
             return "stop", stops[:1]
         return ("back", pending) if pending else ("on", [])

@@ -17,6 +17,7 @@ from .engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP
 from .findings import OUTCOMES
 from .pipeline import PREPARES, RISKS, SHIPPED, SIZES, blocks
 from .reason_codes import KINDS
+from .events import came_back
 from .shell import ToolError, run
 from .stats import _by, _causes, _count, _drafted, _staged, analysed, _finding_figures, _headline, _score_figures, _senders, _stops, _ticket_of, _totals, outside_by_split, shadow_verdicts
 from .usage import spent_at
@@ -245,7 +246,7 @@ def _proof_send_backs(events: list[dict[str, Any]], since: str) -> Counter[str]:
         run = (e["repo"], e["key"])
         if e["type"] == "proof":
             latest[run] = e
-        elif e["type"] == "sent_back" and e["by"] == "proof" and e.get("verdict") != "REJECTED" and e["at"][:10] >= since and run in latest:
+        elif (back := came_back(e)) and back["by"] == "proof" and back.get("verdict") != "REJECTED" and e["at"][:10] >= since and run in latest:
             failed = latest[run].get("hidden_failed")
             found["not_recorded" if not isinstance(failed, int) else "hidden_test_failed" if failed else "other"] += 1
     return found

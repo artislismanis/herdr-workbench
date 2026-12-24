@@ -52,6 +52,7 @@ RULED = "the diff rules"
 CHANGED = "changed files, which would land in the PR"
 WAITING = "is waiting for an answer in its pane"  # a permission prompt, which the run goes on from once the agent has finished
 REVIEW_CALL = "The AI review needs your call"  # how steps.toml words that stop
+COMMITTED_SECRET = "committed what looks like a secret"
 MOVED = "someone else has pushed"  # the PR has a head workshop didn't put there, so only a person goes on
 UNMERGED = "it has commits that aren't merged"  # also on a branch that kept them once its worktree went: features/leftovers.md
 SHADOWS = "which git reads in place of the branch on origin"
@@ -151,6 +152,10 @@ def at_round_cap(run: Any) -> bool:
 
 def moved(run: Any) -> bool:
     return stopped_as(run, "changed") and MOVED in run.reason
+
+
+def leaked(run: Any) -> bool:
+    return stopped_as(run, "rule") and COMMITTED_SECRET in run.reason
 
 
 def kind_of(reason: str, code: object = "", cap: object = None) -> str:

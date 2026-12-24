@@ -26,7 +26,7 @@ ACTS = (
     "gh pr create --fill", "gh pr ready", "gh pr edit 5", "gh workflow run ci.yml", "git push", "git -C /w push origin x", "/usr/bin/git push", "bash -c 'git push'",
     "gh pr lock 5", "gh issue unlock 5", "gh label create x", "gh variable set X -b y", "gh secret remove X", "gh release delete-asset v1 a",
     "env gh pr view 5", "sh -c 'gh pr diff 5'", "workshop suite -- gh pr view 5",
-    "workshop reject DE-1", "workshop answer DE-1 yes", "workshop retry DE-1", "workshop drop DE-1", "workshop decisions go 1",
+    "workshop send-to DE-1 tasks","workshop answer DE-1 yes", "workshop retry DE-1", "workshop drop DE-1", "workshop decisions go 1",
     "pkill x", "herdr pane send-text p1 ls", "herdr agent send-keys a Enter", "herdr terminal session control p1",
 )
 SENDS = ("workshop start repo DE-1", "herdr agent start a --kind claude --pane p1", 'herdr agent prompt a "task"')

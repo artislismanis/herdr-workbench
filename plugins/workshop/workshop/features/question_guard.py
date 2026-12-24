@@ -15,7 +15,8 @@ from typing import Any
 from .. import acting
 from .. import without_me as rules
 from ..engine import STOPS, Engine
-from ..engine_base import holding, sharing
+from ..card import spell
+from ..engine_base import at_gate, holding, sharing
 from ..launch import never_holds
 from ..pipeline import ID
 from ..shell import ToolError
@@ -142,10 +143,6 @@ def boxed(cfg: dict[str, Any], runs: list[Run], question: dict[str, Any]) -> tup
 def options_of(question: dict[str, Any]) -> list[dict[str, Any]]:
     found = question.get("options")
     return [fields(one) for one in found] if isinstance(found, list) else []
-
-
-def at_gate(run: Run) -> bool:
-    return run.status == "waiting" and bool(run.current) and run.current["kind"] in ("gate", "ci")
 
 
 def lacks(question: dict[str, Any], lines: list[str], options: list[tuple[str, str, str]]) -> bool:
@@ -294,7 +291,7 @@ def gate_click(engine: Engine, ref: str, boxes: list[dict[str, Any]], given: lis
 
 
 def line_of(click: dict[str, Any]) -> str:
-    return shlex.join(["workshop", click["command"], click["ref"], *([click["words"]] if click["words"] else [])])
+    return shlex.join(["workshop", *spell(click["command"], click["ref"], click["words"])])
 
 
 def after(engine: Engine, event: dict[str, Any]) -> list[str]:

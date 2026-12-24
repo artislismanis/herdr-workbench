@@ -114,11 +114,11 @@ def figures(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
                     count, latest = {}, {}
                 elif e["type"] == "design_note" and latest.get(e["by"], {}).get("round") == e["round"]:
                     latest[e["by"]]["noted"] = True
-                elif at in capped:  # the no at the cap logs no sent_back
+                elif at in capped:  # the no at the cap logs no send-back
                     if one := latest.pop(capped[at], None):
                         close(one | {"again": True})
-                elif _machine_send_backs([e]) and e.get("step") not in reads:
-                    by = e["by"]
+                elif (back := _machine_send_backs([e])) and e.get("step") not in reads:
+                    by = back[0]["by"]
                     if by in latest:
                         close(latest.pop(by) | {"again": True})
                     count[by] = count.get(by, 0) + 1

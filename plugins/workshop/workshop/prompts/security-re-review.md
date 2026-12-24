@@ -33,4 +33,6 @@ Write your report to `{out}`:
 - No `## Handover` section: workshop builds it from your findings.
 - A last line that is exactly `VERDICT: CHANGES_NEEDED` where any finding is `blocking`, else `VERDICT: PASS`.
 
+If you write a card to `{run}/ask.md`, add a line such as `Fixes: 1, 3` before its recommendation. It has the numbers of the options that ask for a change to the work. Leave it out where none does.
+
 Also write `{run}/security-notes.json`, for the person who reviews this after you: a JSON array of `{"file": "path", "line": 12, "note": "text"}`, using line numbers in the new version of a changed file. Include each `note` finding, anything else they should look at closely, and any open `blocking` finding, and any `pre-existing` one, its text starting with its kind, as in `blocking: text` or `pre-existing: text`, in case a person passes the step as it is. Write `[]` if there's nothing.

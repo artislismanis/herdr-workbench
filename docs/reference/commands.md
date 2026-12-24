@@ -86,17 +86,15 @@ Without `json=True`, `--json` stays where you typed it, like any other word.
 
 ### Answering a stop
 
-`workshop approve` and `workshop reject`: Answers a gate. At the gate of an [analysis report](pipelines.md#analysis-tickets), places replace where it goes, split by `;`.
+`workshop approve`: Says yes at a gate. At the gate of an [analysis report](pipelines.md#analysis-tickets), places replace where it goes, split by `;`.
 
-`workshop reject --to`: [Sends the work back](../how-to/send-work-back.md#sending-work-back) to a step you choose, at a gate or in your self-review.
+`workshop send-to <key> <step> "<note>"`: [Moves a run to a step you choose](../how-to/send-work-back.md#sending-work-back). It sends work back from a gate, a stop or your self-review. It also [sends a stopped run on](../how-to/send-work-back.md#sending-a-stopped-run-on) to a later step. A refused step changes nothing, and the message says why.
 
-`workshop answer`: Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the typed answer, as `reject` with it as the note. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that.
+`workshop answer`: Answers an agent's question. At a gate or a push decision, an option's label ("Push it", "Accept it") runs that option, and any other text is the change you want. It goes to the step the gate names. Where the gate names none, it stops the run, or says no to a proposal. `Waiting on data` at a `release` gate, or at checks left after the merge, moves the run to With people until you answer again. At a `ci` step that stopped while watching checks, it takes the PR's head as it is now and watches that. Where a fix stopped before its push because someone else had pushed, it merges the PR's head into the fix, pushes, and watches that.
 
 `workshop resume`: Carries on a stopped run at the same step, with no note.
 
 `workshop retry`: Runs a stopped step again. A note, if you give one, guides it. Where a talk has your yes and the write to the ticket failed, a retry with no note finishes that write from the saved report. With a note, the talk goes on, and nothing is written until your next yes. A retry accepts [changed hooks](safety.md#safety) only where it [counts as yours](../../plugins/workshop/workshop/features/without_me.md#how-workshop-knows-a-command-is-yours).
-
-`workshop retry --to`: [Sends a stopped run back](../how-to/send-work-back.md#sending-work-back) to an earlier step, such as `acceptance-tests` from a `proof` stop.
 
 `workshop rethink`: At a review's round cap, sends the run back to `implement` to build another way, with the open findings and what each round tried in its prompt. Short of the cap, it sends a run with a plan and no commit back to `tasks`. The run can be at work, stopped or at a gate. It sets the old plan aside and writes the brief again. Your note goes to the planner. Edits with no commit stay in the worktree. Short of the cap, it refuses a run with a commit. It also refuses a finished run or one on a PR.
 

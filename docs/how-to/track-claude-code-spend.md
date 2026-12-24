@@ -64,7 +64,7 @@ A run from a PR is a review, a reply, a CI fix or a conflict fix. Its ticket is 
 
 - `repo` and `ticket`: the repo and the ticket key.
 - `cell`: the size cell of the run, such as `S-low`. A run from a PR takes the size and risk of its ticket, for this tag alone. It is `none` or `no ticket` where there is none to give.
-- `round`: how often the work went back, from `0`. A step that sends work back adds one. So does a rejection with `--to` and a rework from self-review. A person stepping in does not reset it. An agent that stays on across steps keeps the `round` it started with.
+- `round`: how often the work went back, from `0`. A step that sends work back adds one. So do your no at a gate and a rework from self-review. A person stepping in does not reset it. An agent that stays on across steps keeps the `round` it started with.
 - `role`: `run` for an agent of a run. The Lead tab and each workstream lead get `lead`.
 - `step`: the step the agent runs. Once a draft reaches you, your own session in its worktree is tagged `step=self-review`.
 

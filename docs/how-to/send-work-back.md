@@ -2,16 +2,16 @@
 type: How-to
 title: "Send work back"
 description: "Send a run back to an earlier step, conclude a stopped run, and deal with a ticket that keeps failing."
-tags: ["reject", "stopped runs"]
+tags: ["send-to", "stopped runs"]
 status: draft
 ---
 ## Sending work back
 
-A rejection goes where the gate's own rule points, which at `approve` is `tasks`. When the plan itself is wrong, or you want another step run again, name it: `workshop reject <key> <note> --to tasks`. It works at a gate, for any step before it, and in self-review on a delivered run, for any step of its pipeline. A gate is no target, and a proposal's no takes no `--to`. On the board, a change you type at a gate asks which step, with the gate's own first, where there's another to choose. The board has no control for it in self-review.
+`workshop send-to <key> <step> "<note>"` moves a run to a step you name. At a gate it takes any step before that gate. In self-review on a delivered run it takes any step. Both need a note. A gate is no target. A change you type at a gate goes to the step that gate names. At `approve` that is `tasks`. On the board, the change asks which step, if there is more than one. The step the gate names comes first. The board has no control for it in self-review. A proposal names no step, and nor do some gates. Say your no there with `workshop answer <key> "<note>"`.
 
 Workshop runs on from that step. Your note goes to `feedback.md`, and the prompts point at it until a step passes. What the later steps wrote, earlier rounds included, is renamed `stale-<n>.<name>` in the run folder, `n` counting your send-backs, so no later step reads it: reports, line notes, PR text and the findings record. A reviewer you send it back to starts over, so its own are renamed too. The next review is a first one. The branch's commits stay. From self-review it counts as a rework: the PR goes back to draft if you'd opened it.
 
-A run that stopped, such as at `proof`, goes back the same way with `workshop retry <key> <note> --to acceptance-tests`. Use it when the ticket changed after the hidden tests were written, so the proof fails on a rule they predate. Workshop reads the ticket again and writes the hidden tests from it. Any copies of the old tests still in the worktree are removed, and a committed file at their path stays as it is. Any step before the stop is a target, and a run that isn't stopped refuses it. On the board, press `a` on the stopped run. It offers `Send it back to an earlier step` where all of these are true:
+A run that stopped, such as at `proof`, goes back the same way with `workshop send-to <key> acceptance-tests "<note>"`. Use it when the ticket changed after the hidden tests were written, so the proof fails on a rule they predate. Workshop reads the ticket again and writes the hidden tests from it. Any copies of the old tests still in the worktree are removed, and a committed file at their path stays as it is. From a stop, any earlier step is a target. A run at work refuses the command. On the board, press `a` on the stopped run. It offers `Send it back to an earlier step` where all of these are true:
 
 - Neither the reason for the stop nor its report holds a card.
 - The one choice of the stop is `Run it again`.
@@ -19,15 +19,25 @@ A run that stopped, such as at `proof`, goes back the same way with `workshop re
 - No changed hooks wait for a yes.
 - The stop is not for a secret an agent committed.
 
-Send a run back to `acceptance-tests` when you change the design after the hidden tests are written. A fresh agent writes them again, and your note tells it what changed. `reject --to acceptance-tests` does the same. A run agent can't run either command. While the run is still at work, [`workshop note --done-line`](../../plugins/workshop/workshop/features/note.md) changes one done line and sends it there.
+Send a run back to `acceptance-tests` when you change the design after the hidden tests are written. A fresh agent writes them again, and your note tells it what changed. A run agent can't run `send-to`. While the run is still at work, [`workshop note --done-line`](../../plugins/workshop/workshop/features/note.md) changes one done line and sends it there.
 
 The new tests replace the old ones in `hidden-tests/` in the run folder. Finished older sets move to `hidden-tests/earlier/<n>/`, the highest number newest. At self-review, you see which test was added, removed, changed or kept for each done line. Where the branch holds a build, the writer is pointed at a copy of the code from before it.
+
+`workshop reject`, `workshop retry --to` and their `/ai` comments are refused. The message gives the `send-to` form.
+
+## Sending a stopped run on
+
+`send-to` also takes a later step, such as `ai-review` from a stop at `qa`. The step it leaves counts as passed by hand, with the same checks as `workshop pass`. A secret in its commits is refused, and a broken diff rule stops the run again. The steps between don't run, and the comment on the ticket lists them. A run can't go past a gate nobody has answered. With no PR yet, it can't go to a step that needs one.
+
+## Answering a stopped review
+
+The card of a stopped review can hold a line such as `Fixes: 1, 3`. It gives the options that ask for a fix. Pick one of those and the run goes to the build, with the findings and your words. No review runs first. Any other option runs the review again with your words. With no such line, every option runs the review again. With two cards or more, pick a fix on any one. All your answers then go to the build.
 
 ## Saying why it came back
 
 After a send-back from self-review, tag the cause: `workshop cause <key> tests` or `workshop cause <key> "tests, docs"`. The causes are `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`. `workshop cause <key>` with no cause reads your note and suggests one, and prints the command that confirms it. If the read fails you still choose. Leaving it out changes nothing: the send-back runs and your note goes to `feedback.md` as before. A send-back by `ai-review` takes the [causes its open `blocking` findings are traced to](../../plugins/workshop/workshop/features/odd_cases.md#what-caused-a-finding). One by Copilot is `other`. `workshop stats` counts them by source and cause, and `stats --share` exports the counts only.
 
-Only `--to` renames anything. The loops that send work to `implement` by themselves, and a plan you agree in self-review, read the round before on purpose.
+Only a step you choose renames anything. The gate's own step doesn't, and nor does a fix at a stopped review. The loops that send work to `implement` by themselves, and a plan you agree in self-review, read the round before on purpose.
 
 ## Concluding a stopped run
 
@@ -37,13 +47,14 @@ A stopped run always has a way out: `a` or `d` on the board, or from the termina
 |---|---|---|
 | `workshop retry` | `/ai retry [note]`, or any plain comment | Runs the step again, with your note as guidance |
 | `workshop pass` | `/ai pass [note]` | Takes the step as good enough, even over a reviewer, and moves on. Parked or waiting agent and command steps, and a `ci` step that stopped while watching checks |
+| `workshop send-to <key> <step> [note]` | `/ai send-to <step> [note]` | Moves the run to an earlier or later step |
 | `workshop drop` | `/ai drop [reason]`, or close the ticket | Ends the run. It moves to Done lately as `dropped`, and [removes its checkout if it holds no work](../reference/workflow.md#answering) |
 
 At a budget stop (see Cost) the step has finished, so `pass` takes its result and the run carries on as the step's verdict says: a review that asked for changes still goes back. `retry`, or a plain comment, runs the step again with your note. Either buys the run another `max_usd`, and so does answering with `workshop answer`.
 
 One budget stop comes before a build starts: a step up its [effort ladder](../../plugins/workshop/workshop/features/ladder.md#the-budget) did not fit. There `pass` and `retry` both start the build on that rung.
 
-Terminal actions happen at once. Comments made on the ticket itself are read on the next `tick` or `workshop refresh`, because nothing tells workshop about them sooner. Everything leaves a comment, so the ticket holds the full history. Guidance from a person gives the step a fresh set of review rounds, and every step can read it. `/ai` follows `comment_prefix`. Only your own unedited comment counts, and gates still need `approve` or `reject` from the terminal.
+Terminal actions happen at once. Comments made on the ticket itself are read on the next `tick` or `workshop refresh`, because nothing tells workshop about them sooner. Everything leaves a comment, so the ticket holds the full history. Guidance from a person gives the step a fresh set of review rounds, and every step can read it. `/ai` follows `comment_prefix`. Only your own unedited comment counts, and gates still need `approve`, `send-to` or `answer` from the terminal.
 
 ## A ticket that keeps failing
 

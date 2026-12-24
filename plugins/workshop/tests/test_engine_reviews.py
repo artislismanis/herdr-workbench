@@ -335,7 +335,7 @@ class ReviewKinds(unittest.TestCase):
         self.reviewed("NEEDS_YOU", "## Findings\n\n### F1 needs you: This wants a redesign\n")
         self.assertEqual((self.run.status, self.run.current["id"]), ("parked", "ai-review"))
         self.assertTrue(self.run.reason.startswith("The AI review needs your call. See "))
-        self.assertEqual([e for e in self.engine.store.events(self.run) if e["type"] == "sent_back"], [])
+        self.assertEqual([e for e in self.engine.store.events(self.run) if e["type"] == "sent_to"], [])
 
     TWO = BLOCKING + "\nIn a.py:3.\n\n### F2 blocking: The name is wrong\n"
     DROP = "F1 | DROP | a.py:40 already returns 404"
@@ -355,7 +355,7 @@ class ReviewKinds(unittest.TestCase):
         self.checked(self.DROP)
         self.assertEqual(self.tools.asked[0]["tags"], {"repo": self.run.repo, "ticket": self.run.key, "cell": "none", "round": "0", "role": "run", "step": "ai-review"})
         reviewer = self.run.step_agent
-        self.assertEqual((self.run.current["id"], self.events("sent_back")), ("ai-review", []))
+        self.assertEqual((self.run.current["id"], self.events("sent_to")), ("ai-review", []))
         self.assertIn('## Checked and dropped\n\n- Dropped F1, "The total is wrong": a.py:40 already returns 404', self.report())
         agent, told = self.tools.prompts[-1]
         self.assertEqual(agent, reviewer)
@@ -490,7 +490,7 @@ class ReviewKinds(unittest.TestCase):
     def test_a_pass_accepts_notes_and_hands_on_what_was_there_before(self):
         self.built()
         self.reviewed("PASS", "## Findings\n\n### F1 note: A name\n### F2 pre-existing: An old bug\n")
-        self.assertEqual((self.run.status, self.events("sent_back"), self.events("finding")[0]["round"]), ("done", [], 1))
+        self.assertEqual((self.run.status, self.events("sent_to"), self.events("finding")[0]["round"]), ("done", [], 1))
         self.assertEqual({name: found[0] for name, found in self.outcomes().items()}, {"F1": "accepted", "F2": "open"})
         self.assertNotIn("call for", "".join(text for _, text in self.tools.prompts))
 
@@ -539,7 +539,7 @@ class ReviewKinds(unittest.TestCase):
         self.pipeline["steps"][1]["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 5}}
         self.run = self.engine.start("r", "1", self.root, "main", self.pipeline, self.source, restart=True)
         self.repeated()
-        self.assertEqual((self.run.current["id"], len(self.events("sent_back"))), ("ai-review", 2))
+        self.assertEqual((self.run.current["id"], len(self.events("sent_to"))), ("ai-review", 2))
         self.assertIn("settled in round 2 as fixed; the code under it hasn't changed", self.report())
         self.assertEqual(findings(self.report()), [])
         self.assertEqual([e["repeats"] for e in self.events("checked") if "repeats" in e], [["F1"]])
@@ -562,7 +562,7 @@ class ReviewKinds(unittest.TestCase):
                 self.pipeline["steps"][1]["then"] = {"CHANGES_NEEDED": {"goto": "implement", "max": 5}}
                 self.run = self.engine.start("r", "1", self.root, "main", self.pipeline, self.source, restart=True)
                 self.repeated(body, changed)
-                self.assertEqual((self.run.current["id"], len(self.events("sent_back"))), ("implement", 3))
+                self.assertEqual((self.run.current["id"], len(self.events("sent_to"))), ("implement", 3))
                 self.assertNotIn("Checked and dropped", self.report())
 
     AGAIN = "## Findings\n\n### F3 blocking: The sum comes out wrong\n\nIn a.py:3 it adds the tax twice.\n"
@@ -574,7 +574,7 @@ class ReviewKinds(unittest.TestCase):
 
     def test_a_settled_finding_raised_under_a_new_id_on_unchanged_code_is_dropped(self):
         self.again()
-        self.assertEqual((self.run.current["id"], len(self.events("sent_back"))), ("ai-review", 2))
+        self.assertEqual((self.run.current["id"], len(self.events("sent_to"))), ("ai-review", 2))
         self.assertIn("the same claim as F1, settled in round 2 as fixed; the code under it hasn't changed", self.report())
         self.assertEqual(findings(self.report()), [])
         self.assertEqual([e["repeats"] for e in self.events("checked") if "repeats" in e], [["F3"]])
@@ -599,7 +599,7 @@ class ReviewKinds(unittest.TestCase):
             with self.subTest(case):
                 self.setUp()
                 self.again(body, changed, judged)
-                self.assertEqual((self.run.current["id"], len(self.events("sent_back"))), ("implement", 3))
+                self.assertEqual((self.run.current["id"], len(self.events("sent_to"))), ("implement", 3))
                 self.assertNotIn("Checked and dropped", self.report())
                 self.assertEqual([e for e in self.events("checked") if e.get("repeats")], [])
 

@@ -117,7 +117,7 @@ class OneRound(Case):
         for name in ("ai-review.md", "security.md", "F1 from security"):
             self.assertIn(name, self.sent("implement"))
         self.assertIn("Sent back by ai-review and security", (self.files / "where.md").read_text())
-        self.assertEqual([e["by"] for e in self.engine.store.events(self.run) if e["type"] == "sent_back"], ["ai-review"])
+        self.assertEqual([e["sender"] for e in self.engine.store.events(self.run) if e["type"] == "sent_to"], ["ai-review"])
 
     def test_a_reviewer_left_out_catches_up_once_the_other_passes(self):
         self.through("Done\n", BLOCKS, PASS)

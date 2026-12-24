@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from .review import BRIEF_LINE, section
 
-LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|Ask|Why now|Option \d+|Recommendation):\*{0,2}\s*(.+)$")
+LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|Ask|Why now|Option \d+|Fixes|Recommendation):\*{0,2}\s*(.+)$")
 WORDS = {"Ask": 15, "Why now": 15, "Option": 20, "Recommendation": 15}
 MOST_WHY, MOST_OPTIONS = 3, 3
 OPENS = ("Overview", "Ask", "What")
@@ -17,6 +17,7 @@ class Card(NamedTuple):
     why_now: tuple[str, ...]
     options: tuple[tuple[int, str], ...]  # the number a card gave each option, and its words
     recommendation: str
+    fixes: tuple[int, ...] = ()  # the options that ask the builder for a change: docs/reference/board.md
 
     def picked(self) -> int | None:
         """The number of the option the recommendation starts with, where it lists one."""
@@ -25,6 +26,12 @@ class Card(NamedTuple):
 
     def reason(self) -> str:
         return re.sub(r"^\d+\W*", "", self.recommendation).strip()
+
+
+def spell(command: str, ref: str, *words: str) -> list[str]:
+    """What a row of a card sends: its command, the run, then the step where the command names one."""
+    name, _, step = command.partition(" ")
+    return [one for one in (name, ref, step, *words) if one]
 
 
 def shaped(text: str) -> bool:
@@ -52,11 +59,13 @@ def parse(text: str, words: bool = True) -> tuple[str, list[Card], list[str]]:
             parts[-1]["why"].append(said)
         elif label == "Recommendation":
             parts[-1]["rec"] = said
+        elif label == "Fixes":
+            parts[-1]["fixes"] = tuple(map(int, said.split(","))) if re.fullmatch(r"\d{1,3}(\s*,\s*\d{1,3})*", said, re.ASCII) else ()
         else:
             parts[-1]["options"].append((int(label.split()[1]), said))
     cards, problems = [], []
     for n, part in enumerate(parts, 1):
-        card = Card(part.get("ask", ""), tuple(part["why"]), tuple(part["options"]), part.get("rec", ""))
+        card = Card(part.get("ask", ""), tuple(part["why"]), tuple(part["options"]), part.get("rec", ""), part.get("fixes", ()))
         cards.append(card)
         mine = _limits(card, words)
         problems += [f"Card {n}: {one}" if len(parts) > 1 else one for one in mine]

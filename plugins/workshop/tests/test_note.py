@@ -300,7 +300,7 @@ class DoneLines(Noted):
         with mock.patch("workshop.ticket_copy.live", side_effect=ToolError("no ticket")), self.assertRaises(ToolError):
             self.leave("--done-line", "1", NEW)
         reason = self.load().reason
-        self.assertIn("workshop retry repo/DE-1 --to acceptance-tests", reason)
+        self.assertIn("workshop send-to repo/DE-1 acceptance-tests", reason)
         self.assertNotIn("workshop answer", reason)
         self.assertIn("old hidden tests", reason)
 

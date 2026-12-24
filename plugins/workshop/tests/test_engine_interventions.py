@@ -692,7 +692,7 @@ class Facts(Case):
         self.assertEqual(set(facts["choices"]), {"options", "typed"})
         self.assertEqual([set(o) for o in facts["choices"]["options"]], [{"label", "command", "words"}])
         self.assertEqual(facts["choices"]["options"][0]["command"], "approve")
-        self.assertEqual(facts["choices"]["typed"]["command"], "reject")
+        self.assertEqual((facts["choices"]["typed"]["command"], facts["choices"]["typed"]["step"]), ("send-to", "tasks"))
         self.assertEqual((facts["why"], facts["next"]), (run.reason, self.engine.next_action(run)))
         self.assertEqual(set(facts["cost"]), {"rounds", "total"})
 

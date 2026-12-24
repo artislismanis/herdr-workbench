@@ -97,7 +97,7 @@ def back_to_build(engine: Engine, run: Run, step: dict[str, Any] | None) -> bool
 
     ladder.back(run, ran[-1], "note")
     engine._end_github_wait(run)
-    engine.store.event(run, "sent_back", step=steps[ran[-1]]["id"], by="note", verdict="REJECTED")
+    engine.store.event(run, "sent_to", step=steps[ran[-1]]["id"], by="note", sender="note", verdict="REJECTED")
     return True
 
 
@@ -179,7 +179,7 @@ def _checked(engine: Engine, run: Run, text: str) -> None:
     if run.operating:
         raise ToolError(f"{run.repo}/{run.key} has merged, so no step reads a note.")
     if run.status == "done":
-        raise ToolError(f"{run.repo}/{run.key} has finished, so no step reads a note. Send it back with `workshop reject {run.repo}/{run.key} --to implement \"<text>\"`.")
+        raise ToolError(f"{run.repo}/{run.key} has finished, so no step reads a note. Send it back with `workshop send-to {run.repo}/{run.key} implement \"<text>\"`.")
     if not any(builds(step) for step in run.pipeline["steps"]):
         raise ToolError(f"{run.repo}/{run.key} has no build step to read a note.")
     if hidden.names_one(engine.store.files(run) / hidden.FOLDER, text, run.hidden_entries):
@@ -237,7 +237,7 @@ def note(engine: Engine, argv: list[str], by: str = "") -> str:
         try:
             engine._send_back(run, "", hidden.STEP, stopped=True, go=False)
         except STOPS as failed:
-            _stop(engine, run, f"{before}Done line {changed[0]} is saved, but the run couldn't go back to {hidden.STEP}: {failed}. `workshop retry {name} --to {hidden.STEP}` tries again. Start it no other way, or the build goes on with the old hidden tests.", by)
+            _stop(engine, run, f"{before}Done line {changed[0]} is saved, but the run couldn't go back to {hidden.STEP}: {failed}. `workshop send-to {name} {hidden.STEP}` tries again. Start it no other way, or the build goes on with the old hidden tests.", by)
             raise ToolError(run.reason) from failed
         before = "" if before.startswith(REVIEW_CALL) else before  # note.md, "A note starts no stopped run"
         run.heed_note = False  # the text is in the prompts, and feedback.md has none of it

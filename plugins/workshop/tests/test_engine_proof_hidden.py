@@ -448,7 +448,7 @@ class RetriedBack(Hidden):
         self.assertFalse((self.kept() / "proof.md").exists())
         self.assertEqual(self.file("stale-1.proof.md"), "old proof\n")
         self.assertEqual(run.hidden_laid, [])
-        self.assertEqual([(e["step"], e["by"]) for e in self.engine.store.history() if e["type"] == "sent_back"], [("acceptance-tests", "proof")])
+        self.assertEqual([(e["step"], e["sender"]) for e in self.engine.store.history() if e["type"] == "sent_to"], [("acceptance-tests", "proof")])
 
     NEW = [{"line": 1, "files": ["tests/test_new.py"], "test": "tests/test_new.py::test_new"}, {"line": 2, "reason": "No way to test it."}, ENTRIES[2]]
 

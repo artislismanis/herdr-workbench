@@ -14,9 +14,9 @@ from typing import Any
 from .. import followups, workstreams
 from ..backlog import SNAPSHOT
 from ..boardview import APPLY, ASK_AGAIN, DONE_HOURS, LISTED, YOUR_MOVE, Row, Standing, ago, doing, heading, moved_at, name, next_move, number_of, rank, red_advice
-from ..card import parse
+from ..card import parse, spell
 from ..engine import Engine, Park
-from ..engine_base import DROPPED, LANDED, MERGES, MERGING, TICKET_CLOSED, listed_prs
+from ..engine_base import DROPPED, LANDED, MERGES, MERGING, TICKET_CLOSED, at_gate, listed_prs
 from ..events import NAME, NUMBER, Event, Field
 from ..finishing import here
 from ..launch import repo_of
@@ -31,7 +31,7 @@ from . import Command, second_check
 STATE, LOCK = "asks.json", "asks.lock"
 TOP = 999
 SELF_REVIEW_KEY, MERGE_KEY, ANSWER_KEY = "prefix+shift+u", "M", "a"
-RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop", "merge-listed", "published", APPLY_EDIT)
+RUN_ANSWERS = ("approve", "send-to", "answer", "retry", "rethink", "pass", "drop", "merge-listed", "published", APPLY_EDIT)
 ANSWERING = (*RUN_ANSWERS, "merge", "follow-ups", "finish")  # every command besides `decide` that can answer a listed decision
 NAMED = re.compile(r"[\w.-]+/[\w.:-]+")
 LINK = re.compile(r"https?://\S+")
@@ -487,7 +487,7 @@ def no_yes(one: Found) -> ToolError:
 
 
 def spelled(one: Found, choice: str) -> str:
-    """The choice, as a number where it spells out an option. Refuses what would reject a gate or retry a run by mistake."""
+    """The choice, as a number where it spells out an option. Refuses what would send back a gate or retry a run by mistake."""
     if choice in ("yes", "talk") or choice.isdecimal():
         return choice
     rows = [(n, label, command) for card in one.cards for n, (label, command, _) in zip(numbered(card), card.options)] or [(n, text, command) for n, text, command, _ in one.options]
@@ -499,7 +499,7 @@ def spelled(one: Found, choice: str) -> str:
         if command == APPLY_EDIT:
             raise no_yes(one)
         if command in (DROP_IT, SEND_BACK):
-            run_it = f"workshop drop {one.ref}" if command == DROP_IT else f"workshop retry {one.ref} --to <step>"
+            run_it = f"workshop drop {one.ref}" if command == DROP_IT else f"workshop send-to {one.ref} <step>"
             raise ToolError(f"`decide` can't send that. Run `{run_it}`.")
         return str(number)
     typed = [word for word in re.findall(r"\w+", choice.casefold()) if not word.isdecimal()]
@@ -507,7 +507,7 @@ def spelled(one: Found, choice: str) -> str:
     agrees = hits or plain(choice) in YES_PHRASES or first in CLEAR_YES or all(word in YES_WORDS for word in typed)
     if one.run and one.run.edit_digest and (agrees or first == APPLY):
         raise no_yes(one)
-    if one.cards and one.cards[0].command == "reject" and agrees:
+    if one.cards and one.run and at_gate(one.run) and agrees:
         how = f"Say `yes`, the number of an option or your change, the change first. To accept it as it is, run `workshop approve {one.ref}`."
         raise refuse(one, f"That would reject decision {one.number}. {how}")
     return choice
@@ -593,6 +593,7 @@ def send_series(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) ->
     if not all(card.recommended for card in one.cards):
         raise ToolError(f"Not every question in decision {one.number} has a recommendation, so answer in words:{asked}")
     words = "\n".join(f"{card.asked} {card.options[0][2]}" for card in one.cards)
+    command = next((card.options[0][1] for card in one.cards if card.options[0][1].startswith("send-to ")), command)  # one fix takes them all to the build
     return send(engine, cfg, one, command, words, words)
 
 
@@ -604,7 +605,7 @@ def send(engine: Engine, cfg: dict[str, Any], one: Found, command: str, words: s
                 hold(engine, one, choice, ANSWER_KEY)
                 print(f"Only you can merge these: {why}. Press {ANSWER_KEY} on {one.ref} on the board.")
                 return 0
-    return send_and_record(engine, cfg, one, choice, command, one.ref, words)
+    return send_and_record(engine, cfg, one, choice, *spell(command, one.ref, words))
 
 
 def send_merge(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> int:
