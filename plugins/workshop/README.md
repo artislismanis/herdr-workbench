@@ -40,7 +40,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |
 | [A page the Lead publishes](workshop/features/published.md) | `lead = true` on a publisher · `workshop published` |
 | [Lead cost](workshop/features/lead_cost.md) | Lead cost per merged ticket |
-| [Pairs of hand-copied values](workshop/features/pairs.md) | `.workshop/pairs.toml` and `workshop pairs` |
+| [Pairs of hand-copied values](workshop/features/pairs.md) | `workshop pairs` and its map, `.workshop/pairs.toml` or `pairs.toml` in your config folder |
 | [What happened since you last spoke](workshop/features/catch_up.md) | `workshop catch-up` and its JSON |
 | [The `Shipped` tab](workshop/features/shipped.md) | What gets a line · Fields on a line · The digest |
 | [Effort ladder](workshop/features/ladder.md) | The model and effort a build or CI fix climbs to |
