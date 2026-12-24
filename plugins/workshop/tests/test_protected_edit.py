@@ -297,6 +297,8 @@ class Stop(Edits):
         self.assertEqual(self.text(), '{"a": 1}\n')
         [event] = self.events("protected_edit_applied")
         self.assertEqual((event["step"], event["files"], event["digest"]), ("build", [SETTINGS], hashlib.sha256(GOOD.encode()).hexdigest()))
+        logged = [json.loads(line) for line in (self.engine.store.root / "audit.jsonl").read_text().splitlines()]
+        self.assertEqual([(e["step"], e["by"]) for e in logged if e["type"] == "protected_edit_applied"], [("build", "terminal")])
         self.assertIn("Commit that change", self.told())
         run = self.now_run()
         self.assertEqual((run.status, run.current["id"]), ("running", "build"))

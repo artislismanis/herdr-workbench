@@ -161,6 +161,7 @@ class Safety:
         except STOPS:
             return  # the guard says why when the step starts
         if accepted := [mark for mark in found if mark in run.hooks_pending]:
+            self._log_answer(run, "hooks_accepted")
             run.hooks_accepted += accepted
             self.store.event(run, "hooks_accepted", hooks=accepted)
         run.hooks_changed = True  # whatever the guard finds after this is news to you, even a swap during this retry

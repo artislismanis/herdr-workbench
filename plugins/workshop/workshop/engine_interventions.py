@@ -87,7 +87,23 @@ class Interventions:
     def _act(self, run: Run, word: str, note: str) -> Run:
         if word == "retry":
             return self.retry(run, note, replied=True)  # the comment is the reply
-        return {"pass": self.accept, "drop": self.drop}[word](run, note)
+        self.comment = True
+        try:
+            return {"pass": self.accept, "drop": self.drop}[word](run, note)
+        finally:
+            self.comment = False
+
+    def _log_answer(self, run: Run, what: str) -> None:
+        """Puts the answer in the decision log before anything acts on it. Raises where the log can't be written, so the run stays where it is."""
+        self.store.decided(run.worktree, run.repo, run.key, what, step=run.current["id"] if run.current else "", by=self.answered_by())
+
+    def log_go(self, url: str) -> None:
+        """Puts your go on a merge by its link in the decision log, before it merges."""
+        repo, key = next(((r.repo, r.key) for r in self.store.all() if r.pr == url), ("", "merge"))
+        self.store.decided("", repo, key, "approved", step="merge", by=self.answered_by(), pr=url)
+
+    def answered_by(self) -> str:
+        return "comment" if self.comment else "session" if not self.person else "board" if self.via == "board" else "terminal"
 
     def _check(self, run: Run, word: str) -> None:
         """Whether this action can apply, asked before anything is posted to the ticket."""
@@ -244,6 +260,7 @@ class Interventions:
             return self._check_again(run, "pass")
         step = run.current
         assert step is not None  # _check made sure of it
+        self._log_answer(run, "passed")
         self._intervened(run, "pass", said=note or "pass")
         if _on_files(run):  # the pass ends the wait on shared files, not the step after it
             others = holding(self.store, run.repo, self.overlap_waits_for(run), self.tools)
@@ -456,6 +473,7 @@ class Interventions:
         step = self._at_gate(run)
         run.on_data = False
         if step["kind"] == "ci":
+            self._log_answer(run, "approved")
             try:
                 self._push_ci(run)
             except Park as stop:  # nothing around a go catches it, as advance does for a step
@@ -478,6 +496,8 @@ class Interventions:
             page = self.store.files(run) / PAGE / "index.html"
             if (theirs := for_lead(chosen, self.publishers)) and not page.is_file():
                 raise KeyError(f"{'; '.join(theirs)} needs a page to publish, and {page} is missing. Send the report back with a note that asks for the page, or answer `{PLACES_ANSWER}` with other places")
+        self._log_answer(run, "approved")
+        if run.analysing:
             (self.store.files(run) / PLACES).write_text("".join(f"{place}\n" for place in chosen), encoding="utf-8")
             self.store.event(run, "placed", places=chosen, changed=bool(places.strip()))
         if "section" in step:
@@ -511,6 +531,7 @@ class Interventions:
             return self._send_back(run, note, to)
         step = self._at_gate(run)
         run.on_data = False
+        self._log_answer(run, "rejected")
         self._intervened(run, "reject", said=None if step.get("proposals") else note)
         if step.get("proposals"):
             return self._answer(run, note)
@@ -541,6 +562,8 @@ class Interventions:
         if not afresh and to not in (valid := self.targets(run)):
             raise KeyError(f"{run.key} can't be sent back to {to}. Choose from: {', '.join(valid) or 'none'}")
         at = run.index_of(to)
+        if not stopped:
+            self._log_answer(run, "rejected")
         by = gate["id"] if gate else run.current["id"] if stopped and run.current else "self-review"
         if stopped:
             read = ticket_copy.live(self.source_for(run), run.key)  # before anything changes, so a ticket that can't be read leaves the run as it was

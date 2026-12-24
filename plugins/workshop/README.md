@@ -38,6 +38,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
 | [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |
 | [A page the Lead publishes](workshop/features/published.md) | `lead = true` on a publisher · `workshop published` |
+| [The decision log](workshop/features/audit.md) | What gets an entry · Who gave the answer · `workshop audit verify` |
 | [Lead cost](workshop/features/lead_cost.md) | Lead cost per merged ticket |
 | [What happened since you last spoke](workshop/features/catch_up.md) | `workshop catch-up` and its JSON |
 | [The `Shipped` tab](workshop/features/shipped.md) | What gets a line · Fields on a line · The digest |

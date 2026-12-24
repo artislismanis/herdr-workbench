@@ -562,12 +562,25 @@ class Store:
             worktree = ""  # a broken state file is itself what some notes report
         self._log(worktree, repo, key, kind, fields)
 
-    def _log(self, worktree: str, repo: str, key: str, kind: str, fields: dict[str, Any]) -> None:
+    def decided(self, worktree: str, repo: str, key: str, kind: str, /, **fields: Any) -> None:
+        """A yes, no or pass, for the decision log alone. It goes in before the answer acts, and raises where it can't: features/audit.md."""
+        from .features import audit  # here, as it imports this file
+
+        audit.append(self.root, {"at": now(), "type": kind, "repo": repo, "key": key, **self._hidden(worktree, fields)})
+
+    def _hidden(self, worktree: str, fields: dict[str, Any]) -> dict[str, Any]:
         from .features.hide_tokens import clean  # here, as in `scrubbed`
 
-        fields = clean(self.clean(worktree, fields))  # a token of a known shape goes for every run, denial or not
+        return clean(self.clean(worktree, fields))  # a token of a known shape goes for every run, denial or not
+
+    def _log(self, worktree: str, repo: str, key: str, kind: str, fields: dict[str, Any]) -> None:
+        from .features import audit  # here, as it imports this file
+
+        fields = self._hidden(worktree, fields)
         check(kind, fields)  # before the file is opened, so a refused event writes nothing
         line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
+        if entry := audit.entry_of(line):
+            audit.append(self.root, entry)
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line) + "\n")
 
