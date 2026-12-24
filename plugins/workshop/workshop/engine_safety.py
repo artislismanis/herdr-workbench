@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .cost import breakdown, total
-from .engine_base import BUDGET_NOTICE, COMMITTED_SECRET, Park, SETTINGS, STOPS, _same_json, hooks_of
+from .engine_base import BUDGET_NOTICE, COMMITTED_SECRET, RULED, Park, SETTINGS, STOPS, _same_json, hooks_of
 from .quarantine import label_for, latest, outcomes, standing, streak
 from .shell import write_private
 from .sources import owner
@@ -116,6 +116,19 @@ class Safety:
                 f"such as with git reset --soft {since}, then commit again without the secret. Then retry. A retry or pass without that keeps it. "
                 "If the agent already pushed it, workshop can only report it: rewriting here doesn't take it back, so change the secret."
             )
+
+    def _check_rules(self, run: Run, step: dict[str, Any], passing: bool = False) -> bool:
+        """Whether a rule of the repo now holds the run for your yes. A rule that refuses parks it, as does any new hit where you pass the step."""
+        from .features import diff_rules  # here, as `workshop update` loads no feature file
+
+        if not (hits := diff_rules.find(self, run, step)):
+            if not step.get("read_only") or run.rules_from[2:] == [step["id"]]:
+                run.rules_from = []
+            return False
+        if passing or diff_rules.outcome(hit.rule for hit in hits) == "refuse":
+            raise Park(f"{step['id']} went against {RULED}:\n{diff_rules.told(hits)}\nUndo it in {run.worktree} or say so in a retry. A pass takes it as it is.")
+        diff_rules.hold(self, run, step, hits)
+        return True
 
     def _untrusted_hooks(self, run: Run) -> dict[str, list[str]]:
         """Hooks in the checkout's shared settings, on disk or committed, that nobody vouches for: each one's fingerprint, and where it is. Hooks run outside the deny list."""

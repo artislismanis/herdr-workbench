@@ -84,13 +84,21 @@ def patterns(rule: str) -> tuple[str, ...]:
     return (pattern, pattern[:-2]) if re.fullmatch(r"[^*]+ \*", pattern) else (pattern,)
 
 
+def _unwrapped(parts: set[str]) -> set[str]:
+    return parts | {part[before.end():] for part in parts if (before := BEFORE.match(part))}
+
+
+def forms(command: str) -> set[str]:
+    """Each command in the text as a deny rule reads it, with and without a wrapper such as `sudo`."""
+    return _unwrapped({fold(part).strip() for part in commands(command)})
+
+
 def spaced_rule(command: str, deny: Iterable[str]) -> str:
     """The deny rule that refuses a part of this command once its words have one space between them, or nothing. A part that is spaced so already is left to Claude Code."""
-    folded = {fold(part).strip() for part in commands(command) if fold(part) != part}
-    forms = folded | {form[before.end():] for form in folded if (before := BEFORE.match(form))}
-    text = "\n".join(forms)
+    spaced = _unwrapped({fold(part).strip() for part in commands(command) if fold(part) != part})
+    text = "\n".join(spaced)
     for rule in deny:
-        if rule.startswith("Bash(") and any(glob(f"*{one}*", text) and any(glob(one, form) for form in forms) for one in patterns(rule)):
+        if rule.startswith("Bash(") and any(glob(f"*{one}*", text) and any(glob(one, form) for form in spaced) for one in patterns(rule)):
             return rule
     return ""
 

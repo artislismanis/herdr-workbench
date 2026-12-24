@@ -27,7 +27,7 @@ RULE_KEYS = {"purpose", "paths", "verdict", "override"}
 VERDICTS = ("approves", "comments")
 
 
-def _glob(pattern: str) -> re.Pattern[str]:
+def path_glob(pattern: str) -> re.Pattern[str]:
     """`*` stays within one folder, `**` crosses them, and `**/` may match none."""
     parts = re.split(r"(\*\*/|\*\*|\*)", pattern)
     return re.compile("".join({"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}.get(part, re.escape(part)) for part in parts), re.IGNORECASE | re.DOTALL)
@@ -47,7 +47,7 @@ class Rule:
         return self.verdict == "comments" and self.percentile is None and self.confidence is None
 
     def matches(self, path: str) -> bool:
-        return bool(self.test and self.test(path)) or any(_glob(pattern).fullmatch(path) for pattern in self.paths)
+        return bool(self.test and self.test(path)) or any(path_glob(pattern).fullmatch(path) for pattern in self.paths)
 
 
 def _never(purpose: str, *paths: str, test: Callable[[str], bool] | None = None) -> Rule:
@@ -88,14 +88,18 @@ class Policy:
         return replace(self, rules=(*self.rules, _never("files that set checks", test=frozenset(paths).__contains__)))
 
 
+def only_globs(paths: Any) -> bool:
+    """Whether this is a list of patterns that can each match a path. One that never can would leave its rule doing nothing."""
+    return isinstance(paths, list) and bool(paths) and all(isinstance(p, str) and p and not re.search(r"[?\[{]|^\.?/|/$", p) for p in paths)
+
+
 def _rule(raw: Any) -> Rule:
     if not isinstance(raw, dict) or set(raw) - RULE_KEYS:
         raise ValueError(f"a rule takes only {', '.join(sorted(RULE_KEYS))}")
     purpose, paths, verdict, override = raw.get("purpose"), raw.get("paths"), raw.get("verdict"), raw.get("override")
     if not isinstance(purpose, str) or not purpose:
         raise ValueError("every rule needs a purpose")
-    # A pattern that can never match would leave a rule you wrote to tighten doing nothing.
-    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p and not re.search(r"[?\[{]|^\.?/|/$", p) for p in paths):
+    if not only_globs(paths):
         raise ValueError(f"{purpose}: paths is a list of globs from the repo's root, with `*` and `**` only")
     if verdict not in VERDICTS:
         raise ValueError(f"{purpose}: verdict is {' or '.join(VERDICTS)}")

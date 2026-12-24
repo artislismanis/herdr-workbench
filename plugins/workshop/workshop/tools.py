@@ -2144,6 +2144,9 @@ class Tools:
     def denied_calls(self, work: Path, since: float, until: float) -> list[tuple[str, str, str]]:
         return transcripts.denials(transcripts.transcripts(work), since, until)
 
+    def commands_run(self, work: Path, since: float, until: float) -> dict[str, str] | None:
+        return transcripts.ran(transcripts.transcripts(work), since, until)
+
     def timed_calls(self, work: Path, since: float, until: float, wanted: Callable[[str], bool]) -> list[tuple[float, float]]:
         return transcripts.timed(transcripts.transcripts(work), since, until, wanted)
 
@@ -2391,6 +2394,10 @@ class Tools:
     def touched(self, work: Path, before: str, after: str) -> list[str]:
         """The files that differ between two snapshots. Trees, as a file that was already modified looks the same to git status."""
         return _names(work, "diff-tree", "-r", "--name-only", before, after)
+
+    def blobs(self, work: Path, ref: str) -> dict[str, str]:
+        """The mode and hash of each file in a tree, by path."""
+        return {path: held for held, _, path in (line.partition("\t") for line in _names(work, "ls-tree", "-r", ref))}
 
     def listed(self, work: Path, pattern: str) -> list[str]:
         """The files a pattern finds in the worktree, new ones included and ignored ones left out."""

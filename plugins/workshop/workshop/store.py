@@ -62,6 +62,8 @@ class Run:
     edit_told: str = ""  # what became of the last such diff, which each prompt says until the step's agent is done
     edit_write: bool = False  # you said yes to that diff, and the write may have been cut off
     edit_rounds: int = 2  # how often a step's bad diff goes back to its agent, from the rounds of its profile cell
+    rules_from: list[Any] = field(default_factory=list)  # the worktree and the time as the step began, for the diff rules
+    rules_hit: dict[str, bool] = field(default_factory=dict)  # what a diff rule matched, and whether you accepted it
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
     brief_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says

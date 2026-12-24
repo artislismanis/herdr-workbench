@@ -852,7 +852,7 @@ class Steps:
         return bool(run.rungs.get(step["id"], {}).get("stale")) or run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
-        from .features import ladder, note as guidance  # here, as `workshop update` loads no feature file
+        from .features import diff_rules, ladder, note as guidance  # here, as `workshop update` loads no feature file
 
         work = Path(run.worktree)
         # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
@@ -903,6 +903,7 @@ class Steps:
         run.read_head = self.tools.head(work) if step.get("read_only") else ""
         if not step.get("read_only"):
             run.unchecked = run.unchecked or self.tools.head(work)  # a step that stopped partway is checked from where it first began
+        run.rules_from = run.rules_from or diff_rules.begin(self, run, step)
         if step.get("fresh"):
             # A new agent each time: nothing checks its own work.
             self._fresh_agent(run, step)
@@ -1085,6 +1086,8 @@ class Steps:
             self._check_secrets(run, step)
         elif self._kept_edits(run, step):
             raise Park(f"{step['id']} is read-only but changed files.")
+        if self._check_rules(run, step):
+            return
         if not report.exists():
             said, passing = self.tools.api_error(Path(run.worktree), run.started_at)
             why = f", as its last turn ended on {'a passing' if passing else 'an'} API error: {said}" if said else "."

@@ -452,6 +452,17 @@ class FakeTools:
     def proof_snapshot(self, work):
         return self.proof_trees.pop(0) if self.proof_trees else "head-tree"
 
+    contents: dict = {}  # what a touched file holds, by path, where a test tells one change from the next
+
+    def blobs(self, work, ref):
+        held = {path: text for (at, path), text in ((key, text) for key, text in self.files_at.items() if isinstance(key, tuple)) if at == ref}
+        return held if ref == "abc123" else {path: self.contents.get(path, "new") for path in self.touched_files} | held
+
+    def commands_run(self, work, since, until):
+        return self.ran
+
+    ran: dict | None = {}  # each command of the agents, by the id of its call
+
     def base_tree(self, work, base, head, files):
         return "base-tree", list(self.missing)
 

@@ -5,12 +5,13 @@ Workshop keeps a log of who approved what, and when. It is `audit.jsonl` in `~/.
 ## What gets an entry
 
 - The verdict of each step, empty where it gives none. Those of an independent review and a second check too.
+- A match of a [diff rule](diff_rules.md), as `rule_hit`.
 - Your yes or no at a gate, as `approved` or `rejected`. This holds for each proposal of a sweep too. There, a note counts as `rejected`.
 - Your go on a merge, as `approved`.
-- A stopped step you passed by hand, as `passed`. So has a diff you applied to a protected file, and hooks you accepted.
+- A stopped step you passed by hand, as `passed`. A diff you applied to a protected file and hooks you accepted are here too.
 - A draft that auto-approve marked ready, as `auto_approved`.
 
-One log covers all your repos. It starts with the first entry, and older events are not copied in. An answer to a question has no entry here, nor has a merge by the tick. A retry has one only where it accepts hooks. The rest is in [`events.jsonl`](../../../../docs/reference/events.md).
+One log covers all your repos. It starts with the first entry, and older events are not copied in. An answer to a question and a merge by the tick have no entry here. A retry has one only where it accepts hooks. The rest is in [`events.jsonl`](../../../../docs/reference/events.md).
 
 ## Who gave the answer
 

@@ -28,7 +28,7 @@ def entry_of(line: dict[str, Any]) -> dict[str, Any] | None:
         return {name: line.get(name, "") for name in ("at", "type", "repo", "key", "step", "verdict")} if line.get("state") == "done" and verdict != "APPROVED" else None
     if line["type"] == "auto_approved":
         return line | {"by": "workshop"}
-    return line if line["type"] == "independent_verdict" else None
+    return line if line["type"] in ("independent_verdict", "rule_hit") else None
 
 
 def _seal(entry: dict[str, Any]) -> tuple[bytes, str]:

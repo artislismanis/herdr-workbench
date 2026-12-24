@@ -1,0 +1,304 @@
+"""The diff rules: what a step changed and ran, held to the rules of its repo as it ends."""
+
+import isolation  # noqa: F401
+import json
+import os
+import random
+import subprocess
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest import mock
+
+from fakes import Case
+from workshop.features import diff_rules
+from workshop.lead import PERSON
+from workshop.shell import Limited, ToolError
+from workshop.sources import Comment
+from workshop.tools import Tools
+from workshop.transcripts import ran, transcripts
+
+SQL = "migrations/001.sql"
+BASE = ("origin/main", ".workshop/diff-rules.toml")
+
+
+def rule(action="gate", purpose="the schema", **what):
+    what = what or {"paths": ["migrations/**"]}
+    return f"[[rules]]\npurpose = {json.dumps(purpose)}\naction = {json.dumps(action)}\n" + "".join(f"{key} = {json.dumps(value)}\n" for key, value in what.items())
+
+
+PUSH = rule("refuse", "no forced push", commands=["git push *+*"])
+
+
+class Rules(Case):
+    def building(self, *rules):
+        self.tools.files_at[BASE] = "\n".join(rules)
+        return self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+
+    def built(self, *rules, changed=(SQL,)):
+        run = self.building(*rules)
+        self.tools.touched_files = list(changed)
+        return self.finish(run)
+
+    def finish(self, run):
+        return self.finish_agent(run, run.step_agent or run.agent, run.current["id"])
+
+    def hits(self):
+        return [(e["step"], e["purpose"], e["action"], e["paths"]) for e in self.engine.store.history() if e["type"] == "rule_hit"]
+
+    def logged(self, kind):
+        return [e for line in (self.engine.store.root / "audit.jsonl").read_text().splitlines() if (e := json.loads(line))["type"] == kind]
+
+    def steps(self, run):
+        return [s["id"] for s in run.pipeline["steps"]]
+
+    def assert_goes_on(self, run):
+        self.assertEqual((run.status, run.current["id"]), ("running", "ai-review"), run.reason)  # `qa` is skipped, as the repo names no command
+
+    def test_with_no_rules_file_a_step_goes_on_and_its_verdict_is_logged(self):
+        run = self.building()
+        del self.tools.files_at[BASE]
+        self.tools.touched_files = [SQL, ".github/workflows/ci.yml"]
+        self.assert_goes_on(self.finish(run))
+        self.assertEqual(self.hits(), [])
+        self.assertIn("implement", [e["step"] for e in self.logged("step")])
+
+    def test_a_gate_waits_before_the_next_step_and_a_yes_goes_on(self):
+        run = self.built(rule())
+        self.assertEqual((run.status, run.phase), ("waiting", ""))
+        self.assertNotIn("qa", [e["step"] for e in self.engine.store.history() if e["type"] == "step"])
+        self.assertIn(f"- gate: the schema: `{SQL}`", run.reason)
+        self.assertEqual(self.hits(), [("implement", "the schema", "gate", [SQL])])
+        self.assertEqual(len(self.logged("rule_hit")), 1)
+        before = len(run.pipeline["steps"])
+        run = self.engine.approve(self.engine.store.load("repo", "DE-1"))
+        self.assert_goes_on(run)
+        self.assertEqual((len(run.pipeline["steps"]), len(self.hits()), len(self.logged("approved"))), (before - 1, 1, 1))
+
+    def test_a_comment_on_the_ticket_never_answers_the_gate(self):
+        run = self.built(rule())
+        self.source.said = [Comment(self.now + 1, True, "me", "workshop pass")]
+        self.now += 600
+        self.assertEqual(run.blocked_at, 0.0)
+        self.assertEqual(self.engine.advance(run).status, "waiting")
+
+    def test_a_no_goes_back_with_the_note_and_a_later_round_with_no_hit_goes_on(self):
+        for left in (True, False):
+            self.setUp()
+            run = self.engine.reject(self.built(rule()), "Not this table")
+            self.assertEqual((run.status, run.current["id"], run.phase), ("running", "implement", "prompted"))
+            self.assertNotIn("implement-rules", self.steps(run))
+            self.assertIn("Not this table", (self.kept() / "feedback.md").read_text())
+            self.assertIn("feedback.md", max(self.kept().glob("prompt-implement-*.md")).read_text())
+            self.tools.touched_files = [SQL] * left
+            run = self.finish(run)
+            self.assertEqual((run.status, len(self.hits())), ("waiting", 1)) if left else self.assert_goes_on(run)
+
+    def test_a_no_can_name_an_earlier_step(self):
+        run = self.engine.reject(self.built(rule()), "Plan it again", to="tasks")
+        self.assertEqual((run.current["id"], "implement-rules" in self.steps(run)), ("tasks", False))
+
+    def test_after_a_yes_only_a_changed_file_asks_again(self):
+        for text in ("new", "changed"):
+            self.setUp()
+            run = self.engine.approve(self.built(rule()))
+            run = self.engine._send_back(run, "", "implement", stopped=True)
+            self.tools.contents = {SQL: text}
+            run = self.finish(run)
+            self.assert_goes_on(run) if text == "new" else self.assertEqual((run.status, len(self.hits())), ("waiting", 2))
+
+    def test_a_refusal_parks_until_the_change_is_undone_or_passed(self):
+        run = self.built(rule("refuse"), rule(purpose="also a gate"))
+        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+        self.assertIn(f"- refuse: the schema: `{SQL}`", run.reason)
+        self.assertTrue(any(word in run.reason for word in PERSON))
+        run = self.finish(self.engine.retry(run))
+        self.assertEqual((run.status, len(self.hits())), ("parked", 2))
+        passed = self.engine.accept(self.engine.store.load("repo", "DE-1"))
+        self.assert_goes_on(passed)
+        self.assertEqual(self.logged("passed")[0]["step"], "implement")
+        self.setUp()
+        run = self.engine.retry(self.built(rule("refuse")))
+        self.tools.touched_files = []
+        self.assert_goes_on(self.finish(run))
+
+    def test_a_yes_never_covers_a_change_that_was_undone_before_it(self):
+        run = self.engine.retry(self.built(rule("refuse", "prod", paths=["prod/**"]), rule(), changed=["prod/x"]))
+        self.tools.touched_files = [SQL]
+        run = self.engine.approve(self.finish(run))
+        run = self.engine._send_back(run, "", "implement", stopped=True)
+        self.tools.touched_files = ["prod/x"]
+        self.assertEqual(self.finish(run).status, "parked")
+
+    def test_a_read_only_step_is_not_blamed_and_the_change_is_still_found(self):
+        run = self.engine.retry(self.built(rule("refuse")), to="tasks")
+        self.assertTrue(run.current["read_only"])
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assertEqual(self.finish(run).status, "parked")
+
+    def test_a_no_reaches_a_step_that_no_send_back_can_name(self):
+        run = self.built(rule())
+        with mock.patch.object(self.engine, "targets", return_value=[]):
+            run = self.engine.reject(run, "Not this")
+        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+
+    def test_the_branch_never_moves_while_the_gate_waits(self):
+        run = self.built(rule())
+        run.below = "DE-0"
+        with mock.patch.object(self.engine, "other_run") as asked:
+            self.engine.restack(run)
+        asked.assert_not_called()
+
+    def test_a_pass_of_another_stop_tells_of_a_hit_once(self):
+        run = self.building(rule())
+        self.tools.touched_files = [SQL]
+        run = self.engine.accept(self.park_gone(run))
+        self.assertEqual(run.status, "parked")
+        self.assertIn(SQL, run.reason)
+        self.assert_goes_on(self.engine.accept(run))
+
+    def test_a_command_rule_stops_the_run_and_never_shows_the_command(self):
+        run = self.building(PUSH)
+        self.tools.ran = {"a": "cd x && sudo git  push origin +secret-branch"}
+        run = self.finish(run)
+        self.assertEqual((run.status, self.hits()), ("parked", [("implement", "no forced push", "refuse", [])]))
+        self.assertIn("no forced push: a command it ran", run.reason)
+        said = json.dumps([run.reason, run.rules_hit, self.source.sent, self.engine.store.history(), self.logged("rule_hit")])
+        self.assertNotIn("secret-branch", said)
+        self.assert_goes_on(self.finish(self.engine.retry(run)))  # what ran can't be undone, so it's told once
+
+    def test_a_command_nobody_can_check_stops_the_run(self):
+        for calls in ({"a": "(" * 60 + "ls" + ")" * 60}, None):
+            for rules, status in ((PUSH, "parked"), (rule(), "running")):
+                self.setUp()
+                run = self.building(rules)
+                self.tools.ran = calls
+                self.assertEqual(self.finish(run).status, status)
+
+    def test_a_bad_rules_file_or_an_unread_base_parks_and_names_it(self):
+        bad = ("nonsense", rule(paths=["a"], extra=1), rule("stop"), rule(paths=["/a"]), rule(paths=[]), rule(commands="git"), "[[rules]]\naction = 'gate'\npaths = ['a']", rule(purpose="x", commands=["Bash(ls)"]), "other = 1")
+        for text in bad:
+            self.setUp()
+            run = self.building(rule())
+            self.tools.files_at[BASE] = text
+            run = self.finish(run)
+            self.assertEqual(run.status, "parked", text)
+            self.assertIn(".workshop/diff-rules.toml on origin/main didn't load", run.reason)
+            self.assert_goes_on(self.engine.accept(run))
+        for broken in ({"fork_point": mock.Mock(side_effect=ToolError("no ref"))}, {"listed_at": mock.Mock(side_effect=ToolError("no ref"))}, {"file_at": lambda *_: None}):
+            self.setUp()
+            run = self.building(rule())
+            self.tools.touched_files = [SQL]
+            with mock.patch.multiple(self.tools, **broken):
+                run = self.finish(run)
+                self.assertEqual(run.status, "parked")
+                self.assertIn("can't be checked", run.reason)
+                self.assertEqual(self.engine.accept(run).current["id"], "ai-review")
+
+    def test_your_own_rules_add_to_those_of_the_repo(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, WORKSHOP_REPOS=folder):
+            own = Path(folder) / "repo" / "diff-rules.toml"
+            own.parent.mkdir()
+            own.write_text(rule("refuse", "mine"))
+            self.assertEqual(self.built(rule()).status, "parked")
+            own.write_bytes(b"\xff")
+            self.setUp()
+            self.assertIn(str(own), self.built(rule()).reason)
+            self.assertEqual([r.ok for r in diff_rules.doctor({"repos": {"repo": {}}})], [False])
+
+    def test_a_step_end_that_runs_again_logs_and_asks_once(self):
+        run = self.built(rule())
+        with mock.patch.object(self.engine, "_step_done", side_effect=Limited("limit", self.now + 60)):
+            run = self.engine.approve(run)
+        self.assertEqual((run.status, run.phase), ("running", "finished"))
+        self.now += 4000
+        self.engine = self.fresh_engine()
+        self.assert_goes_on(self.engine.advance(self.engine.store.load("repo", "DE-1")))
+        self.assertEqual(len(self.hits()), 1)
+
+    def test_a_run_saved_before_the_rules_finishes_its_step(self):
+        run = self.building(rule())
+        path = next(p for p in (self.engine.store.root / "runs").glob("*.json") if "DE-1" in p.name)
+        path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if not k.startswith("rules_")}))
+        self.tools.touched_files = [SQL]
+        self.assert_goes_on(self.finish(self.engine.store.load("repo", run.key)))
+
+
+class Strictness(unittest.TestCase):
+    def test_one_more_rule_never_weakens_the_outcome(self):
+        rng, rank = random.Random(695), {"": 0, "gate": 1, "refuse": 2}
+        globs, paths = ["**", "a/*", "a/**", "**/b.sql", "a/b.sql", "c*"], ["a/b.sql", "a/x/b.sql", "c.py", "d/e.py"]
+        for _ in range(500):
+            rules = [diff_rules.Rule(f"r{n}", rng.choice(["refuse", "gate"]), tuple(rng.sample(globs, rng.randrange(3))), ("git push *+*",) * rng.randrange(2)) for n in range(rng.randrange(1, 6))]
+            touched, calls = rng.sample(paths, rng.randrange(4)), {"a": {rng.choice(["git push origin +x", "ls"])}}
+            before, after = (diff_rules.outcome(one for one, *_ in diff_rules.match(some, touched, calls)) for some in (rules[:-1], rules))
+            self.assertGreaterEqual(rank[after], rank[before], rules)
+
+
+class Real(unittest.TestCase):
+    """Real git and real transcripts, which the stand-ins above take as read."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def git(self, *words):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *words], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()
+
+    def put(self, name, text):
+        (self.root / name).parent.mkdir(exist_ok=True)
+        (self.root / name).write_text(text)
+
+    def commit(self, name, text):
+        self.put(name, text)
+        self.git("add", "-A", "-f")
+        self.git("commit", "-qm", name)
+
+    def paths(self, start):
+        engine = mock.Mock(tools=Tools(), clock=lambda: 9.0, _root_base=lambda run: "root")
+        run = mock.Mock(repo="r", repo_path=str(self.root), worktree=str(self.root), base="main", rules_from=[start, 0.0, "implement"], rules_hit={})
+        return sorted(path for hit in diff_rules.find(engine, run, {"id": "implement"}) for path in hit.paths)
+
+    def test_only_what_the_step_changed_counts_by_the_rules_of_the_base(self):
+        self.git("init", "-qb", "main")
+        self.commit(".workshop/diff-rules.toml", rule(paths=["m/**"]))
+        self.git("checkout", "-qb", "work")
+        self.commit("m/held before.sql", "1")
+        self.git("checkout", "-q", "main")
+        self.commit("m/base.sql", "1")
+        self.git("update-ref", "refs/remotes/origin/main", "work")  # the branch below, as the base of a stack has moved on
+        self.git("update-ref", "refs/remotes/origin/root", "main")
+        self.git("checkout", "-q", "work")
+        self.put("m/left over.sql", "1")
+        start = Tools().proof_snapshot(self.root)
+        self.git("merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.paths(start), [])
+        self.commit(".workshop/diff-rules.toml", "")
+        self.put(".gitignore", "*.log\n")
+        self.commit("m/ignored.log", "1")
+        self.put("m/new é\n.sql", "1")
+        self.assertEqual(self.paths(start), ["m/ignored.log", "m/new é\n.sql"])
+        self.git("update-ref", "-d", "refs/remotes/origin/root")
+        with self.assertRaisesRegex(Exception, "can't be checked"):
+            self.paths(start)
+
+    def test_the_commands_are_those_of_the_step_and_its_subagents_but_not_denied_ones(self):
+        with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.root)):
+            folder = transcripts(Path("/w"))
+            self.assertIsNone(ran(folder, 100, 200))
+            (folder / "s" / "subagents").mkdir(parents=True)
+
+            def line(at, kind, **block):
+                return json.dumps({"type": kind, "timestamp": datetime.fromtimestamp(at, timezone.utc).isoformat(), "message": {"content": [block]}}) + "\n"
+
+            def call(at, name):
+                return line(at, "assistant", type="tool_use", id=name, name="Bash", input={"command": f"run {name}"})
+
+            no = line(131, "user", type="tool_result", tool_use_id="denied", is_error=True, content="Permission to use Bash with command run denied has been denied.")
+            (folder / "s.jsonl").write_text(call(50, "before") + call(110, "first") + call(130, "denied") + no + call(150, "after a nudge") + call(250, "late"))
+            (folder / "s" / "subagents" / "agent-1.jsonl").write_text(call(140, "helper"))
+            self.assertEqual(ran(folder, 100, 200), {name: f"run {name}" for name in ("first", "after a nudge", "helper")})
+            self.assertIsNone(ran(folder, 160, 200))

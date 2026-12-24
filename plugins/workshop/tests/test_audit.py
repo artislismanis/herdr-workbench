@@ -247,7 +247,7 @@ class Decisions(Case):
         self.assertEqual(self.said(), [("approved", "approve", "session")])
 
     def test_where_the_log_cannot_be_written_no_answer_takes_effect(self):
-        run = self.at_gate()
+        self.at_gate()
         (self.engine.store.root / audit.LOG).unlink()
         (self.engine.store.root / audit.LOG).mkdir()
         events, posts = self.engine.store.history(), list(self.source.reports)

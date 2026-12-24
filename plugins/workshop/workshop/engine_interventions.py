@@ -280,7 +280,9 @@ class Interventions:
             run.diagnosis.pop(step["id"])  # the round it was asked in is passed, so nothing waits on it
         if step["kind"] == "agent":
             try:
+                run.rules_hit = dict.fromkeys(run.rules_hit, True)  # the pass takes what you were told of, and nothing new
                 self._check_secrets(run, step)  # passing a step that stopped partway ends it too
+                self._check_rules(run, step, passing=True)
             except (Park, *STOPS) as stop:
                 run.unchecked = ""  # told once, so the next pass goes on
                 self._park(run, str(stop))
@@ -486,6 +488,18 @@ class Interventions:
             self.store.event(run, "approved")
             self.save(run)
             return self.advance(run)
+        if step.get("rules"):
+            from .features import diff_rules  # here, as `workshop update` loads no feature file
+
+            self._log_answer(run, "approved")
+            self._intervened(run, "approve", said="approve")
+            self._post(run, "Approved.")
+            diff_rules.release(run)
+            run.rules_hit = dict.fromkeys(run.rules_hit, True)
+            run.status, run.reason, run.phase, run.stopped_at = "running", "", "finished", 0.0  # its report still says where the run goes
+            self.store.event(run, "approved")
+            self.save(run)
+            return self.advance(run)
         if run.analysing:
             text = (self.store.files(run) / "report.md").read_text(encoding="utf-8") if (self.store.files(run) / "report.md").exists() else ""
             chosen = [line.strip() for line in places.replace(";", "\n").splitlines() if line.strip()] if places.strip() else proposed_places(text)
@@ -525,6 +539,8 @@ class Interventions:
         return list(dict.fromkeys(s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"))
 
     def reject(self, run: Run, note: str, to: str = "") -> Run:
+        if run.current and run.current.get("rules"):
+            to = to or run.current["report"]
         if run.analysing and not to and note.strip().lower().startswith(PLACES_ANSWER):  # the one typed answer at the report's gate that isn't a no
             return self.approve(run, note.strip()[len(PLACES_ANSWER):])
         if to:
@@ -559,9 +575,10 @@ class Interventions:
         if gate and gate.get("proposals"):
             raise KeyError(f"{run.key}: a no to a proposal is your answer to it, so it takes no --to")
         afresh = what == "rethink" and to == "tasks"  # a new plan, which the step the run stopped at may be making
-        if not afresh and to not in (valid := self.targets(run)):
+        own = bool(gate and gate.get("rules") and to == gate["report"])  # the step a rule held, whichever it is
+        if not afresh and not own and to not in (valid := self.targets(run)):
             raise KeyError(f"{run.key} can't be sent back to {to}. Choose from: {', '.join(valid) or 'none'}")
-        at = run.index_of(to)
+        at = run.step - 1 if own else run.index_of(to)
         if not stopped:
             self._log_answer(run, "rejected")
         by = gate["id"] if gate else run.current["id"] if stopped and run.current else "self-review"
@@ -593,6 +610,10 @@ class Interventions:
             run.rounds += 1
             self._fresh_rounds(run)
             self._new_guidance(run)
+            if gate.get("rules"):
+                from .features import diff_rules  # here, as `workshop update` loads no feature file
+
+                diff_rules.release(run)
         else:
             self._take_back(run, f"Sent back to {to}. {spoken(note)}")
         if note:
