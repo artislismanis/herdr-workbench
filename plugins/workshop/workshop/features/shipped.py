@@ -111,9 +111,23 @@ def fitted(wide: str, narrow: str, width: int) -> str:
     return wide if columns(f"  {wide}") <= width else narrow
 
 
-def named(repo: str, rest: str, room: int) -> str:
-    """The repo gives way to the ticket and the PR, which tell two lines apart."""
-    return repo + rest if columns(repo + rest) <= room else cell(repo, max(room - columns(rest), 1)).rstrip() + rest
+def named(repo: str, rest: str, room: int, title: str = "") -> str:
+    """`rest`, the ticket and PR, stays whole as it tells two lines apart. The title gets only the room the name leaves."""
+    if columns(repo + rest) > room:
+        kept = room - columns(rest)
+        repo = cell(repo, kept).rstrip() if kept > 0 else ""
+    name = repo + rest
+    left = room - columns(name) - 1
+    return f"{name} {cell(title, left).rstrip()}" if title and left > 1 else name
+
+
+def listed(numbers: list[str], room: int) -> str:
+    """As many whole PR numbers as fit, then `…` for the rest."""
+    said = ", ".join(numbers)
+    while numbers and columns(said) > room:
+        numbers = numbers[:-1]
+        said = ", ".join([*numbers, "…"])
+    return said
 
 
 def counted(rounds: int) -> str:
@@ -134,12 +148,14 @@ def digest(rows: list[Row], now: float, width: int) -> list[Line]:
     dearest = max(found, key=lambda row: row.usd)
     if dearest.usd > 2 * median(row.usd for row in found):
         lead, cost = "Dearest, over twice the median:", money(dearest.usd, dearest.unpriced)
+        if columns(f"  {lead} {cost} /{dearest.key}") > width:
+            lead = "Dearest:"
         said.append(fitted(f"{lead} {dearest.name} {cost}", f"{lead} {cost} {named(dearest.repo, f'/{dearest.key}', width - columns(f'  {lead} {cost} '))}", width))
     longest = max(found, key=lambda row: row.rounds)
     if longest.rounds > min(row.rounds for row in found):
         said.append(fitted(f"Most rounds: {longest.name}, {longest.rounds}", f"Most rounds: {longest.rounds}, {named(longest.repo, f'/{longest.key}', width - columns(f'  Most rounds: {longest.rounds}, '))}", width))
     if back := [row for row in rows if row.reverted >= week]:
-        said.append(fitted(f"Reverted: {', '.join(f'{row.name} {row.number}' for row in back)}", f"Reverted: {', '.join(row.number for row in back)}", width))
+        said.append(fitted(f"Reverted: {', '.join(f'{row.name} {row.number}' for row in back)}", f"Reverted: {listed([row.number for row in back], width - columns('  Reverted: '))}", width))
     return [plain(cell(f"  {text}", width).rstrip(), "" if n else "bold") for n, text in enumerate(said)]
 
 
@@ -148,11 +164,10 @@ def gone_ref(row: Row) -> tuple[str, str]:
 
 
 def line(row: Row, runs: set[tuple[str, str]], width: int) -> Line:
-    """The title is cut first, then the repo."""
     tail = f" {money(row.usd, row.unpriced):>8} {row.rounds:>3}r {row.place:<8}"
     room = width - columns(tail)
-    name = named(row.repo, f"/{row.key} {row.number}".rstrip(), room - 2 - bool(row.title))
-    return Line([Span(cell(f"  {name} {row.title}".rstrip(), room) + tail, "", (row.repo, row.key) if (row.repo, row.key) in runs else gone_ref(row))])
+    name = named(row.repo, f"/{row.key} {row.number}".rstrip(), room - 2, row.title)
+    return Line([Span(cell(f"  {name}", room) + tail, "", (row.repo, row.key) if (row.repo, row.key) in runs else gone_ref(row))])
 
 
 def view(board: Any, width: int) -> list[Line]:
@@ -177,5 +192,8 @@ def link(board: Any, ref: tuple[str, str] | None) -> str:
 
 def gone(board: Any, ref: tuple[str, str], width: int) -> list[Line]:
     """The detail of a line with no run file."""
-    name = ref[1].rpartition("@")[0]
-    return [rule(cell(name, width - 5).rstrip(), width), *wrapped("Its run file is gone, so there is no detail to show.", width), plain(), *wrapped(link(board, ref) or "It made no PR.", width, "dim")]
+    repo, _, key = ref[1].rpartition("@")[0].rpartition("/")
+    said = link(board, ref) or "It made no PR."
+    head, slash, number = said.rpartition("/")
+    parts = [said] if columns(said) <= width else [head + slash, number]  # a wrap could split the PR number: shipped.md
+    return [rule(named(repo, f"/{key}", width - 5), width), *wrapped("Its run file is gone, so there is no detail to show.", width), plain(), *(one for part in parts for one in wrapped(part, width, "dim"))]

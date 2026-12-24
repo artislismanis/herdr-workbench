@@ -18,7 +18,13 @@ A line reads like `app/12 #34 Add the filter  $4.20   7r prod`.
 - `7r` is seven rounds. Checks and grades add to the cost alone.
 - A ticket says where its last `deployed` event put it: `preprod` or `prod`. With no such event it says `merged`.
 
-The title comes from the folder of the run. Without that folder, the line has no title. Where a line is too wide, workshop shortens the title first. Then it shortens the name of the repo. Each week heading adds up its lines. `workshop stats` leaves `rev-`, `check-` and `pr-` runs out of the cost of a merged PR.
+The title comes from the folder of the run. Without that folder, the line has no title.
+
+Where a line is too wide, the title gives way first. It takes the room left after the repo, ticket and PR number. Next the name of the repo shortens, or drops out.
+
+A window too narrow for the ticket and PR number cuts them too. A line with no run file keeps the ticket atop its detail. A long link there breaks before the PR number.
+
+Each week heading adds up its lines. `workshop stats` leaves `rev-`, `check-` and `pr-` runs out of the cost of a merged PR.
 
 ### The digest
 
@@ -26,7 +32,9 @@ The digest is for one week, which starts on Monday in UTC. It counts the lines o
 
 Next is the line with the most rounds, unless all lines have the same count. Then comes each PR workshop saw reverted in that week or since. Its merge can be from an earlier week. The top cost gets a line too, if it is over twice the median. The [`workshop digest`](digest.md) command is a separate thing that gives you next steps.
 
-Where a line is too wide, workshop puts cost or rounds before the name. It then shortens the name of the repo to keep the ticket. The reverted PRs get numbers alone.
+Where a digest line is too wide, cost or rounds move ahead of the name. The name of the repo then gives way to the ticket. Where the ticket still has no room, the top cost line drops `over twice the median`.
+
+Reverted PRs get numbers alone there, and `…` stands for those with no room.
 
 ### Keys
 

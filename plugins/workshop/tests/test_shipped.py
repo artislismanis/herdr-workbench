@@ -223,13 +223,44 @@ class View(Case):
     def test_a_long_repo_name_is_cut_before_the_ticket_and_the_pr(self):
         events = [*delivery("DATA-1234", 1234), *delivery("DATA-1235", 1235), *delivery("DATA-1236", 1236, usd=9.0, rounds=3)]
         self.log(*({**e, "repo": "data-platform-pipelines-and-exports"} for e in events))
-        for width in (55, 56, 80):
+        for width in range(52, 81):
             lines = self.view(width)
             for number in (1234, 1235, 1236):
                 self.assertEqual(sum(f"/DATA-{number} #{number} " in line for line in lines), 1, (width, number))
             self.assertRegex(next(line for line in lines if "Dearest" in line), r"/DATA-1236( |$)")
             self.assertRegex(next(line for line in lines if "Most rounds" in line), r"/DATA-1236(,|$)")
             self.assertLessEqual(max(map(columns, lines)), width)
+
+    def test_the_dearest_line_drops_words_before_it_cuts_the_ticket(self):
+        events = [*delivery("DATA-1234", 1234), *delivery("DATA-1235", 1235), *delivery("DATA-1236", 1236, usd=1234.56)]
+        self.log(*({**e, "repo": "data-platform-pipelines-and-exports"} for e in events))
+        for width in range(52, 81):
+            found = next(line for line in self.view(width) if "Dearest" in line)
+            self.assertRegex(found, r"/DATA-1236( |$)", width)
+            self.assertEqual("over twice the median" in found, width > 52, width)
+
+    def test_reverts_with_no_room_end_the_list_after_a_whole_number(self):
+        self.log(*(e for n in range(1240, 1252) for e in (*delivery(str(n), n), event("reverted", str(n), pr=PR.format(n)))))
+        self.assertRegex(next(line for line in self.view(52) if "Reverted" in line), r"^  Reverted: (#\d{4}, )+…$")
+        self.assertIn("  Reverted: …", self.view(13))
+        self.view(5)  # no room at all still draws
+
+    def test_the_detail_with_no_run_file_keeps_the_ticket(self):
+        self.log(*({**e, "repo": "data-platform-pipelines-and-exports"} for e in delivery("DATA-1234", 1234)))
+        board = self.board()
+        board.lines(120)
+        board.press(10)
+        for width in (40, *range(52, 81)):
+            self.assertRegex(board.lines(width)[0].text, r"/DATA-1234 ─*$", width)
+
+    def test_a_long_link_in_the_detail_does_not_split_the_pr_number(self):
+        url = "https://github.com/o/data-platform-pipelines-and-exports/pull/5678"
+        self.log(*({**e, "pr": url} if "pr" in e else e for e in delivery("DATA-1234", 5678)))
+        board = self.board()
+        board.lines(120)
+        board.press(10)
+        for width in range(52, 81):
+            self.assertTrue(any("5678" in line for line in texts(board.lines(width))), width)
 
     def test_a_revert_is_in_the_digest_of_the_week_it_was_seen(self):
         self.log(*delivery("0", 10, days=14), event("reverted", "0", 10, pr=PR.format(10)), *delivery("1", 11, days=7), *delivery("2", 12), event("reverted", "1", pr=PR.format(11)))
