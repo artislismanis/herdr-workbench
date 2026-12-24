@@ -496,6 +496,12 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         return dispatch(list(args), still=still)
 
     engine.dispatch = again
+
+    def settle(run: Run, sent: str, words: str, act: Callable[[Run], Run]) -> Run:
+        from .features import question_guard  # here, as `workshop update` loads no feature file
+
+        return question_guard.settle(engine, cfg, run, sent, words, act)
+
     try:
         if scans and after is not None:
             from .features import asks  # here, as `workshop update` loads no feature file
@@ -573,13 +579,14 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             case "approve":
                 if awaits_go(engine, run := engine.store.find(argv[1])):
                     return finish_reply(engine, run, run.worktree, root)  # a reply run has no gate: your go is the finish preview
-                waited(root, lambda: print(engine.explain(engine.approve(engine.store.find(argv[1]), " ".join(argv[2:])))))
+                waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), "approve", " ".join(argv[2:]), lambda run: engine.approve(run, " ".join(argv[2:]))))))
             case "reject":
-                waited(root, lambda: print(engine.explain(engine.reject(engine.store.find(argv[1]), " ".join(argv[2:]) if to else argv[2], to))))
+                note = " ".join(argv[2:]) if to else argv[2]
+                waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), f"reject --to {to}" if to else "reject", note, lambda run: engine.reject(run, note, to)))))
             case "answer":
                 run = engine.store.find(argv[1])
                 if run.status == "waiting" and run.current and run.current["kind"] == "gate" and argv[2].strip().lower() == DATA_WAIT.lower():  # its option's command is this one
-                    waited(root, lambda: print(engine.explain(engine.wait_on_data(engine.store.find(argv[1])))))
+                    waited(root, lambda: print(engine.explain(settle(engine.store.find(argv[1]), "answer", DATA_WAIT, engine.wait_on_data))))
                 elif run.status == "waiting" and run.current and run.current["kind"] in ("gate", "ci"):
                     # A stop that offers options: an option's label runs its command, and any other text is the typed answer.
                     options, _, typed = engine.choices(run)
