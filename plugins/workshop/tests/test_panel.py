@@ -122,6 +122,10 @@ class Cells(unittest.TestCase):
             self.assertEqual(found, ["sonnet", "sonnet"] if name.endswith("-high") else None, name)
             self.assertEqual(cell.get("reviewers", 1), 3 if name.endswith("-high") else 1, name)
 
+    def test_only_a_cell_turns_the_panel_on(self):
+        with self.assertRaisesRegex(PipelineError, "set by a cell's reviewer_models"):
+            profiles.build("S-low", {"step": {"ai-review": {"panel": ["sonnet"]}}})
+
     def test_a_bad_setting_names_its_key(self):
         for cell, key in (
             ({"reviewers": 0}, "reviewers is"),
