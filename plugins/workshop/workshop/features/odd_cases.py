@@ -13,9 +13,13 @@ LIMIT = 8
 MARKED = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s.*\(odd case: [^)]+\)", re.IGNORECASE)
 
 
-def asked(run: Run, step: dict[str, Any]) -> bool:
+def listed(step: dict[str, Any], cell: str) -> bool:
     """Whether the step's prompt holds the list: the `tasks` of a change, unless it's small and at low risk."""
-    return step["id"] == "tasks" and step.get("prompt") == "tasks.md" and run.cell != "S-low"
+    return step["id"] == "tasks" and step.get("prompt") == "tasks.md" and cell != "S-low"
+
+
+def asked(run: Run, step: dict[str, Any]) -> bool:
+    return listed(step, run.cell)
 
 
 def listing(run: Run, step: dict[str, Any]) -> str:
