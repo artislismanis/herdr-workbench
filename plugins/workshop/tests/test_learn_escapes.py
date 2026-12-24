@@ -127,7 +127,8 @@ class Reading(unittest.TestCase):
         (repo / "a b.py").write_text("2\n")
         git("add", "-A")
         git("commit", "-qm", 'Revert "Add count (#9)" (#10)\n\nReverts o/r#9\n\nIt breaks on a blank.')
-        self.assertEqual(Tools().escape(repo, "reverted", git("rev-parse", "HEAD")), ("It breaks on a blank.", ["a b.py"], "10"))
+        with mock.patch("workshop.tools.run_json", return_value=[{"number": 11, "merged_at": "2026-01-02T00:00:00Z"}]):
+            self.assertEqual(Tools().escape(repo, "reverted", git("rev-parse", "HEAD")), ("It breaks on a blank.", ["a b.py"], "11"))
 
     def test_a_revert_commit_that_names_no_pr_asks_github_for_it(self):
         found = [{"number": 7, "merged_at": None}, {"number": 30, "merged_at": "2026-01-02T00:00:00Z"}]

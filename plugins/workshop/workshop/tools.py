@@ -260,10 +260,6 @@ def _key(read: str, *args: Any) -> tuple[str, ...]:
     return (read, *map(repr, args))
 
 
-# The PR's number where GitHub wrote it. A hand-worded subject can end in the number of the PR it reverts.
-CAME_IN = re.compile(r'\AMerge pull request #(\d+) |\ARevert "[^\n]*\(#\d+\)[^\n]*" \(#(\d+)\)(?=\n|\Z)')
-
-
 # What git, GitHub and Claude Code write in a revert by themselves, which gives no reason.
 STOCK = re.compile(
     r'^(?:\* )?Revert ".*"(?: \(#\d+\))*$|^This reverts commit [0-9a-f]+(?:, reversing\nchanges made to [0-9a-f]+)?\.?$'
@@ -1435,10 +1431,7 @@ class Tools:
             return fix_reason(fix), [file["path"] for file in fix["files"]], by.rsplit("/", 1)[-1]
         message = run("git", "log", "-1", "--format=%B", by, "--", cwd=repo)
         changed = run("git", "diff", "--name-only", "--no-renames", "-z", f"{by}^1", by, "--", cwd=repo)
-        if named := CAME_IN.match(message):
-            number = named[1] or named[2]
-        else:
-            number = next((str(pr["number"]) for pr in run_json("gh", "api", f"repos/{{owner}}/{{repo}}/commits/{by}/pulls", cwd=repo) if pr["merged_at"]), "")
+        number = next((str(pr["number"]) for pr in run_json("gh", "api", f"repos/{{owner}}/{{repo}}/commits/{by}/pulls", cwd=repo) if pr["merged_at"]), "")
         return revert_reason(message), [file for file in changed.split("\0") if file], number
 
     def approve(self, url: str, body: str) -> None:

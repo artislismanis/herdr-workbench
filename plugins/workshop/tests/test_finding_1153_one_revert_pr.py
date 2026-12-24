@@ -35,7 +35,8 @@ class OneRevertPr(unittest.TestCase):
         log(self.store, "12", "followed_up", NOW - DAY, pr=PRS[22], fix=PRS[30])
         self.read = Tools().escape
         seen = {"title": TITLE, "body": BODY, "files": [{"path": "a.py"}], "number": 30, "url": PRS[30], "mergeCommit": {"oid": commit}}
-        with mock.patch("workshop.tools.run_json", return_value=seen):
+        pulls = [{"number": 30, "merged_at": "2026-01-02T00:00:00Z"}]
+        with mock.patch("workshop.tools.run_json", side_effect=lambda *argv, **kwargs: pulls if argv[1] == "api" else seen):
             self.gather()
         self.assertEqual(self.corrections, {})
 
