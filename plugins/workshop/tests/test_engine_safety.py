@@ -854,7 +854,7 @@ class HooksGuard(Case):
 
     def test_a_talk_goes_to_the_worktree_once_theyre_accepted(self):
         run = self.engine.retry(self.parked(), accept_hooks=True)
-        self.engine._park(run, "Stopped for something else")
+        self.engine._park(run, "Stopped for something else", "broken")
         self.tools.split = mock.Mock(return_value="p2")
         self.engine.talk(run)
         self.assertEqual(self.tools.split.call_args.args[1], self.tools.work)

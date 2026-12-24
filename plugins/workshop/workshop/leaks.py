@@ -30,6 +30,8 @@ ENTROPY = 3.0  # bits a character: words and placeholders sit below, generated v
 class SecretRefused(ToolError):
     """Text that looks like it holds a secret was about to be written."""
 
+    reason_code = "rule"
+
 
 def _random(value: str) -> bool:
     if value.startswith((".", "/")) or not (re.search(r"[A-Za-z]", value) and re.search(r"\d", value)):  # a path, a word or a number

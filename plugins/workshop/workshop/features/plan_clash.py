@@ -206,12 +206,13 @@ def clash_of(block: dict[str, str]) -> dict[str, Any]:
 
 def tell(engine: Any, run: Run, text: str) -> None:
     """A new turn for the planner. The clock starts again, as its last turn is logged and a wait is no work."""
-    run.held, run.wake_at, run.deadline_from, run.started_at = "", 0.0, 0.0, engine.clock()
+    run.hold_back("")
+    run.wake_at, run.deadline_from, run.started_at = 0.0, 0.0, engine.clock()
     engine._new_turn(run, run.step_agent or run.agent, text)
 
 
 def hold(engine: Any, run: Run) -> None:
-    run.held = f"Waits for the Lead to weigh a clash with the plan of {' and '.join(one['ticket'] for one in run.plan_clash['open'])}."
+    run.hold_back(f"Waits for the Lead to weigh a clash with the plan of {' and '.join(one['ticket'] for one in run.plan_clash['open'])}.", "clash")
     run.wake_at, run.deadline_from, run.started_at = engine.clock() + HELD_CHECK, 0.0, engine.clock()
 
 
@@ -262,7 +263,8 @@ def carry_on(engine: Any, run: Run) -> bool:
         return True
     if tell_picks(engine, run, live):
         return True
-    run.held, state["released"] = "", True
+    run.hold_back("")
+    state["released"] = True
     return False
 
 
@@ -367,8 +369,9 @@ def by_person(engine: Any, run: Run, found: dict[str, dict[str, str]]) -> None:
 
 def ask(engine: Any, run: Run, brief: str) -> None:
     run.plan_clash["asked"] = True
-    run.held, run.wake_at, run.started_at = "", 0.0, engine.clock()
-    engine.ask_again(run, brief)
+    run.hold_back("")
+    run.wake_at, run.started_at = 0.0, engine.clock()
+    engine.ask_again(run, brief, "clash")
     engine._block(run)
 
 

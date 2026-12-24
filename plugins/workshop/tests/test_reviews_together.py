@@ -205,7 +205,7 @@ class Stops(Case):
 
     def test_a_hand_pass_of_a_reviewer_that_never_read_leaves_its_next_read_whole(self):
         self.through("Done\n", PASS)
-        self.engine._park(self.run, "security ran past its time limit.")
+        self.engine._park(self.run, "security ran past its time limit.", "broken")
         self.run = self.engine.accept(self.run)
         self.assertNotIn("security", self.run.seen_by)
 
@@ -242,7 +242,7 @@ class OldState(Case):
         self.tools.snapshot = lambda work: f"{self.tools.build}.same"
 
     def parked(self):
-        self.engine._park(self.run, f"{self.at()} ran past its time limit.")
+        self.engine._park(self.run, f"{self.at()} ran past its time limit.", "broken")
 
     def test_retry_to_security_after_files_moved_leaves_ai_review_its_own_tree(self):
         self.through("Done\n", PASS, PASS)

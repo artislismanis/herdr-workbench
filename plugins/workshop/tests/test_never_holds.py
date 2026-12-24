@@ -143,7 +143,7 @@ class Holds(Case):
         other = self.other("src/a.py")
         run = self.planned("src/a.py")
         self.assertEqual(run.waits_on, "DE-0")
-        self.engine._park(other, "stuck")
+        self.engine._park(other, "stuck", "broken")
         self.engine.store.save(other)
         self.now += STOPPED_HOLDS
         run = self.engine.advance(run)
@@ -160,7 +160,7 @@ class Holds(Case):
     def test_a_retry_back_to_a_gate_stamps_when_it_stopped(self):
         run = self.engine.start("repo", "DE-1", self.root, "main", expand({"steps": ["tasks", "approve", "implement"]}, "gated"), self.source)
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
-        self.engine._park(run, "stuck")
+        self.engine._park(run, "stuck", "broken")
         self.engine.store.save(run)
         self.now += STOPPED_HOLDS
         run = self.engine.retry(run)

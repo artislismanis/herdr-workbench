@@ -11,6 +11,7 @@ from ..engine_base import MERGING, SECOND_CHECK, SECOND_VERDICTS, commit_key, la
 from ..engine_steps import SECURITY_NOTE, left_out
 from ..launch import begin_check, no_room
 from ..pipeline import RISKS, PipelineError
+from ..reason_codes import code_of
 from ..review import with_gaps
 from ..store import Run, read_state
 from ..without_me import landing
@@ -364,7 +365,7 @@ def _send_back(engine: Engine, run: Run, said: dict[str, str]) -> None:
         engine._follow(run, {"id": SENDER, "kind": "agent"}, rule, "NOT_SAFE", f"See {engine.store.files(run) / SECOND_CHECK}.")
     except Park as stop:
         run.step, run.phase, run.next_prompt = run.index_of("implement"), "", rule["prompt"]  # where a retry goes on
-        engine._park(run, str(stop))
+        engine._park(run, str(stop), code_of(stop))
     engine.save(run)
     _acted(engine, run, "sent")  # after the save, so a tick killed between them sends it again
     engine.advance(run)

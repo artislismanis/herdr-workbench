@@ -426,7 +426,7 @@ class Recorded(unittest.TestCase):
         self.assertIn("Now: `implement`, working.", text)
         self.assertNotIn("Nothing has been built", text)
         self.assertNotIn("Not run yet: `implement`", text)
-        self.engine._park(run, "implement ran past its time limit.")
+        self.engine._park(run, "implement ran past its time limit.", "broken")
         self.engine.save(run)
         self.assertNotIn("Nothing has been built", read(self.engine, run))
 

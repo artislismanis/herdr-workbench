@@ -40,6 +40,7 @@ REASON = Field("why, as text")
 NOTE = Field("what you wrote with it, which may be empty")
 STEP = Field("the step's id", mark=ID)
 TICKET = Field("the ticket's key", mark=ID)
+CODE = {"reason_code": Field("why it stopped or is held, as one word from the list in `docs/reference/run-files.md`", "2026-12-24", mark=NAME)}
 ENDED = {"outcome": Field("how the run ended, on the event that ended it: `merged`, `released`, `dropped`, `reviewed`, `swept` or `analysed`", "2026-12-24", mark=NAME, sent_as="run_outcome")}  # `outcome` on a `finding` is another thing
 MOVE = {name: Field(meaning, "2026-12-17", mark) for name, mark, meaning in (("below", ID, "the key of the layer it sat on"), ("was", ID, "the commit of that layer it sat on"), ("now", ID, "the commit it moved, or tried to move, onto"), ("merged", NUMBER, "whether that layer had merged"))}
 ONTO = Field("the branch it moved onto, or tried to", mark=ID)
@@ -142,7 +143,7 @@ EVENTS = {
     "followed_up": Event("2026-12-01", "A fix was merged within 14 days of a PR it mentions, or whose GitHub ticket it mentions.", {"pr": Field("the PR followed", mark=ID), "fix": Field("the fixing PR's URL", mark=ID)}),
     "green": Event("2026-11-04", "A run fixing a PR's CI saw its checks pass."),
     "guided": Event("2026-10-31", "You told a run what to do. It has one of the two fields.", optional={"comments": Field("how many of your ticket comments it acted on", mark=NUMBER), "proposal": Field("the number of the proposal you gave guidance on", "2026-11-01", mark=NUMBER)}),
-    "held": Event("2026-10-31", "The usage limits began or stopped keeping a run's next step back, or a step they cut off began or stopped waiting. GitHub's hourly limit logs it too.", {"reason": Field("why it's held, empty once the hold lifts")}),
+    "held": Event("2026-10-31", "The usage limits began or stopped keeping a run's next step back, or a step they cut off began or stopped waiting. GitHub's hourly limit logs it too.", {"reason": Field("why it's held, empty once the hold lifts")}, {"reason_code": replace(CODE["reason_code"], meaning="what holds it, as one word from the list in `docs/reference/run-files.md`, empty once the hold lifts")}),
     "hooks_accepted": Event("2026-11-29", "You retried a run parked over changed hooks, which accepts them for that run.", {"hooks": Field("a fingerprint of each one accepted", mark=ID)}),
     "intervened": Event(
         "2026-11-29",
@@ -152,7 +153,7 @@ EVENTS = {
     "kept_notice": Event("2026-12-22", "You got the notice that a worktree stays.", {"reason": REASON}),
     "kept_worktree": Event("2026-11-01", "A finished run's worktree couldn't be removed, or holds work, so it stays.", {"reason": REASON}),
     "landed": Event("2026-10-31", "A run's PR closed, or merged with nothing left to follow: a delivery to environments waits until prod.", {"state": Field("`merged` or `closed`", mark=NAME)}, ENDED),
-    "files_held": Event("2026-12-21", "A run waits for another with the same part. That is a run labelled priority. A run that ended `tasks` with no talk also waits for a building run, or one that listed the part first. Past `implement`, a run has the parts its branch changes, and before that the parts in its plan. A part on `never_holds` holds nothing, and nor does a run stopped for the person for an hour. A run that names a class or dict doesn't wait for one that only adds to it. The wait ends when that PR merges or opens, or nothing shared holds.", {"reason": REASON}),
+    "files_held": Event("2026-12-21", "A run waits for another with the same part. That is a run labelled priority. A run that ended `tasks` with no talk also waits for a building run, or one that listed the part first. Past `implement`, a run has the parts its branch changes, and before that the parts in its plan. A part on `never_holds` holds nothing, and nor does a run stopped for the person for an hour. A run that names a class or dict doesn't wait for one that only adds to it. The wait ends when that PR merges or opens, or nothing shared holds.", {"reason": REASON}, CODE),
     "independent_review": Event("2026-12-20", "A fresh review of a delivery's draft PR started, which reads its ticket and diff alone.", {"delivery": Field("the key of the run that built the PR", mark=ID), "pr": Field("the PR's URL", mark=ID)}),
     "independent_verdict": Event("2026-12-20", "An independent review ended. A clean one was offered for merge at the commit it read.", {"verdict": Field("`PASS` or `CHANGES_NEEDED`", mark=NAME), "blocking": Field("the ids of its blocking findings", mark=ID), "head": Field("the commit it read", mark=ID)}, {"delivery": Field("the key of the run a second check read", "2026-12-23", mark=ID), **ENDED}),
     "independent_reply": Event("2026-12-20", "A reply run started on a PR, as its independent review found something blocking. Its brief has every finding of that review.", {"pr": Field("the PR's URL", mark=ID), "findings": Field("the ids of the blocking findings", mark=ID)}),
@@ -193,7 +194,7 @@ EVENTS = {
     "part_filed": Event("2026-12-23", "A sign-off filed one of the tickets a split needs.", {"part": Field("its key", mark=ID)}),
     "stalled": Event("2026-12-21", "A working agent made no commit for `stall_minutes`, so the board marks the run. It logs once for each stall and never stops the run.", {"step": STEP, "minutes": Field("the `stall_minutes` setting", mark=NUMBER)}),
     "unanswered": Event("2026-12-17", "herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
-    "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13", mark=NUMBER), "step": Field("the step, where it has a trial", "2026-12-22", mark=ID)}),
+    "parked": Event("2026-10-31", "A run stopped because something went wrong, or your no at a gate left it nowhere to go.", {"reason": REASON}, {"yours": Field("whether your no at a gate stopped it", "2026-12-13", mark=NUMBER), "step": Field("the step, where it has a trial", "2026-12-22", mark=ID), **CODE}),
     "passed": Event("2026-10-31", "A stopped step was taken as good enough by hand.", {"step": STEP, "note": NOTE}),
     "posted": Event("2026-11-01", "A review was posted to its PR.", optional=ENDED),
     "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
@@ -360,7 +361,7 @@ EVENTS = {
     "write_dropped": Event("2026-12-07", "A pending ticket write was dropped, as its run's file had gone.", {"write": Field("`comment` or `move`", mark=NAME)}),
     "write_gave_up": Event("2026-12-07", "A ticket write failed too often, so it's no longer retried each tick and you were told.", {"write": Field("`comment` or `move`", mark=NAME), "tries": Field("how often it was tried", mark=NUMBER), "reason": REASON}),
     "write_retried": Event("2026-12-07", "A pending ticket write landed on a retry.", {"write": Field("`comment` or `move`", mark=NAME), "tries": Field("failures before it landed", mark=NUMBER)}),
-    "waiting": Event("2026-10-31", "A run stopped for you as planned, at a gate or with a question.", {"reason": Field("what it asks")}, {"step": Field("the step, where it has a trial", "2026-12-22", mark=ID)}),
+    "waiting": Event("2026-10-31", "A run stopped for you as planned, at a gate or with a question.", {"reason": Field("what it asks")}, {"step": Field("the step, where it has a trial", "2026-12-22", mark=ID), **CODE}),
     "worktree": Event("2026-10-31", "A run got its worktree.", {"path": Field("the folder")}),
     "worktree_gone": Event("2026-12-01", "A run's worktree was removed under it, so workshop made it again.", {"path": Field("the folder that had gone")}),
 }

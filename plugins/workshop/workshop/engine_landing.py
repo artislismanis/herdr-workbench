@@ -157,7 +157,7 @@ class Landing:
             (self.store.files(run) / "release.md").write_text("\n".join(["# Release steps", "", *steps, ""]), encoding="utf-8")
             run.pipeline["steps"].append({"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"})
             run.step = len(run.pipeline["steps"]) - 1
-            self._wait(run, "It's in prod, and it has release steps to do by hand.")
+            self._wait(run, "It's in prod, and it has release steps to do by hand.", "gate")
             self.save(run)
             return
         self._landed(run)
@@ -303,7 +303,7 @@ class Landing:
         where = livecheck.folder(self.store, run.repo, run.key)
         check = livecheck.read_check(where)
         if check is None:
-            self._wait(run, "The live check lost its `check.json`, so workshop can't read the runs inside.")
+            self._wait(run, "The live check lost its `check.json`, so workshop can't read the runs inside.", "broken")
             self.save(run)
             return
         runs, spent = livecheck.inner(where).all(), self.live_spent(run)
@@ -335,7 +335,7 @@ class Landing:
         run.pipeline["steps"].append({"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"})
         run.step = len(run.pipeline["steps"]) - 1
         self._tidy(run)
-        self._wait(run, "The live check passed, and it has release steps to do by hand." if verdict == "PASS" else f"The live check ended as {verdict}.")
+        self._wait(run, "The live check passed, and it has release steps to do by hand." if verdict == "PASS" else f"The live check ended as {verdict}.", "gate")
         self.save(run)
 
     def _landed(self, run: Run) -> None:
@@ -609,9 +609,9 @@ class Landing:
             found = json.loads(asked.read_text(encoding="utf-8"))
             branch, title, body = (found[name].strip() for name in ("branch", "title", "body"))
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as bad:
-            raise Park(f"{asked} needs branch, title and body, each as text, so no PR was opened.") from bad
+            raise Park(f"{asked} needs branch, title and body, each as text, so no PR was opened.", "report") from bad
         if not branch or not title or branch.removeprefix("refs/heads/") == run.base or branch.startswith("-") or ":" in branch:
-            raise Park(f"{asked} needs a title and a branch of the fix's own, not {run.base}, so no PR was opened.")
+            raise Park(f"{asked} needs a title and a branch of the fix's own, not {run.base}, so no PR was opened.", "report")
         work = Path(run.worktree)
         url = self.tools.find_pr(work, branch) or self.tools.create_pr(work, branch, run.base, title, body)
         text = report.read_text(encoding="utf-8")

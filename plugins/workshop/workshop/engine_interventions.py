@@ -7,11 +7,12 @@ from typing import Any
 
 from . import answers, features, hidden, ticket_copy
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
+from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, gate_code, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
 from .publishers import PAGE, for_lead, forget_lead_links, name_of
+from .reason_codes import code_of
 from .review import proposed_places, verdicts
 from .shell import Unanswered, limited_by
 from .store import Run, run_fields
@@ -241,7 +242,8 @@ class Interventions:
             return self.advance(run)
         if step is not None and step["kind"] == "gate":  # back to the question, with its rounds renewed
             run.status, run.reason, run.blocked_at, run.stopped_at = "waiting", step.get("ask") or f"{step['report']} needs your approval.", 0.0, self.clock()
-            self.store.event(run, "waiting", reason=run.reason)  # a new wait on you, which stats times. No _wait, as you're here
+            run.stopped_by(gate_code(step))
+            self.store.event(run, "waiting", reason=run.reason, reason_code=gate_code(step))  # a new wait on you, which stats times. No _wait, as you're here
             self.save(run)
             return run
         if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step):
@@ -284,7 +286,7 @@ class Interventions:
                 self._check_secrets(run, step, told=run.reason)  # passing a step that stopped partway ends it too
                 self._check_rules(run, step, passing=True)
             except (Park, *STOPS) as stop:
-                self._park(run, str(stop))
+                self._park(run, str(stop), code_of(stop))
                 self.save(run)
                 return run
         if step["kind"] == "proof" or step["id"] == "qa" and (run.on_a_pr or run.base_tip) and not run.reviewing:  # by step, or a later one's pass would wave these
@@ -331,7 +333,7 @@ class Interventions:
                 self._check_passed(run, step["id"])  # or its failed fixes hold back the next one
                 self._route_reviews(run)
             except (Park, *STOPS) as stop:
-                self._park(run, str(stop))
+                self._park(run, str(stop), code_of(stop))
                 self.save(run)
                 return run
         else:
@@ -339,7 +341,7 @@ class Interventions:
                 try:
                     self._add_topics(run)
                 except Park as stop:
-                    self._park(run, str(stop))
+                    self._park(run, str(stop), code_of(stop))
                     self.save(run)
                     return run
             run.step, run.phase = run.step + 1, ""
@@ -480,7 +482,7 @@ class Interventions:
                 self._push_ci(run)
             except Park as stop:  # nothing around a go catches it, as advance does for a step
                 self._intervened(run, "approve", said="approve")
-                self._park(run, str(stop))
+                self._park(run, str(stop), code_of(stop))
                 self.save(run)
                 return run
             self._intervened(run, "approve", said="approve")
@@ -563,9 +565,9 @@ class Interventions:
             if rule := no_rule(run, step):
                 self._follow(run, step, rule, "REJECTED", "See the ticket.")
             else:
-                raise Park(f"Rejected at {step['id']}: {note}")
+                raise Park(f"Rejected at {step['id']}: {note}", "gate")
         except Park as stop:
-            self._park(run, str(stop), yours=True)
+            self._park(run, str(stop), code_of(stop), yours=True)
         self.save(run)
         return self.advance(run)
 
@@ -643,7 +645,8 @@ class Interventions:
             if run.command_pid:
                 self.tools.stop_command(run.command_pid)
             run.command_pid, run.queued_at, run.queued_prompt, run.blocked_at = 0, 0.0, "", 0.0
-            run.replan, run.your_turn, run.files_due, run.held = True, False, False, ""
+            run.replan, run.your_turn, run.files_due = True, False, False
+            run.hold_back("")
             run.end_hold()
             run.deadline_from, run.agent_seen, run.stalled = 0.0, "", False
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
@@ -762,7 +765,7 @@ class Interventions:
         except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
             run.phase = ""
         except STOPS as stop:
-            self._park(run, self._prompt_failed(run, step, stop))
+            self._park(run, self._prompt_failed(run, step, stop), code_of(stop))
         self.save(run)
         return self.advance(run)
 
@@ -784,7 +787,7 @@ class Interventions:
                 run.head_owed = seen
                 self._wait_for_github(run, limit)
             else:
-                self._park(run, str(stop))
+                self._park(run, str(stop), code_of(stop))
         self.save(run)
         return self.advance(run)
 
@@ -794,7 +797,7 @@ class Interventions:
         if seen := run.head_owed:  # the wait gave others time to push
             for sha in (head, self.tools.remote_tip(work, run.branch)):
                 if not self._workshops_update(run, sha, lambda found: found == seen):
-                    raise Park(f"The PR's head is {sha[:7]}, which wasn't there when you answered, so {MOVED}. Nothing was pushed. Look before going on.")
+                    raise Park(f"The PR's head is {sha[:7]}, which wasn't there when you answered, so {MOVED}. Nothing was pushed. Look before going on.", "changed")
         if run.phase != "pushed" and self.tools.unpushed(work, run.branch):
             self._push_ci(run, theirs=True)
         else:

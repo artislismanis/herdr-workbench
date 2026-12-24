@@ -12,6 +12,7 @@ from typing import Any, Callable, Iterator
 
 from .events import check
 from .pipeline import moves_branch, read_together
+from .reason_codes import ON_HOLD, UNKNOWN, checked, listed
 from .review import read_agent_file
 from .shell import ToolError
 
@@ -46,6 +47,8 @@ class Run:
     reason: str = ""
     held: str = ""  # why the throttle is keeping the next step back
     hold_reason: str = ""  # why `workshop hold` keeps the tick off this run
+    reason_code: str = ""  # one word for why it's stopped or held, else empty: docs/reference/run-files.md
+    code_before_hold: str = ""  # the code `workshop hold` set aside, which `hold off` gives back
     cleared: bool = False  # `workshop drop` took this finished talk off `status`, and its files stay
     merge_after: str = ""  # an order you set: its PR merges only once this is true
     worktree: str = ""
@@ -247,6 +250,7 @@ class Run:
 
     def __post_init__(self) -> None:
         self.fill_outcome()
+        self.settle_code()
 
     def fill_outcome(self) -> None:
         """An ended run with no outcome gets it from the older fields, as it loads and as it's saved."""
@@ -277,6 +281,32 @@ class Run:
             raise ValueError(f"{landed} ends no run like {self.repo}/{self.key}")
         self.outcome_text = self.outcome and (text or said)
         return {"outcome": self.outcome} if self.outcome else {}
+
+    def settle_code(self) -> None:
+        """As it loads and as it's saved, a stopped run has a code from the list, and one that goes on with no hold has none."""
+        code = self.reason_code if listed(self.reason_code) else ""
+        if self.status in ("parked", "waiting"):
+            code = code or UNKNOWN
+        elif not (self.held if self.status == "running" else self.hold_reason) and not self.on_hold:
+            code = ""
+        self.reason_code = code
+        if code != ON_HOLD:
+            self.code_before_hold = ""
+
+    def stopped_by(self, code: str) -> None:
+        """The code of a new stop. Under `workshop hold` it's kept for when the hold ends."""
+        if self.hold_reason:
+            self.reason_code, self.code_before_hold = ON_HOLD, checked(code)
+        else:
+            self.reason_code, self.code_before_hold = checked(code), ""
+
+    def hold_back(self, held: str, code: str = "") -> None:
+        """The one way a limit or a plan clash holds a run that goes on by itself. Empty ends the hold."""
+        if held:
+            self.reason_code = checked(code)
+        elif self.status == "running":  # a stop's own code outlasts the end of a wait
+            self.reason_code = ""
+        self.held = held
 
     def reopen(self) -> None:
         """An ended run is set going again."""
@@ -576,6 +606,7 @@ class Store:
             check_format(json.loads(path.read_text(encoding="utf-8")), path)
         run.folder = str(path.with_suffix(""))
         run.fill_outcome()
+        run.settle_code()
         write_json(path, {"format": FORMAT} | asdict(run))
         if (run.landed or run.merged_by) and (known := self.read(LABELS)).pop(f"{run.repo}/{run.key}", None):
             self.write(LABELS, known)

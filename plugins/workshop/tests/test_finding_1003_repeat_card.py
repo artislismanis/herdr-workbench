@@ -24,7 +24,7 @@ class RepeatStopCard(Case):
 
     def test_a_report_with_its_own_card_still_says_it_was_retried(self):
         run = lead.look_stopped(self.engine, self.park_gone(self.start()), {})
-        self.engine._park(run, "Agent ws-a-de-1 has gone, so tasks didn't finish.")
+        self.engine._park(run, "Agent ws-a-de-1 has gone, so tasks didn't finish.", "broken")
         (self.engine.store.files(run) / "tasks.md").write_text(CARD, encoding="utf-8")
         card = stopcards.cards(self.engine, run)[0]
         self.assertIn(lead.AGAIN.format(step="tasks"), " ".join(card.context))

@@ -12,6 +12,7 @@ from .engine import CHANGED, REFUSED, REVIEW_CALL, STOPS, Engine
 from .learn import add_decision
 from .pipeline import workflow_files, workflow_source
 from .engine_base import MOVED, RETRY_AFTER, RULED, UNMERGED
+from .reason_codes import UNKNOWN
 from .review import finding_blocks, findings
 from .shell import ToolError
 from .store import Run, write_json
@@ -179,10 +180,10 @@ def still(engine: Engine, run: Run, seen: dict[str, Any]) -> bool:
 
 
 def set_aside(engine: Engine, run: Run) -> bool:
-    """Whether a decision about this stop waits for you: a hold, or an open question that names the run."""
+    """Whether this stop waits for you: one that gave no reason code, a hold, or an open question that names the run."""
     from .features.asks import held_up  # here, as asks.py imports files that import this one
 
-    return bool(run.hold_reason) or f"{run.repo}/{run.key}" in held_up(engine.store)
+    return run.reason_code == UNKNOWN or bool(run.hold_reason) or f"{run.repo}/{run.key}" in held_up(engine.store)
 
 
 def spent_today(engine: Engine, step: str = "lead") -> float:

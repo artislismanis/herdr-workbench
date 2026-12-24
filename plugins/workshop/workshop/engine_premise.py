@@ -128,7 +128,7 @@ class Premise:
         run.phase = ""
         if not run.reviewing:
             self._let_go_of_step(run)
-        raise Park(f"{key}'s fixes failed twice on one premise, and its diagnostic didn't support a different one. See {report}.")
+        raise Park(f"{key}'s fixes failed twice on one premise, and its diagnostic didn't support a different one. See {report}.", "rounds")
 
     def _record_attempt(self, run: Run, step: dict[str, Any]) -> None:
         """A finished fix, which counts as failed until the check that sent it passes."""

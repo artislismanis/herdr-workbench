@@ -254,8 +254,8 @@ class Ends(unittest.TestCase):
             made({}).conclude("paused")
 
 
-def marks(tree):
-    """Each write to a field that marks an end, outside the methods of `Run`: the function, the field and the value where it's written out."""
+def writes(tree):
+    """Each write to a field, outside the methods of `Run`: the function, the field and the value where it's written out."""
     owner = {id(n): f.name for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) for n in ast.walk(f)}
     own = {id(n) for c in ast.walk(tree) if isinstance(c, ast.ClassDef) and c.name == "Run" for n in ast.walk(c)}
     for node in ast.walk(tree):
@@ -269,8 +269,13 @@ def marks(tree):
             pairs = [(k.arg, k.value) for k in node.keywords] + ([(ast.literal_eval(node.args[1]), node.args[2])] if node.func.id == "setattr" and isinstance(node.args[1], ast.Constant) else [])
         for name, value in pairs:
             said = value.value if isinstance(value, ast.Constant) else "?"
-            if id(node) not in own and (name in ("landed", "replied", "posted", *NEW) or name == "status" and said in ("done", "?")):
+            if id(node) not in own:
                 yield owner.get(id(node), ""), name, said
+
+
+def marks(tree):
+    """Each write to a field that marks an end."""
+    return (one for one in writes(tree) if one[1] in ("landed", "replied", "posted", *NEW) or one[1] == "status" and one[2] in ("done", "?"))
 
 
 class OneSetter(unittest.TestCase):

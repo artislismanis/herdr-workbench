@@ -622,7 +622,7 @@ class MergeListed(unittest.TestCase):
         self.engine.answer.assert_not_called()
         self.assertEqual([c.args[0] for c in self.engine.tools.approve.call_args_list], [self.ONE])
         self.assertEqual([c.args[0] for c in self.engine.tools.merge.call_args_list], [self.ONE])
-        self.engine.ask_again.assert_called_once_with(self.run_, brief)
+        self.engine.ask_again.assert_called_once_with(self.run_, brief, "question")
         _, cards, problems = parse(brief, words=False)
         self.assertEqual((len(cards), problems, cards[0].picked()), (1, [], 1))
         self.assertIn("#2 changed since you approved it, now at def5678", " ".join(cards[0].why_now))

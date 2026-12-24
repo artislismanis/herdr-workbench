@@ -30,6 +30,7 @@ RESOLV = Path("/etc/resolv.conf")
 
 
 class ToolError(RuntimeError):
+    reason_code = "broken"  # of a run it stops: reason_codes.py
     out = ""  # what the command printed before it failed
 
 
@@ -66,6 +67,8 @@ class Offline(ToolError):
 
 class Limited(Offline):
     """GitHub's hourly limit is used up, which passes. `until` is the latest it can last, or 0 where that isn't known."""
+
+    reason_code = "github"
 
     until = 0.0
     posted = False  # a thread's reply went out before its resolve met the limit

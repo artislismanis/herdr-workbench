@@ -281,16 +281,16 @@ class LeadOnStops(Lead):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
         run = lead.look_stopped(self.engine, self.parked(), {})
         for reason in ("tasks ran past its time limit.", "tasks ran past its time limit again."):
-            self.engine._park(run, reason)
+            self.engine._park(run, reason, "broken")
             run = lead.look_stopped(self.engine, run, {})
         self.assertEqual((len(self.calls), run.status), (2, "parked"))
 
     def card_of_a_repeat_stop(self, first, second, report=""):
         self.reply = {"retry": True, "note": "", "why": "Gone."}
         run = self.parked()
-        self.engine._park(run, first)
+        self.engine._park(run, first, "broken")
         run = lead.look_stopped(self.engine, run, {})
-        self.engine._park(run, second)
+        self.engine._park(run, second, "broken")
         (self.engine.store.files(run) / "tasks.md").write_text(report, encoding="utf-8")
         return [" ".join(card.context) for card in stopcards.cards(self.engine, run)]
 
@@ -323,7 +323,7 @@ class LeadOnStops(Lead):
         first, second = (lead.consult_stopped(self.engine, run, {}) for _ in range(2))
         self.assertTrue(lead.still(self.engine, run, first["seen"]))
         run = lead.settle_stopped(self.engine, run, first)
-        self.engine._park(run, reason)
+        self.engine._park(run, reason, "broken")
         self.assertFalse(lead.still(self.engine, run, second["seen"]))
 
     def test_a_record_with_a_bare_step_gives_no_extra_retry(self):
@@ -339,7 +339,7 @@ class LeadOnStops(Lead):
     def test_the_same_words_at_a_new_stop_hide_the_old_reading(self):
         self.reply = {"retry": False, "note": "", "why": "The same test fails each time."}
         run = lead.look_stopped(self.engine, self.parked(), {})
-        self.engine._park(run, run.reason)
+        self.engine._park(run, run.reason, "broken")
         self.assertEqual(lead.suggestion(self.engine, run), "")
         lead.look_stopped(self.engine, run, {})
         self.assertEqual(len(self.calls), 1)
