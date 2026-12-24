@@ -371,7 +371,7 @@ def resume(engine: Engine, run: Run) -> Run:
     write(files, seen_of(files) | {"resumed": [*seen_of(files).get("resumed", []), at]})
     engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
     try:
-        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False)
+        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False, attempt=False)
     except STOPS as failed:  # one run's resume never stops the tick for the rest
         engine.store.event(run, "check_failed", reason=f"lead resume: {failed}")
         return engine.store.load(run.repo, run.key)

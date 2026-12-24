@@ -145,6 +145,8 @@ class Run:
     cell: str = ""  # the profile cell it was sized into, for telemetry tags
     tag_cell: str = ""  # on a run from a PR, the size and risk of its ticket. Only its telemetry tags read it
     rounds: int = 0  # times the work went back, which a person stepping in does not clear
+    ladder: list[str] = field(default_factory=list)  # the rungs a build climbs as it comes back: features/ladder.md
+    rungs: dict[str, dict[str, Any]] = field(default_factory=dict)  # by build step id, where it is on that ladder: features/ladder.py
     cell_usd: float = 0.0  # the budget its profile cell gives it, where the repo and config set none
     wants_review: bool = False  # a delivery whose cell asks for an independent review
     reviewed_by: str = ""  # the key of that review run, once it has started, so a delivery gets one

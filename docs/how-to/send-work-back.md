@@ -41,6 +41,8 @@ A stopped run always has a way out: `a` or `d` on the board, or from the termina
 
 At a budget stop (see Cost) the step has finished, so `pass` takes its result and the run carries on as the step's verdict says: a review that asked for changes still goes back. `retry`, or a plain comment, runs the step again with your note. Either buys the run another `max_usd`, and so does answering with `workshop answer`.
 
+One budget stop comes before a build starts: a step up its [effort ladder](../../plugins/workshop/workshop/features/ladder.md#the-budget) did not fit. There `pass` and `retry` both start the build on that rung.
+
 Terminal actions happen at once. Comments made on the ticket itself are read on the next `tick` or `workshop refresh`, because nothing tells workshop about them sooner. Everything leaves a comment, so the ticket holds the full history. Guidance from a person gives the step a fresh set of review rounds, and every step can read it. `/ai` follows `comment_prefix`. Only your own unedited comment counts, and gates still need `approve` or `reject` from the terminal.
 
 ## A ticket that keeps failing

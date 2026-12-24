@@ -43,7 +43,8 @@ def _kept_verdict(step: dict[str, Any]) -> str:
 
 
 def _armed(run: Run, step: dict[str, Any]) -> dict[str, Any]:
-    """The step on the model its run drew for it, where that is the trial one."""
+    """The step on the rung of the effort ladder its run has climbed to, or on the model its run drew for it, where that is the trial one."""
+    step = step | {key: value for key, value in run.rungs.get(step.get("id", ""), {}).items() if key in ("model", "effort")}
     drawn = run.arms.get(step.get("id", ""), {})
     return step | {"model": drawn["model"]} if drawn.get("arm") == "trial" else step
 
@@ -844,10 +845,10 @@ class Steps:
     def _replaces(self, run: Run, step: dict[str, Any], status: str) -> bool:
         """Whether the run's own agent, though not gone, gives way to a new one."""
         # A token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is.
-        return run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
+        return bool(run.rungs.get(step["id"], {}).get("stale")) or run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
-        from .features import note as guidance  # here, as `workshop update` loads no feature file
+        from .features import ladder, note as guidance  # here, as `workshop update` loads no feature file
 
         work = Path(run.worktree)
         # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
@@ -861,6 +862,9 @@ class Steps:
                 self._guard_pane(run, run.pane)
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
+        if ladder.stops(self, run, step):
+            return
+        climbed = run.rungs.get(step["id"], {}).get("stale")  # a new rung needs a new agent, where the step keeps one
         wanted = self._criteria(run) if step["id"] == app_evidence.STEP else []
         if step["id"] == app_evidence.STEP:
             if not wanted:  # before an agent is paid for, as nothing checked mustn't pass
@@ -905,7 +909,7 @@ class Steps:
                 self._pane_kept(run)
                 self._start_agent(run, agent, run.pane, step)
             elif self._replaces(run, step, status):
-                if run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
+                if climbed or run.agent_kind != self.tools.kind(bool(step.get("read_only"))):
                     self._guard_pane(run, run.pane)  # a blocked pane at the trust prompt is replaced as it is
                 self._replace_agent(run, agent, step)
             elif hidden.in_pipeline(run.pipeline):
@@ -945,7 +949,7 @@ class Steps:
             run.brief_changed = bool(step.get("fresh") and len(own) > 1)  # where the run's own agent has more steps to take, such as fixes sent back to it, a fresh reviewer doesn't use the line up
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         told = self._told_tests(run) if run.sent_back and not step.get("read_only") and _sorts_findings(sender) else ""
-        if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
+        if last and (step.get("fresh") or climbed) and not step.get("read_only"):  # a new agent remembers nothing of the round before
             told += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
         if step["id"] == hidden.STEP:
             told += self._writer_notes(run)
@@ -1012,6 +1016,7 @@ class Steps:
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
         guidance.got(run, step, text)
+        ladder.prompted(self, run, step)
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running", usage=self.throttle.snapshot())
 

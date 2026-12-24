@@ -5,14 +5,16 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .pipeline import RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, raw, validate
+from .pipeline import EFFORTS, RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, raw, validate
 
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
 ANALYSIS = SHIPPED.parent / "profiles-analysis.toml"  # by size alone, as a report changes no code
-CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd", "independent_review"}
+CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd", "independent_review", "ladder"}
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # a ticket never rated
+MODELS = ("haiku", "sonnet", "opus", "fable")  # from the smallest to the largest
+MODEL = re.compile(rf"(?:claude-)?({'|'.join(MODELS)})(?:-[\d-]+)?(?:\[1m\])?")
 FLOOR = "profile-floor:"  # a line of a ticket's description
 FENCE = re.compile(r"`{3,}|~{3,}|\{(code|noformat)\b[^}]*\}")  # opens or closes a code block, in Markdown or Jira's markup
 
@@ -70,6 +72,12 @@ def floor_in(text: str) -> str:
     return floor
 
 
+def model_rank(model: str) -> int | None:
+    """Where a model's alias or full id sits in MODELS, or None for a name that says no family."""
+    found = MODEL.fullmatch(model)
+    return MODELS.index(found[1]) if found else None
+
+
 def check(name: str, cell: Any) -> None:
     """What's wrong with a cell's own settings, raised as a pipeline error. What its steps get wrong is found when it's built."""
     where = f"profiles.{name}"
@@ -84,6 +92,14 @@ def check(name: str, cell: Any) -> None:
         raise PipelineError(f"{where}: max_usd is a number, 0 or more")
     if "independent_review" in cell and not isinstance(cell["independent_review"], bool):
         raise PipelineError(f"{where}: independent_review is true or false")
+    if "ladder" in cell:
+        ladder = cell["ladder"]
+        shape = f"{where}: ladder is a list such as [\"medium\", \"high\", \"opus\"]: efforts from {', '.join(EFFORTS)}, then models from {', '.join(MODELS)}"
+        if not (isinstance(ladder, list) and ladder and all(isinstance(word, str) and (word in EFFORTS or model_rank(word) is not None) for word in ladder)):
+            raise PipelineError(shape)
+        places = [(0, EFFORTS.index(word)) if word in EFFORTS else (1, model_rank(word)) for word in ladder]
+        if any(higher <= lower for lower, higher in zip(places, places[1:])):
+            raise PipelineError(f"{shape}. Each entry is higher than the one before it")
     if "drop" in cell and not (isinstance(cell["drop"], list) and all(isinstance(i, str) for i in cell["drop"])):
         raise PipelineError(f"{where}: drop is a list of step ids")
     if "insert" in cell and not (isinstance(cell["insert"], dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in cell["insert"].items())):
