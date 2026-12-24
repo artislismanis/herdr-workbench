@@ -28,7 +28,7 @@ The hash leaves these out:
 
 Each row holds one hash and its cell, with its first day. Cost and time are an average for each run.
 
-The pass rate is rounds that passed over rounds with a verdict. That matches [the rows by arm](trial.md#read-the-result). Gates, commands, CI, proof and Copilot run no agent, so their verdicts do not count.
+The pass rate is rounds that passed over rounds with a verdict. That matches [the rows by arm](trial.md#read-the-result). The rate leaves out gates, commands, CI, proof and Copilot. None of them runs an agent.
 
 A shadow verdict counts for the hash of its own run. You changed work it had passed: that is a false approval. Where it asked you and you changed nothing, the row counts a missed saving.
 
