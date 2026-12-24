@@ -832,7 +832,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (24, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (26, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/data/.herdr/worktrees/herdr-workshop/workshop-329", "/home/runner/work/herdr-workshop/herdr-workshop", "/home/data/herdr-workshop"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -889,7 +889,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (24, 24))
+        self.assertEqual((len(canaries), len(set(canaries))), (26, 26))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
