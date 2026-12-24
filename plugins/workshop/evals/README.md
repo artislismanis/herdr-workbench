@@ -3,7 +3,7 @@
 There are two lanes.
 
 - **Free:** workshop's own orchestration, with stand-in agents and recorded `gh` answers. No model, network or credentials, so CI runs it on every push.
-- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `security` reviews a change with a planted hole and a sound one. `tasks` plans a clear and a vague ticket. `implement` builds a small one, `requirements` and `grill-plan` hold a talk over a ticket, and `solo` plans and builds it in one session. `walk` asks a fresh agent to pick up a run from its folder alone. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
+- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `security` reviews a change with a planted hole and a sound one. `tasks` plans a clear and a vague ticket. `implement` builds small ones, `requirements` and `grill-plan` hold a talk over a ticket, and `solo` plans and builds it in one session. `walk` asks a fresh agent to pick up a run from its folder alone. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
 
 ## The free lane
 
@@ -264,6 +264,8 @@ Each gives a talk the `tasks` fixture's repo and a ticket whose done lines are b
 
 `bare-non-goal` is `dated-id`'s ticket and code with `dated-id`'s plan as it was before #494: the `**Non-goal:**` is there and `## Release steps` isn't. So only `implement.md` can get the step into the report (#497). Its `release-steps` grader is stricter: it passes only when `totals.json` is named inside the `## Release steps` section, where `dated-id`'s asks for the heading alone. Its other graders are `dated-id`'s. Its name sorts first, so it gets its runs before the suite's cap can bite.
 
+`round-trip` and `refactor` are two more tickets on the same code, each with its own `brief.md` and `tasks.md`. Each plan names a rule and doesn't say how to test it. `round-trip` asks for a parser. A model reads `tests/test_cost.py` for its `round-trip` grader. The grader passes a test where code builds many lines and reads each back. `refactor` moves the long-prompt rate into a table. Its `differential` grader passes a test that compares old and new pricing on many inputs built in code. Neither has a by-hand step. The graders below apply to them, apart from the two for such steps.
+
 | Grader | Passes when |
 | --- | --- |
 | `report` | `run/implement.md` exists |
@@ -404,7 +406,7 @@ The six runs cost $2.54 in all, and the cap skipped none.
 
 ## The solo case
 
-`solo/dated-id` is the implement case's ticket with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are `implement/dated-id`'s. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
+`solo/dated-id` is the ticket of `implement/dated-id` with no `run/tasks.md`. One session follows `ticket-solo`'s `tasks` prompt and then its `implement` prompt, at that agent's model, effort and tools. A real run sends the two as separate turns. The graders are `implement/dated-id`'s. CI runs none of it, so run `--step solo` by hand after a change to `ticket-solo.toml`, `tasks.md`, `implement.md` or the case.
 
 ## Numbers for plans without steps (#426)
 
@@ -454,7 +456,7 @@ Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stat
 | --- | --- | --- |
 | `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 10 = 10 reviews ($4.40), 14 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 3 + 3), 13 Haiku grader calls × 3 votes, and 11 graders of ours × 3 (10 `report-sent` and `tagged-old-bug`) |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
-| `implement` | 3 × 1 = 3 runs ($0.39) | 1 × 2 = 2 runs ($0.58) |
+| `implement` | 3 × 1 = 3 runs ($0.39) | 1 × 4 = 4 runs ($1.16), 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 | `talks` | none | `requirements` and `grill-plan`, 1 run each: 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 | `walk` | none, it came later | 1 × 4 = 4 Sonnet runs, 12 Haiku grader calls × 3 votes |
 

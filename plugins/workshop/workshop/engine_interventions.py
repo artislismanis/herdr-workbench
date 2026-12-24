@@ -138,6 +138,7 @@ class Interventions:
         self._retire_agent(old)  # first, as it asks herdr, which may not answer
         self._let_go_of_step(old, keep=False)
         self._take_out_hidden(old)  # before the folder holding its copies moves
+        self._end_attempt(old)
         files = self.store.files(run)
         self._ask_file(run).unlink(missing_ok=True)
         self._leave_edit(old)
@@ -147,6 +148,10 @@ class Interventions:
             for suffix in (".exit", ".preflight"):
                 report.with_suffix(suffix).unlink(missing_ok=True)
         hidden.set_aside(files / hidden.FOLDER)
+
+    def _end_attempt(self, run: Run) -> None:
+        for name, module in features.having("attempt_ended").items():
+            self._feature_hook(run, name, "attempt_ended", partial(module.attempt_ended, self, run))
 
     def _retire_agent(self, run: Run, always: bool = False) -> None:
         """Closes the run's own agent where it's mid-turn, or `always`, so it can't write into the next attempt. The next prompt starts a new one."""
@@ -364,6 +369,7 @@ class Interventions:
         run.queued_at, run.queued_prompt = 0.0, ""
         self._end_github_wait(run)
         self._rearm(run)
+        self._end_attempt(run)
         if person:
             self._intervened(run, "drop")
         try:

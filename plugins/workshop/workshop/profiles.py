@@ -10,7 +10,7 @@ from .pipeline import EFFORTS, RISKS, SHIPPED, SIZES, PipelineError, blocks, exp
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
 ANALYSIS = SHIPPED.parent / "profiles-analysis.toml"  # by size alone, as a report changes no code
-CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd", "independent_review", "ladder"}
+CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd", "independent_review", "ladder", "reviewers", "reviewer_models"}
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # a ticket never rated
 MODELS = ("haiku", "sonnet", "opus", "fable")  # from the smallest to the largest
@@ -100,6 +100,11 @@ def check(name: str, cell: Any) -> None:
         places = [(0, EFFORTS.index(word)) if word in EFFORTS else (1, model_rank(word)) for word in ladder]
         if any(higher <= lower for lower, higher in zip(places, places[1:])):
             raise PipelineError(f"{shape}. Each entry is higher than the one before it")
+    count, models = cell.get("reviewers", 1), cell.get("reviewer_models", [])
+    if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 3:
+        raise PipelineError(f"{where}: reviewers is a whole number from 1 to 3")
+    if not (isinstance(models, list) and len(models) == count - 1 and all(isinstance(m, str) and m for m in models)):
+        raise PipelineError(f"{where}: reviewer_models names a model for each reviewer after the first, so {count - 1} here")
     if "drop" in cell and not (isinstance(cell["drop"], list) and all(isinstance(i, str) for i in cell["drop"])):
         raise PipelineError(f"{where}: drop is a list of step ids")
     if "insert" in cell and not (isinstance(cell["insert"], dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in cell["insert"].items())):
@@ -142,6 +147,9 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
             for rule in step.get("then", {}).values():
                 if rule.get("goto") == "implement" and step["kind"] != "copilot":
                     rule["max"] = cell["rounds"]
+    for step in pipeline["steps"]:
+        if step["id"] == "ai-review" and cell.get("reviewer_models"):
+            step["panel"] = cell["reviewer_models"]  # features/panel.md
     return pipeline
 
 

@@ -72,6 +72,7 @@ class Run:
     loops: dict[str, int] = field(default_factory=dict)
     arms: dict[str, dict[str, Any]] = field(default_factory=dict)  # by step id, the arm, model and share of its trial
     model_refused: dict[str, str] = field(default_factory=dict)  # by step id, Claude Code's words where it can't use the trial model
+    panel: dict[str, Any] = field(default_factory=dict)  # the extra reviewers of a high-risk change: features/panel.md
     off_trial: dict[str, int] = field(default_factory=dict)  # by step id, the rounds on the trial prompt before the run left for good
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md

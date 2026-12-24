@@ -27,6 +27,12 @@ The standards this change is judged by are in `{standards}`: read them before yo
 
 The task list is in `{run}/tasks.md`. {commits}
 
+An `**Invariant:**` in the task list may name its kind: round trip, same result when run twice, a rule that always holds, or old and new code agree. Write a property test for each such named rule. An `**Invariant:**` with no kind needs none. The test checks its rule on many generated inputs, not a few picked by hand.
+
+Use the property library the repo already has, such as Hypothesis, fast-check or proptest. Where it has none, generate the inputs from a fixed seed with the standard library. Add no dependency for this.
+
+The rule of a refactor is that old and new code agree. Its property test is a differential test, which runs both on the same generated inputs. Even out only the differences that don't matter before comparing the results. Keep a small copy of the old code in the test file, so the test needs no git. The copy is there on purpose, so no standard on copied logic applies to it.
+
 Where the code shows a better way than the task list's, take it, and say so under `## Departures`. A departure that changes the scope or what done looks like, or alters an `**Invariant:**`, is not yours to make: don't build it, and ask in `{run}/ask.md`.
 
 Write the PR description to `{run}/implement.md`: what changed and why, and what a person still needs to check. If something must be done by hand when this ships, such as a data refresh, list it under a `## Release steps` heading. Anything the ticket or task list says must be done by hand then is one, even when it's outside this repo and no code changes it. A `**Non-goal:**` rules out a code change, never a by-hand step. Put it under that heading, not only in what a person still needs to check. The task list may leave it out, so read the ticket in `{run}/brief.md` for one before you write the report, and list each one you find, with the file or place it names, even when the task list has no `## Release steps` and calls the code change for it a `**Non-goal:**`. A check that can only run once the PR has merged, such as reading the runs a config change starts, goes under a `## After merge` heading, as a command with the output it must give. An agent runs those checks after the merge. Leave each heading out when there's nothing.

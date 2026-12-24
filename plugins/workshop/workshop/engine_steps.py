@@ -877,7 +877,7 @@ class Steps:
         run.folder_ino = self.store.files(run).lstat().st_ino  # nowhere else, or a kept report could pass: features/second_check.md
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
             self._release_keys(run)  # first, so the rounds show what it freed
-            learn.gather(self.store, run, self.clock(), self._cleaner)
+            learn.gather(self.store, run, self.clock(), self._cleaner, self.tools.escape)
         notes, checked = _review_files(step)
         if run.on_a_pr or step.get("again") or _is_security(step):  # a later round writes over the notes, and a re-review starts from them
             self._keep_earlier(self.store.files(run) / notes)
@@ -1019,6 +1019,8 @@ class Steps:
         ladder.prompted(self, run, step)
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running", usage=self.throttle.snapshot())
+        for name, module in features.having("prompted").items():
+            self._feature_hook(run, name, "prompted", partial(module.prompted, self, run, step))
 
     def _clear_for_writer(self, run: Run) -> None:
         files = self.store.files(run)
@@ -1574,7 +1576,7 @@ class Steps:
         blocks_of = finding_blocks(text)
         reasons = self._ask_checker(run, step, new, blocks_of)
         run.loops[asked] = 1  # only now, so a tick killed during the call checks again
-        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]], "files": ledger.named(blocks_of[f["id"]])} for f in new if f["id"] in reasons]
+        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]], "files": ledger.named(blocks_of[f["id"]]), "text": blocks_of[f["id"]]} for f in new if f["id"] in reasons]
         self.store.event(run, "checked", step=step["id"], kept=[f["id"] for f in new if f["id"] not in reasons], dropped=[d["id"] for d in gone])
         return gone
 

@@ -125,12 +125,12 @@ def line(label: str, s: dict[str, Any]) -> str:
 
 
 def _since_claim(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A run's key is used again by --restart, sweeps and re-reviews, so the log holds older runs' spend too. A scorer's grade of it is left out, as that mustn't use up its budget."""
+    """A run's key is used again by --restart, sweeps and re-reviews, so the log holds older runs' spend too. A scorer's grade of it and the reviewer panel are left out, as neither may use up its budget."""
     rounds: list[dict[str, Any]] = []
     for e in events:
         if e["type"] == "claimed":
             rounds = []
-        elif e["type"] == "spent" and not e.get("scorer"):
+        elif e["type"] == "spent" and not (e.get("scorer") or e.get("panel")):
             rounds.append(e)
     return rounds
 

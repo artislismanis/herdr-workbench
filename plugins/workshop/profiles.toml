@@ -13,6 +13,8 @@
 #   max_usd   the budget of a delivery, or of a CI fix on a cell with a ladder. A repo's max_usd wins
 #   ladder    what a build or CI fix climbs as it comes back: workshop/features/ladder.md
 #   independent_review  true gives each drafted PR one fresh reviewer that reads the ticket and the diff alone, default false
+#   reviewers  how many read the change at ai-review's first round, 1 to 3, default 1. Nothing acts on what the extra ones find
+#   reviewer_models  a model for each reviewer after the first. features/panel.md
 
 [S-low]
 prepare = "none"
@@ -40,6 +42,8 @@ ladder = ["medium", "high"]
 independent_review = true
 step.implement = { model = "opus", effort = "medium" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
+reviewers = 3
+reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }
 
 [M-low]
@@ -66,6 +70,8 @@ independent_review = true
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "medium" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
+reviewers = 3
+reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }
 
 [L-low]
@@ -95,4 +101,6 @@ independent_review = true
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "high" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
+reviewers = 3
+reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }
