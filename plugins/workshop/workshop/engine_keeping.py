@@ -99,8 +99,8 @@ class Keeping:
         return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" and not r.offered for r in self.store.all())
 
     def writer_on(self, run: Run) -> bool:
-        """Whether a fix or a reply holds the checkout of this run's PR. Finished replies hold it until you send them, as the send commits."""
-        return any(r.repo == run.repo and r.pr == run.pr and r.key != run.key and not r.landed and (r.replying and not r.replied or r.fixing and r.status != "done") for r in self.store.all())
+        """Whether a fix or a reply holds the checkout of this run's PR. Finished replies with something to send hold it until you do, as the send commits."""
+        return any(r.repo == run.repo and r.pr == run.pr and r.key != run.key and not r.landed and (r.owes_replies or r.fixing and r.status != "done") for r in self.store.all())
 
     def _end_review(self, repo: str, pr: str, delivery: Run | None = None) -> None:
         """A run about to write ends the independent review in its checkout, and the tick starts it again on the head the writer leaves. One that changed a file stops for you instead."""
@@ -338,6 +338,9 @@ class Keeping:
             note = lambda name: "" if name in reran else f" (not rerun: {refused[name]})" if name in refused else " (not rerun)"
             left = [f"{'Failed' if c['state'] in FAILED_CHECKS else 'Still rerunning after a failure'}, though {run.base} doesn't require it{note(c['name'])}: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS or c["name"] in reran and unfinished([c])]
         run.left_red = {head: left} if left else {}
+        if verdict == "FAILED" and needed:
+            left = [f"Failed, though {run.base} doesn't require it: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS and c["name"] not in needed]
+            left += [f"Skipped, though {run.base} requires it: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] == "SKIPPED" and c["name"] in needed]
         report = self._report(run, step)
         self._keep_earlier(report)
         report.write_text("\n\n".join(part for part in (check_lines(checks), "\n".join(f"- {line}" for line in left), f"VERDICT: {verdict}") if part) + "\n", encoding="utf-8")

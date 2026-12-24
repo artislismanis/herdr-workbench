@@ -25,15 +25,46 @@ On a draft, workshop pushes the fixes before the run ends. It then checks that G
 
 `prefix+shift+u` in the workspace shows every reply, and each fix still to push. One go pushes those fixes, committing anything left over first. Then it posts the replies, each marked with your `comment_prefix`. Before any push, workshop notes who has approved the PR. It tells you if the push cost an approval.
 
+A reply run can end with nothing to send. It then needs no go from you, holds no merge and lets the next reply start. That takes all of these:
+
+- The list of replies of the run, `replies.json`, is there and empty.
+- Git counts no commit left to push.
+- Workshop kept no fix back for your go.
+- The run drafted no new PR description.
+- No [independent review](../reference/workflow.md#the-path-of-a-ticket) started the run. Its findings are never on the PR, so you have to settle them.
+
+Workshop records whether a run ended with a reply or new PR description. If so, the run waits for your go. Emptying `replies.json` or deleting `pr-body.md` later changes nothing.
+
+Workshop opens `replies.json` and `pr-body.md` only if each is a plain file of 1 MB at most. A link, a pipe or a bigger file holds the merge and the next reply. Delete it, then ask the agent to write it again.
+
+Before a merge, workshop also checks the checkout of each unsent reply run on the PR. A commit or edit there holds the merge, even with nothing else to send.
+
 ## Fixing CI on your PR
 
-`a` on your own PR when its checks fail, in the Review tab or on the Delivery row of a draft workshop made, or `workshop fix-ci <url>`, sets an agent on it. CI comes before comments, as a fix can change what they're about. Workshop lists the failing checks for the agent, which reads their logs and finds each cause. A fault in the code it fixes, and the repo's `qa` command runs before anything is pushed. A flaky GitHub Actions or Azure Pipelines check workshop reruns on the agent's word, once the other checks have finished, and a flaky check of another CI the agent reruns with that CI's tool. Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do. Workshop then pushes the fix and watches the checks until they pass, going back to the agent up to twice more. A fix that adds a skip, xfail, retry or sleep to an existing test goes back before `qa` runs or anything is pushed, and `workshop pass` at `qa` lets those lines through. One that changes check config, as listed under `Changes checks`, waits for your go before the push, even on a draft.
+`a` on your own PR when its checks fail, in the Review tab or on the Delivery row of a draft workshop made, or `workshop fix-ci <url>`, sets an agent on it. CI comes before comments, as a fix can change what they're about. Workshop lists the failing checks for the agent, which reads their logs and finds each cause. A fault in the code it fixes, and the repo's `qa` command runs before anything is pushed. A flaky GitHub Actions or Azure Pipelines check workshop reruns on the agent's word, once the other checks have finished, and a flaky check of another CI the agent reruns with that CI's tool. Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do. Workshop then pushes the fix and watches the checks until they pass, going back to the agent up to twice more. A fix that adds a skip, xfail, retry or sleep to an existing test goes back before `qa` runs or anything is pushed, and `workshop pass` at `qa` lets those lines through. One that changes check config, as listed under `Changes checks`, waits for your go before the push, even on a draft. Where the agent finds no safe fix, [the run stops for you](#when-a-ci-fix-stops-for-you) with no push.
 
 While the PR is a draft only you see it, so the fix goes straight out. Once it's open to your team, the fix waits: the run says `decide`, `g` shows the fix in hunk beside the agent, and `a` pushes it or tells the agent what to change. Someone else pushing to the PR in the meantime stops the run before anything is pushed, rather than overwrite it. Workshop's own update of the branch doesn't: the fix merges it in and pushes, without asking again. Where git can't compare that update with a clean merge, the run stops. It says why and pushes nothing. A fix that passes ends `green`. Each tick then reads its PR, and the run shows `merged` or `closed` once the PR does.
 
 Workshop doesn't read the logs itself, so any CI works. To say how this repo's logs are read, such as with `az pipelines` or a skill of yours, put a `fix-ci.md` in a `prompts/` folder: see Your own pipelines and step files. A PR workshop delivered is fixed in its own checkout, and a PR whose branch is checked out in your repo stops until you switch that checkout away.
 
 A check you know to be flaky can have one rerun before anyone looks for a cause. List its name, exactly as `gh pr checks` shows it, in the repo's table, as `flaky_checks = ["e2e-nightly"]`. Where every failing check is listed, the `ci` step, in a ticket as here, waits for the other checks to finish, then reruns the failed jobs with `gh run rerun --failed`, once for each run, or retries each failed Azure Pipelines build with `az devops invoke`. A second failure goes on as usual, as does any other failing check beside them, or a rerun GitHub refuses. A ticket or a sweep has another rule for [checks the base doesn't require](../reference/pipelines.md#a-red-check-the-base-doesnt-require). Only GitHub Actions and Azure Pipelines checks can be rerun, and other checks still running at the time limit end the wait. A CI fix, started with `a`, `workshop fix-ci` or the watch, still opens with its agent.
+
+### When a CI fix stops for you
+
+The agent changes nothing and stops where any of these is true:
+
+- A secret, permission, quota, runner or service is wrong.
+- The cause is outside the branch, and a log proves it, such as the same check failing on the base.
+- The only fix weakens a check.
+- The fix changes auth, secrets or CI config that the branch doesn't already change. Where the branch already changes that CI config, the agent can fix it under the rule above.
+
+A ticket stops at `implement` in the same way when red CI sends it back. Workshop pushes nothing and posts nothing on the PR.
+
+The board has the report. It gives the failing job, the cause and what a fix needs. After a `retry`, the agent looks at CI again.
+
+In a ticket, the cases above don't apply to a check [the base doesn't require](../reference/pipelines.md#a-red-check-the-base-doesnt-require). The agent fixes it where code in the branch is the cause. Otherwise it leaves that failure and fixes the others.
+
+The cases do apply where that failure made a required check fail or skip. They also apply where leaving it would leave nothing to fix.
 
 ## Keeping a PR green
 
@@ -43,7 +74,7 @@ watch = true      # off by default
 watch_days = 7    # how long each PR is watched
 ```
 
-Each `tick` then looks at every draft or open PR that workshop delivered in the repo, until it merges or closes or `watch_days` are up. It needs the tick timer on: see Running it on a schedule. A tick reads every watched PR of a repo in one GitHub query, a PR the query misses is read on its own, and `workshop stats` counts the calls. A stacked PR, while its branch sits on another, is watched for CI and comments only: the restack handles its conflicts with the branch below, and one that conflicts gets no fix until it has moved.
+Each `tick` then looks at every draft or open PR that workshop delivered in the repo, until it merges or closes or `watch_days` are up. It needs the tick timer on: see Running it on a schedule. A tick takes the state, checks and clash of each PR from [the shared read](../../plugins/workshop/workshop/features/github_limit.md#one-read-of-the-open-prs-serves-focus-and-the-tick). It reads the comments of every watched PR of a repo in one GitHub query. `workshop stats` counts the calls of the watch but not the shared read. A stacked PR, while its branch sits on another, is watched for CI and comments only: the restack handles its conflicts with the branch below, and one that conflicts gets no fix until it has moved.
 
 - **Conflict.** `fix-conflict` merges the base into the branch, never rebasing. It resolves only what's mechanical, where both sides can stay as they are: separate additions, imports, lists, lock files regenerated by their tool, or a move on one side and an edit on the other. Where both sides changed the same behaviour, or one deleted what the other changed, it aborts the merge and stops at `fix`, with both sides quoted and a recommendation. Retry with your answer as the note. Nothing is pushed unless the base, as it was when the fix started, is merged in, so a fix you `pass` without a merge stops too.
 - **Failing CI.** `fix-ci`, as in Fixing CI on your PR. A conflict goes first, as CI may not run on a conflicted PR.

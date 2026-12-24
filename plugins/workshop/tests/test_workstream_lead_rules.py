@@ -48,7 +48,7 @@ class Settings(unittest.TestCase):
 
     def test_both_files_hold_every_rule_that_acts_or_writes(self):
         for deny in self.denies:
-            self.assertEqual({*acting_rules(("start",), BUILD_DRIVES), *DENY, *ISSUE_WRITES} - set(deny), set())
+            self.assertEqual({*acting_rules(("start", "wait"), BUILD_DRIVES), *DENY, *ISSUE_WRITES} - set(deny), set())
             wrapped = [f"{wrap.replace('*', 'x')}workshop {name}" for wrap in WORKSHOP_WRAPS for name in ("follow-up DE-1 f.md", "prepare DE-1", "reset-auto repo ci")]
             self.assertEqual([c for c in wrapped if not refused(deny, "Bash", c)], [])
 

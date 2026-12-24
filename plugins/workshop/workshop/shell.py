@@ -18,6 +18,8 @@ from urllib.parse import urlparse
 
 OFFLINE = re.compile(r"error connecting to|no such host|connection refused|TLS handshake timeout|dial tcp.*(i/o timeout|connection timed out)")  # before the request leaves, so a retry can't post twice
 RATE_LIMIT = re.compile(r"API rate limit (already )?exceeded")  # the hourly limit, not the secondary one
+# What GitHub or the network gets over by itself, once the request has left. A post may have landed, so `run` retries none of these.
+PASSING = re.compile(r"(?:Get|Post) \"https?:|HTTP 5\d\d|secondary rate limit|connection reset by peer|unexpected EOF|i/o timeout|Something went wrong while executing")
 UNCHANGED = re.compile(r"^gh: .*\bHTTP 304\b", re.MULTILINE)
 METER: Any = None  # holds calls and counts their points, set by features/github_limit.py
 CALLER = "command"  # who the points of the next call go to
@@ -28,7 +30,7 @@ RESOLV = Path("/etc/resolv.conf")
 
 
 class ToolError(RuntimeError):
-    pass
+    out = ""  # what the command printed before it failed
 
 
 TRUST = "a folder-trust prompt"
@@ -67,6 +69,11 @@ class Limited(Offline):
 
     until = 0.0
     posted = False  # a thread's reply went out before its resolve met the limit
+
+
+def passes(failed: BaseException) -> bool:
+    """Whether asking again later can get an answer."""
+    return isinstance(failed, Offline) or isinstance(failed, ToolError) and bool(PASSING.search(str(failed)))
 
 
 def limited_by(failed: BaseException | None) -> Limited | None:
@@ -221,11 +228,13 @@ def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env
             limited = Limited(said)
             limited.until = meter.used_up(argv) if meter else 0.0
             raise limited
-        raise (Offline if offline else Unchanged if argv[0] == "gh" and UNCHANGED.search(done.stderr) else ToolError)(said)
+        failed = (Offline if offline else Unchanged if argv[0] == "gh" and UNCHANGED.search(done.stderr) else ToolError)(said)
+        failed.out = done.stdout
+        raise failed
     if meter:
         meter.answered(argv, done.stdout)
     return done.stdout
 
 
-def run_json(*argv: str, cwd: Path | str | None = None) -> Any:
-    return json.loads(run(*argv, cwd=cwd))
+def run_json(*argv: str, cwd: Path | str | None = None, timeout: float | None = None) -> Any:
+    return json.loads(run(*argv, cwd=cwd, timeout=timeout))

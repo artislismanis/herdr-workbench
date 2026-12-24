@@ -18,7 +18,7 @@ from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
 from .engine_base import CANCELLED, CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, LANDED, LANDING, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, VERDICTS, end_go, listed_prs, merge_heads, unfinished
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
-from .shell import Offline, ToolError
+from .shell import Offline, ToolError, passes
 from .store import Run, Store, read_state
 from .tools import owner_repo, sets_checks
 from .without_me import allowed, alone, merge_check, merge_refusal, not_ready, review_hold, skips_review
@@ -383,6 +383,16 @@ def judge(engine: Engine, layers: Iterable[str], kind: str, why: str) -> None:
         engine.verdicts.setdefault(layer, {"kind": kind, "why": said})
 
 
+def worked_since(engine: Engine, run: Run) -> bool:
+    """Whether a reply run you haven't sent has a commit or edit in its checkout that never left."""
+    if not run.replying or run.replied or not run.worktree or not (work := Path(run.worktree)).is_dir():
+        return False
+    try:
+        return bool(engine.tools.changes(work) or engine.tools.unpushed(work, run.branch))
+    except STOPS:  # not known, which must not read as none
+        return True
+
+
 def local_hold(engine: Engine, cfg: dict[str, Any], url: str) -> tuple[str, str]:
     """The first conditions of hold(), which call nothing."""
     if not landing_on(cfg):
@@ -420,6 +430,8 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         unsent = other.left_unpushed or other.on_a_pr and other.with_you
         if not other.landed and (other.status != "done" or unsent) and not offers(engine, other, url, reviewed):
             return "held", f"{other.key} isn't finished with it"
+        if not other.landed and worked_since(engine, other):
+            return "held", f"{other.key} has a commit or edit in its checkout that isn't on the PR"
     if why := open_decision(engine, cfg, run, url, reviewed):
         return "held", why
     why, cells = merge_check(engine, cfg, name, url)
@@ -569,11 +581,11 @@ def ready_checks(engine: Engine, repo: str, url: str, head: str, before: list[di
 
 
 def required_by(engine: Engine, repo: str, url: str, branch: str) -> set[str] | None:
-    """The checks the branch requires, or None where they can't be read. A fault that passes, offline or a 5xx, raises Offline, so a saved merge is tried again."""
+    """The checks the branch requires, or None where they can't be read. A fault that passes raises Offline, so a saved merge is tried again."""
     try:
         return set(engine.tools.required_checks(url, branch))
     except STOPS as failed:
-        if isinstance(failed, Offline) or isinstance(failed, ToolError) and re.search(r"HTTP 5\d\d", str(failed)):
+        if passes(failed):
             raise Offline(str(failed)) from failed
         engine.store.note(repo, key_of(engine, url), "check_failed", reason=f"reading the checks {branch} requires for {url}: {failed}")
         return None

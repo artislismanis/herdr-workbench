@@ -32,7 +32,11 @@ The prompt that carries an answer gets that line too. The full text goes into `h
 
 A [second check](../../plugins/workshop/workshop/features/second_check.md) writes `second-check.md` in the folder of the run that built the change. The check has its own run folder, `<repo>--check-<key>`, with its checkout inside until it ends.
 
+On a high-risk ticket, `panel.json` lists what the [reviewer panel](../../plugins/workshop/workshop/features/panel.md) found, merged into one list. `reviewers` and `reviewer_models` in the cell set the panel up. Nothing acts on it. The panel costs about $2.25 a ticket, and the budget leaves that out.
+
 A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR description and `ticket` posts it as a ticket comment.
+
+An analysis run can hold `page/`, with an `index.html` and its files. It is the [page the Lead publishes](../../plugins/workshop/workshop/features/published.md) as an artifact, for a publisher with `lead = true`. A restart sets it aside as `page-<n>/`. `places.md` holds the places you confirmed. `links.json` holds the link each one has. For an artifact, the run waits until `workshop published` adds its link.
 
 `protected-edit.md` is a [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md) that waits for you. An applied one stays as `protected-edit-<n>.md`, and the last one not applied is `refused-edit.md`.
 

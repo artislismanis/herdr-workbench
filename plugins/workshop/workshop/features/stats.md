@@ -6,12 +6,17 @@ These features add their own lines:
 
 - [Minutes a slot stood free](slots.md)
 - [Clashes the file hold missed](plan_check.md)
+- [Lead cost per merged ticket](lead_cost.md), by week
 - [Denied calls](denied.md)
 - [Soft limit messages](soft_limit.md), by step
 - [Test minutes](test_minutes.md), by step
 - Rounds with and without a [design note](design_note.md)
+- [Effort ladder](ladder.md#what-stats-count), by rung
+- [Blocking findings by cause](odd_cases.md)
 
 `workshop stats --by-arm` splits each step on [trial](trial.md) by arm. It counts the bugs found after the review too.
+
+`workshop stats --by-version` compares runs by their [version](versions.md).
 
 `workshop stats --share` writes a file you can [carry to another machine](../../../../docs/reference/cost-and-trust.md). `--since <date>` leaves out tickets that finished before that day. It needs `--share`, which takes no `--json`. With either flag, a wrong word or date exits with 2 and writes nothing.
 
@@ -26,6 +31,8 @@ These features add their own lines:
 - Which sources can have automatic approval
 
 `workshop stats --by-arm --json` has one field, `arms`. It is a list of [the rows by arm](trial.md#read-the-result).
+
+`workshop stats --by-version --json` has one field, `versions`. It is a list of [the rows by version](versions.md#read-the-result).
 
 ### Tickets and runs
 
@@ -42,7 +49,7 @@ These features add their own lines:
 ### Send-backs and stops
 
 - `sent_back`: who sent work back, to a count.
-- `send_back_causes`: source (`self-review`, `ai-review` or `copilot`) to cause to count. `unset` counts send-backs with no cause.
+- `send_back_causes`: source (`self-review`, `ai-review` or `copilot`) to cause to count. `unset` counts send-backs with no cause. An `ai-review` send-back gives what its [findings are traced to](odd_cases.md#what-caused-a-finding): `plan`, `build`, `test`, `ticket`, `narrow format` or `unknown`.
 - `send_backs_per_merged`: each week with merges, to `merged`, `send_backs` and `per_ticket`. The name of a week is its Monday, as `YYYY-MM-DD` in UTC.
 - `security_rounds`: `before` and `after`, each with `runs`, `rounds` and `per_run`. `after` holds the runs where `security` reads before any work goes back. `rounds` counts the send-backs of `security` alone. `per_run` is null with no runs.
 - `stops`: the reason, such as `login`, to a count.
@@ -61,7 +68,10 @@ These features add their own lines:
 
 - `free_slots`: day to `empty`, in minutes, and `held`, a reason to its minutes ([free slots](slots.md)).
 - `denied`: a list of `kind`, `tool`, `step` and `calls`, most first ([denied calls](denied.md)).
+- `lead_cost_per_merged`: week to `merged`, `usd` and `per_ticket` ([lead cost](lead_cost.md)).
 - `clashes`: `total` and `wrong_list` ([plan check](plan_check.md)).
 - `design_note`: `with_note` and `without_note`, each `rounds` and `sent_back_again` ([design note](design_note.md)).
 - `soft_limit_by_step`: step to a count of [soft limit messages](soft_limit.md).
 - `test_minutes_by_step`: step to `minutes` and `calls` ([test minutes](test_minutes.md)).
+- `ladder_rungs`: rung to `taken`, `fixed` and `open` ([effort ladder](ladder.md)).
+- `finding_causes`: cause to a count of `blocking` findings, `unknown` included ([odd cases](odd_cases.md)).

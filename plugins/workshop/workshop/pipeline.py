@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from .review import section
 
+ID = r"[\w-]+"  # a session id that is safe in a file name
 KINDS = ("agent", "gate", "command", "proof", "draft_pr", "ci", "copilot")
 PUBLISH = ("pr", "ticket")
 EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume relies on refuses it
@@ -31,8 +32,10 @@ ACTING = {
     "workstream": (" on*", " off*", " open*"),
     "cause": " * *",
     "focus": " *--top*",  # `--top` sets the top item, wherever it stands. The rest reads
+    "lead": " *--fresh*",  # it closes the chat the Lead has open. The bare form goes to the tab
+    "wait": "*",  # one that a run agent ran would keep from a lead what it was told: features/lead_wait.md
 }
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "soft_minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial", "no_writes"}
+STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "soft_minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial", "no_writes", "panel"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -84,6 +87,10 @@ class PipelineError(ValueError):
 
 def config_path() -> Path:
     return Path(os.environ.get("WORKSHOP_CONFIG", "~/.config/workshop/config.toml")).expanduser()
+
+
+def config() -> dict[str, Any]:
+    return tomllib.loads(config_path().read_text(encoding="utf-8"))
 
 
 def state_root() -> Path:
@@ -379,6 +386,8 @@ def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[s
         raise PipelineError(f"{name}.{named[0]}: a step's id is its name in steps")
     if set_by := sorted(id for id, table in tables.items() if "own" in table):
         raise PipelineError(f"{name}.{set_by[0]}: `own` is set by workshop")
+    if set_by := sorted(id for id, table in tables.items() if "panel" in table):
+        raise PipelineError(f"{name}.{set_by[0]}: `panel` is set by a cell's reviewer_models")
     ours = blocks()
     steps = []
     for id in raw["steps"]:

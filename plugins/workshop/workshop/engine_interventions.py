@@ -11,6 +11,7 @@ from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLIN
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
+from .publishers import PAGE, for_lead, forget_lead_links, name_of
 from .review import proposed_places, verdicts
 from .shell import Unanswered, limited_by
 from .store import Run, run_fields
@@ -138,6 +139,7 @@ class Interventions:
         self._retire_agent(old)  # first, as it asks herdr, which may not answer
         self._let_go_of_step(old, keep=False)
         self._take_out_hidden(old)  # before the folder holding its copies moves
+        self._end_attempt(old)
         files = self.store.files(run)
         self._ask_file(run).unlink(missing_ok=True)
         self._leave_edit(old)
@@ -146,7 +148,13 @@ class Interventions:
             self._keep_earlier(report)
             for suffix in (".exit", ".preflight"):
                 report.with_suffix(suffix).unlink(missing_ok=True)
+        self._keep_earlier(files / PAGE)
+        forget_lead_links(files, self.publishers)
         hidden.set_aside(files / hidden.FOLDER)
+
+    def _end_attempt(self, run: Run) -> None:
+        for name, module in features.having("attempt_ended").items():
+            self._feature_hook(run, name, "attempt_ended", partial(module.attempt_ended, self, run))
 
     def _retire_agent(self, run: Run, always: bool = False) -> None:
         """Closes the run's own agent where it's mid-turn, or `always`, so it can't write into the next attempt. The next prompt starts a new one."""
@@ -173,7 +181,7 @@ class Interventions:
             run.pane = self.tools.split(run.pane, Path(run.worktree))
         return False
 
-    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None) -> Run:
+    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None, attempt: bool = True) -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the ticket in place of the note."""
         self._check(run, "retry")
         if run.check_of:
@@ -200,6 +208,10 @@ class Interventions:
         self._fresh_rounds(run)
         if note and person:
             self._new_guidance(run)
+        from .features import ladder  # here, as `workshop update` loads no feature file
+
+        if attempt and not (note and question):  # an answer to a question is no new attempt
+            ladder.retried(run)
         step = run.current
         if step is not None:
             run.passed.pop(step["id"], None)  # a retry is a deliberate request to look again
@@ -216,7 +228,7 @@ class Interventions:
             self.store.event(run, "waiting", reason=run.reason)  # a new wait on you, which stats times. No _wait, as you're here
             self.save(run)
             return run
-        if note and step is not None and step["kind"] == "agent":
+        if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step):
             return self.answer(run, note, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
         if agreed:
             return self.resume(run)
@@ -328,7 +340,7 @@ class Interventions:
     def _carry_on(self, run: Run, step: dict[str, Any], note: str) -> Run:
         """A pass at a budget stop. The step had finished, so its verdict still routes the run: skipping to the next step would lose that."""
         self._rearm(run)
-        self._post(run, f"Carrying on after {step['id']}. {spoken(note)}".strip())
+        self._post(run, f"Carrying on {'after' if run.phase else 'with'} {step['id']}. {spoken(note)}".strip())  # no phase: it has yet to start
         self.store.event(run, "budget", step=step["id"], passed=True, note=spoken(note))
         self._keep_guidance(run, note)
         run.status, run.reason, run.blocked_at = "running", "", 0.0
@@ -360,6 +372,7 @@ class Interventions:
         run.queued_at, run.queued_prompt = 0.0, ""
         self._end_github_wait(run)
         self._rearm(run)
+        self._end_attempt(run)
         if person:
             self._intervened(run, "drop")
         try:
@@ -459,9 +472,12 @@ class Interventions:
             text = (self.store.files(run) / "report.md").read_text(encoding="utf-8") if (self.store.files(run) / "report.md").exists() else ""
             chosen = [line.strip() for line in places.replace(";", "\n").splitlines() if line.strip()] if places.strip() else proposed_places(text)
             chosen = [] if [place.lower() for place in chosen] == ["none"] else chosen
-            if unknown := [place for place in chosen if place.partition(":")[0].strip() not in self.publishers]:
+            if unknown := [place for place in chosen if name_of(place) not in self.publishers]:
                 named = ", ".join(self.publishers) or "none"
                 raise KeyError(f"No publisher is set up for {'; '.join(unknown)}. The publishers are: {named}. Answer `{PLACES_ANSWER}` with places that start with one, or `{PLACES_ANSWER} none` for the ticket alone")
+            page = self.store.files(run) / PAGE / "index.html"
+            if (theirs := for_lead(chosen, self.publishers)) and not page.is_file():
+                raise KeyError(f"{'; '.join(theirs)} needs a page to publish, and {page} is missing. Send the report back with a note that asks for the page, or answer `{PLACES_ANSWER}` with other places")
             (self.store.files(run) / PLACES).write_text("".join(f"{place}\n" for place in chosen), encoding="utf-8")
             self.store.event(run, "placed", places=chosen, changed=bool(places.strip()))
         if "section" in step:
@@ -589,6 +605,9 @@ class Interventions:
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
         self._end_github_wait(run)
         run.sent_to(at)
+        from .features import ladder  # here, as `workshop update` loads no feature file
+
+        ladder.back(run, at, by)
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         if not go:  # features/note.md, "A note cut short can leave the run stopped"
             return run
@@ -598,6 +617,7 @@ class Interventions:
     def _set_aside(self, run: Run, at: int, *more: Path, keep: bool = True) -> None:
         """Renames what the steps from `at` on wrote, earlier rounds too, to `stale-<n>.<name>`, which no prompt's or engine's glob matches."""
         folder = self.store.files(run)
+        forget_lead_links(folder, self.publishers)
         nth = 1 + max((int(found[1]) for path in folder.glob("stale-*") if (found := re.match(r"stale-(\d+)\.", path.name))), default=0)
         steps = run.pipeline["steps"]
         names = [*more, *(folder / name for name in SELF_REVIEW_FILES)]
@@ -606,6 +626,8 @@ class Interventions:
         for step in steps[at + keeps:]:
             report = self._report(run, step)
             names += [report, *(folder / name for name in SIDE_FILES.get(step["id"], ()))]
+            if step["id"] == "write-up":
+                names.append(folder / PAGE)
             if step["kind"] == "command":
                 names += [report.with_suffix(".exit"), report.with_suffix(".preflight")]
             if step.get("prompt") == "ai-review.md":
@@ -779,6 +801,8 @@ class Interventions:
             return [(step.get("go", "Accept it"), "approve", ""), *data], change, "reject"
         if run.status == "waiting" and step.get("kind") == "ci":
             return [("Push it", "approve", "")], "Say what to change", "reject"
+        if run.status == "waiting" and run.analysing and not step:
+            return [], "The publisher and its link, such as `artifact https://claude.ai/...`", "published"
         if run.status == "waiting" and run.edit_digest:
             return [], "A note for the agent, which turns the diff down", "retry"
         if run.status == "waiting":

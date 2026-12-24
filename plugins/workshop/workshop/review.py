@@ -1,12 +1,16 @@
 """Places the fresh reviewer's notes on the diff, for a person to read in hunk."""
 
 import json
+import os
 import re
+import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .findings import FINDING_CAUSES, UNKNOWN
 
+AGENT_FILE_LIMIT = 1_000_000  # bytes, well past any real reply or PR description
 RISK_LINE = re.compile(r"^[-*\s]*(Risk|Safe|Confidence):\*{0,2}\s*(.+?)[\s.*]*$")
 SAFE = ("new tests", "docs", "logging", "refactor with no behaviour change", "dead code removal", "patch dependency bump")
 HEADING = re.compile(r"^(#{1,6})(?:\s+(.*?))?\s*$")
@@ -21,6 +25,7 @@ SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*
 ADDRESSED = re.compile(rf"^[-*] +(F\d+) +(?:{WHERE} +)?(fixed|withdrawn|disputed|accepted): *(.*)$", re.IGNORECASE)
 KIND = re.compile(rf"^(\W*F\d+ +(?:{WHERE} +)?)blocking", re.IGNORECASE)  # up to the kind, on the first line of a blocking finding
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
+TRACED = re.compile(r"^[-*+\s]*[*_`]*Traced to[*_`]*:(.*)$", re.IGNORECASE)
 SMALL_FIX = re.compile(r"^[-*\s]*[*`]*Small fix:[*`]*\s*yes[*`.\s]*$", re.IGNORECASE)
 VERDICT = re.compile(r"^VERDICT: ([A-Z_]+)\s*$", re.MULTILINE)
 # A line that reads as a verdict, or as a blocking fault, however it's marked up.
@@ -122,6 +127,10 @@ def _parsed(text: str) -> tuple[list[tuple[int, dict[str, str]]], int] | None:
             found[-1][1]["tried"] = tried[1].strip()
         elif found and number not in code and SMALL_FIX.match(lines[number]):
             found[-1][1]["small"] = "yes"
+        elif found and number not in code and (traced := TRACED.match(lines[number])):
+            said = traced[1].strip(" *_`.").lower()
+            # A word off the list, or a second cause, leaves it unknown, and the reviewer's own word goes no further.
+            found[-1][1]["cause"] = said if said in FINDING_CAUSES and found[-1][1].get("cause", said) == said else UNKNOWN
     return found, end
 
 
@@ -280,10 +289,23 @@ def load_notes(path: Path) -> list[dict[str, Any]]:
     return [n for n in notes if isinstance(n, dict) and isinstance(n.get("file"), str) and isinstance(n.get("line"), int) and n.get("note")]
 
 
+def read_agent_file(path: Path) -> str | None:
+    """The text of a file an agent writes, or None where there's none. Raises on all but a small regular file."""
+    try:
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(found.st_mode) or found.st_size > AGENT_FILE_LIMIT:
+        raise ValueError(f"{path} isn't a regular file of at most {AGENT_FILE_LIMIT} bytes")
+    # A swap for a link or a pipe after the check is neither followed nor waited on.
+    with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="utf-8") as file:
+        return file.read(AGENT_FILE_LIMIT)
+
+
 def load_replies(path: Path) -> list[dict[str, Any]]:
     try:
-        replies = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        replies = json.loads(read_agent_file(path) or "")
+    except Exception:
         return []
     if not isinstance(replies, list):
         return []
@@ -293,8 +315,8 @@ def load_replies(path: Path) -> list[dict[str, Any]]:
 def needs_you(path: Path) -> list[int | None]:
     """The comments a reply left to you as asking for more than a reply. load_replies drops their empty replies."""
     try:
-        replies = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        replies = json.loads(read_agent_file(path) or "")
+    except Exception:
         return []
     if not isinstance(replies, list):
         return []

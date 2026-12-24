@@ -1090,6 +1090,17 @@ class Watching(unittest.TestCase):
         self.save("reply-7", replying=True, replied=True)
         self.assertEqual(len(self.look()), 1)
 
+    def test_only_a_reply_with_drafts_holds_a_second_reply(self):
+        for replies, status, started in (('[{"comment": 1, "reply": "Yes"}]', "done", 0), ("[]", "done", 1), ("[]", "running", 0)):
+            with self.subTest(replies=replies, status=status):
+                self.setUp()
+                self.tools.ci = []
+                self.look()
+                self.comment(1)
+                self.save("reply-7", replying=True, status=status)
+                (self.engine.store.files(self.engine.store.load("r", "reply-7")) / "replies.json").write_text(replies)
+                self.assertEqual(len(self.look()), started)
+
     def test_a_third_try_tells_you_once_and_holds_the_thread(self):
         self.tools.ci = []
         self.look()
@@ -1128,7 +1139,7 @@ class Watching(unittest.TestCase):
         self.save("8", pr="building", status="running")
         engine = mock.Mock(store=self.engine.store, delivered=self.engine.delivered)
         cli.warm_watched(engine, self.cfg)
-        engine.tools.read_watched.assert_called_once_with([self.URL], [])
+        engine.tools.read_watched.assert_called_once_with([self.URL], [], [])
 
     def test_approvals_due_this_tick_join_the_batched_read(self):
         later = self.URL[:-1] + "8"

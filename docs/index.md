@@ -10,6 +10,7 @@ license: MIT
 * [A code map for the agents](explanation/code-map.md) - Research on whether agents should be handed a generated code map, from recorded runs and a paid trial.
 * [Memory across runs and repos](explanation/memory.md) - Research on what a run should remember across runs and repos, from recorded runs and a small trial.
 * [Design: building a large ticket's parts in parallel](explanation/parallel-parts.md) - The aim is throughput: build a large ticket's independent, file-disjoint parts at once, each in its own worktree, and still land them as small PRs in dependency order.
+* [A reading list and a code search tool: a trial](explanation/reading-list.md) - A paid trial of two ways to cut what agents read on a ticket, replayed on three finished tickets.
 * [Peak context against findings, qa failures and rounds](explanation/peak-context.md) - The data does not support handing over to a fresh agent past a set share, so file no follow-up ticket yet.
 * [Keeping big tool output out of context: a trial](explanation/tool-output.md) - Over 17 runs an arm, `implement` cost about 5% less a run with the hook, under the 10% bar set before the runs.
 * [Design: keeping a split design or stack aligned as its pieces land](explanation/workstreams.md) - A workstream is one design and the PR-sized tickets or stack layers that build it.
@@ -20,6 +21,7 @@ license: MIT
 * [Connect chat](how-to/connect-chat.md) - `[chat]` connects Slack, or any chat with an MCP server, through a `claude -p` call that may use only the tools you name.
 * [Deploy](how-to/deploy.md) - A branch is an environment: a merge to `main` or `master` is prod, and to `dev` or `preprod` is preprod.
 * [Review a PR](how-to/review-a-pr.md) - Review a PR with the reviewer's notes in hunk, answer comments on your PR, and fix its CI.
+* [Run an experiment](how-to/run-an-experiment.md) - Say what a change to workshop should improve, then test it.
 * [Run on a schedule](how-to/run-on-a-schedule.md) - Run workshop on a timer, and what its maintenance sweeps do.
 * [Send work back](how-to/send-work-back.md) - Send a run back to an earlier step, conclude a stopped run, and deal with a ticket that keeps failing.
 * [Write a qa command](how-to/write-a-qa-command.md) - Write the command a repo's qa step runs.

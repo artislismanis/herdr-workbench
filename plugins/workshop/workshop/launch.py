@@ -7,7 +7,6 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,8 +19,8 @@ from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .engine_base import has_priority, holding, sharing, size_named, waits_reason, note_left_out
 from .keep import WATCH_DAYS
-from .pipeline import RISKS, PipelineError, config_path, load, state_root, whole
-from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
+from .pipeline import RISKS, PipelineError, config, config_path, load, state_root, whole
+from .profiles import RISK, analysis, cell_for, cell_of, check, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CheckSource, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
 from .store import SIZING, Run, Store
@@ -38,9 +37,6 @@ TITLE = 72
 OVERLAP_WAITS = ("merge", "pr")  # what a ticket waits for when a started run plans to change one of its files
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
 ACTS = ("fix", "install", "land", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
-
-def config() -> dict[str, Any]:
-    return tomllib.loads(config_path().read_text(encoding="utf-8"))
 
 def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]:
     """Yours, and a repo's can differ. The defaults assume nothing about how a team claims reviews."""
@@ -366,7 +362,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         below = stack_on(engine, repo, name, reason, key)
     base = below.branch if below else repo.get("base", "main")
     try:
-        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget, cell=cell)
+        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget, cell=cell, settings=settings, ladder=settings.get("ladder"))
     except Park as parked:
         if not (cell and isinstance(parked.__cause__, PipelineError)):
             raise
@@ -415,6 +411,29 @@ def tag_cell(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> str:
     except (ToolError, OSError, ValueError, KeyError, TypeError) as why:  # a tag is never worth holding a run back
         print(f"{url}: can't read its ticket, so its telemetry has no size or risk: {why}", file=sys.stderr)
         return ""
+
+
+def fix_ladder(engine: Engine, cfg: dict[str, Any], name: str, url: str) -> tuple[list[str], float]:
+    """The effort ladder and budget of the cell of a PR's ticket, for a fix of its CI. None where the cell has no ladder, or the PR has no ticket workshop can read."""
+    from .without_me import pr_tickets  # here, as without_me imports this module
+
+    try:
+        _, tickets, cell = pr_tickets(engine, cfg, name, url.rstrip("/"))
+        repos = [for_key(cfg["repos"][name], key) for key in tickets]
+        if not repos or any("pipeline" in repo for repo in repos):  # a repo's own pipeline takes none of the table
+            return [], 0.0
+        if not cell:  # no run of workshop's opened it, so each ticket's cell is read as a delivery would
+            for key in tickets:
+                floor = floor_of(engine, cfg, name, key)
+                cell = raise_to(raise_to(cell_for(size_of(engine, cfg, name, key)[0], risk_of(engine, cfg, name, key)[0]), floor), cell)
+    except (BadFloor, ToolError, OSError, ValueError, KeyError, TypeError) as why:
+        print(f"{url}: can't read its ticket, so its fix has no effort ladder: {why}", file=sys.stderr)
+        return [], 0.0
+    cell, settings, _ = cell_of(repos[0], *cell.split("-"))
+    if "ladder" not in settings:
+        return [], 0.0
+    check(cell, settings)
+    return settings["ladder"], settings.get("max_usd", 0.0)
 
 
 def begin_review(engine: Engine, cfg: dict[str, Any], url: str, mode: str = "") -> Run:
@@ -474,7 +493,8 @@ def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     source = CiSource(path)
     key = f"ci-{number}"
     again = engine.store.exists(name, key) and engine.store.load(name, key).status == "done"
-    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), fixing=True)
+    ladder, budget = fix_ladder(engine, cfg, name, url)
+    return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), fixing=True, ladder=ladder, budget=budget)
 
 def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     name, number = repo_of(cfg, url)

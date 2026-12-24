@@ -8,7 +8,7 @@ from . import app_evidence, autoapprove, causes, hidden, shadow
 from .engine_base import MERGE_HEADS, MERGES, MERGING, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, second_verdicts, verdict_key
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
-from .review import as_notes, check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
+from .review import as_notes, check_verdict, finding_blocks, findings, load_notes, load_replies, place, read_agent_file, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
 
@@ -441,8 +441,8 @@ class Reviews:
         run.left_unpushed = 0
         from .features import protected_edit  # here, as `workshop update` loads no feature file
 
-        if (body := self.store.files(run) / PR_BODY).exists():
-            self.tools.edit_pr_body(work, run.pr, protected_edit.with_files(self, run, body.read_text(encoding="utf-8")))
+        if (text := read_agent_file(body := self.store.files(run) / PR_BODY)) is not None:
+            self.tools.edit_pr_body(work, run.pr, protected_edit.with_files(self, run, text))
             self.store.event(run, "pr_body_updated")
             self._keep_earlier(body)  # sent once, so a retry or a later round doesn't send it again
         else:
@@ -600,7 +600,10 @@ class Reviews:
             notes = self.store.files(run) / name
             self._keep_earlier(notes)
             notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
+        from .features import ladder  # here, as `workshop update` loads no feature file
+
         run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""
+        ladder.back(run, run.step, "self-review")
         run.next_prompt, run.sent_back = "rework.md", ""
         self.save(run)
         return self.advance(run)

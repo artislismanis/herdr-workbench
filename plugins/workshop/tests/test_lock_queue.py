@@ -221,6 +221,7 @@ class TickWaits(unittest.TestCase):
             engine = mock.Mock()
             engine.tools.reads = Counter()
             engine.store.read.return_value = {}
+            engine.store.all.return_value = []
             with cli_patch("name_check", return_value=False), cli_patch("read_limits"), cli_patch("warm_tickets"), cli_patch("warm_watched", return_value={}), \
                     cli_patch("look_outcomes", return_value=[]), cli_patch("consult_lead", return_value=[]), cli_patch("check_chat"), cli_patch("poll"), mock.patch("workshop.tick.score"), \
                     cli_patch("tick") as ticked, mock.patch("workshop.workstream_lead.collect"):

@@ -19,6 +19,7 @@ from .engine_reviews import blocking_ids
 from .keep import WATCH_DAYS, Facts, cleared, comment_ids, decide, fresh, thread_of, waiting
 from .launch import PATIENCE, TICK_WAIT, BadFloor, acts_of, begin, begin_fix_ci, begin_fix_conflict, begin_independent, begin_reply, begin_sweep, being_prepared, chat_of, floor_of, load_held, locked, no_room, open_prs_held, overlap_held, prepare_source, queue_held, read_limits, repo_of, running, save_skipped, stack_on, ticket_pipeline, work_of, set_room
 from .merging import finish_merges, forget_updates, saved_landing
+from .open_prs import TICK_AGE, shared
 from .pipeline import PipelineError
 from .remind import notice, remind
 from .review import finding_blocks, needs_you
@@ -226,7 +227,7 @@ def watched_runs(engine: Engine, cfg: dict[str, Any]) -> list[Run]:
     ]
 
 def warm_watched(engine: Engine, cfg: dict[str, Any]) -> dict[str, str]:
-    """The GitHub reads watch_prs and check_approvals make, batched before the lock, and why each repo's batch failed."""
+    """The GitHub reads watch_prs, check_approvals and the second checks make, batched before the lock, and why each repo's batch failed. The watch takes the health of a PR from `open_health`."""
     from .features import second_check
 
     runs = {(r.repo, r.key): r for r in engine.store.all()}
@@ -234,14 +235,25 @@ def warm_watched(engine: Engine, cfg: dict[str, Any]) -> dict[str, str]:
         url for url, entry in engine.store.read(APPROVALS).items()
         if (run := runs.get((entry["repo"], entry["key"]))) and not run.landed and not run.merged_by and compare_due(engine, entry)
     ]
-    return engine.tools.read_watched([*(r.pr for r in watched_runs(engine, cfg)), *due, *second_check.watched(engine, cfg)], due)
+    checked = second_check.watched(engine, cfg)
+    return engine.tools.read_watched([*(r.pr for r in watched_runs(engine, cfg)), *due, *checked], due, checked)
+
+def open_health(engine: Engine, cfg: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], str]:
+    """The shared read of the open PRs, where any is watched, or why it failed."""
+    if not watched_runs(engine, cfg):
+        return {}, ""
+    try:
+        return shared(engine.store.root, cfg, engine.clock, TICK_AGE), ""
+    except STOPS as failed:
+        return {}, f"reading the open PRs: {failed}"
 
 @dataclass
 class Batch:
-    """What the batched read did before the lock: why each GitHub repo's failed, and the calls it made."""
+    """What the reads did before the lock: why each GitHub repo's batch failed, the calls they made, and why the shared read of the open PRs failed."""
 
     failed: dict[str, str] = field(default_factory=dict)
     calls: Counter[str] = field(default_factory=Counter)
+    unread: str = ""
 
 def count_watch(engine: Engine, watched: list[Run], calls: Counter[str], failed: dict[str, str]) -> None:
     """Adds this tick to each watched repo's totals, and logs them once an hour."""
@@ -379,7 +391,7 @@ def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, health: dict[str,
         # A checkout that isn't at the PR's head, say after someone else's push, would get a fix it can't push.
         unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch) or engine.tools.head(work) != head),
         full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or load_held(cfg)),  # not max_waiting, as a fix shrinks that pile
-        replying=any(r.replying and r.pr == run.pr and not r.landed and not r.replied for r in engine.store.all()),
+        replying=any(r.owes_replies and r.pr == run.pr and not r.landed for r in engine.store.all()),
         red_passed=head in run.left_red and not red & set(engine._required(run)),
     )
 
@@ -410,12 +422,20 @@ def hear_comments(engine: Engine, cfg: dict[str, Any], run: Run, entry: dict[str
         engine.store.event(run, "check_failed", reason=f"comments: {failed}")
         return entry, {}
 
+def look_live(engine: Engine, cfg: dict[str, Any], run: Run, entry: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], Facts]:
+    """The PR as GitHub has it now, with its entry and facts to match."""
+    health = engine.tools.health(run.pr)
+    entry = cleared(entry, health)
+    engine.keep_watched(run.pr, entry)
+    return health, entry, watch_facts(engine, cfg, run, health)
+
 def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, earlier: Counter[str] | None = None) -> None:
     """One look at each watched PR, starting a fix or a reply where one is due. Earlier is the calls this tick's watch made before this."""
     batch = batch or Batch()
     before = Counter(engine.tools.reads)
     end_watches(engine, cfg)
     watched = watched_runs(engine, cfg)
+    saved, unread = ({}, batch.unread) if batch.unread else open_health(engine, cfg)
     for run in watched:
         if why := batch.failed.get(owner_repo(run.pr)):
             engine.store.event(run, "check_failed", reason=f"batched PR read: {why}")
@@ -425,17 +445,24 @@ def watch_prs(engine: Engine, cfg: dict[str, Any], batch: Batch | None = None, e
             entry.pop("seen", None)  # nor is what was said while it was off
             engine.keep_watched(run.pr, entry)
             engine.store.event(run, "watching")
+        if unread:
+            engine.store.event(run, "check_failed", reason=unread)
+            continue
+        waits: dict[str, list[int]] = {}
         try:
-            health = engine.tools.health(run.pr)
-            entry = cleared(entry, health)
-            engine.keep_watched(run.pr, entry)
-            facts = watch_facts(engine, cfg, run, health)
+            health, facts, live = saved.get(run.pr), Facts(), False
+            if health:
+                facts = watch_facts(engine, cfg, run, health)
+            # The saved answer only ever says there is nothing to do: features/github_limit.md, "A read that decides asks GitHub in full"
+            if not health or cleared(entry, health) != entry or decide(health, entry, facts)[0]:
+                (health, entry, facts), live = look_live(engine, cfg, run, entry), True
+            if decide(health, entry, facts)[0] != "stop":
+                entry, waits = hear_comments(engine, cfg, run, entry)
+            if not live and decide(health, entry, facts, waits)[0]:
+                health, entry, facts = look_live(engine, cfg, run, entry)
         except STOPS as failed:
             engine.store.event(run, "check_failed", reason=str(failed))
             continue
-        waits: dict[str, list[int]] = {}
-        if decide(health, entry, facts)[0] != "stop":
-            entry, waits = hear_comments(engine, cfg, run, entry)
         action, why = decide(health, entry, facts, waits)
         if action == "stop":
             engine.keep_watched(run.pr, entry | {"ended": why})
@@ -634,7 +661,7 @@ def timed_tick(engine: Engine, cfg: dict[str, Any], root: Path) -> None:
         warm_tickets(engine)
         before = Counter(engine.tools.reads)
         failed = warm_watched(engine, cfg)
-        batch = Batch(failed, Counter(engine.tools.reads) - before)
+        batch = Batch(failed, Counter(engine.tools.reads) - before, open_health(engine, cfg)[1])
         looked_before = engine.store.read(outcomes.STATE).get("looked", 0)
         looked = look_outcomes(engine, cfg)
         consulted = consult_lead(engine, cfg)

@@ -11,7 +11,7 @@ from statistics import median
 from typing import Any
 
 from . import cost
-from .causes import CAUSES, CAUSE_SOURCES
+from .causes import CAUSES, CAUSE_SOURCES, FINDING_CAUSES, UNKNOWN
 from .doctor import RANK
 from .engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP
 from .findings import OUTCOMES
@@ -29,6 +29,7 @@ FIELDS = {
     "cells[].cell", "cells[].tickets", "cells[].cost_usd", "cells[].rounds", "cells[].minutes",
     "repos[].repo", "repos[].tickets", "repos[].cost_usd",
     "send_backs[].by", "send_backs[].count", "self_review_reworks", "send_back_causes[].source", "send_back_causes[].cause", "send_back_causes[].count",
+    "finding_causes[].cause", "finding_causes[].count",
     "interventions[].what", "interventions[].count",
     "stops[].kind", "stops[].count",
     "steps[].step", "steps[].rounds", "steps[].cost_usd", "steps[].turns", "steps[].peak_context",
@@ -40,18 +41,20 @@ FIELDS = {
     *(f"scores[].{table}[].{field}" for table, name in (("by_repo", "repo"), ("by_model", "model"), ("by_week", "week")) for field in (name, "scored", "passed", "pass_share", "mean_score")),
     "scores[].scorer",
     *(f"arms[].{field}" for field in ("step", "arm", "model", "runs", "rounds", "verdicts", "passed", "pass_rate", "stops", "failed_starts", "second_checks", "second_check_bugs", "ci_failures", "follow_up_fixes", "cost_usd", "minutes", "unpriced")),
+    *(f"versions[].{field}" for field in ("version", "cell", "first_day", "runs", "rounds", "verdicts", "passed", "pass_rate", "cost_usd", "minutes", "unpriced", "judged", "matched", "false_approvals", "missed_savings")),
     "acceptance_tests.rounds", "acceptance_tests.cost_usd", "acceptance_tests.proof_hidden_test_failed", "acceptance_tests.proof_other", "acceptance_tests.proof_not_recorded",
 }  # the dotted path of each field, `[]` for a list of records. A figure that is a spread has no fields under it in this list
 PSEUDO = ("chat", "workshop")  # repos that are no repo of yours, so they get no number
 NOT_A_TICKET = re.compile(r"(?:ci|conflict|reply|pr)-\d+|sweep-.+-\d{8}")  # runs on a PR, a review and a sweep also log `finished`, under the keys launch.py gives them
 WHAT = {"answer", "retry", "rethink", "pass", "drop", "resume", "approve", "reject", "talk", "override", "restart", "self-review"}
-STEPS = {*blocks(), "lead", "lead-stops", "workstream-lead", "score", "self-review", "handover", "size", "risk", "cause", "publish", AFTER_MERGE_STEP["id"], LIVE_CHECK_STEP["id"], RESTACK_STEP["id"]}  # the last five and publish are defined in code, not in a pipeline
+STEPS = {*blocks(), "lead", "lead-stops", "lead-chat", "workstream-lead", "score", "self-review", "handover", "size", "risk", "cause", "publish", AFTER_MERGE_STEP["id"], LIVE_CHECK_STEP["id"], RESTACK_STEP["id"]}  # the last five and publish are defined in code, not in a pipeline
 SOURCES = {"ticket", *(path.stem.removeprefix("sweep-") for path in SHIPPED.glob("sweep-*.toml"))}
 CELLS = {f"{size}-{risk}" for size in SIZES for risk in RISKS} | {f"analysis-{size}" for size in SIZES} | {"none"}
 MODELS = set(cost.RATES)
 STOP_KINDS = {kind for kind, _ in STOPPED} | {"other"}
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 WEEK = re.compile(r"\d{4}-W\d{2}")
+VERSION = re.compile(r"[0-9a-f]{12}")  # as features/versions.py makes it
 KINDS = {"blocking", "note", "needs you", "pre-existing"}
 STYLES = ("drafted", "talked", "staged")  # how a ticket was prepared, in the order its rows come at each size
 STEPS |= {step for path in SHIPPED.glob("*.toml") for step in tomllib.loads(path.read_text(encoding="utf-8"))["steps"]}
@@ -144,6 +147,14 @@ def _arms(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
 
     named = lambda step, model: (word(step, STEPS), word(model.removesuffix("[1m]"), MODELS | set(RANK)))  # noqa: E731
     return [{("cost_usd" if name == "usd" else name): word(value, {"main", "trial"}) if name == "arm" else value for name, value in row.items()} for row in rows(events, since, named)]
+
+
+def _by_version(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
+    """The rows of `stats --by-version`, as sums."""
+    from .features.versions import rows  # here, as `workshop update` loads no feature file
+
+    named = lambda version, cell: (version if isinstance(version, str) and VERSION.fullmatch(version) else "other", word(cell, CELLS))  # noqa: E731
+    return [{("cost_usd" if name == "usd" else name): value for name, value in row.items()} for row in rows(events, since, named)]
 
 
 def _shadow(events: list[dict[str, Any]], since: str) -> list[dict[str, Any]]:
@@ -245,8 +256,14 @@ def _cause_counts(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     held: Counter[tuple[str, str]] = Counter()
     for source, counts in _causes(events).items():
         for cause, n in counts.items():
-            held[word(source, set(CAUSE_SOURCES)), word(cause, {*CAUSES, "unset"})] += n
+            held[word(source, set(CAUSE_SOURCES)), word(cause, {*CAUSES, *FINDING_CAUSES, UNKNOWN, "unset"})] += n
     return [{"source": source, "cause": cause, "count": n} for (source, cause), n in sorted(held.items(), key=lambda item: (item[0][0], -item[1], item[0][1]))]
+
+
+def _finding_causes(inside: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from .features.odd_cases import figures  # here, as `workshop update` loads no feature file
+
+    return _listed(figures(inside), {*FINDING_CAUSES, UNKNOWN}, "cause")
 
 
 def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | None, claude: str | None) -> dict[str, Any]:
@@ -288,10 +305,12 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "send_backs": _listed(_senders(inside), STEPS | {"you"}, "by"),
         "self_review_reworks": sum(e["type"] == "rework" for e in inside),
         "send_back_causes": _cause_counts(inside),
+        "finding_causes": _finding_causes(inside),
         "interventions": _listed(Counter(e["what"] for e in inside if e["type"] == "intervened"), WHAT, "what"),
         "stops": _listed(_stops(inside), STOP_KINDS, "kind"),
         "steps": steps,
         "arms": _arms(events, since),
+        "versions": _by_version(events, since),
         "splits": _splits(events, inside, by_ticket),
         "shadow": _shadow(events, since),
         "prepare": _prepare(events, since),

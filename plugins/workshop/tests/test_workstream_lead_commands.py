@@ -19,7 +19,7 @@ SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]
 MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
 
 REFUSED = ("follow-up", "tick", "advance", "reset-auto", "ci", "size", "sample", "refresh", "doctor", "lead", "pr-context", "open-board", "session-token")
-RUN = ("needs-you", "explain", "list", "answers", "board", "acting-guard", "help", "events")
+RUN = ("needs-you", "explain", "list", "answers", "board", "acting-guard", "label-check", "help", "events")
 RUN_FROM_FEATURES = ("status", "stats")  # test_acting_commands.py holds every feature command to a mark or a rule
 
 
@@ -33,7 +33,7 @@ class Commands(unittest.TestCase):
         self.denies = [json.loads((home / ".claude" / name).read_text())["permissions"]["deny"] for name in ("settings.local.json", "settings.flag.json")]
 
     def test_each_command_that_does_not_act_is_on_a_list(self):
-        self.assertEqual(sorted(REFUSED + RUN), sorted(set(COMMANDS) - set(ACTING)))
+        self.assertEqual(sorted(REFUSED + RUN), sorted(set(COMMANDS) - set(ACTING) | {"lead"}))  # its bare form does not act
 
     def test_what_starts_work_or_spends_is_refused(self):
         for deny in self.denies:

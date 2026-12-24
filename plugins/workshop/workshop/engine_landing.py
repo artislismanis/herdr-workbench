@@ -106,9 +106,11 @@ class Landing:
             self.save(run)
             for pane in panes:  # last, as one can be the pane this is running in
                 self.tools.close_pane(pane)
-            if delivery and (self.tools.read_token or run.independent):
+            if delivery:
                 try:
-                    self._keep_lead(delivery)  # this run's token and its leave to write its report are in the file
+                    if self.tools.read_token or run.independent:
+                        self._keep_lead(delivery)  # this run's token and its leave to write its report are in the file
+                    self._lock_protected(delivery, delivery.status != "done")
                 except STOPS as failed:
                     self.store.event(run, "check_failed", reason=str(failed))
         else:
@@ -448,6 +450,7 @@ class Landing:
             else:
                 self._sweep_scratchpads(run)
                 self.store.event(run, "kept_worktree", reason=f"another run, {self._sharing(run).key}, uses it too")
+                self._lock_protected(run, False)
         except STOPS as failed:  # the run has ended, whatever stays behind
             self.store.event(run, "check_failed", reason=f"clean-up after the drop: {failed}")
 
@@ -546,6 +549,7 @@ class Landing:
                 if Path(run.worktree).is_dir():
                     self.tools.remove_checkout(Path(run.repo_path), Path(run.worktree))
             elif Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
+                self._lock_protected(run, False)  # ahead of the checks, as any of them can leave the checkout to you
                 if dropped:
                     checked = self._check_holds_nothing(run)
                 elif landed_head and not self.tools.on_pr(Path(run.worktree), run.pr, landed_head):

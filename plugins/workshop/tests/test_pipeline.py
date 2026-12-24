@@ -428,6 +428,16 @@ class Prompts(unittest.TestCase):
                 (self.mine / name).write_text("Do it our way.\n")
                 self.assertNotIn("ladder", prompt_text(name))
 
+    def test_a_ci_fix_says_when_to_stop_for_a_person(self):
+        for own in (False, True):
+            if own:
+                (self.repo / ".workshop" / "prompts" / "fix-ci.md").write_text("Read the logs our way.\n")
+            text = prompt_text("fix-ci.md", self.repo)
+            self.assertEqual("Read the logs our way." in text, own)
+            for words in ("Change nothing, and end with `VERDICT: NEEDS_YOU`", "outside this branch, such as a base that is already red", "The only fix weakens a check", "auth, secrets or CI config that this branch doesn't already change", "give the failing job, the cause with its log lines, and what a fix would need", "`Failed, though <base> doesn't require it`. Leave that failure out of this rule, unless a required check failed or was skipped because of it", "`Skipped, though <base> requires it`. Read the CI config to see which failed job skipped it", "fix the other failures and take the verdict from them. Where that leaves no other failure, this rule counts them all"):
+                with self.subTest(own=own, words=words):
+                    self.assertIn(words, text)
+
     def test_the_task_list_says_whether_its_a_bug(self):
         (self.mine / "tasks.md").write_text("Plan it.\n")
         self.assertIn("`Bug: yes` or `Bug: no`", prompt_text("tasks.md"))
@@ -517,7 +527,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "same-finding.md", "rethink.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md", "reports.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "same-finding.md", "rethink.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md", "reports.md", "odd-cases.md", "panel-review.md", "panel-check.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 
@@ -797,6 +807,13 @@ class Profiles(unittest.TestCase):
             with self.subTest(cell):
                 with self.assertRaisesRegex(PipelineError, text):
                     profiles.build("S-low", cell)
+
+    def test_a_ladder_rises_from_efforts_to_models(self):
+        profiles.check("S-low", {"ladder": ["low", "high", "sonnet", "claude-opus-5-6"]})
+        for ladder in ("high", [], [1], ["max"], ["gpt"], ["high", "high"], ["high", "medium"], ["opus", "high"], ["opus", "sonnet"]):
+            with self.subTest(ladder=ladder):
+                with self.assertRaisesRegex(PipelineError, "ladder is a list"):
+                    profiles.check("S-low", {"ladder": ladder})
 
     def test_a_repos_override_replaces_one_whole_cell(self):
         repo = {"profiles": {"S-low": {"rounds": 2, "max_usd": 7}}}

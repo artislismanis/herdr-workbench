@@ -1181,6 +1181,15 @@ class Replies(unittest.TestCase):
         self.assertFalse((self.engine.store.files(run) / "pr-body.md").exists())
         self.assertEqual(self.source.reply.call_count, 2)
 
+    def test_a_pr_body_that_is_a_link_sends_nothing(self):
+        run = self.finished()
+        (self.root / "theirs.md").write_text("Not yours")
+        (self.engine.store.files(run) / "pr-body.md").symlink_to(self.root / "theirs.md")
+        with self.assertRaises(ValueError):
+            self.engine.send_replies(run)
+        self.assertFalse(hasattr(self.tools, "pr_bodies"))
+        self.assertFalse(self.engine.store.load("r", "reply-7").replied)
+
     def test_no_pr_body_leaves_the_description_alone(self):
         self.engine.send_replies(self.finished())
         self.assertFalse(hasattr(self.tools, "pr_bodies"))

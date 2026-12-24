@@ -22,7 +22,7 @@ def panels():
 
 
 def queries(panel):
-    return [t.get("expr") or t.get("expression") for t in panel["targets"]]
+    return [t.get("expr") or t.get("expression") for t in panel.get("targets", [])]
 
 
 def run_sql(query, **frames):
@@ -31,6 +31,7 @@ def run_sql(query, **frames):
         db.create_function("SUBSTRING_INDEX", 3, lambda text, sep, n: sep.join(text.split(sep)[:n] if n > 0 else text.split(sep)[n:]))
         db.create_function("FLOOR", 1, math.floor)
         db.create_function("CEIL", 1, math.ceil)
+        db.create_function("CONCAT", -1, lambda *parts: "".join(map(str, parts)))
         for name, (columns, rows) in frames.items():
             db.execute(f"CREATE TABLE {name} ({', '.join(columns)})")
             db.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(columns))})", rows)
@@ -246,3 +247,100 @@ class HostPicker(unittest.TestCase):
         doc = DOC.read_text(encoding="utf-8")
         self.assertIn("`host` variable", doc)
         self.assertIn("Spend by host", doc)
+
+
+class StepCosts(unittest.TestCase):
+    """The row that reads Prometheus, which keeps the advisor apart from the model that calls it."""
+
+    SPEND, SHARE, TOKENS = 17, 18, 19
+    COST, TOKEN = "claude_code_cost_usage_USD_total", "claude_code_token_usage_tokens_total"
+    MAIN = 'type=~"cacheRead|cacheCreation"'
+
+    def marks(self):
+        return {a["name"]: a for a in json.loads(DASHBOARD.read_text(encoding="utf-8"))["annotations"]["list"]}
+
+    def exprs(self):
+        panel_exprs = [t["expr"] for pid in (self.SPEND, self.SHARE, self.TOKENS) for t in panels()[pid]["targets"] if "expr" in t]
+        return panel_exprs + [a["expr"] for a in self.marks().values()]
+
+    def test_the_row_holds_the_three_charts(self):
+        p = panels()
+        self.assertEqual((p[16]["type"], p[16]["title"]), ("row", "What each step costs over time"))
+        for pid in (self.SPEND, self.SHARE, self.TOKENS):
+            with self.subTest(panel=p[pid]["title"]):
+                self.assertEqual((p[pid]["type"], p[pid]["interval"]), ("timeseries", "1d"))
+                self.assertGreater(p[pid]["gridPos"]["y"], p[16]["gridPos"]["y"])
+                self.assertIn("runs over midnight counts in both days", p[pid]["description"])
+        self.assertEqual(max(x["gridPos"]["y"] for x in p.values() if x["id"] < 16), 51)
+
+    def test_every_query_takes_the_highest_value_of_each_session_in_a_day(self):
+        for expr in self.exprs():
+            with self.subTest(expr=expr[:60]):
+                self.assertNotIn("increase(", expr)
+                self.assertNotIn("rate(", expr)
+                self.assertTrue(balanced(expr))
+                reads = expr.count(self.COST) + expr.count(self.TOKEN)
+                self.assertEqual(len(re.findall(r"max_over_time\(claude_code_\w+\{[^}]*\}\[1d\] offset -1d\)", expr)), reads)
+                self.assertEqual(expr.count('host=~"$host"'), reads)
+
+    def test_each_chart_reads_its_own_figure(self):
+        p = panels()
+        spend = queries(p[self.SPEND])[0]
+        self.assertTrue(spend.startswith("sum by (step, model) ("))
+        self.assertIn(self.COST, spend)
+        tokens = queries(p[self.TOKENS])[0]
+        self.assertTrue(tokens.startswith("sum by (step) ("))
+        self.assertIn(f'{self.TOKEN}{{type="output"', tokens)
+
+    def test_share_is_what_goes_to_any_model_but_the_main_one(self):
+        cost = queries(panels()[self.SPEND])[0]
+        main = f"topk by (step) (1, {cost.replace(self.COST + '{', self.TOKEN + '{' + self.MAIN + ', ')})"
+        total = f"sum by (step) ({cost})"
+        outside = f"sum by (step) ({cost} unless on (step, model) {main})"
+        self.assertEqual(queries(panels()[self.SHARE]), [f"({outside} or 0 * {total}) / {total} and on (step) {main}"])
+
+    def test_no_chart_runs_sql_as_it_fails_on_an_empty_range(self):
+        for pid in (self.SPEND, self.SHARE, self.TOKENS):
+            with self.subTest(panel=pid):
+                self.assertEqual({t["datasource"]["type"] for t in panels()[pid]["targets"]}, {"prometheus"})
+
+    def test_a_blank_step_gets_the_gap_name_of_the_other_panels(self):
+        cases = {
+            "qa": {"step": "qa", "role": "run", "repo": "r"},
+            "lead": {"role": "lead", "repo": "r"},
+            "own session": {},
+            "one-shot": {"repo": "r", "ticket": "1"},
+            "untagged": {"role": "run", "repo": "r", "ticket": "1"},
+        }
+        for pid in (self.SPEND, self.SHARE, self.TOKENS):
+            for expr in (t["expr"] for t in panels()[pid]["targets"] if "expr" in t):
+                joined = re.search(r'"gap", ";", ((?:"\w+"(?:, )?)+)\)', expr)[1]
+                rules = re.findall(r'"step", "([^"]+)", "gap", "([^"]+)"\)', expr)
+                for name, tags in cases.items():
+                    with self.subTest(panel=pid, name=name):
+                        gap = ";".join(tags.get(label, "") for label in re.findall(r"\w+", joined))
+                        step = tags.get("step", "")
+                        for value, pattern in rules:
+                            step = value if re.fullmatch(pattern, gap) else step
+                        self.assertEqual(step, name)
+
+    def test_each_chart_marks_a_new_version_and_a_new_main_model(self):
+        marks = self.marks()
+        self.assertEqual({n: a["titleFormat"] for n, a in marks.items()}, {"Claude Code version": "Claude Code {{service_version}}", "Main model of a step": "{{step}}: {{model}}"})
+        for mark in marks.values():
+            with self.subTest(mark=mark["name"]):
+                self.assertTrue(mark["enable"])
+                self.assertEqual(mark["filter"], {"exclude": False, "ids": [self.SPEND, self.SHARE, self.TOKENS]})
+                self.assertEqual((mark["step"], mark["target"]["expr"]), ("1d", mark["expr"]))
+                self.assertIn("[14d:1d] offset 12h", mark["expr"])
+        self.assertIn("unless on (service_version) topk", marks["Claude Code version"]["expr"])
+        model = marks["Main model of a step"]["expr"]
+        self.assertIn("unless on (step, model) topk by (step)", model)
+        self.assertIn("and on (step) topk by (step)", model)
+        self.assertEqual(model.count(self.MAIN), model.count(self.TOKEN))
+
+    def test_doc_gives_the_queries_that_compare_the_two_sources(self):
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn('sum(max_over_time(claude_code_cost_usage_USD_total{step="ai-review"}[1d]))', doc)
+        self.assertIn('sum(sum_over_time({service_name="claude-code"} | event_name="api_request" | step="ai-review" | unwrap cost_usd [1d]))', doc)
+        self.assertNotIn("The dashboard reads cost from these events in Loki, not from Prometheus", doc)

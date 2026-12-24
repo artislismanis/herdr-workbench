@@ -1,7 +1,6 @@
 """Moves runs through their pipelines. It holds no state between calls: every decision
 reads the run's file and an outside fact, so any process can take over from any point."""
 
-import json
 import sys
 import time
 from collections.abc import Callable
@@ -13,7 +12,7 @@ from typing import Any
 from . import causes, features, hidden, ticket_copy, where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, TICKET_CLOSED, outside_plan, pr_text, spoken, template_headings
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, TICKET_CLOSED, outside_plan, pr_text, spoken, template_headings
 from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
@@ -29,7 +28,7 @@ from .engine_together import Together
 from .engine_writes import Writes
 from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
-from .publishers import LINKS, publish
+from .publishers import PAGE, add_link, for_lead, links_of, name_of, publish, unposted
 from .review import decisions, proposed_places
 from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
@@ -72,7 +71,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.person = False  # a person gave this command, set by the command line. features/without_me.md
         self.acts: frozenset[str] = frozenset()  # `[lead] act`, set from the config by the command line and the tick
 
-    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False, budget: float = 0.0, cell: str = "", independent: bool = False, review_findings: str = "", tag_cell: str = "", check_of: str = "", commit: str = "") -> Run:
+    def start(self, repo: str, key: str, repo_path: Path, base: str, pipeline: dict[str, Any], source: Source, override: bool = False, restart: bool = False, commands: dict[str, str | list[str]] | None = None, pr: str = "", claimed: bool = False, replying: bool = False, preparing: bool = False, at: int = 0, until: int = 0, environments: dict[str, str] | None = None, sweeping: str = "", fixing: bool = False, below: str = "", resolving: bool = False, budget: float = 0.0, cell: str = "", independent: bool = False, review_findings: str = "", tag_cell: str = "", check_of: str = "", commit: str = "", settings: dict[str, Any] | None = None, ladder: list[str] | None = None) -> Run:
         if self.store.exists(repo, key) and not restart:
             raise Park(f"{key} already has a run. Use workshop resume {repo}/{key}, or start it with --restart to redo it from the top.")
         if not self.tools.identity_ok(repo_path):
@@ -91,6 +90,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 prompt_text(name, repo_path, repo)
             except PipelineError as missing:
                 raise Park(str(missing)) from missing
+        from .features.versions import digest  # here, as `workshop update` loads no feature file
+
+        version = digest(pipeline, cell, settings or {}, repo_path, repo)  # what the run starts with: features/versions.md
         kinds = {s["id"]: s["kind"] for s in pipeline["steps"]}
         if (commands or {}).get("touched") and not pr and "qa" in kinds and "ci" not in list(kinds.values())[list(kinds).index("qa") :]:
             raise Park(f"{repo} sets `touched`, so qa leaves the full suite to CI, and pipeline {pipeline['name']} has no `ci` step after `qa` to wait for it. Add one, or take `touched` out.")
@@ -106,7 +108,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         queued_at = None if pr or replying or fixing or preparing or sweeping else self._queued_at(repo, key, source)
         read = ticket_copy.live(source, key) if old else None  # before anything changes, so a ticket that can't be read leaves the run as it was
         source.claim(key)
-        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr or check_of) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent, review_findings=review_findings, check_of=check_of, start=commit, together=True, tag_cell=tag_cell)
+        run = Run(repo=repo, key=key, repo_path=str(repo_path), base=base, pipeline=pipeline, commands=commands or {}, pr=pr, reviewing=bool(pr or check_of) and not replying and not fixing, replying=replying, fixing=fixing, begun=self.clock(), claimed=claimed, preparing=preparing, step=at, until=until, environments=environments or {}, sweeping=sweeping, below=below, resolving=resolving, base_tip=base_tip, cell_usd=budget, cell=cell, independent=independent, review_findings=review_findings, check_of=check_of, start=commit, together=True, tag_cell=tag_cell, ladder=ladder or [])
         if old:
             self._end_github_wait(old)  # the new run starts with none of it
             # Same worktree, workspace and agent, so a redo leaves nothing behind.
@@ -159,7 +161,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
             if run.worktree:  # a new checkout gets its brief when it's made
                 self._write_brief(run)
-        self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at)
+        self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at, version=version)
         if override:
             self._intervened(run, "override", "")
         if restart and not (run.on_a_pr or run.preparing or run.sweeping):  # those restart themselves
@@ -405,6 +407,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         run.step, run.phase = target, ""
         run.sent_to(target)
         if back:
+            from .features import ladder  # here, as `workshop update` loads no feature file
+
+            ladder.back(run, target, step["id"])
             run.senders = [step["id"], *(also or [])]
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
             for name, module in features.having("sent_back").items():
@@ -413,7 +418,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])
             elif step["id"] == "ai-review":
-                self.store.event(run, "send_back_cause", source="ai-review", causes=causes.from_kinds(self.store.files(run) / FINDINGS, "ai-review"))
+                self.store.event(run, "send_back_cause", source="ai-review", causes=causes.from_findings(self.store.files(run) / FINDINGS, "ai-review"))
             run.rounds += 1
             run.reworking = [step["id"], rule["goto"], str(run.loops.get(step["id"], 0))]
         # Sent back, the step is told who sent it and where its findings are, unless the rule names its own prompt.
@@ -506,11 +511,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.pr and run.pipeline["steps"][-1]["id"] == "restack" and not run.reworked:  # a rework round is handed over as any other
             run.status, run.turn_at = "done", self.clock()  # delivered before, so it goes back to waiting on its PR
             self.save(run)
-            if not run.on_a_pr:
-                try:
+            try:
+                if not run.on_a_pr:
                     self._keep_lead(run)  # the restack agent's settings are still in the file
-                except STOPS as failed:
-                    self.store.event(run, "check_failed", reason=str(failed))
+                self._lock_protected(run, False)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=str(failed))
             return
         if run.merged_by and run.pipeline["steps"][-1]["id"].startswith("after-merge"):
             run.status = "done"  # the next tick follows the PR on to prod, as before the checks
@@ -545,7 +551,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._tidy(run)
             return
         if run.analysing:
-            self._post_report(run)
+            if not self._post_report(run):
+                self.save(run)
+                return
             run.status, run.landed = "done", "done"
             self.store.event(run, "finished", pr="", pipeline="analysis")
             self.save(run)
@@ -561,6 +569,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self._note_commits(run, Path(run.worktree), [])  # it's someone's PR: you read the handover first
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=str(failed))
+        if run.replying:
+            run.left_drafts = run.holds_drafts  # now, as any agent can empty the file later
         verdict = self._shadow(run, "handover") if not run.on_a_pr else ""  # before the post, as the handover shows its percentile
         self._post(run, "\n\n".join(part for part in (f"Draft PR ready: {run.pr}", self.handover(run), summary(self.store.events(run))) if part))
         self.source_for(run).finish(run.key)
@@ -577,6 +587,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.store.event(run, "finished", pr=run.pr, head=head, fork=fork, pipeline=run.pipeline.get("name", ""))
         self._maybe_quarantine(run)
         self.save(run)
+        try:
+            self._lock_protected(run, False)  # here, as a review or reply has no lead to brief, and neither has a draft marked ready for you
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=str(failed))
         if auto and self._auto_ready(run, auto):
             return
         try:
@@ -601,14 +615,18 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {ticket}" if ticket else ""))
         run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, answer `places:` then the places, split by `;`. Any other answer sends it back to write-up."
 
-    def _post_report(self, run: Run) -> None:
-        """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done."""
+    def _post_report(self, run: Run) -> bool:
+        """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done. False where it waits for the Lead to publish first."""
         report = self.store.files(run) / "report.md"
         if not report.exists():
             raise Park(f"{report} is missing, so there is nothing to post. Retry the last step to write it.")
         text = for_readers(self._scrub(run, report.read_text(encoding="utf-8")))
         summary = short_summary(text)
         links, missed = self._publish(run, text)
+        if left := for_lead(unposted(self.store.files(run)), self.publishers):
+            page, command = self.store.files(run) / PAGE / "index.html", f'workshop published {run.repo}/{run.key} {name_of(left[0])} "<link>"'
+            self._wait(run, f"Publish `{left[0]}` from the Lead tab?\nOn your go, the Lead publishes {page} and the files beside it as a private artifact.\nIt then runs `{command}`, and the run goes on. If you drop the run, the ticket never gets the report.")
+            return False
         posted = "".join(f"\n- {found['place']}: {found['link']}" for found in links) + "".join(f"\n- {place}: not posted, as no publisher is called {place.partition(':')[0].strip()}" for place in missed)
         summary += f"\n\nPosted to:{posted}" if posted else ""
         source, ticket = owner(self.source_for(run), run.key)
@@ -624,29 +642,28 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._post(run, body)
         self._move(run, "done")
         self.source_for(run).finish(run.key)
+        return True
 
     def _publish(self, run: Run, text: str) -> tuple[list[dict[str, str]], list[str]]:
-        """Each place you confirmed, through the publisher it names, as `<publisher>: <where>`. links.json keeps what went, so a retry posts only the rest."""
+        """Each place you confirmed, through the publisher it names, as `<publisher>: <where>`. links.json keeps what went, so a retry posts only the rest. A place for the Lead is left for it."""
         files = self.store.files(run)
         report = files / "published.md"  # the report as readers get it
         report.write_text(text, encoding="utf-8")
-        kept = files / LINKS
-        links = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else []
-        places = (files / PLACES).read_text(encoding="utf-8").splitlines() if (files / PLACES).exists() else []
         missed = []
-        for place in [p for p in places if p.strip() and p not in [found["place"] for found in links]]:
-            name, _, where = place.partition(":")
-            if (publisher := self.publishers.get(name.strip())) is None:
+        for place in unposted(files):
+            name, where = name_of(place), place.partition(":")[2]
+            if (publisher := self.publishers.get(name)) is None:
                 missed.append(place)
+                continue
+            if "lead" in publisher:
                 continue
             try:
                 link = publish(self.tools, publisher, report, where.strip(), lambda reply: self.store.event(run, "spent", step="publish", **{k: v for k, v in reply.items() if k != "result"}), {"repo": run.repo, "ticket": run.key, "step": "publish"})
             except STOPS as failed:
                 raise Park(f"Publishing to {place} failed: {failed}. Retry tries it again, and what went out stays out.") from failed
-            links.append({"place": place, "publisher": name.strip(), "link": link})
-            kept.write_text(json.dumps(links, indent=2), encoding="utf-8")
-            self.store.event(run, "published", place=place, publisher=name.strip(), link=link)
-        return links, missed
+            add_link(files, place, link)
+            self.store.event(run, "published", place=place, publisher=name, link=link)
+        return links_of(files), missed
 
     def _wait_for_github(self, run: Run, limit: Limited) -> None:
         """The run stays `running` in its phase, and holds its slot."""

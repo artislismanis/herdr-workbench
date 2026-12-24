@@ -240,9 +240,9 @@ class Keys(unittest.TestCase):
 
     def test_shift_tab_goes_back_and_wraps_round(self):
         self.board.press(curses.KEY_BTAB)
-        self.assertEqual(self.board.tab, 5)
+        self.assertEqual(self.board.tab, 6)
         self.board.press(curses.KEY_BTAB)
-        self.assertEqual(self.board.tab, 4)
+        self.assertEqual(self.board.tab, 5)
 
     def test_a_pr_opens_and_g_finds_its_run(self):
         self.store.save(run("1", pane="w1:p1", pr="u"))
@@ -281,6 +281,16 @@ class Keys(unittest.TestCase):
         self.board.reload()
         self.assertIn("updated 5m ago", self.board.status().text)
         self.tools.assert_not_called()
+
+    def test_every_tab_draws_from_files_and_the_ages_of_prs_and_backlogs_are_told_apart(self):
+        self.store.write(SNAPSHOT, {"repos": {"r": {"polled_at": 9000.0 - 1200, "error": "", "items": []}, "s": {"polled_at": 9000.0, "error": "", "items": []}}, "prs": {"polled_at": 9000.0 - 300, "error": "", "items": [pr()]}})
+        self.board.clock = lambda: 9000.0
+        with mock.patch("workshop.shell.subprocess.run", side_effect=AssertionError("a call to a tool")), mock.patch("workshop.shell.subprocess.Popen", side_effect=AssertionError("a call to a tool")):
+            self.board.reload()
+            for tab in range(6):
+                self.board.tab = tab
+                self.board.lines(100)
+                self.assertIn("backlogs updated 20m ago, PRs updated 5m ago", self.board.status().text)
 
     def test_what_a_step_was_told_stays_off_the_board(self):
         found = run("1", "parked")

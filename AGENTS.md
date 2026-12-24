@@ -36,7 +36,7 @@ gh workflow run prompt-evals-tasks.yml -f runs=3 -f fresh=true
 - `--cache` reuses passing results while a case's inputs don't change, and the folder must be named `workshop-eval-cache`.
 - In CI, `prompt-evals-ai-review`, `prompt-evals-security`, `prompt-evals-tasks`, `prompt-evals-implement`, `prompt-evals-talks` and `prompt-evals-walk` run when a PR is marked ready for review or labeled `evals`, not on each push, and only when it touches the workflow's `paths:`. Each lists the files every eval prompt is built from, and `EvalTriggers` in `plugins/workshop/tests/test_evals.py` holds them to that list.
 - Dispatch those six by name, with inputs `model`, `effort`, `runs` and `fresh`; `prompt-evals.yml` is only called by them.
-- `skill-evals` runs on each PR push that touches `claude/skills/**`, `plugins/workshop/config.example.toml` or its own workflow file.
+- `skill-evals` has one job per skill. A PR runs the trials of a skill when it changes the inputs of that skill. A stored pass can be reused, except in a run by hand (`docs/reference/skill-evals.md`, "When the trials run").
 
 ## Conventions
 

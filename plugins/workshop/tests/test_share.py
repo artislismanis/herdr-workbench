@@ -113,6 +113,9 @@ class Aggregates(unittest.TestCase):
     def test_the_spend_on_looks_at_stops_keeps_its_name(self):
         self.assertEqual(share.word("lead-stops", share.STEPS), "lead-stops")
 
+    def test_the_spend_of_the_lead_tab_keeps_its_name(self):
+        self.assertEqual(share.word("lead-chat", share.STEPS), "lead-chat")
+
     def test_each_steps_cost_turns_and_peak_context(self):
         steps = {s["step"]: s for s in self.build(since="2026-12-02")["steps"]}
         self.assertEqual((steps["implement"]["rounds"], steps["implement"]["cost_usd"]), (4, spread(1.0, 3.0, 4.0, 10.0)))
@@ -293,6 +296,16 @@ class Arms(unittest.TestCase):
         self.assertEqual(build(log, "2026-12-06", "2026-12-22", None, None)["arms"], [])
 
 
+class Versions(unittest.TestCase):
+    def test_rows_keep_to_since_and_a_malformed_hash_or_unknown_cell_reads_other(self):
+        log = []
+        for day, key, version, cell in ((3, "1", "aaaaaaaaaaaa", "M-low"), (6, "2", "aaaaaaaaaaaa", "M-low"), (6, "3", "my secret", "acct-1234-private"), (6, "4", 7, "")):
+            log += [ev("claimed", day, key=key, version=version), ev("profiled", day, key=key, cell=cell), spent(day, key, "implement", 0.5), ev("step", day, key=key, step="implement", state="done", verdict="PASS")]
+        found = build(log, "2026-12-05", "2026-12-20", None, None)["versions"]
+        self.assertEqual([(row["version"], row["cell"], row["first_day"], row["runs"], row["passed"], row["cost_usd"]) for row in found],
+                         [("aaaaaaaaaaaa", "M-low", "2026-12-06", 1, 1, 0.5), ("other", "none", "2026-12-06", 1, 1, 0.5), ("other", "other", "2026-12-06", 1, 1, 0.5)])
+
+
 class Output(unittest.TestCase):
     def share(self, log, *args, config="[repos]\n"):
         """The command line's run: its exit code, what it printed, and the files it wrote."""
@@ -399,8 +412,9 @@ class Output(unittest.TestCase):
 
     def test_the_output_keys_are_the_allowlist_and_the_doc_lists_the_same(self):
         log = [*LOG, ev("claimed", 5, key="a", override=False, restart=False), ev("shadow", 5, key="a", step="handover", verdict="passes", source="ticket", head="h"), ev("merged", 6, key="a", head="h"), ev("sized", 3, key="prep-9", size="M", by="you", suggested=""), ev("signed_off", 3, 1, key="prep-9", step="design", section="Design"),
-               finding(5, "F1", "note", "fixed", ""), ev("scored", 6, key="1", scorer="s", target="run", label="good", score=1.0, passed=True, step_model="", week="2026-W50"),
-               ev("step", 6, key="a", step="qa", state="running", arm="main", model="", share=30)]
+               finding(5, "F1", "note", "fixed", ""), finding(5, "F2", "blocking", "fixed", "") | {"cause": "plan"}, ev("scored", 6, key="1", scorer="s", target="run", label="good", score=1.0, passed=True, step_model="", week="2026-W50"),
+               ev("step", 6, key="a", step="qa", state="running", arm="main", model="", share=30),
+               ev("claimed", 6, key="v", override=False, restart=False, version="0123456789ab"), ev("step", 6, key="v", step="qa", state="done", verdict="PASS")]
         found = build(log, "", "2026-12-20", "c" * 40, "2.1.5")
         keys = set(paths(found))
         self.assertEqual(keys - FIELDS, set())
@@ -410,9 +424,9 @@ class Output(unittest.TestCase):
 
     def test_every_text_value_is_from_a_fixed_list_or_a_number_day_or_version(self):
         found = build([*every_event(), *LOG], "", "2026-12-20", "d" * 40, "2.1.5")
-        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {*causes.CAUSES, *causes.CAUSE_SOURCES} | {"main", "trial", "other", "unset", "you", "drafted", "talked", "staged", "not recorded", "S", "M", "L"}
+        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {*causes.CAUSES, *causes.CAUSE_SOURCES, *causes.FINDING_CAUSES, causes.UNKNOWN} | {"main", "trial", "other", "unset", "you", "drafted", "talked", "staged", "not recorded", "S", "M", "L"}
         for text in texts(found):
-            self.assertTrue(text in fixed or re.fullmatch(r"(?:repo|scorer)-\d+|\d{4}-W\d{2}|\d{4}-\d{2}-\d{2}|[0-9a-f]{40}|\d+\.\d+\.\d+", text), text)
+            self.assertTrue(text in fixed or re.fullmatch(r"(?:repo|scorer)-\d+|\d{4}-W\d{2}|\d{4}-\d{2}-\d{2}|[0-9a-f]{12}|[0-9a-f]{40}|\d+\.\d+\.\d+", text), text)
 
 
 if __name__ == "__main__":
