@@ -1571,7 +1571,7 @@ class Steps:
         blocks_of = finding_blocks(text)
         reasons = self._ask_checker(run, step, new, blocks_of)
         run.loops[asked] = 1  # only now, so a tick killed during the call checks again
-        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]], "files": ledger.named(blocks_of[f["id"]])} for f in new if f["id"] in reasons]
+        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]], "files": ledger.named(blocks_of[f["id"]]), "text": blocks_of[f["id"]]} for f in new if f["id"] in reasons]
         self.store.event(run, "checked", step=step["id"], kept=[f["id"] for f in new if f["id"] not in reasons], dropped=[d["id"] for d in gone])
         return gone
 

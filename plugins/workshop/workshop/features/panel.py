@@ -8,14 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from ..engine import STOPS, Engine
-from ..engine_base import CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, _effort_and_ttl, pack_note, step_prompt
+from ..engine_base import CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, _effort_and_ttl, _review_files, pack_note, step_prompt
 from ..engine_steps import _tags
 from ..events import ID, Event, Field
 from ..pipeline import contract_text, prompt_text, workflow_choices
 from ..review import finding_blocks, findings
 from ..shell import ToolError
 from ..store import Run
-from ..tools import claude_reply, launch_profile
+from ..tools import claude_reply, launch_profile, reviewer_settings
 
 STEP = "ai-review"
 FIRST = "reviewer-1"  # the step's own agent
@@ -29,6 +29,7 @@ def prompted(engine: Engine, run: Run, step: dict[str, Any]) -> None:
     """Starts the extra reviewers on the first round, on the snapshot `ai-review` was asked to read."""
     if step["id"] != STEP or not step.get("panel") or run.panel or run.on_a_pr:
         return
+    run.panel = {"done": True}  # set before anything can fail, so a later round starts none
     work = Path(run.worktree)
     since = engine.tools.fork_point(work, run.base)
     commit = engine.tools.commit_tree(work, run.checking or engine.tools.snapshot(work), since)
@@ -79,6 +80,10 @@ def _take_first(engine: Engine, run: Run, step: dict[str, Any]) -> None:
     text = report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
     model = next((e.get("model", "") for e in reversed(engine.store.events(run)) if e["type"] == "spent" and e["step"] == STEP and not e.get("check")), "")
     _take(engine, run, FIRST, text, model or step.get("model", ""))
+    saved = engine.store.files(run) / _review_files(step)[1]
+    dropped = json.loads(_read(saved) or "[]")  # one with its text was moved out of the findings by the step's own check
+    if FIRST in run.panel["reports"]:
+        run.panel["reports"][FIRST]["findings"] += [{"kind": "blocking", "summary": one["summary"], "text": one["text"]} for one in dropped if "text" in one]
 
 
 def _take(engine: Engine, run: Run, name: str, text: str, model: str) -> None:
@@ -99,6 +104,7 @@ def _stop(engine: Engine, run: Run, name: str) -> None:
     one = run.panel["waiting"].get(name)
     if one and not (folder / "exit").exists() and engine.tools.running(one["pid"]):
         engine.tools.stop_command(one["pid"])
+    reviewer_settings(folder).unlink(missing_ok=True)  # it holds the token
     _remove(engine, run, folder / "checkout")
 
 

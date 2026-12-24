@@ -956,6 +956,11 @@ def settings_file(path: Path, settings: dict[str, Any]) -> str:
     return shlex.quote(str(path))
 
 
+def reviewer_settings(folder: Path) -> Path:
+    """The settings file of the panel's reviewer in this folder, where no agent may write."""
+    return Path(os.path.abspath(state_root())) / "agent-settings" / f"panel-{folder.parent.name}-{folder.name}.json"
+
+
 def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None, hook: bool = False, run_folder: RunFolder | None = None) -> str:
     """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
 
@@ -1175,11 +1180,13 @@ class Tools:
 
     def start_reviewer(self, folder: Path, work: Path, model: str, effort: str, base: str, servers: list[str], launch: Launch, limit: float, closed: list[Path]) -> int:
         """A reviewer with no pane, in a checkout of its own. It reads folder/prompt.md and answers in folder/answer.json, then writes its exit code to folder/exit. It can't read or edit what's `closed`."""
-        flag = folder / "settings.json"  # outside the checkout
+        pushes.guard_pushes(work, (base, *BASES))
+        flag = reviewer_settings(folder)
         settings = with_launch(agent_settings(work, servers, base, run_folder=RunFolder(folder)), launch)
-        settings["permissions"]["deny"] += [f"Edit(/{flag})", *(f"{tool}(/{path}/**)" for tool in ("Read", "Edit") for path in closed)]
+        settings["permissions"]["deny"] += [f"Edit(/{flag.parent}/**)", *(f"{tool}(/{path}/**)" for tool in ("Read", "Edit") for path in closed)]
+        flag.parent.mkdir(parents=True, exist_ok=True)
         write_private(flag, json.dumps(with_guard(with_session_hook(with_token(settings, self.env_for(True)), True), flag)))
-        argv = ["timeout", "--foreground", str(math.ceil(limit)), "claude", "-p", "--model", model, *(["--effort", effort] if effort else []), "--permission-mode", permission_mode(), "--output-format", "json", "--no-session-persistence", "--settings", str(flag), "--add-dir", str(folder / "in"), *launch.args]
+        argv = ["timeout", "--foreground", str(math.ceil(limit)), "claude", "-p", "--model", model, *(["--effort", effort] if effort else []), "--permission-mode", permission_mode(), "--output-format", "json", "--no-session-persistence", "--settings", str(flag), "--add-dir", str(folder / "in"), *launch.args, *self.record_session(True, launch, role="run")]
         command = f"{shlex.join(argv)} < {shlex.quote(str(folder / 'prompt.md'))} > {shlex.quote(str(folder / 'answer.json'))}"
         return self.start_command(command, work, folder / "log", folder / "exit", env=self.env_for(True))
 

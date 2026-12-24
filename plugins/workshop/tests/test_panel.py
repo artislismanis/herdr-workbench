@@ -14,11 +14,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from workshop import cost, profiles  # noqa: E402
+from workshop import cost, hidden, profiles  # noqa: E402
 from workshop.features import panel  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
-from workshop.tools import Launch, Tools  # noqa: E402
+from workshop.tools import TOKEN_KEYS, Launch, Tools, reviewer_settings  # noqa: E402
 from fakes import Case, to_draft  # noqa: E402
 
 PASS = "## Findings\n\nVERDICT: PASS\n"
@@ -96,6 +96,20 @@ class Starting(Panel):
         run = self.finish_agent(run, run.step_agent or run.agent, "implement")
         self.assertEqual(run.current["id"], "ai-review")
         self.assertEqual(len(self.tools.reviewers), 2)
+
+    def test_an_extra_reviewer_is_refused_the_hidden_tests(self):
+        folder = self.root / "hidden-tests"
+        with mock.patch.object(self.engine, "_kept_from", return_value=folder):
+            self.to_verify()
+        for reviewer in self.tools.reviewers:
+            self.assertLessEqual(set(hidden.deny_rules(folder)), set(reviewer["launch"].settings["permissions"]["deny"]))
+
+    def test_a_review_of_a_pr_starts_none(self):
+        run = self.to_verify()
+        step = run.pipeline["steps"][run.index_of("ai-review")]
+        run.panel, run.reviewing = {}, True
+        panel.prompted(self.engine, run, step)
+        self.assertEqual((run.panel, len(self.tools.reviewers)), ({}, 2))
 
 
 class Cells(unittest.TestCase):
@@ -220,6 +234,17 @@ class Failing(Panel):
         self.assertEqual(self.failures(), ["panel: reviewer-3 passed its time limit"])
         self.assertEqual(sorted(self.events("panel")[0]["models"]), ["reviewer-1", "reviewer-2"])
 
+    def test_an_ended_reviewer_leaves_no_settings_file(self):
+        self.first_done()
+        flags = [reviewer_settings(r["folder"]) for r in self.tools.reviewers]
+        for flag in flags:
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            flag.write_text("{}", encoding="utf-8")
+        self.answer(0, report())
+        self.answer(1, report())
+        self.tick()
+        self.assertEqual([flag.exists() for flag in flags], [False, False])
+
     def test_a_reviewer_that_timeout_stopped_says_so(self):
         self.first_done()
         self.answer(1, report())
@@ -312,9 +337,37 @@ class Real(unittest.TestCase):
         argv = (folder / "argv").read_text(encoding="utf-8").split()
         self.assertEqual(argv[:3], ["-p", "--model", "sonnet"])
         self.assertIn("--strict-mcp-config", argv)
-        deny = json.loads((folder / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+        flag = reviewer_settings(folder)
+        self.assertEqual(flag.parent.name, "agent-settings")
+        self.assertEqual(argv[argv.index("--settings") + 1], str(flag))
+        deny = json.loads(flag.read_text(encoding="utf-8"))["permissions"]["deny"]
         self.assertIn(f"Read(/{closed}/**)", deny)
-        self.assertIn(f"Edit(/{folder}/settings.json)", deny)
+        self.assertIn(f"Edit(/{flag.parent}/**)", deny)
+
+    def reviewer(self, tools, script):
+        """A real start in a real checkout, with this as `claude`. Returns the checkout."""
+        bin_, folder = self.root / "bin", self.root / "folder"
+        bin_.mkdir()
+        folder.mkdir()
+        (bin_ / "claude").write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+        (bin_ / "claude").chmod(0o755)
+        (folder / "prompt.md").write_text("read this", encoding="utf-8")
+        tools.add_checkout(self.repo, folder / "checkout", tools.head(self.repo))
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_}:{os.environ['PATH']}"}):
+            os.waitpid(tools.start_reviewer(folder, folder / "checkout", "sonnet", "", "main", [], Launch([], {"env": {}}), 60, []), 0)
+        return folder / "checkout"
+
+    def test_an_extra_reviewer_has_the_read_only_token_alone(self):
+        work = self.reviewer(Tools("build-token", "read-token", "lead-token"), "env > ../env")
+        given = json.loads(reviewer_settings(work.parent).read_text(encoding="utf-8"))["env"]
+        ran = dict(line.split("=", 1) for line in (work.parent / "env").read_text(encoding="utf-8").splitlines() if "=" in line)
+        for env in (given, ran):
+            self.assertEqual({env.get(key) for key in TOKEN_KEYS}, {"read-token"})
+
+    def test_an_extra_reviewer_checkout_has_the_push_hook(self):
+        work = self.reviewer(Tools(), "true")
+        hooks = Path(subprocess.run(["git", "config", "core.hooksPath"], cwd=work, capture_output=True, text=True, check=True).stdout.strip())
+        self.assertIn("refs/heads/main", (hooks / "pre-push").read_text(encoding="utf-8"))
 
     def test_a_stop_reaches_claude_and_what_it_started(self):
         bin_, folder, alive = self.root / "bin", self.root / "folder", self.root / "alive"
