@@ -378,6 +378,10 @@ class Watch(GitHub, test_tick.Watching):
         self.assertEqual((self.look(), self.entry()["ended"]), ([("ci", self.URL)], ""))
 
 
+for name in [name for name in dir(test_tick.Watching) if name.startswith("test_")]:
+    setattr(Watch, name, None)  # its tests run in test_tick.py
+
+
 class Refresh(GitHub):
     def test_it_asks_with_a_fresh_file_and_writes_both(self):
         store = Store(Path(tempfile.mkdtemp()))
@@ -430,9 +434,8 @@ class LiveReads(test_land.Lands):
         self.assertEqual((gh.call_count, tools.reads), (3, Counter({"o/r": 1})))
 
 
-for case, base in ((Watch, test_tick.Watching), (LiveReads, test_land.Lands)):
-    for name in [name for name in dir(base) if name.startswith("test_")]:
-        setattr(case, name, None)  # its tests run in the file of the base
+for name in [name for name in dir(test_land.Lands) if name.startswith("test_")]:
+    setattr(LiveReads, name, None)  # its tests run in test_land.py
 
 
 if __name__ == "__main__":
