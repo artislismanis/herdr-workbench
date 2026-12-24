@@ -1,10 +1,9 @@
 """Why work came back. The causes are a fixed list, and a cheap read suggests one from the note you wrote. The note is data, and only an exact cause name from the list gets through."""
 
-from .findings import load
+from .findings import FINDING_CAUSES, UNKNOWN, load
 
 CAUSES = ("missed requirement", "wrong approach", "tests", "scope", "style or conventions", "docs", "other")
 CAUSE_SOURCES = ("self-review", "ai-review", "copilot")
-KIND_CAUSE = {"blocking": "wrong approach", "needs you": "missed requirement", "note": "style or conventions", "pre-existing": "other"}  # how serious a finding is, read as the nearest cause. Copilot threads carry no kind, so they are `other`
 ROOM = 2000  # characters of the note that are read
 PROMPT = """Pick why a person sent this work back. Choose from this list only: {causes}.
 
@@ -33,7 +32,7 @@ def chosen(words: str) -> list[str]:
     return [cause for cause in CAUSES if cause in named or cause == "other" and named - set(CAUSES)]
 
 
-def from_kinds(ledger_path, step: str) -> list[str]:
-    """The causes of the findings a reviewer's send-back left open, `other` where there are none."""
-    kinds = {entry["kind"] for entry in load(ledger_path).values() if entry.get("step") == step and not entry.get("outcome")}
-    return chosen(",".join(KIND_CAUSE.get(kind, "other") for kind in kinds)) or ["other"]
+def from_findings(ledger_path, step: str) -> list[str]:
+    """The causes of the blocking findings a reviewer's send-back left open, `unknown` where there are none."""
+    found = {entry.get("cause", UNKNOWN) for entry in load(ledger_path).values() if entry.get("step") == step and entry["kind"] == "blocking" and not entry.get("outcome")}
+    return [cause for cause in (*FINDING_CAUSES, UNKNOWN) if cause in found] or [UNKNOWN]

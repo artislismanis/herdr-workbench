@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: refactor
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  Tests pass, only the cost code and its tests change, and a test compares the old pricing with the new on many inputs that code built.

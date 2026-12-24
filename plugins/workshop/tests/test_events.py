@@ -74,6 +74,7 @@ class Events(unittest.TestCase):
                 logged[kind] |= set(given)
         self.assertEqual(spread, {"spent", "finding", "step"}, "log what a new ** passes here too")
         logged["finding"].add("reason")  # spread in only where something was said
+        logged["finding"].add("cause")  # spread in only on a blocking finding
         logged["step"].add("peak_context")  # spread in only where a round recorded one
         logged["step"].add("together")  # spread in only for the two reviews
         logged["step"] |= {"arm", "model", "share"}  # the store adds these, and `step` below, for a step on trial
