@@ -151,7 +151,7 @@ def line(row: Row, runs: set[tuple[str, str]], width: int) -> Line:
     """The title is cut first, then the repo."""
     tail = f" {money(row.usd, row.unpriced):>8} {row.rounds:>3}r {row.place:<8}"
     room = width - columns(tail)
-    name = named(row.repo, f"/{row.key} {row.number}".rstrip(), room - 2)
+    name = named(row.repo, f"/{row.key} {row.number}".rstrip(), room - 2 - bool(row.title))
     return Line([Span(cell(f"  {name} {row.title}".rstrip(), room) + tail, "", (row.repo, row.key) if (row.repo, row.key) in runs else gone_ref(row))])
 
 
