@@ -125,7 +125,7 @@ Save it in a file only you can read (`chmod 600`), and name the file:
 agent_token_file = "~/.config/workshop/agent-token"
 ```
 
-Each agent then gets it as `GH_TOKEN` and `GITHUB_TOKEN`: a run's agents, a talk beside a stopped run, and workshop's single calls. Workshop's own pushes, PRs, reviews, replies, reruns and merges keep your login. So does the Lead tab, unless you set `lead_token_file` below. A token file that's missing, empty or unreadable stops every command. Without `agent_token_file`, nothing changes.
+The `gh` and `git` of each agent then use it: a run's agents, a talk beside a stopped run, and workshop's single calls. No agent holds it: see [How an agent gets its token](#how-an-agent-gets-its-token). Workshop's own pushes, PRs, reviews, replies, reruns and merges keep your login. So does the Lead tab, unless you set `lead_token_file` below. A token file that's missing, empty or unreadable stops every command. Without `agent_token_file`, nothing changes.
 
 A step that only reads can hold a second token that can't write. Make it with the same steps, with Contents, Pull requests, Issues, Actions, Commit statuses and Dependabot alerts all read-only and nothing else, and name its file:
 
@@ -145,16 +145,18 @@ Who gets which token, with this key set:
 | The call of an agent publisher | `agent_token_file`, or your login, as it writes |
 | The agent in self-review | The token of its own step. In `ticket` that is `tasks`, so read-only |
 
-Without `read_only_token_file`, each of these gets what it did before. A running agent never changes token: in a trial, Claude Code 2.1.353 didn't reread the settings file given by flag. The run's own agent starts again, as a new agent, where its next step needs the other kind, including after the key is removed. A resume after a herdr restart has no settings flag, so it reads the local settings of the worktree. With both keys set, those hold the read-only token, and a `SessionStart` hook (`workshop session-token`) gives a builder its own on a resume. Workshop records each session's kind by session id in `agent-settings/sessions/` before the agent starts, under the outer state where a live check runs the workshop, and gives the agent that id with `--session-id`. The record holds no token, and the hook never takes a kind from the environment. For a live check, workshop also writes the four paths of its config and state to `<id>.env` beside the record, and the hook gives them back on a resume. After a `/clear` the session has a new id and no record, so the hook gives it no token. With both keys it keeps the read-only token in the local settings. With only `read_only_token_file`, a builder's local settings hold no token, so a cleared builder runs on your `gh` login. The file the hook adds the token to is mode 0600. A hook that fails leaves the agent with the read-only token. With only `read_only_token_file`, the hook gives a reading agent its token on a resume, and a builder keeps what the local settings held. Workshop notes when a builder has started since the run's agent did, and starts that agent again at its next step. A talk gets the read-only token in the local settings when it opens, with the model, base and launch profile of the step beside it. It is closed when any builder starts in the worktree, including a fix run's, and when you answer a live agent, which also puts that step's own settings back. A restart of the run keeps the record of its talk. A builder that has no `agent_token_file` never gets the read-only token: `workshop doctor` warns that it uses your full `gh` login. A delivered worktree keeps the token of its lead step, so a Claude session of yours there can't push with it.
+Without `read_only_token_file`, each of these gets what it did before. The run's own agent starts again, as a new agent, where its next step needs the other kind, including after the key is removed. Workshop records the kind of each session by its id, in `agent-settings/sessions/`, before the agent starts. In a live check, the outer workshop keeps the record. The kind comes from that record alone, on a start and on a resume. An agent that points `XDG_STATE_HOME` or `WORKSHOP_CONFIG` at files of its own can still change it on purpose.
 
-The Lead tab and each workstream lead can hold a token of their own, so a slip or an injected order there can do no more than that token allows. Name its file:
+After a `/clear` the session has a new id and no record. With both keys it then gets the read-only token. With only `read_only_token_file`, a cleared builder runs on your `gh` login, as it did before the clear. With that key and no `agent_token_file`, `workshop doctor` warns that builders use your full `gh` login. A talk is closed when any builder starts in the worktree, including a fix run's, and when you answer a live agent. A restart of the run keeps the record of its talk. With both keys set, a Claude session of yours in a delivered worktree gets the read-only token. It can't push with it.
+
+The Lead tab and each workstream lead can use a token of their own, so a slip or an injected order there can do no more than that token allows. Name its file:
 
 ```toml
 [github]
 lead_token_file = "~/.config/workshop/lead-token"
 ```
 
-The Lead then holds it as `GH_TOKEN` and `GITHUB_TOKEN` on a fresh open, on `--continue` and on a resume after a herdr restart. Workshop writes it to the flag settings and the local settings of the `lead/` folder, both mode `0600`. The `workshop` commands the Lead runs keep that variable, so each `gh` call they make acts with the Lead token. A `git` call does too only where `origin` is an https URL and git asks `gh` for the login. A merge the Lead starts can wait in `MERGING`, and the tick from the timer ends it with your login. Without `lead_token_file`, the Lead starts as before.
+The `gh` and `git` of the Lead then use it on a fresh open, on `--continue` and on a resume after a herdr restart. So do the `workshop` commands the Lead runs. A repo command or an agent that such a command starts gets none of it. A merge the Lead starts can wait in `MERGING`, and the tick from the timer ends it with your login. Without `lead_token_file`, the Lead starts as before.
 
 The Lead merges, marks drafts ready, updates branches, pushes, replies, files tickets and reads alerts, so pick GitHub permissions for what it may do. Each was tried with the Lead token in a spare repo on 2026-12-21:
 
@@ -170,11 +172,11 @@ The Lead merges, marks drafts ready, updates branches, pushes, replies, files ti
 | File and label tickets on GitHub | Issues write | Works |
 | Push under `.github/workflows` | Workflows | Works |
 
-`workshop doctor` checks that the Lead token reads each repo, that git pushes with it and that a push dry run is allowed. It warns 14 days before the token expires, where `origin` is an SSH URL and where others can read its file. It names the actions it leaves unchecked: a merge, a mark ready, a branch update, a rerun, a filed ticket, a push under `.github/workflows`, a new PR, a reply, a review, and reads of issues, check runs and alerts. It writes nothing to a repo with the token. A doctor run from the Lead uses the Lead token, and says so. The token is in the environment of the Lead, so a typed `env` there prints it, and only [a hook](#tokens-in-what-a-tool-prints) hides it. A Lead that goes looking in `~/.config/workshop` finds your login, as this is not a sandbox.
+`workshop doctor` checks that the Lead token reads each repo, that git pushes with it and that a push dry run is allowed. It warns 14 days before the token expires, where `origin` is an SSH URL and where others can read its file. It names the actions it leaves unchecked: a merge, a mark ready, a branch update, a rerun, a filed ticket, a push under `.github/workflows`, a new PR, a reply, a review, and reads of issues, check runs and alerts. It writes nothing to a repo with the token. A doctor run from the Lead uses the Lead token, and says so. The deny rules on token files cover the Lead too, with the [same gaps](#how-an-agent-gets-its-token).
 
-An agent's push uses the token only where `origin` is an https URL and git asks `gh` for the login (`gh auth setup-git`). Protect each base branch with a ruleset that requires a pull request and blocks force pushes, with nobody allowed to bypass it, as the token acts as you. Require no approvals if you work alone, as you can't approve your own PR. It stops your own direct pushes to that branch too.
+An agent's push uses the token only where `origin` is an https URL on `github.com`. Over SSH it uses your key. Protect each base branch with a ruleset that requires a pull request and blocks force pushes, with nobody allowed to bypass it, as the token acts as you. Require no approvals if you work alone, as you can't approve your own PR. It stops your own direct pushes to that branch too.
 
-`workshop doctor` checks that the token reads each repo and can push to it, that git pushes with it, and that GitHub refuses it a new label, PR or deploy key. Any token can open an issue on a public repo, so a label stands in for Issues write. For the read-only token it checks that it reads each repo, that git pushes with it, and that GitHub itself refuses it a push, a label and a pull request. Only a refusal from GitHub counts. Where `origin` is an SSH URL the push check proves nothing, and the doctor warns that a read-only agent's push uses your SSH key. Its launch check starts a read-only step's agent, and `--probe` a builder's, and each fails where it holds the token of the other kind. It warns 14 days before the token expires, where a base branch isn't protected, and where others can read the file. Classic branch protection counts only if it requires a pull request, blocks force pushes and applies to admins. A ruleset's bypass actors aren't checked.
+`workshop doctor` checks that the token reads each repo and can push to it, that git pushes with it, and that GitHub refuses it a new label, PR or deploy key. Any token can open an issue on a public repo, so a label stands in for Issues write. For the read-only token it checks that it reads each repo, that git pushes with it, and that GitHub itself refuses it a push, a label and a pull request. Only a refusal from GitHub counts. Where `origin` is an SSH URL the push check proves nothing, and the doctor warns that a read-only agent's push uses your SSH key. Its launch check starts a read-only step's agent, and `--probe` a builder's. Each fails where the agent holds a token from your token files in its environment, and where its `gh` and `git` would use the wrong one. It warns 14 days before the token expires, where a base branch isn't protected, and where others can read the file. Classic branch protection counts only if it requires a pull request, blocks force pushes and applies to admins. A ruleset's bypass actors aren't checked.
 
 The limits:
 
@@ -182,17 +184,33 @@ The limits:
 - Write access to contents is more than pushing. The token can merge a PR that branch protection lets it merge, and can create or delete branches, tags and releases.
 - The repo's `qa` command, and git hooks in workshop's own commits, still run with your login, so code an agent writes isn't covered there.
 - A fine-grained token covers one owner, so `doctor` fails, by name, for repos under another owner.
-- Agents already running keep your login until they're restarted.
-- Claude Code didn't reread the settings file of a running agent in a trial, so workshop starts a new agent when the kind changes, and the doctor's launch shows what a start holds.
+- Agents already running keep the login they started with until they're restarted.
 - A command the agent in self-review runs through `workshop ci` gets that step's token, so one that needs write access to contents fails with the read-only token.
 - A talk opened in your main checkout gets the read-only token by flag alone, and workshop writes nothing to those settings. After a herdr restart it holds your own login.
-- The token is in the local settings of each run's worktree until the worktree goes, the read-only one where both keys are set. Any Claude session there reads it, yours too, also in a worktree you already had that a run used. Your `gh` writes and `hunk-pr-push` fail there. `prefix+shift+u` still works.
-- A repo that tracks `.claude/settings.local.json`, or whose `.gitignore` lets it back in, stops the run, as the token would be committed.
+- The local settings of a run's worktree have `gh` and `git` use an agent token until the worktree goes. That holds for any Claude session there, yours too, also in a worktree you already had that a run used. Your `gh` writes and `hunk-pr-push` fail there. `prefix+shift+u` still works.
+- A repo that tracks `.claude/settings.local.json`, or whose `.gitignore` lets it back in, stops the run, as the settings of the agent would be committed.
 - The token can't push a change under `.github/workflows`. Don't grant it Workflows: the agent leaves the refused push, and workshop's push carries the change with your login. It can then run on the draft PR with the repo's Actions token and secrets, so look at what the handover lists under `Sets rules`.
 
 **Connectors and MCP servers.** Agents start with none, so Claude may warn that they're blocked by policy. A `fresh` step that needs some names them, by URL for a claude.ai connector (`claude mcp list` shows it) or by name: `mcp = ["https://mcp.atlassian.com/v2/mcp"]`. So can the step that starts the run's own agent, such as `tasks`. That agent keeps them for the later steps it runs and for your self-review. It gets all of that server's tools, writes included. Such a step has a weaker guard, as it can widen its own list. A resumed agent loses them.
 
 A step that names no server also starts with `--strict-mcp-config`, so Claude Code doesn't read the connectors you set up elsewhere before the allowlist turns them away.
+
+### How an agent gets its token
+
+No agent holds a token in its environment or its settings, so `env` has none to print. A `gh` from workshop is first on its `PATH`. It reads the token file, then becomes the real `gh` with that token, for one call. Git asks the same `gh` for a login to `github.com`. A new token in the file is used from the next call.
+
+- A script has to go through `gh` or `git`. One that reads `GH_TOKEN` finds a made-up value. One that reads `GITHUB_TOKEN` finds nothing.
+- Where the token file is missing, empty, unreadable or holds two words, the call fails. The error has the path and no part of the content.
+- A call that misses this `gh`, such as `/usr/bin/gh`, gets the made-up value. `GH_CONFIG_DIR` is an empty folder, so a tool that looks there finds no login of yours.
+- A `Read` of a token file is refused. So is a `Bash` command that names it in full, from `~` or from `$HOME`.
+
+These limits hold:
+
+- An agent can ask for its token, as with `gh auth token` or `git credential fill`. The hook hides what these print, but not what goes to a file.
+- While one `gh` call runs, its process holds the token, so `ps` can show it.
+- A relative path after a `cd`, or a path in a variable, gets past the rules on the token files. [The hook](#tokens-in-what-a-tool-prints) then hides what the command prints.
+- Hooks of the repo and MCP servers don't get the `gh` from workshop. Their `gh` calls fail. A `GITHUB_TOKEN` you export yourself still reaches them, but not the shell of the agent.
+- Workshop sets `GIT_CONFIG_COUNT` for these agents, so git settings you pass that way don't reach them.
 
 ### Tokens in what a tool prints
 

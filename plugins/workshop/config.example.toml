@@ -166,14 +166,15 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # Agents get your gh login unless you name a token here. Make a fine-grained one for these repos with
 # Contents read and write; Pull requests, Issues, Actions, Commit statuses and Dependabot alerts
 # read-only; nothing else. Save it in a file and chmod 600 it. Workshop's own steps keep your login.
+# The gh and git of an agent read the file at each call. No agent has the token in its environment.
 # docs/reference/safety.md, A token that can't act as you
 # [github]
 # agent_token_file = "~/.config/workshop/agent-token"   # a path, never the token itself
-# Steps that only read (read_only = true), talks and single calls can hold a second token that can't write: the
+# Steps that only read (read_only = true), talks and single calls can use a second token that can't write: the
 # same permissions, all read-only. Without agent_token_file, builders use your gh login and the doctor warns.
 # docs/reference/safety.md, A token that can't act as you
 # read_only_token_file = "~/.config/workshop/read-only-token"   # a path, never the token itself
-# The Lead tab and workstream leads can hold a token of their own, in place of your gh login. So can the
+# The Lead tab and workstream leads can use a token of their own, in place of your gh login. So can the
 # workshop commands they run. Pick its permissions in docs/reference/safety.md.
 # lead_token_file = "~/.config/workshop/lead-token"   # a path, never the token itself
 
