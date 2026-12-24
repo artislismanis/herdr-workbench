@@ -163,9 +163,10 @@ def yours(engine: Engine, run: Run) -> bool:
         return True
 
 
-def parks(engine: Engine, run: Run) -> int:
-    """Which stop this is, as each stop at the cap has the same reason."""
-    return sum(e["type"] == "parked" for e in engine.store.events(run))
+def parks(engine: Engine, run: Run, log: list[dict[str, Any]] | None = None) -> int:
+    """Which stop this is, as each stop at the cap has the same reason. A caller that has read the log passes it."""
+    events = engine.store.events(run) if log is None else [e for e in log if e["repo"] == run.repo and e["key"] == run.key]
+    return sum(e["type"] == "parked" for e in events)
 
 
 def still(engine: Engine, run: Run, seen: dict[str, Any]) -> bool:
@@ -450,12 +451,12 @@ def settle(engine: Engine, run: Run, seen: dict[str, str]) -> Run:
     return engine.answer(run, seen["answer"], who="The lead agent, from the standing decisions,", person=False, replied=True)
 
 
-def suggestion(engine: Engine, run: Run) -> str:
+def suggestion(engine: Engine, run: Run, log: list[dict[str, Any]] | None = None) -> str:
     """What the lead agent would answer, for a question it left with you."""
     if again := repeated(engine, run):
         return again
     seen = seen_of(engine.store.files(run))
-    current = seen.get("question") == run.reason and seen.get("stop", seen.get("park")) in (None, parks(engine, run))
+    current = seen.get("question") == run.reason and seen.get("stop", seen.get("park")) in (None, parks(engine, run, log))
     return seen.get("suggest", "") if current else ""
 
 

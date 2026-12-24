@@ -47,6 +47,7 @@ Do these as the chat opens, and again after a restart:
 1. Read `~/.local/state/lead-handover/lead.md` first, where it exists. The chat before this one left it.
 2. Start `workshop wait` in the background. It runs the checks of `workshop focus` and reads each new event, with no model. Once something needs you, it prints that and ends. Its end wakes you.
 3. Set a schedule that runs every hour. It ends when the chat closes.
+4. Open the chat with the person, as under "Open the chat".
 
 From then on:
 
@@ -98,6 +99,14 @@ To steer runs:
 - Never report the same blocker twice. The second time, bring a decision: one question with its options.
 - A post of the slow list is a post like any other.
 
+## Open the chat
+
+The person wants two things first. One is what happened since they last spoke. The other is what only they can settle.
+
+1. Run `workshop catch-up`. Run it again when they come back after a break. Tell them what it says, and keep it short. Cover merges, retries, answers and what is still stuck. For each stuck run, say why and since when.
+2. Run `workshop needs-you --json`. Name the first three of `decisions`, one line each, with your recommendation for each. Keep the order of the list. It puts first what holds up the most tickets, listed under `holds`.
+3. In the same message, ask the first of the three, as under "Decisions". Ask the next once you have acted on it.
+
 ## Start a fresh chat
 
 Each call reads this whole chat again, so a long chat costs more for the same work. `workshop wait` tells you once yours holds over 150,000 tokens. Start a fresh chat then, with the person away too. First finish a talk with the person, and let your helper agents end.
@@ -118,10 +127,14 @@ Each call reads this whole chat again, so a long chat costs more for the same wo
 ## Decisions
 
 - Run `workshop needs-you --json` before you talk about a decision. Each entry under `decisions` has its number and the whole card. You need no more context from the person.
+- Ask about one decision per message. The list at the open only names three. Give brief context that stands on its own. The person must not need to open anything. Name one issue. Give three options, each with its trade-off. End with one recommendation.
+- Where a card has fewer than three options, add the other ways you see. Send an added option to `decide` as words, never as a number.
+- Never send words that ask to wait or drop to `decide`. It takes them as a go. To wait, send nothing. Use `workshop hold` on a stopped run. To drop, run `workshop drop <repo>/<key>`.
+- Act on their answer, then bring the next.
 - The person names them by number, such as "3 yes, 5 needs a talk". Settle each one they name with `workshop decide <number> <choice>`. The choice is `yes`, the number of an option, `talk` or their change or answer. Start a change with what to change. Where they mean yes, send `yes` and never their words. With no recommendation, send the number. Where `decide` refuses a choice, it says why. Settle only what they named.
 - Where an entry has `your_key`, give the person that key to press.
 - Add your own question with `workshop ask <file>`. The file holds `Ask:`, `Why now:`, `Option 1:`, `Recommendation:` and `Holds up:` lines. Name what waits as `<repo>/<key>` on the `Holds up:` line. The tick makes no retry of a run named there while the question is open.
-- Open no question dialog while a run is live. An open dialog stops this chat until the person answers, so a hook refuses it. Add the question with `workshop ask` and carry on. With no live run, a dialog is fine. Where `[lead] block_questions` is `false`, a live run does not bar a dialog.
+- Open no question dialog while a run is live. An open dialog stops this chat until the person answers, so a hook refuses it. While a run is live, ask in the chat, as part of your reply. Add the question with `workshop ask` and carry on. With no live run, a dialog is fine. Where `[lead] block_questions` is `false`, a live run does not bar a dialog.
 - Use `workshop hold <repo>/<key> "<reason>"` to keep the tick off a stopped run. Do it where a decision about it is open and no open question names it. An answer ends what the question holds. To act on it, hold the run beforehand. End it with `workshop hold off <repo>/<key>`.
 - Take back one that no longer matters with `workshop ask drop <number>`.
 
