@@ -1552,7 +1552,7 @@ class Steps:
             return ""
         touched = {f["id"]: why for f in left if f["kind"] == "blocking" and (why := pre_existing.turned(dropped).get((f["id"], f["summary"])))} if said["verdict"] == "PASS" else {}
         if touched and run.loops.get(f"{step['id']}&"):
-            report.write_text(with_verdict(text, "CHANGES_NEEDED"), encoding="utf-8")
+            report.write_text(with_verdict(text, wanted), encoding="utf-8")
             return ""
         if not (gone or repeats or noted or touched):
             return ""

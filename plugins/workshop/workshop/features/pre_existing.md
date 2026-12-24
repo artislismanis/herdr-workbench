@@ -6,7 +6,9 @@
 
 Workshop reads the lines from the heading of the finding, as in `### F1 (a.py:3-9) pre-existing: one line`. Where the heading gives none, it reads each `path:line` in the text. A path with a space needs backticks there.
 
-It compares them with the commit where the branch left its base. A fix on an open PR uses the PR branch on `origin`. There, a fault the PR added reads as `old`. Edits with no commit count too.
+In `a.py:3, 7` the `7` is a line of `a.py` too. A finding can give the end of a path, such as `a.py` for `pkg/a.py`. Workshop takes it where one file in the worktree matches.
+
+It compares those lines with the commit where the branch left its base. A fix on an open PR uses the PR branch on `origin`. There, a fault the PR added reads as `old`. Edits with no commit count too.
 
 ## Three answers: old, touched or unchecked
 
@@ -21,7 +23,8 @@ One changed line is enough to block, even where workshop can't check another. Li
 Workshop can't check these:
 
 - A finding that gives no line
-- A file or line that isn't there
+- A file or line that isn't there, or a link that loops
+- The end of a path that fits more than one file
 - A path that leads out of the worktree
 - A place in a form it can't read
 - A `git blame` that fails or takes over 10 seconds, which also logs `check_failed`
@@ -32,7 +35,15 @@ Next `sonnet` checks it against the code, as for any new `blocking` finding. It 
 
 A verdict of `PASS` is then wrong. Workshop asks the reviewer once to correct it and the notes file. If the verdict stays `PASS`, workshop writes `CHANGES_NEEDED` itself.
 
+At `ai-review` it writes `NEEDS_YOU` instead where another finding is `needs you`. `security` has no such verdict. The finding stays `blocking` for the round, even where the reviewer writes `pre-existing` again.
+
 Each round checks again. The `blamed` event lists the finding ids as `old`, `touched` or `unchecked`.
+
+## Why it reads git blame as bytes
+
+`git blame` prints the word `boundary` on its own line for a commit older than the branch. It also prints the subject and author of each commit, and those can hold a carriage return.
+
+Python turns a carriage return into a new line when it reads text. The author of a commit could then fake a `boundary` line. Their changed lines would read as `old` and never block.
 
 ## What it can't see
 

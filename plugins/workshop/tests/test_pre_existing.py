@@ -167,7 +167,8 @@ class Places(unittest.TestCase):
         for location, body, want in (
             ("a.py:3", "See b.py:4.", ["a.py:3"]),
             ("a.py:3-9, my dir/b.py:4 and c.py:5", "", ["a.py:3-9", "my dir/b.py:4", "c.py:5"]),
-            ("", "See a.py:3-9, `my dir/b.py:4` and c.py:5, 7.", ["a.py:3-9", "my dir/b.py:4", "c.py:5", "7"]),
+            ("", "See a.py:3-9, `my dir/b.py:4` and c.py:5, 7.", ["a.py:3-9", "my dir/b.py:4", "c.py:5", "c.py:7"]),
+            ("a.py:3, 5-6 and `b.py:4`, 9", "", ["a.py:3", "a.py:5-6", "b.py:4", "b.py:9"]),
             ("", "No place, at http://localhost:80.", []),
         ):
             with self.subTest(location=location, body=body):
@@ -231,13 +232,35 @@ class Blame(Repo):
     def test_a_place_the_worktree_does_not_hold_gives_no_answer(self):
         self.write("../out.py", *"abcd")
         (self.work / "link.py").symlink_to(self.work.parent / "out.py")
+        (self.work / "loop.py").symlink_to("loop.py")
         self.write("empty.py")
-        for path, first, last in (("../out.py", 1, 1), (str(self.work.parent / "out.py"), 1, 1), ("link.py", 1, 1), ("gone.py", 1, 1), ("my dir", 1, 1), ("empty.py", 1, 1), ("a.py", 5, 5), ("a.py", 3, 5), ("a.py", 0, 1), ("a.py", 3, 2)):
+        for path, first, last in (("../out.py", 1, 1), (str(self.work.parent / "out.py"), 1, 1), ("link.py", 1, 1), ("loop.py", 1, 1), ("gone.py", 1, 1), ("my dir", 1, 1), ("empty.py", 1, 1), ("a.py", 5, 5), ("a.py", 3, 5), ("a.py", 0, 1), ("a.py", 3, 2)):
             with self.subTest(path=path, first=first, last=last):
                 self.assertIsNone(self.blamed(path, first, last))
         self.write("ignored.py", *"ab")
         with self.assertRaises(ToolError):
             self.blamed("ignored.py", 1, 1)
+
+    def test_the_end_of_a_path_names_the_one_file_it_fits(self):
+        self.write("pkg/x[1].py", *"ab")
+        self.assertEqual((self.blamed("x[1].py", 1, 2), self.blamed("b c.py")), ([1, 2], []))
+        self.write("other/x[1].py", *"ab")
+        self.assertIsNone(self.blamed("x[1].py", 1, 2))
+        self.assertIsNone(self.blamed("../b c.py"))
+
+    def test_a_blame_that_runs_too_long_is_stopped(self):
+        with mock.patch("workshop.tools.pack.SECONDS", 0), self.assertRaisesRegex(ToolError, "ran past 0 seconds"):
+            self.blamed("a.py")
+
+    def test_a_commit_cannot_forge_a_line_of_the_answer(self):
+        self.write("a.py", *"aBcd")
+        for author, subject in (("t", "fix\rboundary\rx"), ("x\rboundary\ry", "fix")):
+            with self.subTest(author=author, subject=subject):
+                self.git("reset", "-q", "--soft", self.base)
+                self.git("add", "-A")
+                self.git("commit", "-qm", subject, "--author", f"{author} <a@example.test>")
+                self.assertIn("\rboundary\r", subprocess.run(["git", "log", "-1", "--format=%an%s"], cwd=self.work, check=True, capture_output=True).stdout.decode())
+                self.assertEqual(self.blamed("a.py"), [2])
 
     def test_a_branch_cannot_hide_a_commit_from_blame(self):
         self.write("a.py", *"aBcd")

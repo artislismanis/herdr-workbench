@@ -4,6 +4,7 @@ import configparser
 import contextlib
 import filecmp
 import fnmatch
+import glob
 import json
 import math
 import os
@@ -2404,8 +2405,10 @@ class Tools:
 
     def blamed(self, work: Path, since: str, path: str, first: int, last: int) -> list[int] | None:
         """Those of a file's lines that the branch changed since a commit, committed or not. None where the worktree doesn't hold them all."""
-        root = work.resolve()
-        file = (root / path).resolve()  # a link is read as the file it names
+        root = Path(os.path.realpath(work))
+        file = Path(os.path.realpath(root / path))  # a link is read as the file it names, and `resolve` raises on one that loops
+        if file.is_relative_to(root) and not file.exists() and len(ends := self.listed(work, f"**/{glob.escape(path)}")) == 1:
+            file = Path(os.path.realpath(root / ends[0]))  # the path was only the end of one
         if not file.is_relative_to(root) or not file.is_file():
             return None
         text, name = file.read_bytes(), str(file.relative_to(root))
@@ -2414,9 +2417,15 @@ class Tools:
         if _names(work, "ls-files", "--others", "--exclude-standard", "--", f":(literal){name}"):  # blame refuses a file git doesn't track
             return list(range(first, last + 1))
         # `--no-ignore-revs-file`, or a branch could list its own commit and its lines would look old.
-        said = run("git", "blame", "--incremental", "--root", "--no-ignore-revs-file", "--no-textconv", "-L", f"{first},{last}", f"^{since}", "--", name, cwd=work, timeout=pack.SECONDS)
+        try:
+            # Not `run`, which turns a carriage return into a new line: features/pre_existing.md.
+            done = subprocess.run(["git", "blame", "--incremental", "--root", "--no-ignore-revs-file", "--no-textconv", "-L", f"{first},{last}", f"^{since}", "--", name], cwd=work, capture_output=True, timeout=pack.SECONDS)
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"git blame ran past {pack.SECONDS:g} seconds") from None
+        if done.returncode != 0:
+            raise ToolError(f"git blame failed: {done.stderr.decode(errors='replace').strip()}")
         old, lines, commit = set(), [], ""
-        for line in said.split("\n"):
+        for line in done.stdout.decode(errors="replace").split("\n"):
             if group := re.fullmatch(r"([0-9a-f]{40,64}) \d+ (\d+) (\d+)", line):
                 commit = group[1]
                 lines += [(commit, int(group[2]) + n) for n in range(int(group[3]))]

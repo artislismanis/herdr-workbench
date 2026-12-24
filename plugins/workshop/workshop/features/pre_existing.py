@@ -11,7 +11,8 @@ from ..events import ID, Event, Field
 from ..review import as_kind, finding_blocks, findings
 from ..store import Run
 
-LINES = r"\d+(?:[-–]\d+)?(?:, ?\d+(?:[-–]\d+)?)*"
+SPAN = r"\d+(?:[-–]\d+)?"
+LINES = rf"{SPAN}(?:, ?{SPAN})*"
 IN_BODY = re.compile(rf"`[^`\n]+:{LINES}`|{ledger.NAMED.pattern.removesuffix(r'\d+')}{LINES}")
 BETWEEN = re.compile(r"(?<=[\d`])\s*(?:,|;|\band\b)\s*")
 PLACE = re.compile(r"(.+?):(\d+)(?:[-–](\d+))?")
@@ -19,17 +20,27 @@ OLD, TOUCHED, UNCHECKED = "old", "touched", "unchecked"
 
 
 def places(finding: dict[str, str], block: str) -> list[str]:
-    """What the heading gives as its place, or else each `path:line` in the text."""
-    found = [finding["location"]] if finding["location"] else [match[0] for match in IN_BODY.finditer(block)]
-    return [part.strip(" `") for text in found for part in BETWEEN.split(text)]
+    """What the heading gives as its place, or else each `path:line` in the text. A bare number takes the path before it."""
+    named = []
+    for text in [finding["location"]] if finding["location"] else [match[0] for match in IN_BODY.finditer(block)]:
+        path = ""
+        for part in (part.strip(" `") for part in BETWEEN.split(text)):
+            if at := PLACE.fullmatch(part):
+                path = f"{at[1]}:"
+            named.append(path + part if re.fullmatch(SPAN, part) else part)
+    return named
 
 
 def checked(engine: Engine, run: Run, step: dict[str, Any], text: str, saved: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
-    """The report with each `pre-existing` finding on a line the branch changed as `blocking`, and the answers not yet in `saved`."""
+    """The report with each `pre-existing` finding on a line the branch changed as `blocking`, and the answers not yet in `saved`. One turned stays so for the round, whatever the reviewer writes over it."""
     old = [] if run.reviewing else [f for f in findings(text) or [] if f["kind"] == "pre-existing"]
     blocks, why, new = finding_blocks(text), {}, []
+    held = turned(saved)
     known = {(d["id"], d["summary"], d["lines"]) for d in saved if "lines" in d}
     for finding in old:
+        if said := held.get((finding["id"], finding["summary"])):
+            why[finding["id"]] = said
+            continue
         lines, touched, failed = _look(engine, run, places(finding, blocks[finding["id"]]))
         if touched:
             why[finding["id"]] = f"Workshop turned this from `pre-existing` into `blocking`, as the branch changed {', '.join(f'`{place}`' for place in touched)}."
