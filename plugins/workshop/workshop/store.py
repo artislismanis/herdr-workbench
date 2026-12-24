@@ -22,6 +22,13 @@ SIZING = "sizes.json"  # the size suggested for each ticket you asked to prepare
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
 HERDR = "herdr.json"  # why herdr gave no answer in the last tick that asked, empty when it did
 LABELS = "priority.json"  # what each ticket last answered, and when it was asked, until its run lands
+ENDINGS = {  # by `landed`, the outcome and what it says in plain words
+    "merged": ("merged", "Its PR merged."),
+    "closed": ("dropped", "Its PR closed without a merge."),
+    "reviewed": ("reviewed", "Its reviewer gave a verdict."),
+    "swept": ("swept", "The sweep ended."),
+    "done": ("analysed", "Its report is on the ticket."),
+}
 NAMES = {"running": "working", "waiting": "decide", "parked": "fix"}  # what you do about it, which is what the screen says
 
 
@@ -93,6 +100,8 @@ class Run:
     stopped_at: float = 0.0  # when it last stopped for the person
     left_out: list[dict[str, str]] = field(default_factory=list)  # each shared path that held nothing: the other run, and why
     landed: str = ""  # what became of the PR
+    outcome: str = ""  # how the run ended, or empty until it has. Set by `conclude`, or `fill_outcome` for an older file: docs/reference/run-files.md
+    outcome_text: str = ""  # the same in plain words
     moved: str = ""  # where the ticket last moved to
     opened: bool = False  # the PR has left draft
     reviewing: bool = False  # someone's PR under review, not a delivery, so workshop only reads it
@@ -235,6 +244,43 @@ class Run:
     waved_tests: list[str] = field(default_factory=list)  # those you passed, so a later proof lets them by
     hidden_red: list[dict[str, str]] = field(default_factory=list)  # the done lines, not passed yet, whose hidden test failed in the last proof
     passed_lines: list[dict[str, str]] = field(default_factory=list)  # those you passed, with your note, so their hidden test's failure sends nothing back
+
+    def __post_init__(self) -> None:
+        self.fill_outcome()
+
+    def fill_outcome(self) -> None:
+        """An ended run with no outcome gets it from the older fields, as it loads and as it's saved."""
+        ending = self._ending()
+        if ending[0] and not self.outcome:
+            self.outcome, self.outcome_text = ending
+
+    def _ending(self) -> tuple[str, str]:
+        """The outcome and its text, worked out from the older fields. Both are empty for a run that hasn't ended."""
+        if self.landed == "dropped":
+            return "dropped", self.reason or "No reason was given."
+        if self.status == "done" and (self.replied or self.posted and self.posted == self.reviewed):  # it stays so once the PR lands
+            return "reviewed", "Its replies went out." if self.replied else "Its review went out."
+        if self.preparing and self.landed:
+            return "analysed", f"The talk ended, with its ticket {self.landed}."
+        if self.landed == "merged" and self.deployed == "prod":
+            return "released", "Its PR merged and reached prod."
+        return ENDINGS.get(self.landed, ("", "")) if self.landed != "done" or self.analysing else ("", "")
+
+    def conclude(self, landed: str = "", text: str = "") -> dict[str, str]:
+        """The one way a run ends. Without `landed`, it ends only if what went out ended it. The first outcome stands. Returns what the event that ends the run carries."""
+        if landed:
+            self.status, self.landed = "done", landed
+        if self.outcome:
+            return {}
+        self.outcome, said = self._ending()
+        if landed and not self.outcome:
+            raise ValueError(f"{landed} ends no run like {self.repo}/{self.key}")
+        self.outcome_text = self.outcome and (text or said)
+        return {"outcome": self.outcome} if self.outcome else {}
+
+    def reopen(self) -> None:
+        """An ended run is set going again."""
+        self.landed, self.outcome, self.outcome_text = "", "", ""
 
     @property
     def current(self) -> dict[str, Any] | None:
@@ -391,7 +437,7 @@ class Run:
             self.reworking = []
 
 
-RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "unread_note", "your_turn")
+RUN_FIELDS = ("repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "hold_reason", "unread_note", "outcome", "outcome_text", "your_turn")
 
 
 def run_fields(run: Run) -> dict[str, Any]:
@@ -506,9 +552,13 @@ class Store:
     def path(self, repo: str, key: str) -> Path:
         return self.root / "runs" / f"{repo}--{key}.json"
 
+    def folder(self, run: Run) -> Path:
+        """Where `files` are, made or not."""
+        return self.root / "runs" / f"{run.repo}--{run.key}"
+
     def files(self, run: Run) -> Path:
         """Briefs, reports and notes: the plugin's, so they outlive the worktree."""
-        path = self.root / "runs" / f"{run.repo}--{run.key}"
+        path = self.folder(run)
         path.mkdir(exist_ok=True)
         return path
 
@@ -525,6 +575,7 @@ class Store:
         with contextlib.suppress(FileNotFoundError, ValueError):  # a file that isn't JSON is replaced
             check_format(json.loads(path.read_text(encoding="utf-8")), path)
         run.folder = str(path.with_suffix(""))
+        run.fill_outcome()
         write_json(path, {"format": FORMAT} | asdict(run))
         if (run.landed or run.merged_by) and (known := self.read(LABELS)).pop(f"{run.repo}/{run.key}", None):
             self.write(LABELS, known)

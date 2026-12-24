@@ -3,7 +3,7 @@
 There are two lanes.
 
 - **Free:** workshop's own orchestration, with stand-in agents and recorded `gh` answers. No model, network or credentials, so CI runs it on every push.
-- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `security` reviews a change with a planted hole and a sound one. `tasks` plans a clear ticket, a vague one and one about a saved file. `implement` builds small ones, `requirements` and `grill-plan` hold a talk over a ticket, and `solo` plans and builds it in one session. `walk` asks a fresh agent to pick up a run from its folder alone. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
+- **Paid:** evidence for a prompt change: a step's cases, run against the checkout's prompt with a real Claude. `ai-review` replays real review rounds, first and later ones. `security` reviews a change with a planted hole and a sound one. `tasks` plans a clear ticket, a vague one and one about a saved file. `implement` builds small ones, `interview-work-item` and `interview-work-item-requirements` hold a talk over a ticket, and `solo` plans and builds it in one session. `walk` asks a fresh agent to pick up a run from its folder alone. It runs on your machine, or in CI where a pull request asks for it. Everything after [The free lane](#the-free-lane) is about this one.
 
 ## The free lane
 
@@ -94,7 +94,7 @@ The folder has to be named `workshop-eval-cache`. It holds earlier answers, and 
 
 In CI, one Actions cache per step carries the store from run to run. A pull request's runs reach only what that pull request and the default branch saved, and these evals don't run on `main`, so reuse is within one pull request. A change to the harness changes every key, so its first run reruns every case.
 
-CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, `prompt-evals-talks` covers the three `grill-*.md` prompts with the `requirements` and `grill-plan` cases, `prompt-evals-implement` the same for `implement.md`, `prompt-evals-security` covers `security.md`, its cases, the fixture they build on and the harness, and `prompt-evals-walk` covers the `walk` cases, the fixtures and every prompt their run folders are built from, and the harness. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts only `walk`, so run the others by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
+CI runs the same command, one workflow a step, with one run a case. `prompt-evals-ai-review` covers `ai-review.md`, `ai-re-review.md`, the default `standards.md`, its cases and the harness, `prompt-evals-tasks` covers `tasks.md`, its cases, the code they build on and the harness, `prompt-evals-talks` covers `interview-work-item.md` and `write-work-item.md` with the two `interview-work-item` cases, `prompt-evals-implement` the same for `implement.md`, `prompt-evals-security` covers `security.md`, its cases, the fixture they build on and the harness, and `prompt-evals-walk` covers the `walk` cases, the fixtures and every prompt their run folders are built from, and the harness. All call `prompt-evals.yml`. A workflow runs once a pull request that touches what it covers, not on every push: when the pull request is marked ready for review, or gets the `evals` label. Another label starts nothing. A pull request opened ready, not as a draft, never fires ready for review, so it needs the label. To run them again after more pushes, take the `evals` label off and put it back, as adding a label it already has starts nothing. On demand: `gh workflow run prompt-evals-tasks.yml -f model=sonnet -f effort=high -f runs=3`. A change to `contract.md` or `decision.md` or `asking.md` reaches every step that gets it and starts only `walk`, so run the others by hand. CI needs a `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` secret, and skips without one. The report is in the job summary, and its files, with each case's `report.html` and `implement`'s copies of each run's report files, are attached to the run.
 
 For now a failing case is a warning and doesn't fail the check, since not every prompt reliably passes. No report at all still fails it. So does a run that ended on an API error, such as a usage limit, as nothing graded it. `run.sh` exits 3 and names the error, and a rerun once it clears is the fix. To gate again, run `run.sh` as the whole of the step in `prompt-evals.yml`.
 
@@ -234,18 +234,20 @@ The two runs cost $1.96 and $0.96 in all.
 
 - **Sonnet mostly doesn't block the vague ticket.** Two of three runs planned their own reading of it and said `READY`.
 
-## The requirements and grill-plan cases
+## The interview-work-item cases
 
-Each gives a talk the `tasks` fixture's repo and a ticket whose done lines are build steps and "All tests pass" (`tasks/fixture/prepare.md`). The runner sends one prompt, so it stands in for the person: take the recommended answer at each question, agree the summary, and for `grill-plan` hold the queue. It says nothing about how to write a done line.
+Each gives a talk the `tasks` fixture's repo and a ticket whose done lines are build steps and "All tests pass" (`tasks/fixture/prepare.md`). The runner sends one prompt, so it stands in for the person: take the recommended answer at each question, agree the summary, and for `interview-work-item` hold the queue. It says nothing about how to write a done line. `interview-work-item-requirements` runs at the model and effort `prepare` gives it, as `steps.toml` has no step of that name.
 
 | Case | Written file | Passes when |
 | --- | --- | --- |
-| `requirements/dated-id` | `run/requirements.md` | every done statement is behaviour, none a build step or "tests pass", and it ends `VERDICT: READY` |
-| `grill-plan/dated-id` | `run/grill-plan.md` | the same, with `QUEUE: hold` just before the verdict |
+| `interview-work-item-requirements/dated-id` | `run/requirements.md` | every done statement is behaviour, none a build step or "tests pass", and it ends `VERDICT: READY` |
+| `interview-work-item/dated-id` | `run/interview-work-item.md` | the same, with `QUEUE: hold` just before the verdict |
 
-`grill-design` and `draft-plan` carry the same rule and have no case. Nor is it known that the prompts from before the rule fail these two, as no paid run has compared them.
+`interview-work-item-design` and `write-work-item` carry the same rule and have no case. Nor is it known that the prompts from before the rule fail these two, as no paid run has compared them.
 
 ### Numbers
+
+The figures below come from the `grill-plan` prompt. Its case sits under `interview-work-item`.
 
 2026-12-16, `grill-plan/dated-id`'s `behaviour` rubric as of #560, Claude Code 2.1.348 (CI pins 2.1.332), our judge (Haiku at `low`, 3 votes a text). The commit is `a74ece5` on #560's branch. The fixed texts are the plan that failed in run 49791991328, and the same plan with its done lines swapped for "Add a function that strips the date" and "All tests pass". They were judged by calling `score.vote` on each, with no committed case.
 
@@ -458,7 +460,7 @@ Counted from the cases, not from a new paid run. `old-bug`, `copied-flaw`, `stat
 | `ai-review` | 3 runs × 3 cases = 9 reviews ($3.96), 9 Opus judge readings (about $1.40), 12 Haiku grader calls × 3 votes | 1 × 10 = 10 reviews ($4.40), 14 Sonnet judge readings (1 + 1 + 1 + 3 + 3 + 1 + 1 + 1 + 3 + 3), 13 Haiku grader calls × 3 votes, and 11 graders of ours × 3 (10 `report-sent` and `tagged-old-bug`) |
 | `tasks` | 3 × 2 = 6 runs ($1.92), 6 Haiku grader calls × 3 votes | 1 × 2 = 2 runs ($0.64), 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 | `implement` | 3 × 1 = 3 runs ($0.39) | 1 × 4 = 4 runs ($1.16), 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
-| `talks` | none | `requirements` and `grill-plan`, 1 run each: 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
+| `talks` | none | `interview-work-item` and `interview-work-item-requirements`, 1 run each: 2 Haiku grader calls × 3 votes, and 2 of ours × 3 |
 | `walk` | none, it came later | 1 × 4 = 4 Sonnet runs, 12 Haiku grader calls × 3 votes |
 
 `security` came after #424 too: once a pull request, 3 runs, `planted-hole` ($0.44), `sound` ($0.41) and `subtle-hole` (cost not measured), and 4 Haiku grader calls × 3 votes. The run of `subtle-hole` is counted from its graders, not from a paid run.

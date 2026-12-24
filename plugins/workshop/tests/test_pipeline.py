@@ -99,19 +99,19 @@ class Validate(unittest.TestCase):
 
     def test_prepare_is_two_talks_and_your_yes_is_the_go(self):
         steps = load("prepare")["steps"]
-        self.assertEqual([s["id"] for s in steps], ["requirements", "design", "queue"])
+        self.assertEqual([s["id"] for s in steps], ["interview-work-item-requirements", "interview-work-item-design", "queue"])
         self.assertEqual([(s["section"], s["label"]) for s in steps if "section" in s], [("Requirements", "planned"), ("Design", "designed")])
         self.assertTrue(all(s["fresh"] and s["read_only"] and s["interactive"] for s in steps if s["kind"] == "agent"))
 
     def test_a_medium_prepare_is_one_talk_on_sonnet_that_signs_off_the_design(self):
         steps = load("prepare-medium")["steps"]
-        self.assertEqual([s["id"] for s in steps], ["grill-plan", "queue"])
+        self.assertEqual([s["id"] for s in steps], ["interview-work-item", "queue"])
         self.assertEqual((steps[0]["model"], steps[0]["section"], steps[0]["label"], steps[0]["queues"]), ("sonnet", "Design", "designed", True))
         self.assertTrue(all(s["fresh"] and s["read_only"] and s["interactive"] for s in steps))
 
     def test_a_draft_prepare_is_one_fresh_read_only_step_that_drafts_before_it_asks(self):
         steps = load("prepare-draft")["steps"]
-        self.assertEqual([s["id"] for s in steps], ["draft-plan", "queue"])
+        self.assertEqual([s["id"] for s in steps], ["write-work-item", "queue"])
         self.assertEqual((steps[0]["section"], steps[0]["label"], steps[0]["queues"]), ("Design", "designed", True))
         self.assertTrue(all(s["fresh"] and s["read_only"] for s in steps))
         self.assertNotIn("AskUserQuestion", steps[0]["tools"])
@@ -123,6 +123,61 @@ class Validate(unittest.TestCase):
         self.assertEqual([(s["id"], s["section"], s["label"], s["queues"]) for s in steps if "section" in s], [("join", "Design", "designed", True)])
         self.assertEqual({s["stage"] for s in steps[:2]} | {blocks()[depth]["stage"] for depth in ("light", "explore")}, {"Design"})
         self.assertTrue(all(b["fresh"] and b["read_only"] and b["interactive"] and "section" not in b and "queues" not in b for b in (blocks()[id] for id in ("outline", "light", "explore"))))
+
+    def prepares(self, step, **table):
+        return validate(expand({"steps": [step], "step": {step: table}}, "mine"))["steps"][0]
+
+    def test_parts_decide_the_section_label_stage_and_queue_place(self):
+        both, design = ["requirements", "design"], ("Design", "designed", "Design", True)
+        for name in ("interview-work-item", "write-work-item"):
+            for parts, wanted in ((["requirements"], ("Requirements", "planned", "Plan", None)), (["design"], design), (both, design), (both[::-1], design), (None, design)):
+                with self.subTest(step=name, parts=parts):
+                    step = self.prepares(name, **({"parts": parts} if parts else {}))
+                    self.assertEqual(tuple(step.get(key) for key in ("section", "label", "stage", "queues")), wanted)
+                    self.assertEqual(step["parts"], sorted(parts or both, reverse=True))
+                    for key, value in (("section", "Design"), ("label", "designed"), ("stage", "Design"), ("queues", False)):
+                        with self.assertRaisesRegex(PipelineError, f"mine.{name}: {key} is decided by parts"):
+                            self.prepares(name, **({"parts": parts} if parts else {}), **{key: value})
+
+    def test_a_wrong_value_of_parts_is_refused_with_the_allowed_ones(self):
+        allowed = r'parts must be \["requirements"\], \["design"\] or \["requirements", "design"\]'
+        for name in ("interview-work-item", "write-work-item", "interview-work-item-design"):
+            for parts in ([], ["plan"], ["design", "plan"], ["design", "design"], ["requirements", "design", "design"], "design", "both", True, 2, {"design": True}, [["design"]], [1], ""):
+                with self.subTest(step=name, parts=parts):
+                    with self.assertRaisesRegex(PipelineError, f"mine.{name}: {allowed}"):
+                        self.prepares(name, parts=parts)
+                    self.rejects({"name": "mine", "steps": [agent(id=name, parts=parts)]}, f"mine.{name}: {allowed}")
+
+    def test_only_the_two_steps_take_parts(self):
+        named = "only interview-work-item and write-work-item take parts"
+        for step in ("queue", "design", "draft-plan", "tasks"):
+            with self.subTest(step), self.assertRaisesRegex(PipelineError, f"mine.{step}: {named}"):
+                self.prepares(step, parts=["design"])
+        self.rejects({"name": "x", "steps": [agent(), {"id": "ci", "kind": "ci", "parts": ["design"]}]}, named)
+
+    def test_an_id_that_ends_in_a_part_covers_that_part_alone(self):
+        self.assertEqual(self.prepares("write-work-item-design", model="opus")["parts"], ["design"])
+        self.assertEqual(self.prepares("write-work-item-design", parts=["design"])["output"], "design.md")
+        with self.assertRaisesRegex(PipelineError, "its name sets parts to"):
+            self.prepares("write-work-item-design", parts=["requirements"])
+
+    def test_no_shipped_pipeline_lists_an_old_step(self):
+        files = sorted(SHIPPED.glob("*.toml"))
+        self.assertIn("prepare.toml", [file.name for file in files])
+        for file in files:
+            with self.subTest(file.name):
+                self.assertFalse({"requirements", "design", "grill-plan", "draft-plan"} & set(tomllib.loads(file.read_text(encoding="utf-8"))["steps"]))
+
+    def test_each_shipped_pipeline_keeps_the_model_and_effort_it_had(self):
+        for name, model in (("prepare", "opus"), ("prepare-medium", "sonnet"), ("prepare-draft", "sonnet")):
+            with self.subTest(name):
+                self.assertEqual({(s["model"], s["effort"]) for s in load(name)["steps"] if "parts" in s}, {(model, "medium")})
+
+    def test_a_pipeline_of_your_own_with_an_old_step_still_loads(self):
+        for old in ("requirements", "design", "grill-plan", "draft-plan"):
+            with self.subTest(old):
+                step = validate(expand({"steps": [old, "queue"]}, "mine"))["steps"][0]
+                self.assertTrue(shipped(step["prompt"]) and step["section"] and step["label"])
 
     def test_a_step_of_your_own_called_plan_takes_nothing_from_workshops(self):
         mine = {"prompt": "my-plan.md", "verdict": ["READY", "BLOCKED"]}
@@ -165,7 +220,7 @@ class Validate(unittest.TestCase):
     def test_every_agent_steps_prompt_has_the_report_rule(self):
         steps = [step for step in blocks().values() if step["kind"] == "agent"]
         names = {step[key] for step in steps for key in ("prompt", "again") if key in step}
-        self.assertLessEqual({"grill-plan.md", "tasks.md", "review-pr.md"}, names | {"review-pr.md"})
+        self.assertLessEqual({"interview-work-item.md", "write-work-item.md", "grill-plan.md", "tasks.md", "review-pr.md"}, names | {"review-pr.md"})
         for name in sorted(names | {"review-pr.md", "re-review-pr.md"}):
             with self.subTest(prompt=name):
                 self.assertIn("run no prose-review agent", prompt_text(name))
@@ -189,6 +244,8 @@ class Validate(unittest.TestCase):
             "second-check": ("sonnet", "high", "", True),
             "pr-text": ("sonnet", "medium", "", True),
             "reply": ("opus", "medium", "", False),
+            "interview-work-item": ("sonnet", "medium", "", True),
+            "write-work-item": ("sonnet", "medium", "", True),
             "requirements": ("opus", "medium", "", True),
             "design": ("opus", "medium", "", True),
             "grill-plan": ("sonnet", "medium", "", True),
@@ -467,8 +524,48 @@ class Prompts(unittest.TestCase):
         for words in ("what done looks like", "the risks and unknowns", "steps only where order matters", "No file-by-file instructions"):
             self.assertIn(words, text, words)
 
+    # The old prompt for the same parts, and its report. The old steps are kept for saved runs, so a rule changed in one has to change in the other.
+    SAME = (("interview-work-item.md", ["requirements"], "grill-requirements.md", "requirements.md"), ("interview-work-item.md", ["design"], "grill-design.md", "design.md"),
+            ("interview-work-item.md", ["requirements", "design"], "grill-plan.md", "grill-plan.md"), ("write-work-item.md", ["requirements", "design"], "draft-plan.md", "draft-plan.md"))
+
+    def test_each_new_prompt_says_what_the_old_one_for_its_parts_does(self):
+        for new, parts, old, report in self.SAME:
+            with self.subTest(old):
+                text = prompt_text(new, parts=parts).replace("{out}", f"{{run}}/{report}")
+                if parts == ["design"]:  # the old design talk never followed a draft
+                    text, dropped = re.subn(r"\n\nWhere `\{run\}` holds a `design-<n>\.md`.*", "", text)
+                    self.assertEqual(dropped, 1)
+                self.assertEqual(text.split(), prompt_text(old).split())
+
+    def test_a_draft_keeps_its_limits_and_notes_for_every_value_of_parts(self):
+        for parts in (["requirements"], ["design"], ["requirements", "design"]):
+            with self.subTest(parts=parts):
+                text = prompt_text("write-work-item.md", parts=parts)
+                for words in ("in at most 12,000 characters", "`**Open:**`", "`**Recommended:**`", "Ask nothing before it exists", "`### Summary`", "`HANDOFF:`", "as what a user or a test sees", "propose an eval budget", "herdr plugin pane open --plugin annotate", "`VERDICT: TALK`", "nothing reaches the ticket before it"):
+                    self.assertIn(words, text)
+
+    def test_a_method_of_your_own_gets_the_rules_of_the_steps_parts(self):
+        (self.mine / "interview-work-item.md").write_text("Ask them our way.\n<!-- only design --> Draw it first.\n")
+        for parts, drawn in ((["requirements"], False), (["design"], True), (["requirements", "design"], False)):
+            with self.subTest(parts=parts):
+                text = prompt_text("interview-work-item.md", parts=parts)
+                self.assertTrue(text.startswith("Ask them our way."))
+                self.assertEqual(("Draw it first." in text, "`QUEUE:`" in text), (drawn, "design" in parts))
+                self.assertNotIn("<!--", text)
+
+    def test_a_mark_can_name_two_and_a_misspelt_one_drops_nothing(self):
+        (self.mine / "interview-work-item.md").write_text("Ask.\n<!-- only design, both --> One.\n<!-- only design,both --> Two.\n<!-- only desing --> Three.\n")
+        for parts, kept in ((["requirements"], False), (["design"], True), (["requirements", "design"], True)):
+            with self.subTest(parts=parts):
+                text = prompt_text("interview-work-item.md", parts=parts)
+                self.assertEqual(("One." in text, "Two." in text, "Three." in text), (kept, kept, True))
+
+    def test_a_line_for_some_parts_is_left_alone_in_any_other_prompt(self):
+        (self.mine / "fix.md").write_text("Fix it.\n<!-- only design --> A note of yours.\n")
+        self.assertIn("<!-- only design --> A note of yours.", prompt_text("fix.md"))
+
     def test_the_talks_write_intent_even_with_a_method_of_your_own(self):
-        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
+        for name in ("interview-work-item.md", "write-work-item.md", "grill-requirements.md", "grill-design.md", "grill-plan.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
             (self.mine / name).write_text("Grill them our way.\n")
             text = prompt_text(name)
             for words in ("Write what's wanted, not code", "`**Invariant:**`", "`(needs review)`", "don't guess a `file:line`"):
@@ -476,7 +573,7 @@ class Prompts(unittest.TestCase):
             self.assertNotIn("what changes where", text, name)
 
     def test_the_plans_write_done_as_behaviour_even_with_a_method_of_your_own(self):
-        for name in ("grill-requirements.md", "grill-design.md", "grill-plan.md", "draft-plan.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
+        for name in ("interview-work-item.md", "write-work-item.md", "grill-requirements.md", "grill-design.md", "grill-plan.md", "draft-plan.md", "staged-light.md", "staged-explore.md", "staged-join.md"):
             (self.mine / name).write_text("Grill them our way.\n")
             text = prompt_text(name)
             for words in ("as what a user or a test sees", "beside the value after", "Don't write implementation steps", '"tests pass" lines'):

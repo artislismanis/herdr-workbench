@@ -528,7 +528,17 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
     one = next((found for found in listing(engine, cfg) if str(found.number) == number), None)
     if one is None:
         raise gone(number)
-    choice = choice.strip()
+    try:
+        return decide_one(engine, cfg, number, one, choice.strip())
+    except ToolError as failed:
+        from . import question_guard  # here, as that file loads this one
+
+        if one.run and question_guard.needs_click(engine, one.run):
+            raise ToolError(f"{failed}\n{question_guard.to_the_box(one.ref)}") from failed
+        raise
+
+
+def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, choice: str) -> int:
     choice = choice.lower() if choice.lower() in ("yes", "talk") else choice
     choice = "talk" if plain(choice) in forms(TALK_ROW) | {"talk it through"} else choice
     if not choice:

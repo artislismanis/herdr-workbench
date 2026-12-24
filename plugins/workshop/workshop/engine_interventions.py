@@ -422,10 +422,11 @@ class Interventions:
             self._clear_dropped(run)
             return run
         self._post(run, f"Dropped. {theirs}".strip())
-        self.store.event(run, "dropped", reason=theirs)
+        self.store.event(run, "dropped", reason=theirs, outcome="dropped")
         self._maybe_quarantine(run)
         self._let_go(run, keep=False)  # nothing runs on, so a lost worktree needs no pane
-        run.status, run.landed, run.reason, run.blocked_at, run.your_turn = "done", "dropped", reason, 0.0, False
+        run.reason, run.blocked_at, run.your_turn = reason, 0.0, False
+        run.conclude("dropped", self._scrub(run, theirs))
         self._move(run, "dropped")
         left = self._count_unpushed(run)
         self.save(run)

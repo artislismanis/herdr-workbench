@@ -14,8 +14,8 @@ from typing import Any
 
 from . import adr, app_evidence, covering, features, findings as ledger, hidden, learn, livecheck, pack, rules, ticket_copy, workstreams
 from .card import parse, shaped
-from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out, stack_of
-from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
+from .engine_base import AGENT_MARK, AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out, stack_of
+from .pipeline import PARTS, PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, interview, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
 from .publishers import PAGE
 from .proof import bug_flag, form_problems
 from .review import addressed, as_notes, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you, with_verdict
@@ -101,6 +101,8 @@ class Steps:
         self._let_go_of_step(run)  # the reviewer from last time
         self._pane_kept(run)
         suffix = f"-{step['id']}-{attempt}"
+        if len(suffix) > AGENT_NAME - AGENT_MARK:  # a long id is cut, with a hash of the whole, so two tickets or two steps never share a name
+            suffix = f"-{step['id'][:12]}-{hashlib.sha256(step['id'].encode()).hexdigest()[:4]}-{attempt}"
         run.step_agent = run.agent[: AGENT_NAME - len(suffix)] + suffix
         run.step_pane = "" if run.solo else self.tools.split(run.pane, Path(run.worktree))
         self._start_agent(run, run.step_agent, run.step_pane or run.pane, step)
@@ -312,13 +314,13 @@ class Steps:
 
         def opens_with_skill(name: str) -> bool:
             try:
-                return bool(SKILL_LINE.fullmatch(prompt_text(name, repo, run.repo).partition("\n")[0]))
+                return bool(SKILL_LINE.fullmatch(prompt_text(name, repo, run.repo, parts=step.get("parts")).partition("\n")[0]))
             except PipelineError:  # the run parks on it when it's sent
                 return False
 
         def names_the_prose_skill(name: str) -> bool:
             try:
-                return prose_skill(run.repo) in prompt_text(name, repo, run.repo)
+                return prose_skill(run.repo) in prompt_text(name, repo, run.repo, parts=step.get("parts"))
             except PipelineError:
                 return False
 
@@ -941,7 +943,7 @@ class Steps:
         if step["id"] == "after-merge":
             self._keep_earlier(self.store.files(run) / FIX_PR)  # an earlier round's would open its PR again
         try:
-            method = prompt_text(asks, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")))
+            method = prompt_text(asks, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")), parts=step.get("parts"))
         except PipelineError as missing:
             raise Park(str(missing)) from missing
         if prompt == RETHINK:  # on top of the step's own method, which still says what to build and report
@@ -1114,7 +1116,8 @@ class Steps:
         if self._over_budget(run, step, verdict):
             return
         if verdict in TALKS:  # the talk signs off in the draft's place, so nothing reaches the ticket yet
-            run.pipeline["steps"].insert(run.step + 1, {"id": TALKS[verdict]} | blocks()[TALKS[verdict]])
+            parts = step.get("parts", list(PARTS)) if verdict == "TALK" else ["requirements"]  # a saved draft-plan step has no parts, and drafts both
+            run.pipeline["steps"].insert(run.step + 1, interview(parts))
             run.until = run.step + 2
         elif step["id"] == OUTLINE:  # nothing reaches the ticket until the join
             run.phase = "finished"  # an outline fixed by hand resumes here, not with a fresh agent

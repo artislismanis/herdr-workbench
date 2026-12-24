@@ -8,6 +8,7 @@ from .store import Run, Store
 from .usage import spent_at
 
 STOPPED = ("parked", "waiting", "finished")
+OWN = ("board_ask", "board_session", "board_timing")  # what the board logs of itself, which changes nothing it lists
 
 
 def stopped_at(events: list[dict[str, Any]]) -> tuple[str, float | None]:

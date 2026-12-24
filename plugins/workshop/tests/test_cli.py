@@ -930,7 +930,7 @@ class BoundMerge(unittest.TestCase):
                 self.merge(head)
             self.assertNotIsInstance(caught.exception, HeadMoved)
 
-RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "hold_reason", "unread_note"}
+RUN_KEYS = {"repo", "key", "label", "status", "step", "reason", "held", "pr", "landed", "outcome", "outcome_text", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "hold_reason", "unread_note"}
 
 
 class Status(unittest.TestCase):
@@ -988,6 +988,7 @@ class JsonOutput(unittest.TestCase):
 
     def test_answering_a_plan_gates_option_by_its_label_approves_it(self):
         engine = mock.Mock()
+        engine.store.root = self.config.parent
         engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "plan", "kind": "agent"}, {"id": "approve", "kind": "gate"}]}, status="waiting", step=1)
         engine.choices.return_value = ([("Accept it", "approve", "")], "Say what to change", "reject")
         code, _, _ = self.run_main("answer", "1", "accept it", engine=engine)
@@ -997,6 +998,7 @@ class JsonOutput(unittest.TestCase):
 
     def test_waiting_on_data_at_a_gate_leaves_it_with_people(self):
         engine = mock.Mock()
+        engine.store.root = self.config.parent
         engine.store.find.return_value = cli.Run("r", "1", "/x", "main", {"steps": [{"id": "release", "kind": "gate"}]}, status="waiting")
         with cli_patch("waited", side_effect=lambda root, work: work()):
             code, _, _ = self.run_main("answer", "1", "waiting on data", engine=engine)

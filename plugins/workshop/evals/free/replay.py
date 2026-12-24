@@ -225,7 +225,7 @@ class Case:
         self.sources[prep] = PrepareSource(ticket, {})
         self.tools.scripts[prep] = {step: list(rounds) for step, rounds in action.get("agent", {}).items()}
         pipeline = load("prepare")
-        at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == "design")
+        at = next(i for i, step in enumerate(pipeline["steps"]) if step["id"] == "interview-work-item-design")
         self.settle(self.engine.start(REPO, prep, self.root / "checkout", "main", pipeline, self.sources[prep], preparing=True, at=at, until=at + 1))
 
     def act(self, action: dict[str, Any], log: Path) -> list[str]:

@@ -40,9 +40,38 @@ then.CHANGES_NEEDED = { goto = "implement", max = 2 }
 
 A rule under `then` replaces workshop's for that verdict, and a step given new verdicts drops workshop's rules. A rule with `last` ends its route on that step, and the steps after it don't run: `{ goto = "qa", max = 1, last = "qa" }` jumps to `qa` and stops after it, and `{ last = "reply" }` alone ends the run there. A pipeline of another name is a new one, such as `steps = ["implement", "qa", "open-pr"]` for small fixes.
 
+Don't call a delivery pipeline of your own `small`, `medium` or `large`. Those three [prepare a ticket](../reference/pipelines.md#pipelines).
+
 A step that isn't one of workshop's is an agent step whose prompt only says what to do, in a `prompts/` folder above. Workshop adds the rest from the step's settings: where the brief and earlier steps' reports are, its report file (`licences.md`, or `output`), the verdict line, that a read-only step edits nothing, what it may commit and push, and that it posts nothing. A `goto` back to an earlier step tells it which step sent the work back and where its report is, unless the rule names its own `prompt`. On the board the step sits under its `stage`, with its report and earlier rounds. A prompt that's in none of the folders stops the run before it starts, and `workshop doctor` names it.
 
 A `[step.<name>]` table under one of workshop's names changes workshop's step, except a `security` table that sets `prompt`: that one is your own step. What you set wins in every cell, workshop's cells included. In the cells that add `security`, workshop fills what you left unset, such as `model`, `effort` and `tools`, from its own step. Elsewhere your step runs as you wrote it. It gets the rules built from its own settings, not workshop's, and its findings aren't routed to hunk or the handover. A table that makes it another `kind`, such as a `command`, is yours alone.
+
+## Which parts of a ticket a step prepares
+
+Two steps can cover the requirements, the design or both. `interview-work-item` asks you one question at a time, then writes. `write-work-item` drafts first, and you mark it up. `parts` says what each covers:
+
+```toml
+steps = ["write-work-item", "queue"]
+
+[step.write-work-item]
+parts = ["requirements"]
+```
+
+The first `p` drafts the requirements and ends. The next `p` runs `queue`.
+
+| `parts` | Section on the ticket | Label | Stage | Asks about the queue |
+|---|---|---|---|---|
+| `["requirements"]` | `Requirements` | `planned` | `Plan` | no |
+| `["design"]` | `Design` | `designed` | `Design` | yes |
+| `["requirements", "design"]`, or not set | `Design` | `designed` | `Design` | yes |
+
+- `parts` decides these four settings, so a pipeline can't set `section`, `label`, `stage` or `queues` on these steps.
+- A pipeline can use a name once. To run a step once for each part, add the part to the end of its name. The `large` pipeline lists `interview-work-item-requirements` and `interview-work-item-design`.
+- A step with one part writes `requirements.md` or `design.md`, unless you set `output`.
+- One prompt of your own serves each value of `parts`. Start a line with `<!-- only design -->` to keep it for `["design"]` alone. `only requirements` works the same way. `only both` means the two together, and `<!-- only design, both -->` names two values.
+- Your own pipelines can list the older steps `requirements`, `design`, `grill-plan` and `draft-plan`.
+
+The two steps don't read a prompt you wrote for an older step. Rename `draft-plan.md` to `write-work-item.md`. Put your `grill-*.md` prompts in one `interview-work-item.md`. Start each line from `grill-requirements.md` with `<!-- only requirements -->`. Use `<!-- only design -->` for `grill-design.md` and `<!-- only both -->` for `grill-plan.md`.
 
 ## Changing how a step works
 

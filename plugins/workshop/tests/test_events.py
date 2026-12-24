@@ -63,6 +63,7 @@ class Events(unittest.TestCase):
 
     def test_every_event_the_code_logs_is_in_the_table_with_its_fields(self):
         logged, spread = defaultdict(set), set()
+        ending = {kind for kind, event in events.EVENTS.items() if event.optional.get("outcome") is events.ENDED["outcome"]}
         for where, kind, given, more in calls():
             with self.subTest(where):
                 self.assertIsInstance(kind, str, "write the type out, so it can be checked")
@@ -72,7 +73,9 @@ class Events(unittest.TestCase):
                 else:
                     self.store.note("r", "1", kind, **dict.fromkeys(given))
                 logged[kind] |= set(given)
-        self.assertEqual(spread, {"spent", "finding", "step"}, "log what a new ** passes here too")
+        self.assertEqual(spread, {"spent", "finding", "step", *ending}, "log what a new ** passes here too")
+        for kind in ending:
+            logged[kind].add("outcome")  # spread in by `Run.conclude`, only where the event ended the run
         logged["finding"].add("reason")  # spread in only where something was said
         logged["finding"].add("cause")  # spread in only on a blocking finding
         logged["step"].add("peak_context")  # spread in only where a round recorded one

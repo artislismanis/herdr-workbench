@@ -52,6 +52,10 @@ Some choices wait for your own key. Once you have tried `decide`, the entry name
 - A PR leaves the list as soon as your merge of it passes.
 - PRs that a run listed wait for `a` on the board, under the same rule.
 
+## A gate in the Lead chat
+
+The Lead settles a gate only after [your click in a question box](without_me.md#settling-a-gate-on-your-click). There `decide` refuses a gate with no click, or with another choice than the one you picked.
+
 ## A question from the Lead
 
 `workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line. The count of tickets it holds up starts from those names. While the question is open, the tick makes no [look, retry or resume](hold.md#an-open-question-holds-too) there. `workshop ask drop <number>` takes one back. On the board, the question is [a row on Now](../../../../docs/reference/board.md#questions-from-the-lead).

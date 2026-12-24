@@ -356,7 +356,7 @@ class Interventions(Case):
             self.assertEqual(acted(self.engine), [("self-review", "")])
 
 PANE_OFFER = "Auto mode works better when it knows your environment. Takes about a minute.\n\n❯ 1. Yes\n  2. Not now\n  3. Don't show again\n\nEnter to select · Esc to cancel\n\n❯\n  auto mode on"
-FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "hold_reason", "unread_note", "step", "files", "why", "next", "report", "choices", "left_alone", "passed_lines", "left_out", "design_note", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
+FACTS = {"repo", "key", "label", "status", "reason", "held", "pr", "landed", "outcome", "outcome_text", "branch", "worktree", "begun", "your_turn", "waits_on", "held_since", "hold_reason", "unread_note", "step", "files", "why", "next", "report", "choices", "left_alone", "passed_lines", "left_out", "design_note", "pane", "agent", "step_pane", "step_agent", "events", "cost"}
 
 
 class FinishedRuns(Case):

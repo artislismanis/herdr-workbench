@@ -11,10 +11,11 @@ from . import features
 from .boardview import WORK, Work, working
 from .engine_base import OUTLINE
 from .engine_planning import DEPTHS, TOPIC_STEP
+from .events import ended_as
 from .findings import OUTCOMES
 from .learn import ASKED, BUDGET, _kind, ledger
 from .outcomes import Merged, merged_prs
-from .pipeline import RISKS, SIZES
+from .pipeline import INTERVIEW, PREPARES, RISKS, SIZES, WRITE
 from .shadow import claims
 from .usage import spent_at
 
@@ -38,12 +39,13 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
     return lines
 
 
-TALKED = ("requirements", "design", "grill-plan")  # the talks a draft can turn into, or a later prepare runs
+TALKED = {"requirements", "design", "grill-plan", *(id for id, (step, _) in PREPARES.items() if step == INTERVIEW)}  # the talks a draft can turn into, or a later prepare runs. The first three are in old logs
+DRAFTED = {"draft-plan", *(id for id, (step, _) in PREPARES.items() if step == WRITE)}
 
 
 def _drafted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    """The tickets prepare-draft prepared, as its step is what ran."""
-    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") == "draft-plan"}
+    """The tickets a draft prepared, as its step is what ran."""
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") in DRAFTED}
 
 
 def _staged(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
@@ -161,7 +163,7 @@ def _waits(events: list[dict[str, Any]], work: Work) -> list[tuple[float, bool]]
         run = (e["repo"], e["key"])
         if e["type"] in ("parked", "waiting", "finished"):
             stopped[run] = spent_at(e)
-        elif e["type"] in ("lead_answered", "lead_retried", "merged", "landed", "dropped"):  # it moved on without you
+        elif e["type"] in ("lead_answered", "lead_retried", "merged") or ended_as(e) in ("merged", "released", "dropped"):  # it moved on without you
             stopped.pop(run, None)
         elif e["type"] == "intervened" and run in stopped:
             start, end = stopped.pop(run), spent_at(e)
@@ -261,7 +263,7 @@ def _outcome(after: list[dict[str, Any]], step: str, head: str) -> str:
         return "changed" if "reject" in said else "unchanged" if "approve" in said else ""
     moved = False
     for e in after:  # the first merge decides, as dropping a run that's merged changes none of its code
-        if e["type"] in ("rework", "dropped") or e["type"] == "landed" and e.get("state") == "closed":
+        if e["type"] == "rework" or ended_as(e) == "dropped":
             return "changed"
         moved = moved or e["type"] == "restacked"
         if e["type"] == "merged":
@@ -497,7 +499,7 @@ def _outcomes(events: list[dict[str, Any]]) -> list[str]:
 
 def analysed(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
     """The runs that ended in a report, not a PR, which are counted apart so they don't skew the figures for PRs."""
-    return {(e["repo"], e["key"]) for e in events if e["type"] == "finished" and e.get("pipeline") == "analysis"}
+    return {(e["repo"], e["key"]) for e in events if e["type"] == "finished" and ended_as(e) == "analysed"}
 
 
 def _analysis(events: list[dict[str, Any]], spent: list[dict[str, Any]]) -> dict[str, Any]:

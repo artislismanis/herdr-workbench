@@ -7,6 +7,7 @@ from statistics import median
 from typing import Any, NamedTuple
 
 from ..boardview import Line, Span, cell, columns, number_of, plain, rule, wrapped
+from ..events import ended_as
 from ..outcomes import Merged
 from ..shadow import claims
 from ..stats import _counted_for, _merges, _totals, _week
@@ -45,7 +46,7 @@ def delivered(events: list[dict[str, Any]]) -> list[Merged]:
     for (repo, key), attempts in claims(events).items():
         report, starts = None, []
         for attempt in reversed(attempts):
-            if end := next((e for e in attempt if e["type"] == "swept" or e["type"] == "finished" and e.get("pipeline") == "analysis"), None):
+            if end := next((e for e in attempt if ended_as(e) == "swept" or e["type"] == "finished" and ended_as(e) == "analysed"), None):
                 report = Merged(repo, key, "", spent_at(end), end, attempt)
                 reports.append(report)
             elif any(e["type"] == "merged" for e in attempt):
@@ -91,10 +92,8 @@ def build(board: Any) -> list[Row]:
 
 
 def rows_of(board: Any) -> list[Row]:
-    """Kept on the board until the log grows or is read afresh, as the board redraws about once a second."""
-    if not board.shipped or board.shipped[0] is not board.events or board.shipped[1] != len(board.events):
-        board.shipped = (board.events, len(board.events), build(board))
-    return board.shipped[2]
+    """Kept on the board until the log, the clock hour, a run or a title changes, as the board redraws about once a second."""
+    return board.from_log("shipped", lambda: build(board), tuple((run.repo, run.key, board.title(run)) for run in board.runs))
 
 
 def money(usd: float, unpriced: bool) -> str:

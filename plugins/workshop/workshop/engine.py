@@ -528,15 +528,15 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._landed(run)
             return
         if run.preparing:
-            run.status, run.landed = "done", run.landed_as or next((s["label"] for s in reversed(run.pipeline["steps"][: run.step]) if "label" in s), "prepared")
-            self.store.event(run, "prepared")
+            left_as = run.landed_as or next((s["label"] for s in reversed(run.pipeline["steps"][: run.step]) if "label" in s), "prepared")
+            self.store.event(run, "prepared", **run.conclude(left_as))
             self.save(run)
             said = {"queued": "It's in the queue.", "designed": "It's designed, and out of the queue. Q on its card on the Backlog queues it."}.get(run.landed_as, "It's on the ticket. p on the Backlog with its number starts the next stage.")
             self.tools.notify(f"Workshop: {run.key} {run.landed}", run.unqueued or said)
             self._tidy(run)
             return
         if run.fixing:
-            run.status, run.landed = "done", "green"
+            run.status, run.landed = "done", "green"  # its PR is still open, so it has no outcome yet
             self.store.event(run, "green")
             self.save(run)
             left = self._count_unpushed(run)
@@ -545,8 +545,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._release(run)
             return
         if run.sweeping:
-            run.status, run.landed = "done", "swept"
-            self.store.event(run, "swept")
+            self.store.event(run, "swept", **run.conclude("swept"))
             self.save(run)
             if run.left_alone:
                 self._notify(run, f"left {len(run.left_alone)} alone", " ".join(run.left_alone))
@@ -556,8 +555,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if not self._post_report(run):
                 self.save(run)
                 return
-            run.status, run.landed = "done", "done"
-            self.store.event(run, "finished", pr="", pipeline="analysis")
+            self.store.event(run, "finished", pr="", pipeline="analysis", **run.conclude("done"))
             self.save(run)
             self.tools.notify(f"Workshop: {run.key} done", "The report is on the ticket.")
             self._tidy(run)
@@ -586,7 +584,13 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 head, fork = self.tools.head(Path(run.worktree)), self.tools.fork_point(Path(run.worktree), run.base)
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"handover commit: {failed}")
-        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork, pipeline=run.pipeline.get("name", ""))
+        elif run.reviewing:
+            try:
+                run.reviewed = self.tools.head(Path(run.worktree))
+            except STOPS as failed:
+                run.posted = ""  # you posted the round before this draft: docs/reference/run-files.md
+                self.store.event(run, "check_failed", reason=f"reviewed commit: {failed}")
+        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork, pipeline=run.pipeline.get("name", ""), **run.conclude())
         self._maybe_quarantine(run)
         self.save(run)
         try:
@@ -596,9 +600,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if auto and self._auto_ready(run, auto):
             return
         try:
-            if run.reviewing:
-                run.reviewed = self.tools.head(Path(run.worktree))
-                self.save(run)
             self.review(run, run.on_a_pr or bool(run.loops.get("rework#")))
             if not run.on_a_pr:
                 self._brief_lead(run)

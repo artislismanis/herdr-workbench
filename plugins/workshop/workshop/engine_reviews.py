@@ -141,13 +141,15 @@ class Reviews:
         if said != "PASS" and not blocking:
             raise Park(f"{report} says {said or 'nothing'} with no blocking finding.")
         run.judged_at = stamp
-        self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED" if blocking else "PASS", blocking=blocking, head=run.read_head)
+        late = bool(blocking) and self._pr_merged(run)
+        ends = {"outcome": "reviewed"} if blocking and not late else {}  # the run itself ends once its checkout is let go
+        self.store.event(run, "independent_verdict", verdict="CHANGES_NEEDED" if blocking else "PASS", blocking=blocking, head=run.read_head, **ends)
         self._release(run)
-        if blocking and self._pr_merged(run):
+        if late:
             self.card_late(run, text)
             return
         if blocking:
-            run.status, run.landed = "done", "reviewed"
+            run.conclude("reviewed", "The independent review asked for changes.")
             self.save(run)
             return
         notes = [f"{f['id']}: {f['summary']}" for f in found if f["kind"] not in BLOCKS]
@@ -220,7 +222,8 @@ class Reviews:
         report = report or self._report(run, run.pipeline["steps"][-1])
         blocking = blocking_ids(text)
         found = [f"{f['id']}: {f['summary']}" for f in findings(text) or [] if f["id"] in blocking]
-        run.landed, run.offered, run.found_late = "", True, True
+        run.reopen()
+        run.offered, run.found_late = True, True
         self.ask_again(run, "\n".join([
             f"Ask: {run.pr} merged, and its review gives no verdict. Will you check it?" if why else f"Ask: {run.pr} merged with a fault its review found. Will you fix it?",
             f"Why now: No verdict, as {why}" if why else f"Why now: {'; '.join(found) or 'The review asks for changes'}.",
@@ -270,9 +273,9 @@ class Reviews:
             if safe:  # lifts an earlier not safe of this commit, under any PR
                 del records[commit_key(run.start)]
             self.store.write(SECOND_VERDICTS, records)
-        self.store.event(run, "independent_verdict", verdict="PASS" if safe else "CHANGES_NEEDED", blocking=list(blocking), head=run.start, delivery=run.check_of)
+        self.store.event(run, "independent_verdict", verdict="PASS" if safe else "CHANGES_NEEDED", blocking=list(blocking), head=run.start, delivery=run.check_of, outcome="reviewed")
         self._release(run)
-        run.status, run.landed = "done", "reviewed"
+        run.conclude("reviewed", f"The second check said {'safe' if safe else 'not safe'}.")
         self.save(run)
         if lacks and delivery and delivery.begun <= run.begun:
             second_check.list_notes(self, delivery)
@@ -303,8 +306,8 @@ class Reviews:
         """The merge was settled, or ended unmerged. This run has nothing else to do, so its reviewer is not asked again."""
         for name in ("ask.md", MERGES, MERGE_HEADS):
             (self.store.files(run) / name).unlink(missing_ok=True)
-        self.store.event(run, "answered")
-        run.status, run.reason, run.landed, run.blocked_at = "done", "", "reviewed", 0.0
+        run.reason, run.blocked_at = "", 0.0
+        self.store.event(run, "answered", **run.conclude("reviewed", "You settled what the independent review asked."))
         self.save(run)
         if "Not merged" in text:
             self.tools.notify(f"Workshop: {run.key} wasn't merged", f"{run.pr} was not merged. {text}")
@@ -319,7 +322,7 @@ class Reviews:
 
     def posted(self, run: Run) -> None:
         run.posted = run.reviewed
-        self.store.event(run, "posted")
+        self.store.event(run, "posted", **run.conclude())
         self.save(run)
 
     def leave(self, run: Run) -> None:
@@ -454,7 +457,7 @@ class Reviews:
             run.sent += 1
             self.save(run)
         run.replied = True
-        self.store.event(run, "replied", replies=run.sent)
+        self.store.event(run, "replied", replies=run.sent, **run.conclude())
         self.save(run)
         try:
             self.tools.rerequest(Path(run.repo_path), run.pr.rsplit("/", 1)[-1])
