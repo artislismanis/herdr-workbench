@@ -74,7 +74,7 @@ Without `json=True`, `--json` stays where you typed it, like any other word.
 
 `workshop finish`: Ends a review from its workspace, on `prefix+shift+u`: see [the board](board.md).
 
-`workshop needs-you`: The runs the board lists under Needs you, Merging by itself, Parked and Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish, and what to do. A settled run, such as a helper waiting on a PR that has merged, is left out. Then each go on a merge that ended without you asking, with its PR and why, until the PR merges or closes or you go again. Then each [red base](../how-to/deploy.md#deploy), with the last merged PR that turned it red. Last comes [each open decision](../../plugins/workshop/workshop/features/asks.md) with its number.
+`workshop needs-you`: The full list, so it has the runs under Needs you, Merging by itself, Parked and Snoozed: stopped ones, and ones waiting for you to finish, and what to do. A settled run, such as a helper waiting on a PR that has merged, is left out. Then each go on a merge that ended without you asking, with its PR and why, until the PR merges or closes or you go again. Then each [red base](../how-to/deploy.md#deploy), with the last merged PR that turned it red. Last comes [each open decision](../../plugins/workshop/workshop/features/asks.md) with its number.
 
 `workshop review`: Opens a finished run in hunk, with the reviewer's notes on the diff. A run does this itself when its PR is ready.
 

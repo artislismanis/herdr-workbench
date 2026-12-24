@@ -79,7 +79,7 @@ Anything that needs you says what you do next.
 | `respond` | Your PR has comments or changes requested | `a` has an agent draft the fixes and replies |
 | `review` | Someone's PR needs your review | `a` starts the AI review |
 
-Each row starts with the number of its decision. A finished ticket that workshop merges is under Merging by itself instead, and a run on hold is under Parked. See [the groups on the board](board.md#groups-and-tabs).
+On the board, each row under Needs you starts with the number of its decision. A finished ticket that workshop merges goes under Merging by itself. A run on hold goes under Parked. See [the groups on the board](board.md#groups-and-tabs).
 
 Everything else says `working` with an agent, `waiting` on people, or how it ended: `merged`, `closed`, `dropped` or `done`.
 

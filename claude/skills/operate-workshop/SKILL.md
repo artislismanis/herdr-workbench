@@ -27,7 +27,7 @@ Always pass `--json`: the text changes its wording, the JSON's field names are s
 
 Read the files `explain` names before you say why a run stopped. Never guess.
 
-PRs of others that wait for the person's review are in `decisions` too, with `kind` as `review`. No answer clears a `red`, `review`, `fix`, `respond` or `ready` entry. `decide` sends nothing for one and names the key or command to use.
+PRs of others that wait for the person's review are in `decisions`, with `kind` as `review`. No answer clears a `red`, `review`, `fix`, `respond` or `ready` entry. `decide` sends nothing for one and names the key or command to use.
 
 ## Every command
 

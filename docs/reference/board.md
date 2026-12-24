@@ -29,22 +29,22 @@ Every tab groups rows the same way, with a count in each heading: Needs you, Mer
 
 #### What waits, but not for you
 
-These rows have no number. They don't count on a tab and send no reminder. `workshop needs-you` still lists the ones it can answer.
+Rows under Merging by itself and Parked have no number on the board. They don't count on a tab and send no reminder. `workshop needs-you` still lists each of their runs that has stopped or finished.
 
 - **Merging by itself** holds a finished ticket that [the tick merges](../../plugins/workshop/workshop/features/land.md), and any PR you gave a go. The row says what the merge waits for, such as `after 1132`. It moves to Needs you where [the merge is yours to make](../../plugins/workshop/workshop/features/land.md#where-the-board-lists-it).
 - **Parked** holds a run you put on [hold](../../plugins/workshop/workshop/features/hold.md), with the reason.
 
-A row stays under Needs you while another run on its PR waits for you.
+Where another run on the same PR waits for you, the row is under Needs you instead.
 
 #### Questions from the Lead
 
-An open [question from the Lead](../../plugins/workshop/workshop/features/asks.md#a-question-from-the-lead) is a row on Now alone. It says `ask` and `Lead`, then the question. `a` opens its card, and `enter` on the row shows it in full. It gets the same reminders as any row, and `z` puts it aside. It belongs to no repo, so it stays in view when a chip narrows the list. If someone has dropped the question, your answer changes nothing and the board says so.
+An open [question from the Lead](../../plugins/workshop/workshop/features/asks.md#a-question-from-the-lead) is a row on Now alone. It says `ask` and `Lead`, then the question. `a` opens its card, and `enter` on the row shows it in full. It gets no notice after half an hour, as that is for runs. Its reminder comes after a working hour, then each working morning. `z` puts it aside. It belongs to no repo, so it stays in view when a chip narrows the list. If someone has dropped the question, your answer changes nothing and the board says so.
 
 ### Settled and snoozed runs
 
 A run settles, and leaves the live lists, when its PR has merged and workshop never handled that merge, as with a reply, or a delivery with no `merged_by`. It also settles when it is done, has no open PR, and has had no new event for `done_hours`. What waits on a person never settles by time: a draft at your self-review, a run at `preprod`, a run waiting on data with people, an open PR with reviewers, and any ask after workshop handled the merge, such as the release gate, the after-merge step and the live check. The merge does not settle a card for what an independent review found on that PR. A settled run stays in Done lately on its home tab for `done_hours` from the time it settled, and for 72 hours on Operate. Workshop keeps each settle in `settled.json` in the state folder, so it holds once the merged PR leaves the snapshot. A new stop ends a settle. A run that parks or waits after settling is back under Needs you. There are two exceptions. A landed run stays settled. That is one whose work has ended, as when its PR merges. So does a run whose PR merged without workshop, while the snapshot lists it. Stops are logged to the whole second. One already logged in the second a run settles doesn't end that settle. The board and `workshop sample` read local files only to work this out, and make no API calls. `workshop needs-you` leaves out a settled run, and so does the count for `max_waiting`.
 
-`z` on a row under Needs you puts it aside, for an hour, until the start of your next working day (from the hours in `[throttle]`), or until it changes: a new status, step or reason for a run, and a new state or head for a PR with no run. A snoozed ask leaves Needs you, the tab counts and the reminders, and its run reads `snoozed` in the sidebar, which no colour rule matches. A run that merges by itself reads `merging` there, and one on hold reads `parked`. `max_waiting` still counts it, and `workshop needs-you` still lists it. `z` on a snoozed row wakes it. Snoozes are in `snoozed.json` in the state folder, so they last past a restart and reach a board open in another pane. The sidebar words `fix`, `decide`, `drafted` and `your turn` keep their spelling.
+`z` on a row under Needs you puts it aside, for an hour, until the start of your next working day (from the hours in `[throttle]`), or until it changes: a new status, step or reason for a run, and a new state or head for a PR with no run. A snoozed ask leaves Needs you, the tab counts and the reminders, and its run reads `snoozed` in the sidebar, which no colour rule matches. `max_waiting` still counts it, and `workshop needs-you` still lists it. `z` on a snoozed row wakes it. In the sidebar, a run that merges by itself reads `merging`. One on hold reads `parked`. Snoozes are in `snoozed.json` in the state folder, so they last past a restart and reach a board open in another pane. The sidebar words `fix`, `decide`, `drafted` and `your turn` keep their spelling.
 
 ### The run timeline
 
