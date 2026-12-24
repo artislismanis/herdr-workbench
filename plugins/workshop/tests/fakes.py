@@ -355,6 +355,11 @@ class FakeTools:
             raise self.since
         return self.since
 
+    escapes: dict = {}  # what followed a PR -> its reason and files
+
+    def escape(self, repo, kind, by):
+        return self.escapes[by]
+
     def timeline(self, url):
         if isinstance(self.timeline_events, Exception):
             raise self.timeline_events

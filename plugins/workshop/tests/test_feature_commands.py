@@ -127,11 +127,11 @@ class Moved(Configured):
         for name in MOVED:
             self.assertNotIn(name, cli.COMMANDS)
             self.assertTrue(feature_commands()[name].reads)
-        self.assertEqual((listed.count("status"), listed.count("stats")), (1, 2))  # `stats --by-arm` is a form of its own
+        self.assertEqual((listed.count("status"), listed.count("stats")), (1, 3))  # `stats --by-arm` and `--by-version` are forms of their own
 
     def test_their_help_prints_the_same_forms(self):
         self.assertEqual(run("status", "--help"), (0, "Usage: workshop status [--json]", ""))
-        self.assertEqual(run("stats", "--help"), (0, "Usage: workshop stats [--json | --share [--since <date>]] | stats --by-arm [--json]", ""))
+        self.assertEqual(run("stats", "--help"), (0, "Usage: workshop stats [--json | --share [--since <date>]] | stats --by-arm [--json] | stats --by-version [--json]", ""))
 
     def test_a_broken_config_is_named_before_a_wrong_since(self):
         self.config.write_text("max_usd = -1\n", encoding="utf-8")
@@ -156,7 +156,7 @@ class Notes(Configured):
         self.assertEqual(self.noted("- `stats_lines(events)`: lines.\n`workshop start`: Starts it.\n"), [])
 
     def test_each_page_holds_every_json_field_its_command_prints(self):
-        for name, calls in {"status": [()], "stats": [(), ("--by-arm",)]}.items():
+        for name, calls in {"status": [()], "stats": [(), ("--by-arm",), ("--by-version",)]}.items():
             section = (PAGES / f"{name}.md").read_text(encoding="utf-8").partition("\n## JSON output\n")[2]
             for words in calls:
                 code, out, err = run(name, *words, "--json")

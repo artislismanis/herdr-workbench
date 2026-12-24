@@ -69,11 +69,12 @@ class Gathering(unittest.TestCase):
         patched.start()
         self.addCleanup(patched.stop)
         self.store = Store(self.root / "state")
+        self.read = mock.Mock()  # what followed a PR, which only a logged revert or fix reads
 
     def gather(self, key="sweep-learn-2", now=NOW):
         """Each digest with the reports it links after it, and the runs."""
         sweep = a_run(self.store, self.root, key, sweeping="learn")
-        learn.gather(self.store, sweep, now, lambda run: lambda text, theirs: text)
+        learn.gather(self.store, sweep, now, lambda run: lambda text, theirs: text, self.read)
         self.files = self.store.files(sweep)
         index = json.loads((self.files / "rounds.json").read_text())
         self.corrections = index.pop("corrections")

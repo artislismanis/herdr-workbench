@@ -9,7 +9,7 @@ status: draft
 
 ## What never gets out
 
-Repo names, ticket keys, titles, branches, paths, URLs, people, prompts and free text. Each text value is from a list that ships with workshop, or is a `repo-N`, a `scorer-N`, a day, an ISO week, a version or a commit hash. Anything else reads as `other`. That covers a step of a repo's own pipeline, a repo's own sweep, the kind given to a finding, and a model that isn't in workshop's price list. A scorer's spend shows under the `score` step, and its name nowhere. The `chat` and `workshop` pseudo-repos get no number and no row of their own.
+Repo names, ticket keys, titles, branches, paths, URLs, people, prompts and free text. Each text value is from a list that ships with workshop, or is a `repo-N`, a `scorer-N`, a day, an ISO week, a version or a commit hash. Anything else reads as `other`. That covers a step of a repo's own pipeline, a repo's own sweep, the kind given to a finding, and a model that isn't in workshop's price list. A scorer's spend shows under the `score` step, and its name nowhere. The `chat` and `workshop` pseudo-repos get no number and no row of their own. The file can also hold the hash of each [version](../../plugins/workshop/workshop/features/versions.md). It stands for the pipeline, profile cell, prompts and `workflow.md` a run starts with. It holds none of their text.
 
 Read the file before you share it. A group with one ticket in it shows that ticket's cost, so the file gives the count and hides nothing.
 
@@ -27,6 +27,7 @@ Read the file before you share it. A group with one ticket in it shows that tick
 - **First pass** follows the first two lines of `stats`, over the tickets in the window. `first_pass` is a ticket where no step ran twice. `first_pass_machine` is a ticket that no step sent back, so a send-back by you doesn't count against it.
 - **Findings** are what became of each finding of `ai-review` and `security`, by the day it was settled. `fixed_share` is the share fixed. `noise_share` is the share disputed or dropped. A finding with no model reads `not recorded`.
 - **Arms** are the runs of a step on trial, summed for each arm and model. A restart counts as a second run. Runs with no arm are left out. So is a run that the [risk rule of a trial](../../plugins/workshop/workshop/features/trial.md) refused, for that step. `second_checks`, `second_check_bugs` and `follow_up_fixes` count for the run that had last built the PR by then. If that run has no arm, no arm counts them.
+- **Versions** sum the runs of each version hash. A restart counts as a second run. Runs with no hash stay out. With `--since`, a run counts if its start or a round of it falls on that day or later. `first_day` is the earliest such day of any run in the row.
 - **Scores** come from each scorer, by the day of the grade. Scorer numbers follow each one's first grade in the whole log, as repo numbers do. The week is the ISO week the delivery finished, such as `2026-W50`. A grade with no step model reads `not recorded`.
 - **Acceptance tests.** The step's rounds and what each cost, and the sends back by `proof`, by whether a hidden acceptance test failed. A `proof` event from before the count was recorded is `proof_not_recorded`.
 
@@ -93,6 +94,21 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `arms[].cost_usd` | what the runs cost in all |
 | `arms[].minutes` | the agent minutes of the runs |
 | `arms[].unpriced` | true where a round has no price |
+| `versions[].version` | 12 hex characters, or `other` |
+| `versions[].cell` | its size and risk cell, `none` or `other` |
+| `versions[].first_day` | the first day in the window with a run of the row |
+| `versions[].runs` | runs that started with the hash |
+| `versions[].rounds` | their rounds |
+| `versions[].verdicts` | rounds with a verdict, as for `arms` |
+| `versions[].passed` | of those, rounds that passed, as for `arms` |
+| `versions[].pass_rate` | `passed` over `verdicts`, null with none |
+| `versions[].cost_usd` | what the runs cost in all, with no scorer spend |
+| `versions[].minutes` | the agent minutes of the runs |
+| `versions[].unpriced` | true where a round has no price |
+| `versions[].judged` | shadow verdicts you acted on |
+| `versions[].matched` | where the verdict and your choice agreed |
+| `versions[].false_approvals` | where it passed and you changed it |
+| `versions[].missed_savings` | where it asked and you changed nothing |
 | `splits.count` | splits in the window |
 | `splits.parts` | a spread, over the splits |
 | `splits.spend_usd` | a spread, over the finished splits |

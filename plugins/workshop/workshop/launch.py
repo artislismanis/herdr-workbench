@@ -366,7 +366,7 @@ def begin(engine: Engine, cfg: dict[str, Any], name: str, key: str, override: bo
         below = stack_on(engine, repo, name, reason, key)
     base = below.branch if below else repo.get("base", "main")
     try:
-        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget, cell=cell)
+        run = engine.start(name, key, path, base, pipeline, source, override, restart, repo.get("commands"), environments=repo.get("environments"), below=below.key if below else "", budget=budget, cell=cell, settings=settings)
     except Park as parked:
         if not (cell and isinstance(parked.__cause__, PipelineError)):
             raise

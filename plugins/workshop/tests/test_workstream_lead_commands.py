@@ -33,7 +33,7 @@ class Commands(unittest.TestCase):
         self.denies = [json.loads((home / ".claude" / name).read_text())["permissions"]["deny"] for name in ("settings.local.json", "settings.flag.json")]
 
     def test_each_command_that_does_not_act_is_on_a_list(self):
-        self.assertEqual(sorted(REFUSED + RUN), sorted(set(COMMANDS) - set(ACTING)))
+        self.assertEqual(sorted(REFUSED + RUN), sorted(set(COMMANDS) - set(ACTING) | {"lead"}))  # its bare form does not act
 
     def test_what_starts_work_or_spends_is_refused(self):
         for deny in self.denies:
