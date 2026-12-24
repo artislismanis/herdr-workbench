@@ -845,7 +845,7 @@ class Prepare(unittest.TestCase):
     def test_a_draft_without_a_verdict_is_not_agreed(self):
         run = self.start()
         run = self.agree(run, text="Still working this out\n")
-        self.assertEqual((run.status, run.current["id"], run.label), ("running", "requirements", "your turn"))
+        self.assertEqual((run.status, run.current["id"], run.label), ("running", "interview-work-item-requirements", "your turn"))
 
     def test_an_agent_that_dies_stops_the_run(self):
         run = self.start()
@@ -854,7 +854,7 @@ class Prepare(unittest.TestCase):
 
     def test_your_yes_goes_to_the_ticket_and_the_design_follows_with_no_gate(self):
         run = self.agree(self.start())
-        self.assertEqual((run.status, run.current["id"]), ("running", "design"))
+        self.assertEqual((run.status, run.current["id"]), ("running", "interview-work-item-design"))
         self.assertIn("### What", self.ticket.text)
         self.assertEqual(self.ticket.tags, ["planned"])
 
@@ -886,7 +886,7 @@ class Prepare(unittest.TestCase):
         self.assertNotIn("VERDICT", self.ticket.text)
         self.assertEqual(self.ticket.tags, ["planned"])
         self.assertEqual(self.ticket.reports, [f"{PREFIX} Signed off the requirements."])
-        self.assertEqual(run.current["id"], "design")
+        self.assertEqual(run.current["id"], "interview-work-item-design")
 
     def test_a_pass_on_a_talk_you_agreed_still_writes_it(self):
         self.tools.changed = [" M terraform/.terraform.lock.hcl"]
@@ -898,13 +898,13 @@ class Prepare(unittest.TestCase):
         run = self.engine.accept(run, "only a lock file")
         self.assertTrue(self.ticket.text.startswith("## Requirements\n\n### What"))
         self.assertIn(f"{PREFIX} Signed off the requirements.", self.ticket.reports)
-        self.assertEqual(run.current["id"], "design")
+        self.assertEqual(run.current["id"], "interview-work-item-design")
 
     def test_a_failed_write_stops_on_the_step_and_keeps_the_report(self):
         run = self.start()
         self.ticket.rewrite = mock.Mock(side_effect=ToolError("gh down"))
         run = self.agree(run)
-        self.assertEqual((run.status, run.current["id"]), ("parked", "requirements"))
+        self.assertEqual((run.status, run.current["id"]), ("parked", "interview-work-item-requirements"))
         self.assertTrue((self.engine.store.files(run) / "requirements.md").exists())
 
     def test_the_design_talk_agrees_a_size_from_the_choices_jira_offers(self):
@@ -934,10 +934,10 @@ class Prepare(unittest.TestCase):
         run = self.agree(run)
         self.ticket.rewrite = rewrite
         run = self.engine.resume(run)
-        self.assertEqual((run.status, run.current["id"]), ("running", "design"))
+        self.assertEqual((run.status, run.current["id"]), ("running", "interview-work-item-design"))
         self.assertIn("### What", self.ticket.text)
         self.assertFalse(any("requirements" in p[1].lower() and "brainstorm" in p[1].lower() for p in self.tools.prompts[prompts:]))
-        self.assertEqual(len([e for e in self.engine.store.history() if e.get("type") == "spent" and e.get("step") == "requirements"]), 1)
+        self.assertEqual(len([e for e in self.engine.store.history() if e.get("type") == "spent" and e.get("step") == "interview-work-item-requirements"]), 1)
 
     def test_the_agent_has_the_workspace_to_itself(self):
         run = self.start()
@@ -965,7 +965,7 @@ class Prepare(unittest.TestCase):
         self.assertEqual(forwarded, [("7", "designed")])
 
     def medium(self, text):
-        return self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "grill-plan", text)
+        return self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "interview-work-item", text)
 
     def test_a_medium_talks_yes_signs_off_the_design_and_queues_with_no_plan_label(self):
         forwarded = []
@@ -976,7 +976,7 @@ class Prepare(unittest.TestCase):
         self.assertTrue(self.ticket.text.startswith("## Design\n\n### How"))
         self.assertEqual(self.ticket.tags, ["designed", "ai"])
         self.assertEqual((forwarded, run.status, run.landed_as), (["designed"], "done", "queued"))
-        self.assertIn(str(self.engine.store.files(run) / "grill-plan.md"), self.tools.prompts[0][1])
+        self.assertIn(str(self.engine.store.files(run) / "interview-work-item.md"), self.tools.prompts[0][1])
 
     def test_a_medium_talk_held_back_stays_designed(self):
         self.ticket.label = "ai"
@@ -1012,20 +1012,20 @@ class Prepare(unittest.TestCase):
         self.assertEqual(self.written(), ("Body", [], [], []))
 
     def test_talk_in_a_draft_starts_the_talk_in_the_same_run_from_the_draft(self):
-        for said, talk, label in (("TALK", "grill-plan", "designed"), ("TALK_LARGE", "requirements", "planned")):
+        for said, talk, report, label in (("TALK", "interview-work-item", "interview-work-item", "designed"), ("TALK_LARGE", "interview-work-item-requirements", "requirements", "planned")):
             self.setUp()
-            run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-draft"), self.source, preparing=True, until=1), "draft-plan", f"VERDICT: {said}\n")
+            run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-draft"), self.source, preparing=True, until=1), "write-work-item", f"VERDICT: {said}\n")
             self.assertEqual((run.status, run.current["id"], run.current["interactive"], run.landed), ("running", talk, True, ""), said)
             self.assertEqual(self.written(), ("Body", [], [], []), said)
             files = self.engine.store.files(run)
             self.assertIn(f"Where `{files}/draft.md` exists, this talk follows a draft", self.tools.prompts[-1][1], said)
-            run = self.agree(run, talk, "### What\n\nA thing.\n\nQUEUE: hold\nVERDICT: READY\n")
+            run = self.agree(run, report, "### What\n\nA thing.\n\nQUEUE: hold\nVERDICT: READY\n")
             self.assertEqual((run.status, run.landed, self.ticket.tags), ("done", label, [label]), said)
 
     def test_your_go_on_a_draft_writes_what_the_talks_yes_does(self):
         report = "### How\n\nLike so.\n\nHANDOFF: 9 | Do the rest.\nESTIMATE: Small\nPR: One\nPR: Two\nQUEUE: 1\nVERDICT: READY\n"
         seen = []
-        for pipeline, step in (("prepare-medium", "grill-plan"), ("prepare-draft", "draft-plan")):
+        for pipeline, step in (("prepare-medium", "interview-work-item"), ("prepare-draft", "write-work-item")):
             self.setUp()
             calls = []
             self.ticket.forward = lambda key, move: calls.append(("forward", key, move))
@@ -1080,7 +1080,7 @@ class Prepare(unittest.TestCase):
             if staged:
                 run = self.agree(self.staged("TOPIC: settled | All | Is it known?\nVERDICT: READY\n"), "join", report)
             else:
-                run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "grill-plan", report)
+                run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "interview-work-item", report)
             seen.append((self.written(), calls, run.status, run.landed_as))
         self.assertEqual(seen[0], seen[1])
         self.assertEqual({call[0] for call in seen[1][1]}, {"forward", "hand_on", "add_part", "estimate"})
@@ -1443,7 +1443,7 @@ class Prepare(unittest.TestCase):
         self.assertEqual(filed.kwargs, {"labels": ["size-s", "risk-low"], "size": "Small (3 Days)"})
 
     def test_each_talk_prompt_asks_for_a_size_and_a_risk_on_the_line(self):
-        for name in ("draft-plan", "grill-plan", "grill-design", "grill-requirements", "staged-join"):
+        for name in ("interview-work-item", "write-work-item", "draft-plan", "grill-plan", "grill-design", "grill-requirements", "staged-join"):
             with self.subTest(prompt=name):
                 self.setUp()
                 prompt = (Path(__file__).parent.parent / "workshop" / "prompts" / f"{name}.md").read_text(encoding="utf-8")
@@ -1849,7 +1849,7 @@ class Prepare(unittest.TestCase):
 
     def test_a_ticket_past_requirements_starts_at_design(self):
         run = self.start(at=1)
-        self.assertEqual(run.current["id"], "design")
+        self.assertEqual(run.current["id"], "interview-work-item-design")
 
     def test_you_can_drop_it_mid_talk(self):
         self.tools.ahead_count = 0  # a talk commits nothing

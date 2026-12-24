@@ -25,9 +25,9 @@ steps = ["tasks", "implement", "qa", "proof", "ai-review", "open-pr", "ci", "cop
 | `fix-conflict` | `fix-conflict`, an agent merging the base into your conflicting PR, then `qa`, then `ci`, as for `fix-ci` |
 | `sweep-deps`, `sweep-docs`, `sweep-backlog`, `sweep-logs` | A read-only agent looks at the repo, then your go on what it proposes |
 | `sweep-learn` | The same, from the rounds that failed on the repo, which workshop gathers for it. It proposes guards and standing decisions |
-| `prepare` | `requirements` and `design`, two fresh agents that grill you, each with your go after it, for a ticket sized L, or a high-risk M |
-| `prepare-medium` | `grill-plan`, one fresh agent that grills you on requirements and design together, for a ticket sized M, or a high-risk S |
-| `prepare-draft` | `draft-plan`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
+| `prepare` | `interview-work-item-requirements` and `interview-work-item-design`, two fresh agents that ask you one question at a time, each with your go after it, for a ticket sized L, or a high-risk M |
+| `prepare-medium` | `interview-work-item`, one fresh agent that asks you about requirements and design together, for a ticket sized M, or a high-risk S |
+| `prepare-draft` | `write-work-item`, one fresh agent that drafts both for you to mark up, in `prepare-medium`'s place where a repo names it |
 | `prepare-staged` | `outline`, then a `light-<n>` draft or an `explore-<n>` talk for each sub-topic not settled, then `join`, in `prepare`'s place where a repo names it |
 | `analysis` | `tasks` plans the questions, `investigate` reads the sources in a fresh read-only agent, and `write-up` writes `report.md`. `report-review`, another fresh agent, checks each claim against its source. Then your go at `approve`. A ticket with the `analysis` label runs it, and gets no PR. See [Analysis tickets](#analysis-tickets) |
 
@@ -231,12 +231,12 @@ Agent steps can set `model`, `effort`, `advisor`, `mcp`, `workshop_commands`, `t
 | `ai-review` | `sonnet` | `high` | fresh |
 | `security` | `opus` | `high` | fresh |
 | `pr-text`, `sweep` | `sonnet` | `medium` | fresh |
-| `requirements`, `design`, `queue`, `explore`, `join` | `opus` | `medium` | fresh |
-| `grill-plan`, `draft-plan`, `outline`, `light` | `sonnet` | `medium` | fresh |
+| `queue`, `explore`, `join` | `opus` | `medium` | fresh |
+| `interview-work-item`, `write-work-item`, `outline`, `light` | `sonnet` | `medium` | fresh |
 | `reply` | `opus` | `medium` | shared |
 | `fix-ci`, `fix-conflict` | `sonnet` | `medium` | shared |
 
-`ticket-solo` runs `tasks` and `implement` on `opus` at `medium`, as one shared agent that can edit. The restack agent, which resolves a conflict with the branch below, is a Sonnet. So is the after-merge agent. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
+`prepare` runs its two talks on `opus`. `ticket-solo` runs `tasks` and `implement` on `opus` at `medium`, as one shared agent that can edit. The restack agent, which resolves a conflict with the branch below, is a Sonnet. So is the after-merge agent. These use only Opus and Sonnet, which every plan has. A step of your own that names no model starts on your default.
 
 Steps that aren't `fresh` share one agent, so they must agree on the model, the effort, `tools`, `skills`, `subagent_model` and `read_only`. An unset effort counts as `medium`. Two steps that name an `advisor` must name the same one.
 

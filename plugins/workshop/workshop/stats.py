@@ -14,7 +14,7 @@ from .engine_planning import DEPTHS, TOPIC_STEP
 from .findings import OUTCOMES
 from .learn import ASKED, BUDGET, _kind, ledger
 from .outcomes import Merged, merged_prs
-from .pipeline import RISKS, SIZES
+from .pipeline import INTERVIEW, PREPARES, RISKS, SIZES, WRITE
 from .shadow import claims
 from .usage import spent_at
 
@@ -38,12 +38,13 @@ def _table(title: str, rows: dict[str, list[dict[str, Any]]]) -> list[str]:
     return lines
 
 
-TALKED = ("requirements", "design", "grill-plan")  # the talks a draft can turn into, or a later prepare runs
+TALKED = {"requirements", "design", "grill-plan", *(id for id, (step, _) in PREPARES.items() if step == INTERVIEW)}  # the talks a draft can turn into, or a later prepare runs. The first three are in old logs
+DRAFTED = {"draft-plan", *(id for id, (step, _) in PREPARES.items() if step == WRITE)}
 
 
 def _drafted(events: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    """The tickets prepare-draft prepared, as its step is what ran."""
-    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") == "draft-plan"}
+    """The tickets a draft prepared, as its step is what ran."""
+    return {(e["repo"], e["key"].removeprefix("prep-")) for e in events if e.get("step") in DRAFTED}
 
 
 def _staged(events: list[dict[str, Any]]) -> set[tuple[str, str]]:

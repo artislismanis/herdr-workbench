@@ -323,10 +323,10 @@ class Preparing(unittest.TestCase):
 
     def test_a_ticket_past_requirements_starts_at_design(self):
         self.source.stages.return_value = ["planned"]
-        self.assertEqual(self.stage(), ["design"])
+        self.assertEqual(self.stage(), ["interview-work-item-design"])
 
     def test_a_new_ticket_does_only_the_requirements(self):
-        self.assertEqual(self.stage(), ["requirements"])
+        self.assertEqual(self.stage(), ["interview-work-item-requirements"])
 
     def test_a_designed_ticket_goes_to_the_queue_talk(self):
         self.source.stages.return_value = ["planned", "designed"]
@@ -453,16 +453,16 @@ class PreparingBySize(Sized):
 
     def test_a_medium_ticket_gets_its_one_talk(self):
         self.begin("M")
-        self.assertEqual(self.started(), ["grill-plan"])
+        self.assertEqual(self.started(), ["interview-work-item"])
         self.assertEqual(self.engine.start.call_args.args[4]["name"], "prepare-medium")
 
     def test_a_repo_opts_a_medium_ticket_into_a_draft(self):
         cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "prepare-draft"}}}, "r/7", "M")
-        self.assertEqual([s["id"] for s in self.engine.start.call_args.args[4]["steps"]], ["draft-plan", "queue"])
+        self.assertEqual([s["id"] for s in self.engine.start.call_args.args[4]["steps"]], ["write-work-item", "queue"])
 
     def test_a_repo_opts_large_and_high_risk_medium_tickets_into_a_staged_prepare(self):
         staged = {"repos": {"r": {"path": "/x", "prepare_pipeline": "prepare-staged"}}}
-        for size, risk, labels, stage in (("L", "", [], ["outline", "join"]), ("M", "high", [], ["outline", "join"]), ("M", "low", [], ["grill-plan"]), ("", "", ["designed", "size-l"], ["queue"]), ("", "", ["designed", "size-m"], ["queue"])):
+        for size, risk, labels, stage in (("L", "", [], ["outline", "join"]), ("M", "high", [], ["outline", "join"]), ("M", "low", [], ["interview-work-item"]), ("", "", ["designed", "size-l"], ["queue"]), ("", "", ["designed", "size-m"], ["queue"])):
             with self.subTest(size=size, risk=risk, labels=labels), contextlib.redirect_stdout(io.StringIO()):
                 self.inner.labels.return_value = labels
                 cli.begin_prepare(self.engine, staged, "r/7", size, risk)
@@ -475,23 +475,23 @@ class PreparingBySize(Sized):
 
     def test_a_large_ticket_starts_at_requirements(self):
         self.begin("L")
-        self.assertEqual(self.started(), ["requirements"])
+        self.assertEqual(self.started(), ["interview-work-item-requirements"])
 
     def test_no_size_and_no_label_means_large(self):
         self.begin()
-        self.assertEqual(self.started(), ["requirements"])
+        self.assertEqual(self.started(), ["interview-work-item-requirements"])
         self.assertEqual([(e["size"], e["by"]) for e in self.events("sized")], [("L", "default")])
 
     def test_a_hand_set_label_decides_with_no_flag(self):
         self.inner.labels.return_value = ["size-m"]
         self.begin()
-        self.assertEqual(self.started(), ["grill-plan"])
+        self.assertEqual(self.started(), ["interview-work-item"])
         self.assertEqual([(e["size"], e["by"]) for e in self.events("sized")], [("M", "label")])
 
     def test_a_flag_wins_over_the_label_and_replaces_it(self):
         self.inner.labels.return_value = ["size-s", "bug"]
         self.begin("L")
-        self.assertEqual(self.started(), ["requirements"])
+        self.assertEqual(self.started(), ["interview-work-item-requirements"])
         self.inner.untag.assert_called_once_with("7", "size-s")
         self.assertEqual(self.tagged(), ["size-l", "risk-low"])
 
@@ -509,7 +509,7 @@ class PreparingBySize(Sized):
                 self.engine.start.assert_not_called()
 
     def test_a_ticket_past_new_with_no_size_goes_on_from_its_stage(self):
-        for labels, stage in ((["planned"], ["design"]), (["planned", "designed"], ["queue"]), (["ai"], ["requirements"])):
+        for labels, stage in ((["planned"], ["interview-work-item-design"]), (["planned", "designed"], ["queue"]), (["ai"], ["interview-work-item-requirements"])):
             with self.subTest(labels):
                 self.inner.labels.return_value = labels
                 self.begin()
@@ -539,14 +539,14 @@ class PreparingBySize(Sized):
         self.refused("already being prepared")
 
     def test_a_high_risk_ticket_gets_one_talk_more(self):
-        for size, stage in (("S", ["grill-plan"]), ("M", ["requirements"]), ("L", ["requirements"])):
+        for size, stage in (("S", ["interview-work-item"]), ("M", ["interview-work-item-requirements"]), ("L", ["interview-work-item-requirements"])):
             with self.subTest(size):
                 self.begin(size, risk="high")
                 self.assertEqual(self.started(), stage)
 
     def test_low_and_medium_risk_prepare_by_size_as_before(self):
         for risk in ("low", "medium"):
-            for size, stage in (("M", ["grill-plan"]), ("L", ["requirements"])):
+            for size, stage in (("M", ["interview-work-item"]), ("L", ["interview-work-item-requirements"])):
                 with self.subTest((size, risk)):
                     self.begin(size, risk=risk)
                     self.assertEqual(self.started(), stage)
@@ -569,7 +569,7 @@ class PreparingBySize(Sized):
                 self.assertEqual(self.engine.start.call_args.args[4]["name"], name)
 
     def test_a_replaced_high_risk_cell_with_no_prepare_keeps_the_shipped_one(self):
-        for size, cell, stage in (("S", {"rounds": 1}, ["grill-plan"]), ("M", {"max_usd": 40}, ["requirements"])):
+        for size, cell, stage in (("S", {"rounds": 1}, ["interview-work-item"]), ("M", {"max_usd": 40}, ["interview-work-item-requirements"])):
             with self.subTest(size):
                 cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {f"{size}-high": cell}}}}, "r/7", size, "high")
                 self.assertEqual(self.started(), stage)

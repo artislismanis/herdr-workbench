@@ -35,7 +35,7 @@ ACTING = {
     "lead": " *--fresh*",  # it closes the chat the Lead has open. The bare form goes to the tab
     "wait": "*",  # one that a run agent ran would keep from a lead what it was told: features/lead_wait.md
 }
-STEP_KEYS = {"id", "stage", "queues", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "soft_minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial", "no_writes", "panel"}
+STEP_KEYS = {"id", "stage", "queues", "parts", "kind", "prompt", "again", "read_only", "fresh", "verdict", "then", "model", "effort", "advisor", "minutes", "soft_minutes", "output", "publish", "report", "interactive", "section", "label", "proposes", "learns", "proposals", "ask", "go", "change", "mcp", "workshop_commands", "tools", "skills", "subagent_model", "rubric", "own", "trial", "no_writes", "panel"}
 GATE_KEYS = {"id", "stage", "kind", "report", "section", "label", "proposals", "ask", "go", "change", "then"}
 COMMAND_KEYS = {"id", "stage", "kind", "minutes", "verdict", "then"}
 COMMAND_VERDICTS = ["PASS", "FAILED"]
@@ -50,6 +50,14 @@ REPO_STANDARDS = ".workshop/standards.md"  # a repo's own, only ever read from t
 REPO_PAIRS = ".workshop/pairs.toml"  # read from the worktree, as a change that renames a file has to fix its pair: features/pairs.md
 
 
+INTERVIEW, WRITE = "interview-work-item", "write-work-item"
+PARTS = {  # what each part of a work item decides. With both, the last one does
+    "requirements": {"section": "Requirements", "label": "planned", "stage": "Plan"},
+    "design": {"section": "Design", "label": "designed", "stage": "Design", "queues": True},
+}
+# By id, the step of steps.toml it is and the parts it covers. An id ending in one part covers that part, so a pipeline can list both.
+PREPARES = {f"{step}{end}": (step, parts) for step in (INTERVIEW, WRITE) for end, parts in (("", list(PARTS)), *((f"-{part}", [part]) for part in PARTS))}
+ONLY = re.compile(r"^<!-- only ([a-z, ]+) --> ?(.*)$")  # starts a line of a prompt that only some parts get
 LENT = ("security",)  # workshop's steps where a table that sets a prompt is a step of the repo's own
 RUBRICS = ("high-risk",)  # a stricter bar a step's reviewer is also held to
 HIGH_RISK = SHIPPED.parent / "rubric-high.md"  # beside STANDARDS, for the same reason
@@ -210,7 +218,15 @@ def prompt_source(name: str, path: Path | None = None, repo: str = "") -> str:
     return next((where for where, folder in prompt_dirs(path, repo) if (folder / name).is_file()), "workshop")
 
 
-def prompt_text(name: str, path: Path | None = None, repo: str = "", own: bool = False) -> str:
+def for_parts(text: str, parts: list[str]) -> str:
+    """A prompt without the lines meant for other parts. See docs/how-to/change-a-pipeline.md, "Which parts of a ticket a step prepares"."""
+    wanted = "both" if len(parts) > 1 else parts[0]
+    lines = ((line, ONLY.match(line)) for line in text.split("\n"))
+    kept = [found[2] if found else line for line, found in lines if not found or wanted in found[1].split(", ")]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept))
+
+
+def prompt_text(name: str, path: Path | None = None, repo: str = "", own: bool = False, parts: list[str] | None = None) -> str:
     """A step's method, from the first folder that has it, then workshop's contract, which nothing replaces. A repo's `own` step gets the method alone, as its rules come from its settings."""
     method, _, rules = (contract_text(name, repo) if shipped(name) else "").partition(MARK)
     if (where := prompt_source(name, path, repo)) != "workshop":
@@ -219,6 +235,8 @@ def prompt_text(name: str, path: Path | None = None, repo: str = "", own: bool =
         raise PipelineError(f"no prompt called {name}: put one in {' or '.join(str(folder) for _, folder in prompt_dirs(path, repo))}")
     if own:
         rules = ""
+    if parts:
+        method, rules = for_parts(method, parts), for_parts(rules, parts)
     return "\n\n".join(part for part in (method.strip(), rules and contract(path, repo), rules.strip()) if part).replace("{prose_skill}", prose_skill(repo))
 
 
@@ -236,6 +254,31 @@ def _check_prompt(where: str, name: Any) -> None:
     # A prompt of your own may live in a repo, so whether it exists is for the run and doctor to say.
     if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]*\.md", name):
         raise PipelineError(f"{where}: a prompt is a file name, like security.md")
+
+
+def _check_parts(where: str, step: dict[str, Any]) -> None:
+    if step["id"] not in PREPARES:
+        raise PipelineError(f"{where}: only {INTERVIEW} and {WRITE} take parts")
+    if step["parts"] not in ([part] for part in PARTS) and step["parts"] not in (list(PARTS), list(PARTS)[::-1]):
+        raise PipelineError(f'{where}: parts must be ["requirements"], ["design"] or ["requirements", "design"]')
+
+
+def _with_parts(where: str, step: dict[str, Any], mine: dict[str, Any]) -> dict[str, Any]:
+    """A step that prepares a work item, with all that its parts decide, so a pipeline can't set one without the other."""
+    _check_parts(where, step)
+    name, covers = PREPARES[step["id"]]
+    if step["id"] != name and step["parts"] != covers:
+        raise PipelineError(f"{where}: its name sets parts to {covers}, so list {name} to set others")
+    parts = [part for part in PARTS if part in step["parts"]]
+    decided = PARTS[parts[-1]]
+    if fixed := sorted({key for part in PARTS.values() for key in part} & set(mine)):
+        raise PipelineError(f"{where}: {fixed[0]} is decided by parts, so set that instead")
+    step = step | decided | {"parts": parts}
+    if len(parts) == 1:
+        step = {"output": f"{parts[0]}.md"} | step  # the name the design talk and plan_clash.py read
+        if "verdict" not in mine:  # one part has no smaller talk to turn into
+            step["verdict"] = [verdict for verdict in step["verdict"] if verdict != "TALK_LARGE"]
+    return step
 
 
 def _check_rule(where: str, rule: Any, ids: set[str]) -> None:
@@ -293,6 +336,8 @@ def validate(raw: Any) -> dict[str, Any]:
         where = f"{raw['name']}.{step['id']}"
         if unknown := set(step) - STEP_KEYS:
             raise PipelineError(f"{where}: unknown keys {sorted(unknown)}")
+        if "parts" in step:
+            _check_parts(where, step)
         if not isinstance(step.get("stage", ""), str):
             raise PipelineError(f"{where}: stage is a name")
         if step.get("kind") not in KINDS:
@@ -397,9 +442,10 @@ def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[s
     ours = blocks()
     steps = []
     for id in raw["steps"]:
-        if id not in ours and id not in tables:
+        name_of, covers = PREPARES.get(id, (id, []))
+        if name_of not in ours and id not in tables:
             raise PipelineError(f"{name}: workshop has no step called {id}, so define it with [step.{id}]")
-        base, mine = ours.get(id, {"kind": "agent"}), tables.get(id, {})
+        base, mine = ours.get(name_of, {"kind": "agent"}), tables.get(id, {})
         own = id in LENT and "prompt" in mine
         if own and id not in lend:
             base = {"kind": "agent"}
@@ -408,8 +454,15 @@ def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[s
         # Workshop's rules are for workshop's verdicts, so new verdicts start without them.
         then = ({} if "verdict" in mine else base.get("then", {})) | mine.get("then", {})
         step = {"id": id} | {k: v for k, v in (base | mine).items() if k != "then"} | ({"then": then} if then else {}) | ({"own": True} if own else {})
-        steps.append(step)
+        steps.append(_with_parts(f"{name}.{id}", {"parts": covers} | step, mine) if covers and base else step)
     return {k: v for k, v in raw.items() if k != "step"} | {"name": raw.get("name", name), "steps": steps}
+
+
+def interview(parts: list[str]) -> dict[str, Any]:
+    """The talk over these parts, as workshop's own pipelines have it: `prepare` for one part, and `prepare-medium` for both."""
+    name = "prepare" if len(parts) == 1 else "prepare-medium"
+    steps = expand(tomllib.loads((SHIPPED / f"{name}.toml").read_text(encoding="utf-8")), name)["steps"]
+    return next(step for step in steps if step.get("parts") == parts)
 
 
 def shipped_steps(name: str) -> list[str] | None:

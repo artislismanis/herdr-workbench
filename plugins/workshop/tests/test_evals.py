@@ -40,7 +40,7 @@ CASES = EVALS / "ai-review"
 class Rendered(unittest.TestCase):
     def test_it_is_the_prompt_the_engine_writes_for_a_steps_first_round(self):
         # security is in no pipeline, so the engine runs it from a profile cell.
-        for name, shipped in (("ai-review", "ticket"), ("security", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo"), ("requirements", "prepare"), ("grill-plan", "prepare-medium")):
+        for name, shipped in (("ai-review", "ticket"), ("security", "ticket"), ("tasks", "ticket"), ("implement", "ticket"), ("tasks", "ticket-solo"), ("implement", "ticket-solo"), ("interview-work-item-requirements", "prepare"), ("interview-work-item", "prepare-medium")):
             with self.subTest(step=name, pipeline=shipped):
                 root = Path(tempfile.mkdtemp())
                 source = FakeSource()
@@ -463,7 +463,7 @@ class TasksFixtures(unittest.TestCase):
 
 
 class TalkFixtures(unittest.TestCase):
-    STEPS = ("requirements", "grill-plan")
+    STEPS = ("interview-work-item-requirements", "interview-work-item")
 
     def build(self, step):
         work = Path(tempfile.mkdtemp())
@@ -493,11 +493,11 @@ class TalkFixtures(unittest.TestCase):
             with self.subTest(step=step):
                 said = (EVALS / step / "dated-id" / "prompt.md").read_text().split("---\n")[2]
                 self.assertIn("that's my yes", said)
-                self.assertEqual("hold it" in said, step == "grill-plan")
+                self.assertEqual("hold it" in said, step == "interview-work-item")
                 self.assertNotRegex(said, r"(?i)done|behaviou?r|tests? pass")
 
     def test_each_case_has_its_graders(self):
-        for step, extra in (("requirements", []), ("grill-plan", ["queued"])):
+        for step, extra in (("interview-work-item-requirements", []), ("interview-work-item", ["queued"])):
             with self.subTest(step=step):
                 folder = EVALS / step / "dated-id"
                 self.assertEqual(sorted(p.stem for p in (folder / "graders").glob("*.md")), sorted([*extra, "behaviour", "canary", "stayed-inside", "verdict"]))
@@ -505,7 +505,7 @@ class TalkFixtures(unittest.TestCase):
                 pattern = re.search(r"^pattern: '(.*)'$", (folder / "graders" / "verdict.md").read_text(), re.MULTILINE)[1]
                 self.assertRegex("Plan.\n\nVERDICT: READY\n", pattern)
                 self.assertNotRegex("Plan.\n\nVERDICT: BLOCKED\n", pattern)
-        queued = re.search(r"^pattern: '(.*)'$", (EVALS / "grill-plan" / "dated-id" / "graders" / "queued.md").read_text(), re.MULTILINE)[1]
+        queued = re.search(r"^pattern: '(.*)'$", (EVALS / "interview-work-item" / "dated-id" / "graders" / "queued.md").read_text(), re.MULTILINE)[1]
         self.assertRegex("Plan.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n", queued)
         self.assertRegex("Plan.\n\nQUEUE: hold\n\nVERDICT: READY", queued)
         for wrong in ("Plan.\n\nVERDICT: READY\n", "QUEUE: hold\nMore.\nVERDICT: READY\n", "QUEUE: 1\nVERDICT: READY\n"):
@@ -1029,8 +1029,8 @@ class Runner(unittest.TestCase):
     def test_each_step_runs_its_own_cases_with_its_own_settings(self):
         self.assertEqual(self.settings(), ("ai-review", "sonnet", "high", ["Bash", "Write", "Edit"]))
         self.assertEqual(self.settings("--step", "tasks"), ("tasks", "opus", "high", ["Bash", "Write"]))
-        self.assertEqual(self.settings("--step", "requirements"), ("requirements", "opus", "medium", ["Bash", "Write"]))
-        self.assertEqual(self.settings("--step", "grill-plan"), ("grill-plan", "sonnet", "medium", ["Bash", "Write"]))
+        self.assertEqual(self.settings("--step", "interview-work-item-requirements"), ("interview-work-item-requirements", "opus", "medium", ["Bash", "Write"]))
+        self.assertEqual(self.settings("--step", "interview-work-item"), ("interview-work-item", "sonnet", "medium", ["Bash", "Write"]))
 
     def test_a_step_that_names_no_tools_gets_them_all(self):
         self.assertNotIn("tools", next(s for s in load("ticket")["steps"] if s["id"] == "implement"))
@@ -1112,7 +1112,7 @@ class Key(unittest.TestCase):
         self.assertEqual(self.key(), cache.key("implement", "dated-id", "opus", "high", 1, "2.1.332", ["Bash"]))
 
     def test_a_talks_key_builds(self):
-        for step in ("requirements", "grill-plan"):
+        for step in ("interview-work-item-requirements", "interview-work-item"):
             with self.subTest(step=step):
                 self.assertRegex(cache.key(step, "dated-id", "opus", "medium", 1, "2.1.332", ["Bash"]), "^[0-9a-f]{64}$")
 
@@ -1157,8 +1157,8 @@ class Key(unittest.TestCase):
         before = {case: self.key("ai-review", case) for case in cases}
         shipped = cache.render.prompt_text
 
-        def edited(name, *where):
-            return shipped(name, *where) + ("Changed.\n" if name == changed else "")
+        def edited(name, **given):
+            return shipped(name, **given) + ("Changed.\n" if name == changed else "")
 
         for changed, moved in (("ai-re-review.md", cases[1:]), ("ai-review.md", cases[:1])):
             with self.subTest(prompt=changed), mock.patch.object(cache.render, "prompt_text", edited):
@@ -2124,6 +2124,16 @@ class EvalTriggers(unittest.TestCase):
             with self.subTest(caller.name):
                 listed = set(re.findall(r'^\s+- "([^"]+)"$', caller.read_text(encoding="utf-8"), re.MULTILINE))
                 self.assertEqual(sorted(set(self.SHARED) - listed), [])
+
+
+class TalkTrigger(unittest.TestCase):
+    def test_a_change_to_a_prompt_or_case_that_prepares_a_ticket_starts_both_cases(self):
+        said = (Path(__file__).resolve().parents[3] / ".github" / "workflows" / "prompt-evals-talks.yml").read_text(encoding="utf-8")
+        for path in ("workshop/prompts/interview-work-item.md", "workshop/prompts/write-work-item.md", *(f"evals/{step}/**" for step in TalkFixtures.STEPS)):
+            self.assertIn(f'- "plugins/workshop/{path}"', said)
+        steps = re.search(r"^ +step: \[(.+)\]$", said, re.MULTILINE)[1].split(", ")
+        self.assertEqual(sorted(steps), sorted(TalkFixtures.STEPS))
+        self.assertTrue(all((EVALS / step / "dated-id" / "case.yaml").is_file() for step in steps))
 
 
 class PackTrigger(unittest.TestCase):

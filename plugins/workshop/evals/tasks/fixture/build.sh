@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Builds one case's repo and run folder in the current directory: ai-review's base with what #283 merged,
 # so the code has no bug to find, all committed, and run/ with the case's ticket and the checkout's prompt:
-# the tasks step's, or for requirements and grill-plan that talk's, on the ticket the two share (prepare.md).
-# Usage: build.sh <clear|vague|saved-file|requirements|grill-plan>
+# the tasks step's, or for the two interview-work-item steps that talk's, on the ticket the two share (prepare.md).
+# Usage: build.sh <clear|vague|saved-file|interview-work-item|interview-work-item-requirements>
 set -eu
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 review=$here/../../ai-review/fixture
 
 case "${1:-}" in
   clear|vague|saved-file) step=tasks brief=$here/../$1/brief.md ;;
-  requirements|grill-plan) step=$1 brief=$here/prepare.md ;;
+  interview-work-item|interview-work-item-requirements) step=$1 brief=$here/prepare.md ;;
   *) echo "build.sh: no case called '${1:-}'" >&2; exit 2 ;;
 esac
 
