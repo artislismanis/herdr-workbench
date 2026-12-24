@@ -10,14 +10,18 @@
 #   step      a table for each step, changing its settings as a [step.<name>] table of a pipeline does
 #             a high cell's ai-review and security steps take rubric = "high-risk"
 #   rounds    (unset keeps the pipeline's own limits) how many times qa, proof, ai-review or a failing CI can send the work back to implement
-#   max_usd   the delivery run's budget, used only where the repo sets no max_usd
+#   max_usd   the budget of a delivery, or of a CI fix on a cell with a ladder. A repo's max_usd wins
+#   ladder    what a build or CI fix climbs as it comes back: workshop/features/ladder.md
 #   independent_review  true gives each drafted PR one fresh reviewer that reads the ticket and the diff alone, default false
+#   reviewers  how many read the change at ai-review's first round, 1 to 3, default 1. Nothing acts on what the extra ones find
+#   reviewer_models  a model for each reviewer after the first. features/panel.md
 
 [S-low]
 prepare = "none"
 drop = ["copilot"]
 rounds = 1
 max_usd = 5
+ladder = ["medium", "high", "opus"]
 step.tasks = { model = "sonnet", effort = "medium" }
 step.implement = { model = "sonnet", effort = "medium" }
 
@@ -26,6 +30,7 @@ prepare = "none"
 insert = { security = "ai-review" }
 rounds = 2
 max_usd = 8
+ladder = ["medium", "high", "opus"]
 independent_review = true
 
 [S-high]
@@ -33,14 +38,18 @@ prepare = "prepare-medium"
 insert = { security = "ai-review" }
 rounds = 2
 max_usd = 12
+ladder = ["medium", "high"]
 independent_review = true
 step.implement = { model = "opus", effort = "medium" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
+reviewers = 3
+reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }
 
 [M-low]
 prepare = "prepare-medium"
 max_usd = 10
+ladder = ["medium", "high", "opus"]
 independent_review = true
 
 [M-medium]
@@ -48,6 +57,7 @@ prepare = "prepare-medium"
 insert = { acceptance-tests = "tasks", security = "ai-review" }
 rounds = 2
 max_usd = 15
+ladder = ["medium", "high", "opus"]
 independent_review = true
 
 [M-high]
@@ -55,16 +65,20 @@ prepare = "prepare"
 insert = { approve = "tasks", acceptance-tests = "approve", security = "ai-review" }
 rounds = 3
 max_usd = 25
+ladder = ["medium", "high"]
 independent_review = true
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "medium" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
+reviewers = 3
+reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }
 
 [L-low]
 prepare = "prepare"
 rounds = 2
 max_usd = 20
+ladder = ["medium", "high"]
 independent_review = true
 step.implement = { model = "opus", effort = "medium" }
 
@@ -73,6 +87,7 @@ prepare = "prepare"
 insert = { acceptance-tests = "tasks", security = "ai-review" }
 rounds = 3
 max_usd = 30
+ladder = ["medium", "high"]
 independent_review = true
 step.implement = { model = "opus", effort = "medium" }
 
@@ -81,8 +96,11 @@ prepare = "prepare"
 insert = { approve = "tasks", acceptance-tests = "approve", security = "ai-review" }
 rounds = 3
 max_usd = 50
+ladder = ["medium", "high"]
 independent_review = true
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "high" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
+reviewers = 3
+reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }

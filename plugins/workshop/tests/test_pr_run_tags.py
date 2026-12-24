@@ -29,6 +29,9 @@ class PrSource(FakeSource):
     def labels(self, key):
         return self.labelled
 
+    def body(self, key):
+        return ""
+
 
 class PrRunTags(Case):
     def setUp(self):
@@ -59,14 +62,15 @@ class PrRunTags(Case):
             with self.subTest(kind="begin_independent"):
                 yield launch.begin_independent(self.engine, self.cfg, delivery)
 
-    def assert_tagged(self, run, cell):
+    def assert_tagged(self, run, cell, fix_budget=0.0):
         self.assertEqual(_tags(run, {"id": "review"})["cell"], cell)
-        self.assertEqual((run.cell, run.cell_usd, run.wants_review), ("", 0.0, False))
+        budget = fix_budget if run.fixing and not run.resolving else 0.0  # a CI fix takes the budget that goes with its cell's effort ladder
+        self.assertEqual((run.cell, run.cell_usd, run.wants_review), ("", budget, False))
 
     def test_the_ticket_github_says_the_pr_closes_sizes_the_tags(self):
         for run in self.kinds():
             if not run.independent:  # it always has the run that opened the PR
-                self.assert_tagged(run, "M-high")
+                self.assert_tagged(run, "M-high", fix_budget=25)
                 self.assertEqual(_tags(run, {})["ticket"], run.key)
 
     def test_the_run_that_opened_the_pr_comes_before_what_github_says(self):
@@ -74,7 +78,7 @@ class PrRunTags(Case):
             self.delivery()
         self.tools.closes = mock.Mock(side_effect=AssertionError("not asked"))
         for run in self.kinds():
-            self.assert_tagged(run, "M-high")
+            self.assert_tagged(run, "M-high", fix_budget=25)
 
     def test_a_pr_with_no_ticket_says_so(self):
         self.tools.closes = lambda url: {}
@@ -86,7 +90,7 @@ class PrRunTags(Case):
         self.tools.closes = lambda url: {"7": ["size-m"]}
         for run in self.kinds():
             if not run.independent:
-                self.assert_tagged(run, "none")
+                self.assert_tagged(run, "none", fix_budget=25)  # the ladder reads the ticket itself, as its delivery would
 
     def test_a_ticket_that_cant_be_read_still_starts_the_run(self):
         for failed in (ToolError("no part in the repo"), Offline("offline"), Limited("used up")):

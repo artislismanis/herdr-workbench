@@ -169,6 +169,9 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
         text += f"\n\n{LEFTOVERS} {TEST_COPY}"
     if step["id"] == "tasks" and any(s["id"] == app_evidence.STEP for s in run.pipeline["steps"]):
         text += f"\n\n{contract_text('visible.md').strip()}"
+    from .features.odd_cases import listing  # here, as feature files are imported late
+
+    text += listing(run, step)
     extra = closing(step)  # what the others write becomes the PR
     if extra and not (step.get("proposes") and run.revised) and not run.on_a_pr:
         text += contract_text(extra, run.repo)
