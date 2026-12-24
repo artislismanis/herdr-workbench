@@ -1483,8 +1483,10 @@ class Board:
         chosen = self.selected(lines)
         at = next((i for i, line in enumerate(lines) if any(ref == chosen for _, ref in refs(line))), None)
         if at is not None:
-            top = self.tab == SHIPPED and at < height and chosen == self.choices(lines)[0]  # the digest above it can't be picked, so nothing else scrolls back to it
-            self.offset = 0 if top else max(min(self.offset, at), at - height + 1)
+            # Keys can't pick the digest or a repeated line: shipped.md.
+            top = self.tab == SHIPPED and at < height and chosen == self.choices(lines)[0]
+            end = self.tab == SHIPPED and chosen == self.choices(lines)[-1]
+            self.offset = 0 if top else at if end else max(min(self.offset, at), at - height + 1)
         self.offset = max(0, min(self.offset, len(lines) - height))
         return lines[self.offset : self.offset + height]
 

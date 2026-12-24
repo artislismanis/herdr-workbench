@@ -6,6 +6,8 @@
 
 Each merge of a PR for a ticket gets a line. A finished analysis run or sweep gets one too, as `reported` or `swept`. Dropped runs, PRs closed unmerged and PRs from outside workshop get none.
 
+A `reported` or `swept` line also takes the cost of dropped runs before it. It takes none from a later run of its key.
+
 ### Fields on a line
 
 A line reads like `app/12 #34 Add the filter  $4.20   7r prod`.
@@ -24,9 +26,12 @@ The digest is for one week, which starts on Monday in UTC. It counts the lines o
 
 Next is the line with the most rounds, and each PR you had to undo. The top cost gets a line too, if it is over twice the median. The [`workshop digest`](digest.md) command is a separate thing that gives you next steps.
 
+Where a line is too wide, workshop puts cost or rounds before the name. The reverted PRs get numbers alone.
+
 ### Keys
 
 - `enter` opens the run of a line, and `o` opens its PR.
 - With no run file, `enter` says so and gives the PR link if there is one.
 - `/` filters by ticket, PR number or title. It hides the digest, and the headings add up the lines left. `s` does nothing here.
 - A ticket merged twice under one key has two lines. Both open the newer run and PR, as they share one run file.
+- On the first or last line, the board scrolls all the way up or down.

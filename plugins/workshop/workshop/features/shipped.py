@@ -7,7 +7,7 @@ from statistics import median
 from typing import Any, NamedTuple
 
 from ..boardview import Line, Span, cell, columns, number_of, plain, rule, wrapped
-from ..outcomes import Merged, merged_prs
+from ..outcomes import Merged
 from ..shadow import claims
 from ..stats import _counted_for, _merges, _totals, _week
 from ..usage import spent_at
@@ -40,22 +40,26 @@ class Row(NamedTuple):
 
 def delivered(events: list[dict[str, Any]]) -> list[Merged]:
     """Each merge, finished analysis run and finished sweep, newest first, with the spend that counts for it: shipped.md."""
-    reports = []
+    reports: list[Merged] = []
+    began: dict[tuple[str, str], list[tuple[float, Merged | None]]] = {}
     for (repo, key), attempts in claims(events).items():
-        for attempt in attempts:
+        report, starts = None, []
+        for attempt in reversed(attempts):
             if end := next((e for e in attempt if e["type"] == "swept" or e["type"] == "finished" and e.get("pipeline") == "analysis"), None):
-                reports.append(Merged(repo, key, "", spent_at(end), end, attempt))
-    by_report: dict[tuple[str, str], list[Merged]] = defaultdict(list)
-    for report in sorted(reports, key=lambda one: one.at):
-        by_report[report.repo, report.key].append(report)
-    merged = {(m.repo, m.key) for m in merged_prs(events)}
-    taken = set()
+                report = Merged(repo, key, "", spent_at(end), end, attempt)
+                reports.append(report)
+            elif any(e["type"] == "merged" for e in attempt):
+                report = None
+            if report:
+                report.spent.extend(e for e in attempt if e["type"] == "spent")
+            starts.append((spent_at(attempt[0]), report))
+        began[repo, key] = starts[::-1]
     for e in events:
-        ticket = (e["repo"], e["key"].removeprefix("prep-"))
-        if e["type"] == "spent" and (found := by_report.get(ticket)):
-            if report := next((one for one in found if one.at >= spent_at(e)), None if ticket in merged else found[-1]):
+        if e["type"] == "spent" and e["key"].startswith("prep-"):
+            attempts_at = began.get((e["repo"], e["key"].removeprefix("prep-")), [])
+            if report := next((one for at, one in attempts_at if at >= spent_at(e)), None):
                 report.spent.append(e)
-                taken.add(id(e))
+    taken = {id(e) for one in reports for e in one.spent}
     merges = _merges([e for e in events if id(e) not in taken])
     # The helpers `_merges` leaves out, added here so the figures of `workshop stats` stay as they are.
     by_pr, by_ticket = {}, defaultdict(list)
@@ -102,6 +106,11 @@ def total(rows: list[Row]) -> str:
     return money(sum(row.usd for row in rows), any(row.unpriced for row in rows))
 
 
+def fitted(wide: str, narrow: str, width: int) -> str:
+    """`wide` where it fits the window, else `narrow`."""
+    return wide if columns(f"  {wide}") <= width else narrow
+
+
 def digest(rows: list[Row], now: float, width: int) -> list[Line]:
     """At most six lines on this week, or on the last week with anything."""
     this = _week(now)
@@ -115,12 +124,13 @@ def digest(rows: list[Row], now: float, width: int) -> list[Line]:
     ]
     dearest = max(found, key=lambda row: row.usd)
     if dearest.usd > 2 * median(row.usd for row in found):
-        said.append(f"Dearest, over twice the median: {dearest.name} {money(dearest.usd, dearest.unpriced)}")
+        lead, cost = "Dearest, over twice the median:", money(dearest.usd, dearest.unpriced)
+        said.append(fitted(f"{lead} {dearest.name} {cost}", f"{lead} {cost} {dearest.name}", width))
     longest = max(found, key=lambda row: row.rounds)
     if longest.rounds:
-        said.append(f"Most rounds: {longest.name}, {longest.rounds}")
-    if back := [f"{row.name} {row.number}" for row in found if row.reverted]:
-        said.append(f"Reverted: {', '.join(back)}")
+        said.append(fitted(f"Most rounds: {longest.name}, {longest.rounds}", f"Most rounds: {longest.rounds}, {longest.name}", width))
+    if back := [row for row in found if row.reverted]:
+        said.append(fitted(f"Reverted: {', '.join(f'{row.name} {row.number}' for row in back)}", f"Reverted: {', '.join(row.number for row in back)}", width))
     return [plain(cell(f"  {text}", width).rstrip(), "" if n else "bold") for n, text in enumerate(said)]
 
 
