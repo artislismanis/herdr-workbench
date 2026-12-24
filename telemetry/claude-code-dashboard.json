@@ -872,6 +872,190 @@
       },
       "options": {},
       "interval": "1d"
+    },
+    {
+      "id": 16,
+      "title": "What each step costs over time",
+      "type": "row",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 59,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 17,
+      "title": "Spend per day by step and model",
+      "description": "What each step spends on each model, the advisor included. A session that runs over midnight counts in both days.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 60,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\"))",
+          "range": true,
+          "instant": false,
+          "interval": "1d",
+          "legendFormat": "{{step}}: {{model}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "custom": {
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 80
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "interval": "1d"
+    },
+    {
+      "id": 18,
+      "title": "Share of spend outside the main model",
+      "description": "The part of the spend of each step that goes to any model but its main one, such as the advisor. A session that runs over midnight counts in both days.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 70,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\"))",
+          "range": true,
+          "instant": false,
+          "interval": "1d",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "topk by (step) (1, sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\")))",
+          "range": true,
+          "instant": false,
+          "interval": "1d",
+          "legendFormat": "",
+          "hide": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "type": "sql",
+          "expression": "SELECT A.time, A.step, 1 - SUM(CASE WHEN A.model = B.model THEN A.__value__ ELSE 0 END) / SUM(A.__value__) AS share FROM A JOIN B ON B.time = A.time AND B.step = A.step GROUP BY A.time, A.step ORDER BY 1, 2"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always"
+          },
+          "displayName": "${__field.labels.step}"
+        },
+        "overrides": []
+      },
+      "options": {},
+      "interval": "1d",
+      "transformations": [
+        {
+          "id": "partitionByValues",
+          "options": {
+            "fields": [
+              "step"
+            ],
+            "naming": {
+              "asLabels": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "title": "Output tokens per day by step",
+      "description": "What each step writes, the advisor included. A session that runs over midnight counts in both days.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 70,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (step) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_token_usage_tokens_total{type=\"output\", host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\"))",
+          "range": true,
+          "instant": false,
+          "interval": "1d",
+          "legendFormat": "{{step}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "stacking": {
+              "mode": "normal"
+            },
+            "fillOpacity": 80
+          }
+        },
+        "overrides": []
+      },
+      "options": {},
+      "interval": "1d"
     }
   ],
   "tags": [
@@ -906,6 +1090,62 @@
           ]
         },
         "sort": 1
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Claude Code version",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "iconColor": "blue",
+        "filter": {
+          "exclude": false,
+          "ids": [
+            17,
+            18,
+            19
+          ]
+        },
+        "expr": "(topk (1, sum by (service_version) (max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d))) unless on (service_version) topk (1, max_over_time((0 * topk (1, sum by (service_version) (max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d))) + time())[14d:1d] offset 12h))) and on () topk (1, max_over_time((0 * topk (1, sum by (service_version) (max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d))) + time())[14d:1d] offset 12h))",
+        "step": "1d",
+        "titleFormat": "Claude Code {{service_version}}",
+        "target": {
+          "refId": "A",
+          "expr": "(topk (1, sum by (service_version) (max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d))) unless on (service_version) topk (1, max_over_time((0 * topk (1, sum by (service_version) (max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d))) + time())[14d:1d] offset 12h))) and on () topk (1, max_over_time((0 * topk (1, sum by (service_version) (max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d))) + time())[14d:1d] offset 12h))",
+          "interval": "1d",
+          "range": true
+        }
+      },
+      {
+        "name": "Main model of a step",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "enable": true,
+        "iconColor": "orange",
+        "filter": {
+          "exclude": false,
+          "ids": [
+            17,
+            18,
+            19
+          ]
+        },
+        "expr": "(topk by (step) (1, sum by (step, model) (max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\", step!=\"\"}[1d] offset -1d))) unless on (step, model) topk by (step) (1, max_over_time((0 * topk by (step) (1, sum by (step, model) (max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\", step!=\"\"}[1d] offset -1d))) + time())[14d:1d] offset 12h))) and on (step) topk by (step) (1, max_over_time((0 * topk by (step) (1, sum by (step, model) (max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\", step!=\"\"}[1d] offset -1d))) + time())[14d:1d] offset 12h))",
+        "step": "1d",
+        "titleFormat": "{{step}}: {{model}}",
+        "target": {
+          "refId": "A",
+          "expr": "(topk by (step) (1, sum by (step, model) (max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\", step!=\"\"}[1d] offset -1d))) unless on (step, model) topk by (step) (1, max_over_time((0 * topk by (step) (1, sum by (step, model) (max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\", step!=\"\"}[1d] offset -1d))) + time())[14d:1d] offset 12h))) and on (step) topk by (step) (1, max_over_time((0 * topk by (step) (1, sum by (step, model) (max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\", step!=\"\"}[1d] offset -1d))) + time())[14d:1d] offset 12h))",
+          "interval": "1d",
+          "range": true
+        }
       }
     ]
   }
