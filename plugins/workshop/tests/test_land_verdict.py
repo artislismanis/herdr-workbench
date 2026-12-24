@@ -1,14 +1,20 @@
 """The tick saves its verdict on each finished PR, for the board to sort by: features/land.md."""
 
 import isolation  # noqa: F401
+import contextlib
+import io
 import unittest
+from unittest import mock
 
 import test_land
 import test_land_stack
+import test_second_check
 from test_land import GREEN, RED, RUNNING, TOP, URL
+from workshop.boardview import Standing
 from workshop.engine_base import LANDING_HELD, VERDICTS
-from workshop.merging import finish_merges
-from workshop.shell import Offline
+from workshop.features import land
+from workshop.merging import cancel, finish_merges, saved_landing
+from workshop.shell import Offline, ToolError
 
 
 class Verdicts(test_land.Lands):
@@ -82,10 +88,55 @@ class StackVerdicts(test_land_stack.Stack):
         self.assertEqual(self.engine.store.read(VERDICTS)["prs"], {URL: {"kind": "held", "why": "DE-1 is on hold: later"}, TOP: {"kind": "held", "why": "#9 holds its stack: DE-1 is on hold: later"}})
 
 
+    def test_a_cancel_leaves_each_layer_to_you(self):
+        self.tick()
+        cancel(self.engine, self.cfg(), URL)
+        self.tick()
+        self.assertEqual({url: one["kind"] for url, one in self.engine.store.read(VERDICTS)["prs"].items()}, {URL: "leave", TOP: "leave"})
+
+
+class SecondCheckVerdicts(test_second_check.Checks):
+    def saved(self):
+        """What a tick saves of the merge, and where the board then lists the draft."""
+        self.github()
+        with mock.patch("workshop.merging.repo_of", return_value=("repo", "9")), mock.patch("workshop.merging.merge_check", return_value=("", ["S-medium"])), mock.patch("workshop.without_me.merge_check", return_value=("", ["S-medium"])), contextlib.redirect_stdout(io.StringIO()):
+            land.tick_ended(self.engine, self.cfg)
+        standing = Standing.of(self.engine.store, self.engine.reviewable, self.engine.clock(), landing=saved_landing(self.engine.store, self.cfg))
+        (row,) = [row for row in standing.rows if row.url == test_second_check.URL]
+        return self.engine.store.read(VERDICTS)["prs"][test_second_check.URL]["kind"], row.group
+
+    def test_a_check_still_running_is_waited_for(self):
+        self.delivery(status="done")
+        self.tick()
+        self.assertEqual(self.saved(), ("held", "Merging by itself"))
+
+    def test_a_stopped_or_dropped_check_is_left_to_you(self):
+        self.delivery(status="done")
+        self.tick()
+        stopped = self.report(test_second_check.NO_VERDICT)
+        self.assertEqual(self.saved(), ("leave", "Needs you"))
+        self.engine.drop(stopped)
+        self.assertEqual(self.saved(), ("leave", "Needs you"))
+
+    def test_a_check_that_did_not_start_is_left_to_you(self):
+        self.delivery(status="done")
+        with mock.patch("workshop.features.second_check.begin_check", side_effect=ToolError("no room on disk")):
+            self.tick()
+        self.assertEqual(self.saved(), ("leave", "Needs you"))
+
+    def test_cut_off_records_are_left_to_you(self):
+        self.checked(status="done")
+        path = self.engine.store.root / "second-checks.json"
+        path.write_text(path.read_text(encoding="utf-8")[:20], encoding="utf-8")
+        self.assertEqual(self.saved(), ("leave", "Needs you"))
+
+
 for name in [name for name in dir(test_land.Lands) if name.startswith("test_")]:
     setattr(Verdicts, name, None)  # its tests run in test_land.py
 for name in [name for name in dir(test_land_stack.Stack) if name.startswith("test_")]:
     setattr(StackVerdicts, name, None)
+for name in [name for name in dir(test_second_check.Checks) if name.startswith("test_")]:
+    setattr(SecondCheckVerdicts, name, None)
 
 
 if __name__ == "__main__":

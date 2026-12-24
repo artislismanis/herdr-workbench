@@ -148,6 +148,79 @@ class MergesItself(Numbered):
         self.assertEqual(title, "Needs you")
         self.assertRegex(text, r"^ +\d+ . merge .*Merge it\?")
 
+    def ask(self):
+        """The decision `needs-you` gives for the PR itself, or nothing."""
+        return next((one for one in self.decisions() if one["ref"] == url(926)), None)
+
+    def needs_you_with_its_number(self, tab):
+        title, text = self.sorted_into(tab)
+        self.assertEqual(title, "Needs you")
+        self.assertRegex(text, rf"^ +{self.ask()['number']} . merge ")
+
+    def marked_ready(self):
+        self.change("926", opened=True)
+        self.pr(926, move="others", mine=True, state="awaiting review")
+        self.store.write(LANDING, {url(926): {"head": "", "ready": "head926"}})
+
+    def waiting_merge(self, **how):
+        self.store.write(MERGING, {url(926): {"approved": "a", "from": "a", "branch": "main", "checks": [], "since": self.now, "rounds": 1, "run": "", **how}})
+
+    def test_a_pr_the_tick_marked_ready_and_then_left_needs_you(self):
+        self.marked_ready()
+        self.verdict("leave", "it was pushed to since")
+        self.needs_you_with_its_number(REVIEW)
+        self.assertIn("it was pushed to since", self.ask()["why_now"])
+        self.verdict("wait")
+        self.store.write(CANCELLED, {url(926): "you cancelled its merge"})
+        self.needs_you_with_its_number(REVIEW)
+
+    def test_a_pr_you_marked_ready_is_not_left_to_you(self):
+        self.change("926", opened=True)
+        self.pr(926, move="others", mine=True, state="awaiting review")
+        self.verdict("leave")
+        self.assertEqual((self.sorted_into(REVIEW)[0], self.ask()), ("With people", None))
+
+    def test_a_waiting_merge_of_the_tick_that_it_leaves_needs_you(self):
+        self.verdict("leave")
+        self.waiting_merge(tick=True)
+        self.assertEqual(self.sorted_into()[0], "Needs you")
+        self.assertRegex(self.sorted_into()[1], r"^ +\d+ ")
+        self.marked_ready()
+        self.needs_you_with_its_number(REVIEW)
+
+    def test_your_own_go_still_merges_by_itself_over_a_leave(self):
+        self.marked_ready()
+        self.verdict("leave")
+        self.waiting_merge()
+        self.assertEqual((self.sorted_into(REVIEW)[0], self.ask()), ("Merging by itself", None))
+
+    def test_your_turn_on_a_pr_needs_you_while_the_run_is_running(self):
+        self.change("926", opened=True)
+        self.pr(926, move="others", mine=True, state="awaiting review")
+        self.add("reply-926", status="running", replying=True, pr=url(926), your_turn=True)
+        board = self.look()
+        self.assertIn(url(926), self.numbers(board, REVIEW))
+        self.assertEqual(self.sidebar("reply-926").split(" $")[0], "your turn")
+
+    def test_a_cancelled_pr_that_has_since_merged_asks_nothing(self):
+        self.marked_ready()
+        self.store.write(CANCELLED, {url(926): "you cancelled its merge"})
+        self.pr(926, move="done", mine=True, state="merged")
+        self.assertIsNone(self.ask())
+        self.assertNotEqual(self.sorted_into(REVIEW)[0], "Needs you")
+
+    def test_a_cancelled_pr_gone_from_the_snapshot_asks_nothing_once_its_row_settles(self):
+        self.store.write(CANCELLED, {url(900): "you cancelled its merge"})
+        self.assertNotIn(url(900), [one["ref"] for one in self.decisions()])
+
+    def test_a_row_the_snapshot_has_not_got_yet_still_has_its_number(self):
+        self.change("926", opened=True)
+        self.drop_pr(926)
+        self.store.write(CANCELLED, {url(926): "you cancelled its merge"})
+        title, text = self.sorted_into(REVIEW)
+        self.assertEqual(title, "Needs you")
+        self.assertRegex(text, rf"^ +{self.ask()['number']} ")
+
     def test_needs_you_still_numbers_it_and_decide_still_answers(self):
         self.verdict("wait")
         self.assertEqual(self.needs_you_json(), [("r", "926")])

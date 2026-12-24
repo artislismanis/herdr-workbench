@@ -88,8 +88,8 @@ Where GitHub reads a PR as merged, the tick counts its merge as landed. That hol
 
 Each tick saves what it made of each finished PR in `landing-verdicts.json`, in the state folder. The board sorts by that file and asks GitHub nothing.
 
-- **Merging by itself**: the tick waits and tries again, except after your cancel. The row says what it waits for. Red checks stay here too, as `checks red`.
-- **Needs you**: the PR is left to the Lead, its merge failed or your go was dropped. A merge you cancelled is here too. A PR stays here while another in its repo merges first.
+- **Merging by itself**: the tick waits and tries again, except where the next bullet applies. The row says what it waits for. Red checks stay here too, as `checks red`.
+- **Needs you**: the PR is left to the Lead, its merge failed or your go was dropped. A merge you cancelled is here too. A PR with a second check that only you can clear is also here. The check counts for a draft and for a PR the tick marked ready. A PR stays here while another in its repo merges first.
 
 A ticket that finished since the last tick is under Merging by itself, where your config lets the tick merge in that repo. Where no tick has ended for 15 minutes, each row without your go moves to Needs you. That way a stopped schedule can't hide it.
 

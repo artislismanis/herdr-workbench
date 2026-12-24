@@ -62,17 +62,17 @@ def holds(engine: Engine, run: Run, head: str) -> str:
     except FileNotFoundError:
         return "it has no second check yet"
     except (OSError, UnicodeError) as failed:
-        return f"its {SECOND_CHECK} can't be read: {failed}"
+        return f"its {SECOND_CHECK} can't be read: {failed}. {YOURS}"
     said, commit = re.search(r"^Verdict: (safe|not safe)$", text, re.MULTILINE), re.search(r"^Commit: (\S+)$", text, re.MULTILINE)
     if not said or not commit:
-        return f"its {SECOND_CHECK} can't be read"
+        return f"its {SECOND_CHECK} can't be read. {YOURS}"
     if commit[1] != head:
         return "its second check is of another commit"
     if said[1] != "safe":
         return NOT_SAFE
     # The builder can write in the run folder, so the file alone proves nothing.
     if (recorded.get("head"), recorded.get("verdict")) != (head, "safe"):
-        return f"its {SECOND_CHECK} isn't what workshop recorded"
+        return f"its {SECOND_CHECK} isn't what workshop recorded. {YOURS}"
     return ""
 
 

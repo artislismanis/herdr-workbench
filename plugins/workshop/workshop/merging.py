@@ -289,6 +289,9 @@ def land_now(engine: Engine, url: str) -> None:
         engine.land(done)  # at once, rather than at the next tick
 
 
+CANCEL_SAID = "it waits for a new go from you, as you cancelled its merge"
+
+
 def landing_on(cfg: dict[str, Any]) -> bool:
     return {"land", "merge"} <= acts_of(cfg)
 
@@ -378,6 +381,10 @@ def hold_green(engine: Engine, seen: dict[str, list[dict[str, str]]], why: str) 
 
 def judge(engine: Engine, layers: Iterable[str], kind: str, why: str) -> None:
     """Saves the verdict on each layer for the board, whatever its checks say. One the PR has from this tick stays."""
+    from .features import second_check
+
+    if why.endswith((second_check.YOURS, CANCEL_SAID)):  # a merge rule reads it as held: features/land.md
+        kind = "leave"
     for layer in layers:
         said = re.sub(r"\S+/pull/(\d+) holds its stack", r"#\1 holds its stack", why.removeprefix(f"{layer} holds its stack: "))
         engine.verdicts.setdefault(layer, {"kind": kind, "why": said})
@@ -731,7 +738,7 @@ def cancel(engine: Engine, cfg: dict[str, Any], url: str) -> str:
     if not (entry := end_go(engine.store, saved_under(engine, url), why)):
         raise ToolError(f"{url} has no merge waiting.")
     forget_drop(engine, url)
-    engine.store.write(CANCELLED, engine.store.read(CANCELLED) | {url: "it waits for a new go from you, as you cancelled its merge"})
+    engine.store.write(CANCELLED, engine.store.read(CANCELLED) | {url: CANCEL_SAID})
     engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "merge_held", pr=url, why=why)
     if entry["run"]:
         tell_run(engine, cfg, url, entry["run"], why)

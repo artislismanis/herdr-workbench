@@ -576,7 +576,7 @@ def live(run: Run | None) -> bool:
 def pull_group(pr: dict[str, Any], run: Run | None) -> str:
     if not live(run):
         return MOVES[pr["move"]]
-    return "With agents" if run.status == "running" else "Needs you"
+    return "With agents" if run.status == "running" and not run.your_turn else "Needs you"
 
 
 def pull_rank(pr: dict[str, Any], run: Run | None) -> tuple[int, str]:
@@ -660,11 +660,31 @@ class Landing:
         """Each run whose listed PRs have your go, with one that still waits."""
         return {entry["run"]: url for url, entry in self.merging.items() if entry.get("run")}
 
+    def entry(self, url: str) -> dict[str, Any] | None:
+        """The waiting merge that takes this PR, alone or in a stack."""
+        return next((entry for top, entry in self.merging.items() if url == top or url in entry.get("stack", {})), None)
+
+    def refused(self, url: str) -> str:
+        """Why the last tick left the merge of a PR to a person, or nothing."""
+        verdict = self.verdicts.get("prs", {}).get(url, {})
+        return verdict["why"] if verdict.get("kind") in ("leave", "refuse") else ""
+
+    def left(self, url: str) -> str:
+        """Why a PR that has left draft gets no merge until you give a go, or nothing. One the tick never marked ready is with people."""
+        why = self.refused(url) if self.marks.get(url, {}).get("ready") else ""
+        if entry := self.entry(url):
+            return why if entry.get("tick") else ""
+        if url in self.dropped:
+            return self.dropped[url]["why"]
+        return "" if url in self.landed else self.cancelled.get(url, "") or why
+
     def waits_for(self, url: str, ticket: Run | None, since: str, now: float) -> str:
         """What the merge of a PR waits for where workshop makes it, or nothing where it's a person's to make."""
         verdict = self.verdicts.get("prs", {}).get(url)
         later = verdict["why"] if verdict and verdict["kind"] in ("wait", "held") else ""
-        if entry := next((entry for top, entry in self.merging.items() if url == top or url in entry.get("stack", {})), None):
+        if entry := self.entry(url):
+            if entry.get("tick") and self.refused(url):
+                return ""
             return later if later and entry.get("tick") else f"{entry['fixing']} is at work on it" if entry.get("fixing") and not entry.get("fixed") else "its checks haven't finished"
         if url in self.dropped or url in self.cancelled or ticket is None or ticket.held or ticket.repo not in self.repos:
             return ""
@@ -840,7 +860,7 @@ class Standing:
                 named, why = PARKED, reason
             elif waits or given:
                 named, why = MERGES_ITSELF, waits or f"the merge of #{number_of(given)}"
-            elif url in self.landing.dropped:
+            elif self.landing.left(url) and (url in self.landing.dropped or saved.get("move") != "done"):
                 named, word = "Needs you", word if named == "Needs you" else "merge"
             elif url in self.landing.landed and named == "Needs you" and pr:  # merged since the last refresh
                 named, word, at = DONE, "merged", stamp(pr["updated"])

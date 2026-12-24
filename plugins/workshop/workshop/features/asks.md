@@ -7,6 +7,7 @@ The list holds these:
 - A stopped run, a gate or a run that waits for a talk
 - A draft to review or post, and a drafted follow-up ticket
 - Your own PR that is ready to merge, and a merge go that was dropped
+- Your own PR that the tick left to the Lead, or whose merge you cancelled
 - A question from the Lead
 - A red base, someone else's PR to review, and a PR of yours to fix, respond to or take out of draft
 

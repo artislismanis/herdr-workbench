@@ -278,19 +278,21 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
             found.append(one)
     prs = {p["url"]: p for p in read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", [])}
     ready = {url for url, pr in prs.items() if pr["mine"] and pr["move"] != "done" and YOUR_MOVE.get(pr["state"]) == "merge"}
-    for url in sorted(ready | set(dropped)):
+    on_board = {row.url for row in standing.rows if row.group in ("Needs you", "Snoozed")}
+    left = {url: why for url in {*prs, *on_board} if url not in dropped and prs.get(url, {}).get("move") != "done" and (why := standing.landing.left(url))}
+    for url in sorted(ready | set(dropped) | set(left)):
         pr = prs.get(url, {})
         working = any(run.pr == url and run.status == "running" for run in runs)
-        if url in shown or (url in covered and url not in dropped) or url in merging or url in merged or (url not in dropped and (working or url in landed)):
+        if url in shown or (url in covered and url not in dropped) or (url in merging and url not in left) or url in merged or (url not in dropped and (working or url in landed)):
             continue
         waiting = sorted({ref for run in runs if run.pr == url for ref in behind(runs, run.repo, run.key)})
         starts = [*(name(run) for run in runs if run.pr == url and not run.on_a_pr), *waiting]
         number = url.rsplit("/", 1)[-1]
-        why = dropped[url]["why"] if url in dropped else "It's ready to merge."
+        why = dropped[url]["why"] if url in dropped else left.get(url) or "It's ready to merge."
         repo = pr.get("repo") or url.split("/pull/")[0].rsplit("/", 1)[-1]
-        ask = f"Your go on #{number} was dropped. Merge it?" if url in dropped else f"Merge #{number}, {pr['title']}?"
+        ask = f"Your go on #{number} was dropped. Merge it?" if url in dropped else f"Workshop won't merge #{number}. Merge it?" if url in left else f"Merge #{number}, {pr['title']}?"
         snoozed = any(row.key == url and row.group not in ("Needs you", "With people") for row in standing.rows)
-        ident = f"pr|{url}|dropped|{pr.get('head', '')}|{why}" if url in dropped else f"pr|{url}|merge|{pr.get('head', '')}"
+        ident = f"pr|{url}|dropped|{pr.get('head', '')}|{why}" if url in dropped else f"pr|{url}|left|{pr.get('head', '')}|{why}" if url in left else f"pr|{url}|merge|{pr.get('head', '')}"
         head = pr.get("head", "")
         options = [(1, "Merge it", "merge", head)] if head else []
         found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head else None, why=why if head else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head, names=[url]))
