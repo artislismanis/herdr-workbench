@@ -93,8 +93,17 @@ class OptionalChecks(Case):
         self.assertTrue(self.report(run).endswith("VERDICT: FAILED\n"))
         self.assertEqual(run.left_red, {})  # only a pass leaves one red
 
+    def test_the_fix_is_told_which_required_ones_were_skipped_beside_them(self):
+        for state in ("FAILURE", "SUCCESS"):
+            with self.subTest(test=state):
+                self.setUp()
+                self.tools.required = ["test", "build"]
+                run = self.seen(check("test", state), check("build", "SKIPPED"), RED, check("docs", "SKIPPED"))
+                self.assert_sent_back(run)
+                self.assertEqual([line for line in self.report(run).splitlines() if "require" in line], [f"- Failed, though main doesn't require it: evals {OTHER_RUN}", f"- Skipped, though main requires it: build {RUN}"])
+
     def test_no_red_one_is_named_as_not_required_where_it_may_be(self):
-        for why, required, needed in (("skipped", ["test", "gate"], [check("test", "FAILURE"), check("gate", "SKIPPED")]), ("nothing required", [], [check("test", "FAILURE")]), ("unread", ToolError("404"), [check("test", "FAILURE")])):
+        for why, required, needed in (("nothing required", [], [check("test", "FAILURE")]), ("unread", ToolError("404"), [check("test", "FAILURE")])):
             with self.subTest(why=why):
                 self.setUp()
                 self.tools.required_checks = mock.Mock(side_effect=[required] * 9)

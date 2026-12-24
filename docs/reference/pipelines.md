@@ -133,7 +133,7 @@ It waits for the required ones to pass and the rest to end. Then it reruns the f
 - Each red check goes back where the base requires none, or workshop can't read them. So does one beside a skipped required check, as a failed job can skip one.
 - A `fix-ci` or `fix-conflict` run counts every red check, and so does [`workshop merge`](../how-to/deploy.md).
 
-Where a required check fails, every red check goes back. In the report of `ci`, workshop marks the ones the base doesn't require. It marks none where a required check was skipped. [When a CI fix stops for you](../how-to/review-a-pr.md#when-a-ci-fix-stops-for-you) says what the agent does with them.
+Where a required check fails, every red check goes back. In the report of `ci`, workshop marks the ones the base doesn't require. [When a CI fix stops for you](../how-to/review-a-pr.md#when-a-ci-fix-stops-for-you) says what the agent does with them. Workshop also lists each required check that GitHub skipped.
 
 #### A clash at ci
 

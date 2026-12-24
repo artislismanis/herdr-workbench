@@ -48,7 +48,9 @@ A ticket stops at `implement` in the same way when red CI sends it back. Worksho
 
 The board has the report. It gives the failing job, the cause and what a fix needs. After a `retry`, the agent looks at CI again.
 
-In a ticket, the cases above don't apply to a check [the base doesn't require](../reference/pipelines.md#a-red-check-the-base-doesnt-require). The agent fixes it where code in the branch is the cause. Otherwise it leaves that failure and fixes the others. The cases do apply where a required check failed because of it.
+In a ticket, the cases above don't apply to a check [the base doesn't require](../reference/pipelines.md#a-red-check-the-base-doesnt-require). The agent fixes it where code in the branch is the cause. Otherwise it leaves that failure and fixes the others.
+
+The cases do apply where that failure made a required check fail or skip. They also apply where leaving it would leave nothing to fix.
 
 ## Keeping a PR green
 

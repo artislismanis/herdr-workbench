@@ -434,7 +434,7 @@ class Prompts(unittest.TestCase):
                 (self.repo / ".workshop" / "prompts" / "fix-ci.md").write_text("Read the logs our way.\n")
             text = prompt_text("fix-ci.md", self.repo)
             self.assertEqual("Read the logs our way." in text, own)
-            for words in ("Change nothing, and end with `VERDICT: NEEDS_YOU`", "outside this branch, such as a base that is already red", "The only fix weakens a check", "auth, secrets or CI config that this branch doesn't already change", "give the failing job, the cause with its log lines, and what a fix would need", "`Failed, though <base> doesn't require it`. Leave that failure out of this rule, unless a required check failed because of it", "fix the other failures and take the verdict from them"):
+            for words in ("Change nothing, and end with `VERDICT: NEEDS_YOU`", "outside this branch, such as a base that is already red", "The only fix weakens a check", "auth, secrets or CI config that this branch doesn't already change", "give the failing job, the cause with its log lines, and what a fix would need", "`Failed, though <base> doesn't require it`. Leave that failure out of this rule, unless a required check failed or was skipped because of it", "`Skipped, though <base> requires it`. Read the CI config to see which failed job skipped it", "fix the other failures and take the verdict from them. Where that leaves no other failure, this rule counts them all"):
                 with self.subTest(own=own, words=words):
                     self.assertIn(words, text)
 

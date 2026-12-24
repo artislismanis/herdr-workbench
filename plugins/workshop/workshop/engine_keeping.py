@@ -335,8 +335,9 @@ class Keeping:
             note = lambda name: "" if name in reran else f" (not rerun: {refused[name]})" if name in refused else " (not rerun)"
             left = [f"{'Failed' if c['state'] in FAILED_CHECKS else 'Still rerunning after a failure'}, though {run.base} doesn't require it{note(c['name'])}: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS or c["name"] in reran and unfinished([c])]
         run.left_red = {head: left} if left else {}
-        if verdict == "FAILED" and needed and not any(c["state"] == "SKIPPED" and c["name"] in needed for c in checks):  # a failed job can skip a required one
+        if verdict == "FAILED" and needed:
             left = [f"Failed, though {run.base} doesn't require it: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS and c["name"] not in needed]
+            left += [f"Skipped, though {run.base} requires it: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] == "SKIPPED" and c["name"] in needed]
         report = self._report(run, step)
         self._keep_earlier(report)
         report.write_text("\n\n".join(part for part in (check_lines(checks), "\n".join(f"- {line}" for line in left), f"VERDICT: {verdict}") if part) + "\n", encoding="utf-8")
