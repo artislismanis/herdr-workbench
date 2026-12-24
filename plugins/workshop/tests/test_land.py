@@ -16,15 +16,17 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import review  # noqa: E402
 from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.features.status import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
 from workshop.finishing import finish_reply  # noqa: E402
 from workshop.learn import _rounds  # noqa: E402
-from workshop.review import AGENT_FILE_LIMIT, load_replies, needs_you  # noqa: E402
+from workshop.review import load_replies, needs_you  # noqa: E402
 from workshop.merging import cancel, finish_merges, give_up, hold, merge, merge_listed  # noqa: E402
 from workshop.shell import Offline, ToolError, Unchanged  # noqa: E402
+from workshop.store import Run  # noqa: E402
 from workshop.tools import HeadMoved  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
@@ -176,7 +178,7 @@ class Lands(Case):
             ("a link into a locked folder", lambda path: path.symlink_to(self.root / "locked" / "x")),
             ("a link to a name that is too long", lambda path: path.symlink_to("x" * 300)),
             ("a named pipe", os.mkfifo),
-            ("a file over the limit", lambda path: path.write_text("[]".ljust(AGENT_FILE_LIMIT + 1))),
+            ("a file over the limit", lambda path: path.write_text("[]".ljust(review.AGENT_FILE_LIMIT + 1))),
         ):
             for name in ("replies.json", "pr-body.md"):
                 for pr, merged in ((URL, []), (TOP, [(URL, "a1")])):
@@ -198,6 +200,35 @@ class Lands(Case):
                         with contextlib.redirect_stdout(io.StringIO()), mock.patch("workshop.finishing.pick", side_effect=AssertionError):
                             self.assertEqual(finish_reply(self.engine, run, str(self.root), self.root), 1)
 
+    def test_the_board_opens_an_earlier_round_of_a_reply_file_the_same_way(self):
+        (self.root / "theirs").write_text("Not yours")
+        for name in ("replies-1.json", "pr-body-1.md", "stale-1.pr-body.md"):
+            with self.subTest(name):
+                (self.root / name).symlink_to(self.root / "theirs")
+                shown = " ".join(line.text for line in Board.viewed(SimpleNamespace(viewing=str(self.root / name)), 400))
+                self.assertNotIn("Not yours", shown)
+
+    def test_a_reply_file_swapped_after_the_check_is_not_followed_or_waited_on(self):
+        signal.alarm(60)  # a read that waits on the pipe never returns
+        self.addCleanup(signal.alarm, 0)
+        (self.root / "theirs").write_text("Not yours")
+        (self.root / "link").symlink_to(self.root / "theirs")
+        os.mkfifo(self.root / "pipe")
+        with mock.patch("workshop.review.os.lstat", return_value=os.lstat(self.root / "theirs")):
+            with self.assertRaises(OSError):
+                review.read_agent_file(self.root / "link")
+            self.assertEqual(review.read_agent_file(self.root / "pipe"), "")
+
+    def test_a_replies_file_nested_too_deep_reads_as_no_replies(self):
+        (self.root / "replies.json").write_text("[" * 200_000)
+        self.assertEqual((load_replies(self.root / "replies.json"), needs_you(self.root / "replies.json")), ([], []))
+
+    def test_a_run_no_store_has_read_takes_no_file_from_the_folder_you_are_in(self):
+        (self.root / "replies.json").write_text("[]")
+        run = Run(repo="r", key="reply-9", repo_path=str(self.root), base="main", pipeline={"steps": []}, status="done", replying=True)
+        with contextlib.chdir(self.root):
+            self.assertTrue(run.with_you)
+
     def test_the_hold_rules_hold_for_any_run(self):
         def before(run):
             """`with_you` as it was before reply runs could have nothing to send."""
@@ -213,11 +244,11 @@ class Lands(Case):
             kind = pick(("replying", "reviewing", "fixing", "delivery"))
             fields = {
                 "status": pick(("done", "done", "done", "running", "parked", "waiting")), "reviewing": kind == "reviewing", "replying": kind == "replying", "fixing": kind == "fixing",
-                "posted": pick(("", "", "a1", "a0")), "reviewed": pick(("", "a1")), "replied": pick(flag), "left_drafts": pick(flag), "left_unpushed": pick((0, 0, 1, -1)),
-                "push_waits": pick(("", "", "The PR isn't a draft.")), "opened": pick(flag), "deployed": pick(("", "prod")),
+                "posted": pick(("", "", "a1", "a0")), "reviewed": pick(("", "a1")), "replied": pick((False, False, True)), "left_drafts": pick((False, False, False, True)),
+                "left_unpushed": pick((0, 0, 0, 1, -1)), "push_waits": pick(("", "", "", "The PR isn't a draft.")), "opened": pick(flag), "deployed": pick(("", "prod")),
             }
-            drafts = pick((None, "[]", '[{"comment": 12, "reply": "Fixed"}]', '[{"comment": 12, "needs_you": true, "reply": ""}]', "[", "{}"))
-            body = pick(flag)
+            drafts = pick((None, "[]", "[]", "[]", '[{"comment": 12, "reply": "Fixed"}]', '[{"comment": 12, "needs_you": true, "reply": ""}]', "[", "{}"))
+            body = pick((False, False, False, True))
             run = self.reply(drafts, **fields)
             files = self.engine.store.files(run)
             if drafts is None:
@@ -227,17 +258,17 @@ class Lands(Case):
                 (files / "pr-body.md").write_text("New words")
             with self.subTest(number, drafts=drafts, body=body, **fields), mock.patch.object(self.engine.store, "all", return_value=[self.run_, run]):
                 unsent = kind == "replying" and run.status == "done" and not run.replied and not (run.posted and run.posted == run.reviewed)
-                left = body or run.left_drafts or drafts is not None and drafts.startswith("[{")
+                left = bool(body or run.left_drafts or run.left_unpushed or run.push_waits or drafts != "[]")
                 if kind != "replying":
                     seen["another kind"] += 1
                     self.assertEqual(run.with_you, before(run))
-                if unsent and left:
-                    seen["a draft"] += 1
-                    self.assertTrue(run.with_you)
+                else:
+                    seen["left" if unsent and left else "nothing left" if unsent else "not waiting"] += 1
+                    self.assertEqual(run.with_you, unsent and left)
                 if unsent and left or kind == "replying" and run.left_unpushed or run.status != "done":
                     seen["held"] += 1
                     self.assertEqual(hold(self.engine, self.cfg(), URL, "a1")[0], "held")
-        self.assertEqual(sorted(seen), ["a draft", "another kind", "held"])
+        self.assertEqual(sorted(seen), ["another kind", "held", "left", "not waiting", "nothing left"])
 
     def test_work_made_after_a_reply_run_ended_holds_it_and_status_says_why(self):
         self.reply()
@@ -247,6 +278,23 @@ class Lands(Case):
             self.assertEqual(self.tick(), [])
         self.tools.changed = []
         self.assertEqual(self.tick(), [(URL, "a1")])
+
+    def test_a_reply_still_being_made_holds_the_checkout(self):
+        self.reply(status="running")
+        self.assertTrue(self.engine.writer_on(self.run_))
+
+    def test_work_in_a_checkout_holds_only_for_a_reply_run_still_to_send(self):
+        for why, fields in (
+            ("replies sent", {"replied": True}),
+            ("no checkout", {"worktree": ""}),
+            ("a checkout that is gone", {"worktree": str(Path(__file__) / "gone")}),
+            ("a run that has landed", {"landed": "closed"}),
+        ):
+            with self.subTest(why):
+                self.setUp()
+                self.tools.changed = [" M a.py"]
+                self.reply(**fields)
+                self.assertEqual(self.tick(), [(URL, "a1")])
 
     def status(self):
         out = io.StringIO()

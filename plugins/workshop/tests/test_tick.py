@@ -1091,13 +1091,13 @@ class Watching(unittest.TestCase):
         self.assertEqual(len(self.look()), 1)
 
     def test_only_a_reply_with_drafts_holds_a_second_reply(self):
-        for replies, started in (('[{"comment": 1, "reply": "Yes"}]', 0), ("[]", 1)):
-            with self.subTest(replies=replies):
+        for replies, status, started in (('[{"comment": 1, "reply": "Yes"}]', "done", 0), ("[]", "done", 1), ("[]", "running", 0)):
+            with self.subTest(replies=replies, status=status):
                 self.setUp()
                 self.tools.ci = []
                 self.look()
                 self.comment(1)
-                self.save("reply-7", replying=True)
+                self.save("reply-7", replying=True, status=status)
                 (self.engine.store.files(self.engine.store.load("r", "reply-7")) / "replies.json").write_text(replies)
                 self.assertEqual(len(self.look()), started)
 
