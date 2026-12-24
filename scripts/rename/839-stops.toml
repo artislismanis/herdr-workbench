@@ -1,0 +1,5 @@
+# One word for each kind of stop. `pass`, `reject` and `retry --to` change shape, so they are hand edits.
+[words]
+"--override" = "--over-cap"
+"workshop pass" = "workshop override"
+"/ai pass" = "/ai override"
