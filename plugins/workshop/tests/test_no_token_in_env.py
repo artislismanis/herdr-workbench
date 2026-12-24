@@ -210,7 +210,8 @@ class Starts(Case):
     def test_a_run_agent_cant_be_recorded_as_a_lead(self):
         self.use(BUILD, "", LEAD)
         _, session, _ = self.start("builder")
-        self.lines({"hooks": {"SessionStart": [{"hooks": [{"command": "workshop session-token lead"}]}]}}, session, {})
+        lead = self.start("lead")[0][0]
+        self.lines(lead, session, lead["env"])
         self.assertEqual(token_of(session), BUILD)
 
     def test_a_key_added_later_changes_no_token_of_an_agent_at_work(self):

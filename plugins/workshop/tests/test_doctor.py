@@ -23,7 +23,7 @@ from workshop.transcripts import LIMIT, NOTICE, TASK  # noqa: E402
 from workshop.doctor import PROBE_TURN, Result, other_server, _repo, base_protected, doctor, expiry, git_uses_token, launch_test, models, pending_writes, pipelines, preflight, profiles, probe_run, prompts, prose_skill_check, quarantined, ready_merges, branch_cleanup, red_blocks, repo_settings, repo_trusted, run_folder, _tmpfs, settings_check, temp_space, source_check, standards_in_use, token_file, token_pushes, token_reads, token_writes, workflow, worktree_files  # noqa: E402
 from workshop.pipeline import SHIPPED, blocks, load  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.gh_login import agent_env  # noqa: E402
+from workshop.gh_login import NEW_SESSION, agent_env  # noqa: E402
 from workshop.tools import KILLS, ToolError, Tools, acting_rules, agent_settings, keep_on_resume, launch_profile, own_folder_rules, token_env, with_launch, with_token  # noqa: E402
 
 
@@ -780,7 +780,7 @@ class Prompts(unittest.TestCase):
 
 
 TOKEN = "agent-token-for-tests"
-SENT = agent_env()
+SENT = agent_env() | {NEW_SESSION: "read-build"}
 
 
 def mode(path):

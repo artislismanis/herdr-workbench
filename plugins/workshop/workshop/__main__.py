@@ -363,7 +363,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             print(f"workshop label-check: {failed}", file=sys.stderr)
         return 0  # with no proof, the guard on the text stays whole
     if command == "session-token":
-        return session_token.main(state_root(), "", "", argv[1] if argv[1:] in (["lead"], ["read-build"]) else "")
+        return session_token.main(state_root(), "", "")
     scans = command != "update"  # docs/reference/commands.md
     try:
         added = features.gather("COMMANDS", COMMANDS, "__main__.py") if scans else {}

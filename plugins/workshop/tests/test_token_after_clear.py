@@ -3,6 +3,7 @@
 import isolation  # noqa: F401
 import sys
 import unittest
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -27,6 +28,24 @@ class NewSession(env.Case):
                     self.without_key("read_only_token_file")
                     with self.subTest(kind=kind, resumed=resumed, cleared_first=cleared_first):
                         self.assertEqual(self.shell(cleared, f"gh x; {env.FILL}").stdout, "")
+
+    def test_a_hook_of_a_later_start_changes_no_token_of_a_session_after_a_clear(self):
+        """The agent is live, so Claude Code adds the local settings that the later start wrote to those it started with, which win. Both sets of hooks run at once."""
+        both, build, read, none = (env.BUILD, env.READ), (env.BUILD, ""), ("", env.READ), ("", "")
+        for before, after, wanted in ((both, build, []), (both, read, [env.READ] * 2), (both, none, []), (read, build, []), (build, both, [env.BUILD] * 2), (build, read, [env.READ] * 2)):
+            for kind in ("builder", "reader"):
+                if (kind, before) == ("builder", read):
+                    continue  # it runs on your login, and has no settings of its own for a token
+                self.use(*before)
+                own = self.start(kind)[0][0]
+                self.use(*after)
+                for later in ("builder", "reader"):
+                    local = self.start(later)[0][1]
+                    hooks = [settings.get("hooks", {}).get("SessionStart", []) for settings in (own, local)]
+                    for order in (hooks, hooks[::-1]):
+                        merged = {"env": local.get("env", {}) | own["env"], "hooks": {"SessionStart": sum(order, [])}}
+                        with self.subTest(before=before, after=after, kind=kind, later=later, own_first=order is hooks):
+                            self.assertEqual(self.shell(([merged], f"cleared-{uuid.uuid4()}", {}), f"gh x; {env.FILL}").stdout.split(), wanted)
 
     def test_with_only_the_agent_key_a_session_after_a_clear_keeps_working(self):
         self.use(env.BUILD)

@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fakes import tokens  # noqa: E402
-from test_read_token import BUILD, READ, SENT, repo, started  # noqa: E402
+from test_read_token import BUILD, READ, SENT, SENT_BUILD, repo, started  # noqa: E402
 from workshop import livecheck, session_token  # noqa: E402
 from workshop.gh_login import BIN, shell_lines, token_of  # noqa: E402
 from workshop.pipeline import OUTER_STATE  # noqa: E402
@@ -204,7 +204,7 @@ class Settings(unittest.TestCase):
 
     def test_with_only_the_agent_key_nothing_changes(self):
         _, flag, local = started(Tools(BUILD), repo(), False)
-        self.assertEqual((flag, local), (SENT, SENT))
+        self.assertEqual((flag, local), (SENT_BUILD, SENT_BUILD))
         work = repo()
         started(Tools(BUILD), work, False)
         self.assertEqual(json.loads((work / ".claude" / "settings.local.json").read_text())["hooks"]["PreToolUse"][0]["hooks"][0]["command"], GUARD_HOOK)

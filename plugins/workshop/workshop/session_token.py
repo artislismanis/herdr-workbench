@@ -14,14 +14,15 @@ from .pipeline import ID
 from .tools import LOCAL_SETTINGS, refuses_acting
 
 
-def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str], kind: str = "") -> None:
-    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. A resume has no flags and can lack those settings, so a recorded agent gets them here, with its key gone or the config broken too. Its calls then fail and never use your login. `kind` is what the settings record a session with no record as: "lead", "read-build", or "read" where they give none. Any other session, such as yours, is left as it is. `build` and `read` decide nothing, as the config of the moment says nothing of the start."""
+def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str]) -> None:
+    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. A resume has no flags and can lack those settings, so a recorded agent gets them here, with its key gone or the config broken too. Its calls then fail and never use your login. NEW_SESSION in the settings is what a session with no record is recorded as: "lead", "read-build", or "read" where they give no other. Any other session, such as yours, is left as it is. `build` and `read` decide nothing, as the config of the moment says nothing of the start."""
     given = json.loads(stdin or "{}")
     session = str(given.get("session_id", ""))
     if not re.fullmatch(ID, session):
         return
-    if kind == "lead" or gh_login.ours(environ):
-        gh_login.record_new(session, kind or "read")
+    if gh_login.ours(environ):
+        kind = environ.get(gh_login.NEW_SESSION)
+        gh_login.record_new(session, kind if kind in ("lead", "read-build") else "read")
     record = root / "agent-settings" / "sessions" / session
     if not (target := environ.get("CLAUDE_ENV_FILE")):
         return
@@ -80,9 +81,9 @@ def guard_main(root: Path) -> int:
     return spacing.answer(judge)
 
 
-def main(root: Path, build: str, read: str, kind: str = "") -> int:
+def main(root: Path, build: str, read: str) -> int:
     try:
-        session_token(root, build, read, sys.stdin.read(), dict(os.environ), kind)
+        session_token(root, build, read, sys.stdin.read(), dict(os.environ))
     except (OSError, ValueError) as failed:
         print(f"workshop session-token: {failed}", file=sys.stderr)
     return 0  # a hook that fails leaves the made-up token of the settings, which gets no answer from GitHub

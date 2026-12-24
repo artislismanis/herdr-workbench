@@ -16,6 +16,7 @@ STAND_INS = (BIN.name, "lead-bin")
 TOKEN_KEYS = ("GH_TOKEN", "GITHUB_TOKEN")
 FILE_KEYS = ("agent_token_file", "read_only_token_file", "lead_token_file")
 MADE_UP = "workshop-hands-gh-a-token-at-each-call"  # no secret. Without a value here, gh looks for your login in the keyring
+NEW_SESSION = "WORKSHOP_NEW_SESSION"  # what the hook records a session with no record as. The settings an agent started with win over the local ones here
 NO_LOGIN = "no-gh-login"  # an empty folder, in place of the one that holds your login
 
 
@@ -42,8 +43,8 @@ def ours(env: Mapping[str, str]) -> bool:
 
 
 def without(env: Mapping[str, str]) -> dict[str, str]:
-    """An environment less any GitHub token, and less what agent_env() and the stand-ins put in it."""
-    drop = {*TOKEN_KEYS, *(("GH_CONFIG_DIR", *git_asks("")) if ours(env) else ())}
+    """An environment less any GitHub token, and less what the settings of an agent and the stand-ins put in it."""
+    drop = {*TOKEN_KEYS, *(("GH_CONFIG_DIR", NEW_SESSION, *git_asks("")) if ours(env) else ())}
     return {key: past(value) if key == "PATH" else value for key, value in env.items() if key not in drop}
 
 

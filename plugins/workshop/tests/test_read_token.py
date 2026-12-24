@@ -17,12 +17,13 @@ from test_one_off_settings import reading  # noqa: E402
 from workshop import launch  # noqa: E402
 from workshop.doctor import Result, doctor, push_refused, read_token_checks, token_file, token_gap  # noqa: E402
 from workshop.shell import Unanswered  # noqa: E402
-from workshop.gh_login import agent_env  # noqa: E402
+from workshop.gh_login import NEW_SESSION, agent_env  # noqa: E402
 from workshop.tools import Tools, token_env, token_vars, with_token  # noqa: E402
 
 BUILD, READ = "build-token-for-tests", "read-token-for-tests"
 BUILDS, READS = token_env(BUILD), token_env(READ)
-SENT = agent_env()  # what the settings of any agent with a token hold in its place
+SENT = agent_env() | {NEW_SESSION: "read"}  # what the settings of any agent with a token hold in its place
+SENT_BUILD = SENT | {NEW_SESSION: "read-build"}  # the same with no read-only key
 
 
 def repo():
@@ -108,7 +109,7 @@ class Who(unittest.TestCase):
             self.assertEqual(json.loads((Path(files) / "talk-settings.json").read_text())["env"], SENT)
         self.assertNotIn(READ, typed)
         own = own_home()
-        for tools, writes, wanted, kind in ((Tools(BUILD, READ), False, SENT, "read"), (Tools(BUILD, READ), True, SENT, "build"), (Tools("", READ), True, None, "build"), (Tools(BUILD), False, SENT, "")):
+        for tools, writes, wanted, kind in ((Tools(BUILD, READ), False, SENT, "read"), (Tools(BUILD, READ), True, SENT, "build"), (Tools("", READ), True, None, "build"), (Tools(BUILD), False, SENT_BUILD, "")):
             with reading() as (called, found), mock.patch.dict(os.environ, own | {"GH_TOKEN": "yours"}, clear=True), mock.patch.object(tools, "record_session", wraps=tools.record_session) as record:
                 tools.claude("hi", "haiku", ["Read"], writes=writes)
             self.assertEqual({k: v for k, v in called.call_args.kwargs["env"].items() if k not in own}, {})

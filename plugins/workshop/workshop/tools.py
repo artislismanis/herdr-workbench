@@ -969,19 +969,18 @@ def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
 
 
 SESSION_HOOK = "workshop session-token"
-BUILD_HOOK = f"{SESSION_HOOK} read-build"  # for a start with no read-only key: a session after a /clear gets the agent token
 GUARD_HOOK = transcripts.GUARD_HOOK
 LEAD_HOOK = {"SessionStart": [{"hooks": [{"type": "command", "command": "workshop label-check"}]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "workshop acting-guard lead || exit 2"}]}, {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "workshop question-guard || exit 1", "timeout": 15}]}]}  # one fails shut and one open: features/question_guard.md
 HIDE_TIMEOUT = 30  # seconds, far over what a large output takes, as one that times out goes through unhidden
 
 
-def with_session_hook(settings: dict[str, Any], on: bool, hook: str = SESSION_HOOK) -> dict[str, Any]:
+def with_session_hook(settings: dict[str, Any], on: bool) -> dict[str, Any]:
     """Settings with the hooks that give a resumed agent the token of its own kind and refuse it the acting commands, and the one that hides tokens, or without them. A hook of someone else's stays."""
     hooks = dict(settings.get("hooks", {}))
-    session = {"SessionStart": [{"hooks": [{"type": "command", "command": hook}]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD_HOOK}]}]}
+    session = {"SessionStart": [{"hooks": [{"type": "command", "command": SESSION_HOOK}]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD_HOOK}]}]}
     for event, (group,) in (session | hide_hooks()).items():
         command = group["hooks"][0]["command"]
-        kept = [other for other in hooks.get(event, []) if all(h.get("command") not in (command, SESSION_HOOK, BUILD_HOOK) for h in other.get("hooks", []))]
+        kept = [other for other in hooks.get(event, []) if all(h.get("command") != command for h in other.get("hooks", []))]
         if on:
             kept.append(group)
         hooks[event] = kept
@@ -1000,13 +999,13 @@ def token_vars(agent: str, read: str, read_only: bool) -> dict[str, str]:
     return token_env(read if read and read_only else agent)
 
 
-def with_token(settings: dict[str, Any], env: dict[str, str], hook: str = SESSION_HOOK) -> dict[str, Any]:
-    """Claude settings for an agent meant to act with these token variables, or as they were with none. They hold no token: `gh` and `git` read it from its file at each call, and the hook puts that `gh` first on PATH."""
+def with_token(settings: dict[str, Any], env: dict[str, str], new_session: str = "read") -> dict[str, Any]:
+    """Claude settings for an agent meant to act with these token variables, or as they were with none. They hold no token: `gh` and `git` read it from its file at each call, and the hook puts that `gh` first on PATH. `new_session` is what the hook records a session after a /clear as."""
     if not env:
         return settings
     kept = {k: v for k, v in settings.get("env", {}).items() if k not in TOKEN_KEYS}
     hooks = settings.get("hooks", {})
-    return settings | {"env": kept | gh_login.agent_env(), "hooks": hooks | {"SessionStart": [*hooks.get("SessionStart", []), {"hooks": [{"type": "command", "command": hook}]}]}}
+    return settings | {"env": kept | gh_login.agent_env() | {gh_login.NEW_SESSION: new_session}, "hooks": hooks | {"SessionStart": [*hooks.get("SessionStart", []), {"hooks": [{"type": "command", "command": SESSION_HOOK}]}]}}
 
 
 def settings_file(path: Path, settings: dict[str, Any]) -> str:
@@ -1020,7 +1019,7 @@ def reviewer_settings(folder: Path) -> Path:
     return Path(os.path.abspath(state_root())) / "agent-settings" / f"panel-{folder.parent.name}-{folder.name}.json"
 
 
-def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None, hook: bool = False, run_folder: RunFolder | None = None, session_hook: str = SESSION_HOOK) -> str:
+def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", env: dict[str, str] | None = None, launch: Launch | None = None, hook: bool = False, run_folder: RunFolder | None = None, new_session: str = "read") -> str:
     """herdr brings agents back after a restart with a bare claude --resume, which drops the flags above. The checkout's local settings outlast that, and win over a repo's own, such as an opusplan that turns Sonnet once a plan is approved.
 
     Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
@@ -1047,7 +1046,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     kept = [rule for rule in kept if rule not in acting | spared]
     rules["deny"] = list(dict.fromkeys([*kept, *agent_settings(work, servers, base, acting=False, run_folder=run_folder)["permissions"]["deny"]]))
     found["allowedMcpServers"] = []
-    found = with_session_hook(with_token(with_launch(found, launch), env or {}), hook, session_hook)
+    found = with_session_hook(with_token(with_launch(found, launch), env or {}, new_session), hook)
     found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
     written = json.dumps(found, indent=2) + "\n"
     # Before the write, so the settings of an agent are never in a file git would pick up.
@@ -1122,9 +1121,9 @@ class Tools:
         return token_vars(self.agent_token, self.read_token, read_only)
 
     @property
-    def session_hook(self) -> str:
-        """The hook on the start of a session. It says what a session with no record is, by the keys set as its agent starts."""
-        return BUILD_HOOK if self.agent_token and not self.read_token else SESSION_HOOK
+    def new_session(self) -> str:
+        """What a session with no record is recorded as, by the keys set as its agent starts. With no read-only key it gets the agent token."""
+        return "read-build" if self.agent_token and not self.read_token else "read"
 
     def record_session(self, read_only: bool, launch: "Launch | None" = None, role: str = "") -> list[str]:
         """The flag that gives a start its own session id, after writing under that id what the hooks of a resume read: the record of its kind, for a live check the four paths of its own config and state, and the role of a step agent or a talk with the commands its step grants. Nothing where there is none of these."""
@@ -1251,7 +1250,7 @@ class Tools:
         settings = with_launch(agent_settings(work, servers, base, run_folder=RunFolder(folder)), launch)
         settings["permissions"]["deny"] += [f"Edit(/{flag.parent}/**)", *(f"{tool}(/{path}/**)" for tool in ("Read", "Edit") for path in closed)]
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_guard(with_session_hook(with_token(settings, self.env_for(True)), True, self.session_hook), flag)))
+        write_private(flag, json.dumps(with_guard(with_session_hook(with_token(settings, self.env_for(True), self.new_session), True), flag)))
         argv = ["timeout", "--foreground", str(math.ceil(limit)), "claude", "-p", "--model", model, *(["--effort", effort] if effort else []), "--permission-mode", permission_mode(), "--output-format", "json", "--no-session-persistence", "--settings", str(flag), "--add-dir", str(folder / "in"), *launch.args, *self.record_session(True, launch, role="run")]
         command = f"{shlex.join(argv)} < {shlex.quote(str(folder / 'prompt.md'))} > {shlex.quote(str(folder / 'answer.json'))}"
         return self.start_command(command, work, folder / "log", folder / "exit")
@@ -1417,7 +1416,7 @@ class Tools:
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing, lead=resume), token_env(self.lead_token), f"{SESSION_HOOK} lead")
+        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing, lead=resume), token_env(self.lead_token), "lead")
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = behind_suite([*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())])
@@ -2081,7 +2080,7 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_guard(with_token(settings, self.env_for(read_only), self.session_hook), flag)))
+        write_private(flag, json.dumps(with_guard(with_token(settings, self.env_for(read_only), self.new_session), flag)))
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only, own)
             if wrote:
@@ -2093,7 +2092,7 @@ class Tools:
         pushes.guard_pushes(work, (base, *BASES))  # before every start and resume, so a run already under way gets it too
         # With both keys the file is the same for every agent, as the record of a session says which token it gets.
         env = self.env_for(True) if self.agent_token and self.read_token else self.env_for(read_only) if self.agent_token or self.read_token else None
-        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, True, run_folder=run_folder, session_hook=self.session_hook)  # the hook always: it holds the acting guard
+        return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, True, run_folder=run_folder, new_session=self.new_session)  # the hook always: it holds the acting guard
 
     def _unleashed(self, before: str | None) -> str | None:
         """What the local settings held, less any token of workshop's and what has an agent use one. A token a person put there stays."""
@@ -2214,7 +2213,7 @@ class Tools:
         # Flags only: this can run in your main checkout, whose settings are yours.
         extra = "".join(f" {part}" for part in self.record_session(True, role="talk"))
         flag = files / "talk-settings.json"
-        settings = with_guard(with_token(agent_settings(prepare=False, acting=False), self.env_for(True), self.session_hook), flag)
+        settings = with_guard(with_token(agent_settings(prepare=False, acting=False), self.env_for(True), self.new_session), flag)
         run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(flag, settings)}{extra}", env=clean_env())
 
     def _clear_offer(self, name: str) -> None:
@@ -2455,7 +2454,7 @@ class Tools:
             settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}, "hooks": settings["hooks"]}
         if tags:  # in the settings, as the env block of your own settings beats the process environment
             settings = settings | {"env": {OTEL_TAGS: otel_tags(tags)}}
-        settings = with_token(settings, token_env(self.agent_token) if writes else self.env_for(True), self.session_hook)  # a publisher writes, so it keeps the builder's
+        settings = with_token(settings, token_env(self.agent_token) if writes else self.env_for(True), self.new_session)  # a publisher writes, so it keeps the builder's
         session = self.record_session(not writes)
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
         reach = [*(["--add-dir", *map(str, add_dirs)] if add_dirs else []), *(["--setting-sources", "user"] if user_settings_only else [])]
