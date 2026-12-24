@@ -150,6 +150,18 @@ class WhatWaits(ReplyCase):
                 self.assertEqual((run.status, (run.with_you, run.label), run.replied), ("done", shown, False), run.reason)
                 self.assertNotIn("replied", [e["type"] for e in self.engine.store.events(run)])
 
+    def test_emptying_the_files_of_a_finished_run_leaves_it_waiting_on_your_go(self):
+        for why, replies, body in (("a draft", self.replies, False), ("a PR description", "[]", True), ("nothing", "[]", False)):
+            with self.subTest(why):
+                self.setUp()
+                self.replies, self.tools.behind = replies, 0
+                self.fix = lambda body=body: body and (self.engine.store.files(self.engine.store.load("r", "reply-9")) / "pr-body.md").write_text("New words")
+                run = self.finish(self.root)
+                files = self.engine.store.files(run)
+                (files / "replies.json").write_text("[]")
+                (files / "pr-body.md").unlink(missing_ok=True)
+                self.assertEqual((run.status, self.engine.store.load("r", "reply-9").with_you), ("done", why != "nothing"), run.reason)
+
     def test_github_at_another_head_after_the_push_stops_the_run(self):
         self.tools.push = lambda work, branch: setattr(self.tools, "tips", {branch: "other"})
         run = self.finish(self.root)

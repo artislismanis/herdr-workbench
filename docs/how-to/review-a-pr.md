@@ -32,6 +32,10 @@ A reply run can end with nothing to send. It then needs no go from you, holds no
 - Workshop kept no fix back for your go.
 - The run drafted no new PR description.
 
+Workshop records whether a run ended with a reply or new PR description. If so, the run waits for your go. Emptying `replies.json` or deleting `pr-body.md` later changes nothing.
+
+Before a merge, workshop also checks the checkout of each unsent reply run on the PR. A commit or edit there holds the merge, even with nothing else to send.
+
 ## Fixing CI on your PR
 
 `a` on your own PR when its checks fail, in the Review tab or on the Delivery row of a draft workshop made, or `workshop fix-ci <url>`, sets an agent on it. CI comes before comments, as a fix can change what they're about. Workshop lists the failing checks for the agent, which reads their logs and finds each cause. A fault in the code it fixes, and the repo's `qa` command runs before anything is pushed. A flaky GitHub Actions or Azure Pipelines check workshop reruns on the agent's word, once the other checks have finished, and a flaky check of another CI the agent reruns with that CI's tool. Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do. Workshop then pushes the fix and watches the checks until they pass, going back to the agent up to twice more. A fix that adds a skip, xfail, retry or sleep to an existing test goes back before `qa` runs or anything is pushed, and `workshop pass` at `qa` lets those lines through. One that changes check config, as listed under `Changes checks`, waits for your go before the push, even on a draft. Where the agent finds no safe fix, [the run stops for you](#when-a-ci-fix-stops-for-you) with no push.

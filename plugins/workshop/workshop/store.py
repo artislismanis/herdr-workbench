@@ -124,6 +124,7 @@ class Run:
     fixing: bool = False  # your PR's failing CI, which it fixes and watches until it passes
     began_level: bool = False  # a reply's checkout was clean and at GitHub's head when it began, so its fixes may go out early
     push_waits: str = ""  # why a reply's fixes weren't pushed when it ended
+    left_drafts: bool = False  # a reply run ended with an answer or PR text for your go, held here as an agent can write in the run folder
     left_unpushed: int = 0  # commits a reply or conflict run ended with that weren't on origin, or -1 where git couldn't count them
     kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
@@ -258,15 +259,20 @@ class Run:
 
     def _nothing_to_send(self) -> bool:
         """Whether a finished reply run left no answer, commit, edit or PR text for your go."""
-        if not self.replying or self.left_unpushed or self.push_waits or not self.folder:
+        if not self.replying or self.left_drafts or self.left_unpushed or self.push_waits or not self.folder:
             return False
+        return not self.holds_drafts
+
+    @property
+    def holds_drafts(self) -> bool:
+        """Whether its folder holds an answer or PR text, or can't say."""
         from .engine_base import PR_BODY  # here, as engine_base imports this module
 
         try:
             replies = json.loads((Path(self.folder) / "replies.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return False
-        return replies == [] and not (Path(self.folder) / PR_BODY).exists()
+        except (OSError, ValueError, RecursionError):  # the last for JSON nested too deep
+            return True
+        return replies != [] or (Path(self.folder) / PR_BODY).exists()
 
     @property
     def ends_on_merge(self) -> bool:

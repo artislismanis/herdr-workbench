@@ -5,8 +5,10 @@ import contextlib
 import io
 import json
 import os
+import random
 import sys
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
@@ -143,6 +145,8 @@ class Lands(Case):
             ("no file", None, {}),
             ("a broken file", "[", {}),
             ("not a list", "{}", {}),
+            ("a file nested too deep", "[" * 200_000, {}),
+            ("drafts when it ended", "[]", {"left_drafts": True}),
             ("commits not pushed", "[]", {"left_unpushed": 1}),
             ("a draft and commits not pushed", draft, {"left_unpushed": 1}),
             ("commits git couldn't count", "[]", {"left_unpushed": -1}),
@@ -158,6 +162,56 @@ class Lands(Case):
                 if why == "a PR description":
                     (self.engine.store.files(run) / "pr-body.md").write_text("New words")
                 self.assertEqual((self.tick(), self.status()), ([], ["unlanded repo/DE-1 reply-9 isn't finished with it"]))
+
+    def test_the_hold_rules_hold_for_any_run(self):
+        def before(run):
+            """`with_you` as it was before reply runs could have nothing to send."""
+            if run.status != "done" or run.landed:
+                return False
+            if run.on_a_pr:
+                return not run.replied and not (run.posted and run.posted == run.reviewed)
+            return bool(run.pr) and not run.opened and not run.deployed
+
+        pick = random.Random(953).choice
+        flag, seen = (False, True), Counter()
+        for number in range(600):
+            kind = pick(("replying", "reviewing", "fixing", "delivery"))
+            fields = {
+                "status": pick(("done", "done", "done", "running", "parked", "waiting")), "reviewing": kind == "reviewing", "replying": kind == "replying", "fixing": kind == "fixing",
+                "posted": pick(("", "", "a1", "a0")), "reviewed": pick(("", "a1")), "replied": pick(flag), "left_drafts": pick(flag), "left_unpushed": pick((0, 0, 1, -1)),
+                "push_waits": pick(("", "", "The PR isn't a draft.")), "opened": pick(flag), "deployed": pick(("", "prod")),
+            }
+            drafts = pick((None, "[]", '[{"comment": 12, "reply": "Fixed"}]', '[{"comment": 12, "needs_you": true, "reply": ""}]', "[", "{}"))
+            body = pick(flag)
+            run = self.reply(drafts, **fields)
+            files = self.engine.store.files(run)
+            if drafts is None:
+                (files / "replies.json").unlink(missing_ok=True)
+            (files / "pr-body.md").unlink(missing_ok=True)
+            if body:
+                (files / "pr-body.md").write_text("New words")
+            with self.subTest(number, drafts=drafts, body=body, **fields), mock.patch.object(self.engine.store, "all", return_value=[self.run_, run]):
+                unsent = kind == "replying" and run.status == "done" and not run.replied and not (run.posted and run.posted == run.reviewed)
+                left = body or run.left_drafts or drafts is not None and drafts.startswith("[{")
+                if kind != "replying":
+                    seen["another kind"] += 1
+                    self.assertEqual(run.with_you, before(run))
+                if unsent and left:
+                    seen["a draft"] += 1
+                    self.assertTrue(run.with_you)
+                if unsent and left or kind == "replying" and run.left_unpushed or run.status != "done":
+                    seen["held"] += 1
+                    self.assertEqual(hold(self.engine, self.cfg(), URL, "a1")[0], "held")
+        self.assertEqual(sorted(seen), ["a draft", "another kind", "held"])
+
+    def test_work_made_after_a_reply_run_ended_holds_it_and_status_says_why(self):
+        self.reply()
+        self.tools.changed = [" M a.py"]
+        self.assertEqual((self.tick(), self.status()), ([], ["unlanded repo/DE-1 reply-9 has a commit or edit in its checkout that isn't on the PR"]))
+        with mock.patch.object(self.tools, "changes", side_effect=ToolError("no git")):
+            self.assertEqual(self.tick(), [])
+        self.tools.changed = []
+        self.assertEqual(self.tick(), [(URL, "a1")])
 
     def status(self):
         out = io.StringIO()
