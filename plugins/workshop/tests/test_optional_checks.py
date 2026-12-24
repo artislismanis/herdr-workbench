@@ -86,6 +86,22 @@ class OptionalChecks(Case):
     def test_a_required_one_goes_back_at_once_with_an_optional_one_beside_it(self):
         self.assert_sent_back(self.seen(check("test", "FAILURE"), RED))
 
+    def test_the_fix_is_told_which_red_ones_the_base_doesnt_require(self):
+        run = self.seen(check("test", "FAILURE"), RED, check("lint"))
+        self.assert_sent_back(run)
+        self.assertEqual([line for line in self.report(run).splitlines() if "require" in line], [f"- Failed, though main doesn't require it: evals {OTHER_RUN}"])
+        self.assertTrue(self.report(run).endswith("VERDICT: FAILED\n"))
+        self.assertEqual(run.left_red, {})  # only a pass leaves one red
+
+    def test_no_red_one_is_named_as_not_required_where_it_may_be(self):
+        for why, required, needed in (("skipped", ["test", "gate"], [check("test", "FAILURE"), check("gate", "SKIPPED")]), ("nothing required", [], [check("test", "FAILURE")]), ("unread", ToolError("404"), [check("test", "FAILURE")])):
+            with self.subTest(why=why):
+                self.setUp()
+                self.tools.required_checks = mock.Mock(side_effect=[required] * 9)
+                run = self.seen(*needed, RED)
+                self.assert_sent_back(run)
+                self.assertNotIn("doesn't require it", self.report(run))
+
     def test_a_skipped_required_one_beside_a_red_one_goes_back(self):
         self.assert_sent_back(self.seen(check("test", "SKIPPED"), RED))
 
