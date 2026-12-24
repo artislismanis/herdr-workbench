@@ -178,7 +178,7 @@ class Interventions:
             run.pane = self.tools.split(run.pane, Path(run.worktree))
         return False
 
-    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None) -> Run:
+    def retry(self, run: Run, note: str = "", person: bool = True, accept_hooks: bool = False, replied: bool = False, where: str = "by retry", to: str = "", posted: str | None = None, attempt: bool = True) -> Run:
         """Run the stopped step again, with guidance if there is any. Only a retry you made yourself accepts hooks, so the lead agent's and a ticket comment's don't. With `to`, the run goes back to that earlier step instead. `posted` goes on the ticket in place of the note."""
         self._check(run, "retry")
         if run.check_of:
@@ -205,6 +205,10 @@ class Interventions:
         self._fresh_rounds(run)
         if note and person:
             self._new_guidance(run)
+        from .features import ladder  # here, as `workshop update` loads no feature file
+
+        if attempt and not (note and question):  # an answer to a question is no new attempt
+            ladder.retried(run)
         step = run.current
         if step is not None:
             run.passed.pop(step["id"], None)  # a retry is a deliberate request to look again
@@ -221,7 +225,7 @@ class Interventions:
             self.store.event(run, "waiting", reason=run.reason)  # a new wait on you, which stats times. No _wait, as you're here
             self.save(run)
             return run
-        if note and step is not None and step["kind"] == "agent":
+        if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step):
             return self.answer(run, note, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
         if agreed:
             return self.resume(run)
@@ -333,7 +337,7 @@ class Interventions:
     def _carry_on(self, run: Run, step: dict[str, Any], note: str) -> Run:
         """A pass at a budget stop. The step had finished, so its verdict still routes the run: skipping to the next step would lose that."""
         self._rearm(run)
-        self._post(run, f"Carrying on after {step['id']}. {spoken(note)}".strip())
+        self._post(run, f"Carrying on {'after' if run.phase else 'with'} {step['id']}. {spoken(note)}".strip())  # no phase: it has yet to start
         self.store.event(run, "budget", step=step["id"], passed=True, note=spoken(note))
         self._keep_guidance(run, note)
         run.status, run.reason, run.blocked_at = "running", "", 0.0
@@ -595,6 +599,9 @@ class Interventions:
         run.status, run.reason, run.step, run.phase, run.wake_at = "running", "", at, "", 0.0
         self._end_github_wait(run)
         run.sent_to(at)
+        from .features import ladder  # here, as `workshop update` loads no feature file
+
+        ladder.back(run, at, by)
         self.store.event(run, "sent_back", step=to, by=by, verdict="REJECTED")
         if not go:  # features/note.md, "A note cut short can leave the run stopped"
             return run

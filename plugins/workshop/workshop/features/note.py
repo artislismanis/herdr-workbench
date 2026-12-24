@@ -84,6 +84,9 @@ def back_to_build(engine: Engine, run: Run, step: dict[str, Any] | None) -> bool
         return False
     run.step, run.phase, run.next_prompt, run.sent_back, run.senders = ran[-1], "", "", "", []
     run.rounds += 1
+    from . import ladder
+
+    ladder.back(run, ran[-1], "note")
     engine._end_github_wait(run)
     engine.store.event(run, "sent_back", step=steps[ran[-1]]["id"], by="note", verdict="REJECTED")
     return True

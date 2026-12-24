@@ -808,6 +808,13 @@ class Profiles(unittest.TestCase):
                 with self.assertRaisesRegex(PipelineError, text):
                     profiles.build("S-low", cell)
 
+    def test_a_ladder_rises_from_efforts_to_models(self):
+        profiles.check("S-low", {"ladder": ["low", "high", "sonnet", "claude-opus-5-6"]})
+        for ladder in ("high", [], [1], ["max"], ["gpt"], ["high", "high"], ["high", "medium"], ["opus", "high"], ["opus", "sonnet"]):
+            with self.subTest(ladder=ladder):
+                with self.assertRaisesRegex(PipelineError, "ladder is a list"):
+                    profiles.check("S-low", {"ladder": ladder})
+
     def test_a_repos_override_replaces_one_whole_cell(self):
         repo = {"profiles": {"S-low": {"rounds": 2, "max_usd": 7}}}
         found = profiles.table(repo)

@@ -110,6 +110,8 @@ Workshop flags a build over the [size target](../../plugins/workshop/workshop/fe
 
 From the second time one step sends work back, the builder writes a [design note](../../plugins/workshop/workshop/features/design_note.md) first.
 
+A build or CI fix that comes back, by a send-back or your retry, climbs one rung of its [effort ladder](../../plugins/workshop/workshop/features/ladder.md). A rung that does not fit the budget stops the run before the build, unless `budget_stop = false`.
+
 When a step passes its [soft limit](../../plugins/workshop/workshop/features/soft_limit.md), workshop asks its agent to finish. The message never stops the run.
 
 A build agent that works for `stall_minutes` with no new commit gets `stalled` on its row until it commits or reports. Time in line for a full test suite does not count. The mark never stops the run.
