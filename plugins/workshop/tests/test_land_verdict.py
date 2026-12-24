@@ -64,6 +64,32 @@ class Verdicts(test_land.Lands):
         self.tools.open_stack = offline
         self.assertEqual(self.saved()[URL], {"kind": "wait", "why": "offline"})
 
+    def failing(self, failed):
+        def fails(url):
+            raise failed
+
+        return mock.patch.object(self.tools, "open_stack", fails)
+
+    def test_one_failed_read_is_a_wait_and_a_second_in_a_row_is_left(self):
+        self.tip = RUNNING
+        with self.failing(ToolError("gh api failed: HTTP 404")):
+            self.assertEqual(self.saved()[URL], {"kind": "wait", "why": "it can't be read: gh api failed: HTTP 404"})
+            self.assertEqual(self.kind(), "leave")
+        self.assertEqual(self.kind(), "wait", "a read that works ends it")
+        with self.failing(ToolError("gh api failed: HTTP 404")):
+            self.assertEqual(self.kind(), "wait", "and the count starts again")
+
+    def test_a_fault_that_passes_is_a_wait_however_often(self):
+        with self.failing(ToolError("gh api failed: HTTP 502")):
+            self.assertEqual([self.kind() for _ in range(3)], ["wait"] * 3)
+
+    def test_a_failed_read_keeps_a_pr_that_was_left(self):
+        self.files = [".github/workflows/ci.yml"]
+        left = self.saved()[URL]
+        for failed in (Offline("offline"), ToolError("gh api failed: HTTP 404")):
+            with self.subTest(failed), self.failing(failed):
+                self.assertEqual((left["kind"], self.saved()[URL]), ("leave", left))
+
     def test_a_waiting_merge_over_a_red_base_says_so(self):
         self.tools.mark_ready = lambda work, url: (self.tools.pr.update(isDraft=False), setattr(self.tools, "ci", [*GREEN, {"name": "eval", "state": "IN_PROGRESS", "link": ""}]))
         self.tick()
