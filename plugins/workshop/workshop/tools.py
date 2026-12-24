@@ -2402,6 +2402,28 @@ class Tools:
             raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout.decode(errors="replace")
 
+    def blamed(self, work: Path, since: str, path: str, first: int, last: int) -> list[int] | None:
+        """Those of a file's lines that the branch changed since a commit, committed or not. None where the worktree doesn't hold them all."""
+        root = work.resolve()
+        file = (root / path).resolve()  # a link is read as the file it names
+        if not file.is_relative_to(root) or not file.is_file():
+            return None
+        text, name = file.read_bytes(), str(file.relative_to(root))
+        if not 1 <= first <= last <= text.count(b"\n") + bool(text and not text.endswith(b"\n")):
+            return None
+        if _names(work, "ls-files", "--others", "--exclude-standard", "--", f":(literal){name}"):  # blame refuses a file git doesn't track
+            return list(range(first, last + 1))
+        # `--no-ignore-revs-file`, or a branch could list its own commit and its lines would look old.
+        said = run("git", "blame", "--incremental", "--root", "--no-ignore-revs-file", "--no-textconv", "-L", f"{first},{last}", f"^{since}", "--", name, cwd=work, timeout=pack.SECONDS)
+        old, lines, commit = set(), [], ""
+        for line in said.split("\n"):
+            if group := re.fullmatch(r"([0-9a-f]{40,64}) \d+ (\d+) (\d+)", line):
+                commit = group[1]
+                lines += [(commit, int(group[2]) + n) for n in range(int(group[3]))]
+            elif line == "boundary":  # git gives this once a commit, at its first lines
+                old.add(commit)
+        return sorted(number for commit, number in lines if commit not in old)
+
     def tree_id(self, work: Path, ref: str) -> str:
         """The tree a commit holds, or the tree itself."""
         return run("git", "rev-parse", "--verify", f"{ref}^{{tree}}", cwd=work).strip()
