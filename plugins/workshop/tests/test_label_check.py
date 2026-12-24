@@ -141,6 +141,7 @@ class Lead(unittest.TestCase):
             "-R o/r issue edit 5 --add-label ai", "issue -R o/r edit 5 --add-label ai", "-Ro/r pr create -l ai", "--repo=o/r pr new -dl ai", "issue --add-label ai edit 5", 'issue edit 5 --add-label "ai"',
             "label edit queued --name ai", "label clone o/r", "api repos/o/r/issues/5/labels -f labels[]=x", "api -X POST repos/o/r/labels", "api graphql -f query=addLabelsToLabelable",
             "issue edit 5 --milestone -t --add-label ai", "issue edit 5 --title --body --add-label ai", "issue create --body -t -l ai", "issue edit 5 -m -t --add-label ai", "pr create -a -b --label ai", "issue create -w=t --label ai", "pr create -d=F -l ai",
+            "issue --help edit 5 --help=false --add-label ai", "--help pr edit 5 --help=false --add-label ai", "--help api repos/o/r/issues/5/labels --help=false -f labels[]=x", "label --help edit queued --help=false --name ai",
         )
         allowed = (
             "issue edit 5 --remove-label ai", "issue list --label ai", "issue list -l ai", "pr list --label=ai", "issue edit 5 --add-label size-s,risk-low", "issue view ai", "search issues --label ai", "api repos/o/r/labels", "label create ai",

@@ -30,13 +30,13 @@ def labels_in(cfg: Mapping[str, Any]) -> set[str]:
 
 
 def _command(words: list[str]) -> tuple[str, str]:
-    """The two words that name the command. As in `gh`, `--flag` or `-f` on its own takes the next word."""
+    """The two words that name the command. As in `gh`, `--flag` or `-f` on its own takes the next word, `--help` aside."""
     found: list[str] = []
     rest = iter(words)
     for word in rest:
         if word and not word.startswith("-"):
             found.append(word)
-        elif "=" not in word and (word.startswith("--") or len(word) == 2):
+        elif word != "--help" and "=" not in word and (word.startswith("--") or len(word) == 2):
             next(rest, None)
     first, second = (*found, "", "")[:2]
     return first, second
