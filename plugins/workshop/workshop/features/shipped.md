@@ -34,4 +34,4 @@ Where a line is too wide, workshop puts cost or rounds before the name. The reve
 - With no run file, `enter` says so and gives the PR link if there is one.
 - `/` filters by ticket, PR number or title. It hides the digest, and the headings add up the lines left. `s` does nothing here.
 - A ticket merged twice under one key has two lines. Both open the newer run and PR, as they share one run file.
-- On the first or last line, the board scrolls all the way up or down.
+- Lines that share a run file get one pick between them. The digest gets none. `down` on the last pick scrolls on, a line at a time. `up` on the first shows what is above it, as far as that fits.

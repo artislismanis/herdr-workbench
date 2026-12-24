@@ -476,6 +476,11 @@ class Board:
             index = choices.index(self.selected(lines)) + by
             self.picked = choices[max(0, min(index, len(choices) - 1))]
             self.viewing, self.side, self.earlier = "", 0, False
+            # The digest and repeated lines can't be picked, so a key past either end moves the window: shipped.md.
+            if self.tab == SHIPPED and index >= len(choices):
+                self.offset += 1
+            elif self.tab == SHIPPED and index <= 0:
+                self.offset = 0
         else:
             self.offset = max(0, self.offset + by)
 
@@ -1483,10 +1488,9 @@ class Board:
         chosen = self.selected(lines)
         at = next((i for i, line in enumerate(lines) if any(ref == chosen for _, ref in refs(line))), None)
         if at is not None:
-            # Keys can't pick the digest or a repeated line: shipped.md.
-            top = self.tab == SHIPPED and at < height and chosen == self.choices(lines)[0]
-            end = self.tab == SHIPPED and chosen == self.choices(lines)[-1]
-            self.offset = 0 if top else at if end else max(min(self.offset, at), at - height + 1)
+            # `move` scrolls on past the last pick, so don't pull the window back: shipped.md.
+            past = self.tab == SHIPPED and not (self.open or self.viewing) and chosen == self.choices(lines)[-1]
+            self.offset = max(min(self.offset, len(lines) if past else at), at - height + 1)
         self.offset = max(0, min(self.offset, len(lines) - height))
         return lines[self.offset : self.offset + height]
 

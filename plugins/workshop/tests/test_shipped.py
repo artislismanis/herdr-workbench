@@ -184,6 +184,29 @@ class View(Case):
             shown = board.window(board.lines(120), 12)
         self.assertIn("This week", shown[0].text)
 
+    def test_the_keys_walk_to_the_last_line_and_back_with_shared_run_files(self):
+        for keys, merges in ((1, 2), (1, 10), (3, 4), (10, 2), (12, 1)):
+            (self.store.root / "events.jsonl").unlink(missing_ok=True)
+            for n in range(keys):
+                self.keep(str(n), "Kept", n)
+            self.log(*(e for m in reversed(range(merges)) for n in range(keys) for e in delivery(str(n), 100 * m + n, days=7 * m)))
+            for height in (3, 6, 12, 40):
+                with self.subTest(keys=keys, merges=merges, height=height):
+                    board = self.board()
+                    lines = board.lines(120)
+                    first = board.window(lines, height)
+                    for _ in lines:
+                        was, before = board.selected(lines), board.offset
+                        board.press(curses.KEY_DOWN)
+                        shown = board.window(lines, height)
+                        if board.selected(lines) == was:  # past the last pick
+                            self.assertEqual(board.offset, min(before + 1, max(0, len(lines) - height)))
+                    self.assertEqual(shown[-1], lines[-1])
+                    for _ in lines:
+                        board.press(curses.KEY_UP)
+                        shown = board.window(lines, height)
+                    self.assertEqual(shown, first)
+
     def test_an_unchanged_log_is_not_worked_out_again(self):
         self.log(*delivery("1", 11))
         with mock.patch.object(shipped, "build", wraps=shipped.build) as build:
