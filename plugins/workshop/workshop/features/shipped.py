@@ -27,7 +27,7 @@ class Row(NamedTuple):
     rounds: int
     kind: str
     place: str  # where a ticket is, or how a run with no PR ended
-    reverted: bool
+    reverted: str  # the week workshop saw the revert, or empty
 
     @property
     def name(self) -> str:
@@ -79,14 +79,14 @@ def delivered(events: list[dict[str, Any]]) -> list[Merged]:
 
 
 def build(board: Any) -> list[Row]:
-    reverted = {(e["repo"], e["pr"]) for e in board.events if e["type"] == "reverted"}
+    reverted = {(e["repo"], e["pr"]): _week(spent_at(e)) for e in board.events if e["type"] == "reverted"}
     runs = {(run.repo, run.key): run for run in board.runs}
     rows = []
     for one in delivered(board.events):
         kind, place = {"swept": ("sweep", "swept"), "finished": ("analysis", "reported")}.get(one.event["type"]) or ("ticket", next((e["environment"] for e in reversed(one.attempt) if e["type"] == "deployed"), "merged"))
         run = runs.get((one.repo, one.key))
         spent = _totals(one.spent)
-        rows.append(Row(one.repo, one.key, one.pr, one.at, board.title(run) if run else "", spent["usd"], spent["unpriced"], spent["rounds"], kind, place, (one.repo, one.pr) in reverted))
+        rows.append(Row(one.repo, one.key, one.pr, one.at, board.title(run) if run else "", spent["usd"], spent["unpriced"], spent["rounds"], kind, place, reverted.get((one.repo, one.pr), "")))
     return rows
 
 
@@ -111,6 +111,15 @@ def fitted(wide: str, narrow: str, width: int) -> str:
     return wide if columns(f"  {wide}") <= width else narrow
 
 
+def named(repo: str, rest: str, room: int) -> str:
+    """The repo gives way to the ticket and the PR, which tell two lines apart."""
+    return repo + rest if columns(repo + rest) <= room else cell(repo, max(room - columns(rest), 1)).rstrip() + rest
+
+
+def counted(rounds: int) -> str:
+    return f"{rounds} round" + "s" * (rounds != 1)
+
+
 def digest(rows: list[Row], now: float, width: int) -> list[Line]:
     """At most six lines on this week, or on the last week with anything."""
     this = _week(now)
@@ -120,16 +129,16 @@ def digest(rows: list[Row], now: float, width: int) -> list[Line]:
     said = [
         f"This week, from Monday {week} UTC" if week == this else f"Nothing yet this week. Week of {week}:",
         "Shipped: " + ", ".join(f"{kinds[one]} {one if kinds[one] == 1 else many}" for one, many in KINDS.items() if kinds[one]),
-        f"Cost: {total(found)}, {sum(row.rounds for row in found)} rounds",
+        f"Cost: {total(found)}, {counted(sum(row.rounds for row in found))}",
     ]
     dearest = max(found, key=lambda row: row.usd)
     if dearest.usd > 2 * median(row.usd for row in found):
         lead, cost = "Dearest, over twice the median:", money(dearest.usd, dearest.unpriced)
-        said.append(fitted(f"{lead} {dearest.name} {cost}", f"{lead} {cost} {dearest.name}", width))
+        said.append(fitted(f"{lead} {dearest.name} {cost}", f"{lead} {cost} {named(dearest.repo, f'/{dearest.key}', width - columns(f'  {lead} {cost} '))}", width))
     longest = max(found, key=lambda row: row.rounds)
-    if longest.rounds:
-        said.append(fitted(f"Most rounds: {longest.name}, {longest.rounds}", f"Most rounds: {longest.rounds}, {longest.name}", width))
-    if back := [row for row in found if row.reverted]:
+    if longest.rounds > min(row.rounds for row in found):
+        said.append(fitted(f"Most rounds: {longest.name}, {longest.rounds}", f"Most rounds: {longest.rounds}, {named(longest.repo, f'/{longest.key}', width - columns(f'  Most rounds: {longest.rounds}, '))}", width))
+    if back := [row for row in rows if row.reverted >= week]:
         said.append(fitted(f"Reverted: {', '.join(f'{row.name} {row.number}' for row in back)}", f"Reverted: {', '.join(row.number for row in back)}", width))
     return [plain(cell(f"  {text}", width).rstrip(), "" if n else "bold") for n, text in enumerate(said)]
 
@@ -139,10 +148,11 @@ def gone_ref(row: Row) -> tuple[str, str]:
 
 
 def line(row: Row, runs: set[tuple[str, str]], width: int) -> Line:
-    """`cell` cuts from the end, so the title goes first."""
+    """The title is cut first, then the repo."""
     tail = f" {money(row.usd, row.unpriced):>8} {row.rounds:>3}r {row.place:<8}"
-    head = " ".join(part for part in (f"  {row.name}", row.number, row.title) if part)
-    return Line([Span(cell(head, width - columns(tail)) + tail, "", (row.repo, row.key) if (row.repo, row.key) in runs else gone_ref(row))])
+    room = width - columns(tail)
+    name = named(row.repo, f"/{row.key} {row.number}".rstrip(), room - 2)
+    return Line([Span(cell(f"  {name} {row.title}".rstrip(), room) + tail, "", (row.repo, row.key) if (row.repo, row.key) in runs else gone_ref(row))])
 
 
 def view(board: Any, width: int) -> list[Line]:

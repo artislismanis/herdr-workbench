@@ -220,6 +220,33 @@ class View(Case):
             self.assertIn(" prod", joined(board.lines(120)))
             self.assertEqual(build.call_count, 2)
 
+    def test_a_long_repo_name_is_cut_before_the_ticket_and_the_pr(self):
+        events = [*delivery("DATA-1234", 1234), *delivery("DATA-1235", 1235), *delivery("DATA-1236", 1236, usd=9.0, rounds=3)]
+        self.log(*({**e, "repo": "data-platform-pipelines"} for e in events))
+        for width in (55, 56, 80):
+            lines = self.view(width)
+            for number in (1234, 1235, 1236):
+                self.assertEqual(sum(f"/DATA-{number} #{number} " in line for line in lines), 1, (width, number))
+            self.assertRegex(next(line for line in lines if "Dearest" in line), r"/DATA-1236( |$)")
+            self.assertLessEqual(max(map(columns, lines)), width)
+
+    def test_a_revert_is_in_the_digest_of_the_week_it_was_seen(self):
+        self.log(*delivery("0", 10, days=14), event("reverted", "0", 10, pr=PR.format(10)), *delivery("1", 11, days=7), *delivery("2", 12), event("reverted", "1", pr=PR.format(11)))
+        self.assertEqual(self.digest()[3:], ["  Reverted: r/1 #11"])
+
+    def test_a_revert_shows_where_nothing_has_shipped_since(self):
+        self.log(*delivery("1", 11, days=7), event("reverted", "1", pr=PR.format(11)))
+        self.assertEqual(self.digest()[0], "  Nothing yet this week. Week of 2026-12-14:")
+        self.assertEqual(self.digest()[3:], ["  Reverted: r/1 #11"])
+
+    def test_lines_level_on_rounds_are_not_named(self):
+        self.log(*delivery("1", 11), *delivery("2", 12))
+        self.assertEqual(self.digest()[2:], ["  Cost: $2.00, 2 rounds"])
+
+    def test_one_round_is_not_plural(self):
+        self.log(*delivery("1", 11))
+        self.assertEqual(self.digest()[2:], ["  Cost: $1.00, 1 round"])
+
 
 def generated(seed):
     """A log of tickets, some restarted or merged twice, analysis runs, sweeps and their helpers. Costs are quarters, so sums print exactly."""
