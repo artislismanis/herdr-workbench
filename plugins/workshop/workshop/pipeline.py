@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from .review import section
 
+ID = r"[\w-]+"  # a session id that is safe in a file name
 KINDS = ("agent", "gate", "command", "proof", "draft_pr", "ci", "copilot")
 PUBLISH = ("pr", "ticket")
 EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume relies on refuses it
@@ -87,6 +88,10 @@ class PipelineError(ValueError):
 
 def config_path() -> Path:
     return Path(os.environ.get("WORKSHOP_CONFIG", "~/.config/workshop/config.toml")).expanduser()
+
+
+def config() -> dict[str, Any]:
+    return tomllib.loads(config_path().read_text(encoding="utf-8"))
 
 
 def state_root() -> Path:

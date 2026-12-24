@@ -918,6 +918,8 @@ class Steps:
                 self._replace_agent(run, agent, step)
             elif hidden.in_pipeline(run.pipeline):
                 self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
+            else:
+                self._lock_protected(run, True)  # a handover took it out, and a rework is with the same agent
         if step.get("again"):
             self._keep_disputed(run, step)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
@@ -1754,16 +1756,19 @@ class Steps:
     def _brief_lead(self, run: Run) -> None:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
         lead, status = self._lead_step(run), self.tools.agent_status(run.agent)
-        if gone := status == "gone" or run.agent_kind != self.tools.kind(bool(lead.get("read_only"))):  # a live agent with another kind's token starts again
-            self._restore_settings(run)
-            if status == "gone":
-                self._start_agent(run, run.agent, run.pane, lead, handover=True)
+        try:
+            if gone := status == "gone" or run.agent_kind != self.tools.kind(bool(lead.get("read_only"))):  # a live agent with another kind's token starts again
+                self._restore_settings(run)
+                if status == "gone":
+                    self._start_agent(run, run.agent, run.pane, lead, handover=True)
+                else:
+                    self._guard_pane(run, run.pane)
+                    self._replace_agent(run, run.agent, lead, handover=True)
+                self.tools.point_review(Path(run.worktree), run.pane)
             else:
-                self._guard_pane(run, run.pane)
-                self._replace_agent(run, run.agent, lead, handover=True)
-            self.tools.point_review(Path(run.worktree), run.pane)
-        else:
-            self._keep_lead(run)
+                self._keep_lead(run)
+        finally:  # a failed start has written its settings too, and a fix can still be at work here
+            self._lock_protected(run, False)
         told = len(list(self.store.files(run).glob("prompt-self-review-*.md")))
         sent = self.store.files(run) / f"prompt-self-review-{told + 1}.md"
         text = prompt_text("self-review.md", Path(run.repo_path), run.repo).replace("{run}", str(self.store.files(run))).replace("{pr}", run.pr).replace("{key}", f"{run.repo}/{run.key}")

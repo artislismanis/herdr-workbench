@@ -510,11 +510,12 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if run.pr and run.pipeline["steps"][-1]["id"] == "restack" and not run.reworked:  # a rework round is handed over as any other
             run.status, run.turn_at = "done", self.clock()  # delivered before, so it goes back to waiting on its PR
             self.save(run)
-            if not run.on_a_pr:
-                try:
+            try:
+                if not run.on_a_pr:
                     self._keep_lead(run)  # the restack agent's settings are still in the file
-                except STOPS as failed:
-                    self.store.event(run, "check_failed", reason=str(failed))
+                self._lock_protected(run, False)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=str(failed))
             return
         if run.merged_by and run.pipeline["steps"][-1]["id"].startswith("after-merge"):
             run.status = "done"  # the next tick follows the PR on to prod, as before the checks
@@ -567,6 +568,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self._note_commits(run, Path(run.worktree), [])  # it's someone's PR: you read the handover first
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=str(failed))
+        if run.replying:
+            run.left_drafts = run.holds_drafts  # now, as any agent can empty the file later
         verdict = self._shadow(run, "handover") if not run.on_a_pr else ""  # before the post, as the handover shows its percentile
         self._post(run, "\n\n".join(part for part in (f"Draft PR ready: {run.pr}", self.handover(run), summary(self.store.events(run))) if part))
         self.source_for(run).finish(run.key)
@@ -583,6 +586,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.store.event(run, "finished", pr=run.pr, head=head, fork=fork, pipeline=run.pipeline.get("name", ""))
         self._maybe_quarantine(run)
         self.save(run)
+        try:
+            self._lock_protected(run, False)  # here, as a review or reply has no lead to brief, and neither has a draft marked ready for you
+        except STOPS as failed:
+            self.store.event(run, "check_failed", reason=str(failed))
         if auto and self._auto_ready(run, auto):
             return
         try:

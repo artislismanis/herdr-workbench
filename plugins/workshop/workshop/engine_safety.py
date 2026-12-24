@@ -1,6 +1,7 @@
 """What keeps a run in bounds: hooks nobody vouches for, local settings put back, secrets in commits, the run's budget, and a ticket that keeps failing."""
 
 import hashlib
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from .quarantine import label_for, latest, outcomes, standing, streak
 from .shell import write_private
 from .sources import owner
 from .store import Run
-from .tools import SHARED_SETTINGS, Shadowed
+from .tools import SHARED_SETTINGS, Shadowed, protected_edits
 
 
 class Safety:
@@ -187,6 +188,23 @@ class Safety:
             copy = str(path)
         self.tools.restore_settings(work, kept["wrote"])
         self.store.event(run, "settings_restored", copy=copy)
+
+    def _lock_protected(self, run: Run, works: bool) -> None:
+        """Puts the deny on protected files in the worktree's local settings where this run or another still works there, and takes it out where none does, as it would bind your own session."""
+        kept = self.store.read(SETTINGS).get(run.worktree)
+        if not kept or kept["wrote"] is None:
+            return
+        works = works or any(r.worktree == run.worktree and r.status != "done" and (r.repo, r.key) != (run.repo, run.key) for r in self.store.all())
+        settings, rules = json.loads(kept["wrote"]), protected_edits(Path(run.worktree))
+        held = settings.get("permissions", {}).get("deny", [])
+        deny = [rule for rule in held if rule not in rules] + (rules if works else [])
+        if set(deny) == set(held):
+            return
+        self._restore_settings(run)
+        _, wrote = self._keeping(run)
+        text = json.dumps(settings | {"permissions": settings.get("permissions", {}) | {"deny": deny}}, indent=2) + "\n"
+        self.tools.restore_settings(Path(run.worktree), text)
+        wrote(text)
 
     def _keeping(self, run: Run) -> tuple[str | None, Callable[[str], None]]:
         """What the worktree's local settings held before any agent, and where to record what workshop writes over it."""

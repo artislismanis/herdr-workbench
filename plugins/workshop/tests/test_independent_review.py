@@ -487,6 +487,14 @@ class Review(Case):
         self.tick()
         self.assertEqual(len(self.reviews()), 1)
 
+    def test_a_reply_with_nothing_to_send_holds_no_review(self):
+        self.draft()
+        reply = self.writer("reply-9", replying=True)
+        (self.engine.store.files(reply) / "replies.json").write_text("[]")
+        self.ended(reply, landed="")
+        self.tick()
+        self.assertEqual(len(self.reviews()), 1)
+
     def test_a_writer_ends_a_running_review_which_starts_again_on_the_new_head(self):
         self.draft()
         self.tick()
