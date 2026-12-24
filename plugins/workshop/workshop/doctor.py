@@ -25,7 +25,7 @@ from . import autoapprove, features, gh_login, hidden, scanners, updates
 from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
-from .profiles import preparing, table
+from .profiles import can_prepare, preparing, stand_in, table
 from .pipeline import RISKS, SIZES, EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
@@ -477,12 +477,14 @@ def probe(model: str, steps: list[str], token: str = "") -> Result:
     return Result(title, ok, "" if ok else f"{used}: {', '.join(answered) or 'no model'} answered instead", used if ok else "")
 
 
-def pipelines(name: str, path: Path, named: list[str]) -> tuple[Result, list[dict[str, Any]]]:
-    """Every pipeline the repo runs, and where each one comes from, so a file in the wrong folder shows."""
+def pipelines(name: str, path: Path, named: list[str], prepares: Collection[str] = ()) -> tuple[Result, list[dict[str, Any]]]:
+    """Every pipeline the repo runs, and where each one comes from, so a file in the wrong folder shows. Those in prepares must be able to prepare a ticket."""
     loaded, broken = [], []
     for pipeline in dict.fromkeys(named):
         try:
             loaded.append(load(pipeline, path, name))
+            if pipeline in prepares:
+                can_prepare(pipeline, loaded[-1], path, name)
         except (PipelineError, OSError) as stop:
             broken.append(str(stop))
     mine = [f"{n} from {where}" for n in dict.fromkeys(named) if (where := pipeline_source(n, path, name)) != "workshop"]
@@ -825,15 +827,17 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], used: list[dict
     base = repo.get("base", "main")
     found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"origin/{base}"], cwd=path, capture_output=True)
     results.append(Result(f"{name} base branch", found.returncode == 0, f"no origin/{base}"))
-    named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
+    named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), stand_in(repo, "medium", path, name), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
     named += [entry["pipeline"] for entry in repo.get("sources", []) if not bad_sources(name, repo) and "pipeline" in entry]
     results.extend(analysis_connectors(name, repo))
     shown, cells = table_of or profiles(name, repo, path)
     # A run loads these too, whatever the repo's config names.
     named += ["independent-review", "analysis", "fix-conflict"]
+    prepares = [stand_in(repo, "large", path, name)]  # past new, whatever the size
     if shown.ok:
-        named += [talks for size in SIZES for risk in RISKS if (talks := preparing(repo, size, risk)) != "none"]
-    found, loaded = pipelines(name, path, named)
+        prepares += [talks for size in SIZES for risk in RISKS if (talks := preparing(repo, size, risk, path, name)) != "none"]
+    named += prepares
+    found, loaded = pipelines(name, path, named, prepares)
     used += [pipeline | {"repo": name} for pipeline in loaded + cells]
     results.extend([found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)])
     results.extend(source_checks(name, repo, jira, missing))

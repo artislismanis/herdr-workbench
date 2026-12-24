@@ -10,7 +10,7 @@ import unicodedata
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from functools import cached_property
+from functools import cached_property, lru_cache
 from itertools import groupby, zip_longest
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -141,6 +141,8 @@ def wrapped(text: str, width: int, style: str = "") -> list[Line]:
 
 def clean(text: str) -> str:
     """Ticket text comes from other people, so nothing in it reaches the terminal as a control."""
+    if text.isprintable():
+        return text
     return "".join(c if c.isprintable() else "" if unicodedata.category(c) == "Cf" else " " for c in text)  # GitHub puts zero-width spaces after each slash in a path
 
 
@@ -193,10 +195,12 @@ def width_of(c: str) -> int:
     return 0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
 
 
+@lru_cache(maxsize=1 << 16)  # far more texts than one draw holds, or a draw would measure each again
 def columns(text: str) -> int:
-    return sum(map(width_of, text))
+    return len(text) if text.isascii() else sum(map(width_of, text))  # every ASCII character is one column
 
 
+@lru_cache(maxsize=1 << 16)  # a draw cuts the same long titles again, one character at a time
 def cell(text: str, width: int) -> str:
     """Exactly `width` columns on screen, so rows line up whatever the text."""
     text = clean(text)
@@ -293,7 +297,7 @@ def stopped_at(events: list[dict[str, Any]]) -> dict[tuple[str, str], float]:
 
 def recent(events: list[dict[str, Any]], count: int) -> list[Line]:
     lines = []
-    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow", "watch_read", "finding", "scored", "board_ask", "board_session", "decided")][-count:]):
+    for e in reversed([e for e in events if e["type"] not in ("spent", "intervened", "shadow", "watch_read", "finding", "scored", "board_ask", "board_session", "board_timing", "decided")][-count:]):
         style = "red" if e["type"] in BAD_EVENTS else "green" if e["type"] in GOOD_EVENTS or e.get("state") == "done" else "dim"
         what = " ".join(part for part in (e["type"] if e["type"] != "step" else "", e.get("step", ""), e.get("state", "")) if part)
         what += f" by {e['by']}, not approved" if e["type"] == "merged" and not e.get("approved") else ""
@@ -411,19 +415,36 @@ def machine_view(rows: list[dict[str, Any]], machine: dict[str, Any] | None, now
     return [*lines, plain(f"  Headroom: with {worst['agents']} agents open, {name} reached {max(worst['ram'], worst['cpu']):.0f}%. Give WSL more, or run fewer at once.", "yellow"), plain()]
 
 
-def usage_view(rows: list[dict[str, Any]], events: list[dict[str, Any]], machine: dict[str, Any] | None, now: float, width: int = 120, usage: Usage | None = None) -> list[Line]:
-    """Limits first, as they're what runs out, then whether the machine keeps up, then what it all took."""
+PERIODS = (("Today", 1), ("Week", 7), ("Month", KEEP_DAYS))
+
+
+class LogFigures(NamedTuple):
+    """All the Usage tab takes from the log, which the board keeps. The limits, the machine and the samples stay live."""
+
+    spent: bool
+    totals: dict[str, dict[str, Any]]  # by period, with no sample in them
+    top: tuple[str, str]
+    lead: list[Line]
+
+
+def log_figures(events: list[dict[str, Any]], now: float, width: int) -> LogFigures:
     spent = [e for e in events if e["type"] == "spent"]
+    return LogFigures(bool(spent), {label: totals([], spent, now, days) for label, days in PERIODS}, top(spent, now), lead_view(events, now, width))
+
+
+def usage_view(rows: list[dict[str, Any]], events: list[dict[str, Any]], machine: dict[str, Any] | None, now: float, width: int = 120, usage: Usage | None = None, kept: LogFigures | None = None) -> list[Line]:
+    """Limits first, as they're what runs out, then whether the machine keeps up, then what it all took."""
+    found_in_log = kept or log_figures(events, now, width)
     lines = limits_view(usage or {}, rows, now, width)
-    if not rows and not spent:
+    if not rows and not found_in_log.spent:
         return [*lines, plain("  No samples yet. One arrives every 5 minutes.", "dim")]
     lines += [*machine_view(rows, machine, now, width), rule("Totals", width)]
-    for label, days in (("Today", 1), ("Week", 7), ("Month", KEEP_DAYS)):
-        found = totals(rows, spent, now, days)
+    for label, days in PERIODS:
+        found = found_in_log.totals[label] | {"agents": totals(rows, [], now, days)["agents"]}
         lines.append(plain(f"  {label:8}{found['agents']:.0f} agents at once   {count(found['tokens_in'])} tokens in, {count(found['tokens_out'])} out   ${found['spend']:.2f}"))
-    model, step = top(spent, now)
+    model, step = found_in_log.top
     lines += [plain(f"  Most of this week's spend: {model}, on {step}", "dim")] if model else []
-    return lines + lead_view(events, now, width)
+    return lines + found_in_log.lead
 
 
 def lead_view(events: list[dict[str, Any]], now: float, width: int) -> list[Line]:
@@ -593,8 +614,10 @@ def run_for(runs: list[Run], ref: tuple[str, str] | None) -> Run | None:
 
 def pr_rows(runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool]) -> list[dict[str, Any]]:
     """A draft from delivery is still your self-review, on Delivery, until you let it go. A draft you opened yourself shows here, as nowhere else would. Other drafts aren't in review, but a run on a PR shows nowhere else."""
-    drafts = {r.pr for r in runs if reviewable(r)}
-    return [p for p in items if ((run := run_for(runs, ("#pr", p["url"]))) and run.on_a_pr and live(run)) or (p["url"] not in drafts and (p["state"] != "draft" or (p["mine"] and not run)))]
+    drafts, on = {r.pr for r in runs if reviewable(r)}, {}
+    for r in runs:  # by PR, so each PR isn't a scan of all the runs
+        on.setdefault(r.pr, []).append(r)
+    return [p for p in items if ((run := run_for(on.get(p["url"], []), ("#pr", p["url"]))) and run.on_a_pr and live(run)) or (p["url"] not in drafts and (p["state"] != "draft" or (p["mine"] and not run)))]
 
 
 class Waiting(NamedTuple):

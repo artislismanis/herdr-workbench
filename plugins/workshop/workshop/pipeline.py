@@ -460,8 +460,8 @@ def expand(raw: dict[str, Any], name: str, lend: tuple[str, ...] = ()) -> dict[s
 
 
 def interview(parts: list[str]) -> dict[str, Any]:
-    """The talk over these parts, as workshop's own pipelines have it: `prepare` for one part, and `prepare-medium` for both."""
-    name = "prepare" if len(parts) == 1 else "prepare-medium"
+    """The talk over these parts, as workshop's own pipelines have it: `large` for one part, and `medium` for both."""
+    name = "large" if len(parts) == 1 else "medium"
     steps = expand(tomllib.loads((SHIPPED / f"{name}.toml").read_text(encoding="utf-8")), name)["steps"]
     return next(step for step in steps if step.get("parts") == parts)
 

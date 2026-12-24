@@ -1,3 +1,4 @@
 # A medium ticket without the talk: an agent drafts what's needed and how to build it, you mark the
-# draft up once, then it's signed off. A ticket that's already designed gets the queue step. A repo opts in.
+# draft up once, then it's signed off. A ticket that's already designed gets the queue step.
+# A repo opts in. It stays for saved runs and for configs that name it.
 steps = ["write-work-item", "queue"]
