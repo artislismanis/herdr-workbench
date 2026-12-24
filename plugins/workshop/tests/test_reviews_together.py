@@ -627,6 +627,14 @@ class SentOn(Case):
         self.run = self.engine.send_to(self.run, "qa", "Go on")
         self.assertEqual((self.at(), self.passed()), ("qa", ["security"]))
 
+    def test_a_send_within_a_conflict_fix_leaves_the_reviews_to_read_the_merge(self):
+        self.through("Done\n", PASS, PASS)
+        self.run.pipeline["steps"][self.run.step : self.run.step] = [{"id": name, "kind": "agent", "prompt": "implement.md", "clash": True} for name in ("fix-conflict", "fix-check")]
+        self.run.base_tip, self.run.status, self.run.phase = "tip", "parked", ""
+        self.tools.build, self.tools.fixed = self.tools.build + 1, ["a.py", "b.py"]  # the merge changed what both read
+        self.run = self.engine.send_to(self.run, "fix-check", "Go on")
+        self.assertEqual((self.at(), self.passed()), ("fix-check", ["fix-conflict"]))
+
 
 class Backstop(Case):
     """The pairing is broken on purpose once `ai-review` has read."""
