@@ -293,7 +293,7 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
         starts = [*(name(run) for run in runs if run.pr == url and not run.on_a_pr), *waiting]
         number = url.rsplit("/", 1)[-1]
         repo, head = pr.get("repo") or url.split("/pull/")[0].rsplit("/", 1)[-1], pr.get("head", "")
-        made = next((run.repo for run in runs if run.pr == url and not run.on_a_pr), repo)  # a PR has the name on GitHub, which the config can change
+        made = next((run.repo for run in runs if run.pr == url and not run.on_a_pr), "") or configured(cfg, url, repo)
         barred = "" if url in left or url in dropped else second_check.bars(engine, cfg, made, url, head)
         why = dropped[url]["why"] if url in dropped else left.get(url) or (f"Workshop holds it: {barred}." if barred else "It's ready to merge.")
         ask = f"Your go on #{number} was dropped. Merge it?" if url in dropped else f"Workshop won't merge #{number}. Merge it?" if url in left else f"Merge #{number}, {pr['title']}?"
@@ -307,6 +307,14 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
         ref = f"{draft['repo']}/{draft['key']}"
         found.append(Found(f"follow|{draft['number']}", "draft", f"{FOLLOW_ASK}{draft['title']}?", ref=ref, why_now=[draft["problem"], f"Fix: {draft['fix']}"], options=[(1, "File it", "file", str(draft["number"])), (2, "Skip it", "skip", str(draft["number"]))], holds_up="Only this draft waits.", order=(False, rank("check")), repo=draft["repo"], key=draft["key"]))
     return found
+
+
+def configured(cfg: dict[str, Any], url: str, repo: str) -> str:
+    """The name the config gives the repo of a PR, which can differ from repo, its name on GitHub."""
+    try:
+        return repo_of(cfg, url)[0]
+    except KeyError:
+        return repo
 
 
 def run_row(engine: Engine, run: Run, events: list[dict[str, Any]], runs: list[Run], snoozed: bool) -> Found:
