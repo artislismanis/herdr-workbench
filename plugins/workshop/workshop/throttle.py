@@ -11,6 +11,7 @@ import re
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -104,15 +105,36 @@ def in_hours(moment: datetime, hours: Hours) -> bool:
     return start <= moment.hour < end
 
 
+Days = tuple[tuple[str, tuple[int, int]], ...]  # `Hours` as a cache can hold it
+
+
+@lru_cache(maxsize=4096)
+def _hour(at: float, days: Days) -> tuple[float, bool]:
+    """When the clock hour after `at` begins, and whether `at` is in your hours."""
+    moment = datetime.fromtimestamp(at)
+    return (moment.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)).timestamp(), in_hours(moment, dict(days))
+
+
+@lru_cache(maxsize=1024)
+def _whole_hours(at: float, until: float, days: Days) -> tuple[float, float]:
+    """Your seconds in the clock hours from `at` that end by `until`, and where the last one ends. Kept, so the board doesn't count a long wait again on each draw."""
+    total = 0.0
+    while (found := _hour(at, days))[0] <= until:
+        total, at = total + found[1] * (found[0] - at), found[0]
+    return total, at
+
+
 def working(start: float, end: float, hours: Hours = hours_of(DEFAULTS)) -> float:
     """Seconds of your time between two moments, so what stopped on Friday evening isn't red on Monday morning."""
-    total, at = 0.0, max(start, end - 30 * 86400)
-    while at < end:
-        moment = datetime.fromtimestamp(at)
-        step = min(end, (moment.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)).timestamp())
-        if in_hours(moment, hours):
-            total += step - at
-        at = step
+    days, at = tuple(hours.items()), max(start, end - 30 * 86400)
+    if at >= end:
+        return 0.0
+    first, inside = _hour(at, days)
+    total, last = _whole_hours(first, end // 3600 * 3600, days) if first < end else (0.0, first)
+    total += inside * (min(first, end) - at)
+    while last < end:
+        step, inside = _hour(last, days)
+        total, last = total + inside * (min(step, end) - last), step
     return total
 
 
