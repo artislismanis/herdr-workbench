@@ -144,10 +144,11 @@ def at_gate(run: Run) -> bool:
 
 
 def lacks(question: dict[str, Any], lines: list[str], options: list[tuple[str, str, str]]) -> bool:
-    """Whether a question leaves out a line workshop gave, or offers other options than these. `Not now` may join them."""
-    said = {flat(line) for line in str(question.get("question", "")).splitlines()}
+    """Whether a question leaves out a line workshop gave, or offers other options than these. `Not now` may join them. The gain and cost of an option can be in its description or in the question."""
+    text = str(question.get("question", ""))
+    said = {flat(line) for line in text.splitlines()}
     offered = {unmarked(one.get("label")): flat(one.get("description", "")) for one in options_of(question)}
-    ours = [next((name for name in (label, whole) if name in offered and (name == whole or gain in offered[name])), None) for whole, label, gain in options]
+    ours = [next((name for name in (label, whole) if name in offered and (name == whole or gain in offered[name] or gain in flat(text))), None) for whole, label, gain in options]
     return bool(question.get("multiSelect")) or not set(lines) <= said or None in ours or bool(set(offered) - {*ours, NOT_NOW})
 
 

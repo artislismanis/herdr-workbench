@@ -316,6 +316,23 @@ class Gates(Box):
         both = self.ask(("r/1", [("Go", "")]))
         self.assertEqual(both.count("\nr/1: Fix it\n"), 2, both)
 
+    def test_the_text_of_the_refusal_opens_the_box_once_it_is_in_the_question(self):
+        """The options keep their own descriptions, so the person reads each gain and cost in the question."""
+        for reason, labels in (("Accept the plan?", ["Accept it"]), (f"plan asks: {TWO}", ["Use the old one", "Add a table", "Accept it"])):
+            for live in ("parked", "running"):
+                with self.subTest(reason=reason, live=live):
+                    self.gate(reason)
+                    self.save("9", status=live)
+                    options = [(label, "As the card has it") for label in (*labels, "Not now")]
+                    why = self.ask(("Settle r/1?", options))
+                    self.assertIn("described as: ", why)
+                    box = (f"Settle r/1?\n{why}", options)
+                    self.click(box, "Accept it")
+                    self.assertEqual(self.settle("approve", "1")[0], [("approve", "")])
+                    self.assertEqual(self.settle("approve", "1")[0], [])
+                    gain = next(line for line in why.splitlines() if "described as: " in line)
+                    self.assertIn("Refused: the box must say", self.ask((box[0].replace(gain, ""), options)))
+
     def test_a_gate_that_moved_on_takes_no_click(self):
         self.gate()
         box = self.told("r/1", "Go")
