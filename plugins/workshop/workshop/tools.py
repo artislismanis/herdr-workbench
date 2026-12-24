@@ -260,6 +260,25 @@ def _key(read: str, *args: Any) -> tuple[str, ...]:
     return (read, *map(repr, args))
 
 
+# What git, GitHub and Claude Code write in a revert by themselves, which gives no reason.
+STOCK = re.compile(
+    r'^(?:\* )?Revert ".*"(?: \(#\d+\))*$|^This reverts commit [0-9a-f]+(?:, reversing\nchanges made to [0-9a-f]+)?\.?$'
+    r"|^Reverts \S+#\d+$|^Merge pull request #\d+ from \S+$|^(?:\* )?Merge (?:remote-tracking )?branch '.*$"
+    r"|^[\w-]+-[Bb]y: .*$|^Claude-Session: \S+$|^[^\w\n]*Generated with \[Claude Code\]\(\S+\)$|^-{3,}$",
+    re.MULTILINE,
+)
+
+
+def revert_reason(message: str) -> str:
+    """The revert's own words, or nothing."""
+    return STOCK.sub("", message.replace("\r\n", "\n")).strip()
+
+
+def fix_reason(fix: dict[str, Any]) -> str:
+    """The fixing PR's title and description."""
+    return f"{fix['title']}\n\n{fix['body']}".strip()
+
+
 class CommitRefused(ToolError):
     """The repo's own commit checks said no. Their output says why."""
 
@@ -1404,6 +1423,15 @@ class Tools:
         after = datetime.fromtimestamp(since, UTC).isoformat()
         found = run("git", "log", "-z", "--format=%H%x1f%ct%x1f%B", f"--since={after}", f"origin/{base}", "--", cwd=repo)
         return [(commit, float(at), message) for commit, at, message in (record.split("\x1f", 2) for record in found.split("\0") if record)]
+
+    def escape(self, repo: Path, kind: str, by: str) -> tuple[str, list[str]]:
+        """The reason a revert's commit or a fix's PR gives, and the files it changed."""
+        if kind == "followed_up":
+            fix = run_json("gh", "pr", "view", by, "--json", "title,body,files")
+            return fix_reason(fix), [file["path"] for file in fix["files"]]
+        message = run("git", "log", "-1", "--format=%B", by, "--", cwd=repo)
+        changed = run("git", "diff", "--name-only", "--no-renames", "-z", f"{by}^1", by, "--", cwd=repo)
+        return revert_reason(message), [file for file in changed.split("\0") if file]
 
     def approve(self, url: str, body: str) -> None:
         try:

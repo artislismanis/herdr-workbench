@@ -1,4 +1,4 @@
-"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only leaks, pipeline, review and store, as lead imports the engine and the engine imports this."""
+"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only leaks, pipeline, review, shell and store, as lead imports the engine and the engine imports this."""
 
 import json
 import re
@@ -13,11 +13,13 @@ from typing import Any, NamedTuple
 from . import leaks
 from .pipeline import prompt_dirs, prompt_source, workflow_files
 from .review import finding_blocks, findings, load_notes, verdicts
+from .shell import ToolError
 from .store import Run, Store, stamp
 
 DECISIONS = "## Standing decisions"
 WINDOW = 90 * 86400  # how far back a finding still counts with a newer one
 DIGEST, EARLIER, ROUNDS = "rounds.md", "rounds-earlier.md", "rounds.json"
+FOLLOWED = {"reverted": "commit", "followed_up": "fix"}  # each event, and its field for what followed
 COPIES = "rounds"  # each round's report, whole, in the sweep's folder, which the two digests index
 # What a report says when its round didn't simply pass.
 FAILING = {"CHANGES_NEEDED", "FAILED", "REQUEST_CHANGES", "COMMENTS", "FIXED", "RERUN", "NEEDS_YOU", "REPLIED", "REWORK"}
@@ -299,6 +301,28 @@ def _keys(folder: Path, run: Run, events: list[dict[str, Any]], rounds: list[Rou
     return keys
 
 
+def _escaped(history: list[dict[str, Any]], repo: str, floor: float) -> list[tuple[dict[str, Any], str]]:
+    """Each logged revert and follow-up with what followed the PR, once, however many runs logged it."""
+    found = {}
+    for event in history:
+        if event["repo"] == repo and event["type"] in FOLLOWED and stamp(event["at"]) >= floor:
+            by = event[FOLLOWED[event["type"]]]
+            found[event["type"], event["pr"], by] = (event, by)
+    return list(found.values())
+
+
+def _escape(event: dict[str, Any], by: str, read: Callable[[str, str], tuple[str, list[str]]]) -> tuple[Round, list[str], str]:
+    """A revert or follow-up as a round, with the files it changed, and why it couldn't be read or nothing."""
+    what = f"reverted by commit {by}" if event["type"] == "reverted" else f"followed by the fix {by}"
+    reason, files, failed = "", [], ""
+    try:
+        reason, files = read(event["type"], by)
+    except (ToolError, OSError, ValueError, KeyError) as error:
+        failed = f"{by} couldn't be read, so it counts toward no key: {error}"
+    told = failed or f"Reason given: {reason or 'none'}\n\nFiles it changed: {', '.join(files) or 'none'}"
+    return Round(event["type"].replace("_", " "), stamp(event["at"]), f"{event['pr']} was {what}.\n\n{told}", True), files, failed
+
+
 def ledger(history: list[dict[str, Any]], repo: str, own: str = "") -> dict[str, dict[str, Any]]:
     """Each correction's latest record, with `landed` or `released` read from what became of its ticket. A sweep that ends releases what it left unanswered, and `own` leaves out what the asking sweep proposed."""
     records: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -431,7 +455,7 @@ def _entry(one: Round, copies: Path, clean: Callable[[str, bool], str]) -> str:
     return f"- {one.name}, {_day(one.at)}{verdict}, {copy.stat().st_size:,} bytes: `{copy}`{note}"
 
 
-def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable[[str, bool], str]]) -> None:
+def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable[[str, bool], str]], read: Callable[[Path, str, str], tuple[str, list[str]]]) -> None:
     """Writes this repo's failed rounds of the last 90 days into the sweep's folder: each report whole, an index of those since the last sweep, one of the rest, and the PR each run counts as."""
     files = store.files(run)
     if (files / COPIES).exists():  # from a gather before a restart, whose window was another
@@ -440,7 +464,7 @@ def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable
     floor = now - WINDOW
     since = max(_since(history, run), floor)
     runs = {found.key: found for found in store.all() if found.repo == run.repo}
-    new, earlier, index, seen = [], [], {}, {}
+    new, earlier, index, seen = {}, {}, {}, {}
     for key, found in sorted(runs.items()):
         if found.sweeping:
             continue
@@ -454,10 +478,26 @@ def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable
         clean = cleaner(found)  # by its own denials, as the agent of the sweep has none of them
         for into, wanted in ((new, True), (earlier, False)):
             if some := [_entry(one, files / COPIES / key, clean) for one in rounds if (one.at >= since) is wanted]:
-                into.append("\n\n".join([f"## Run {key}, counts as PR {pr}", *some]))
+                into[key] = [f"## Run {key}, counts as PR {pr}", *some]
+    for event, by in _escaped(history, run.repo, floor):
+        key, pr = event["key"], event["pr"]
+        # A restarted ticket has two PRs, and each escape counts under its own.
+        name = key if index.get(key, {}).get("pr", pr) == pr else f"{key}-pr-{pr.rsplit('/', 1)[-1]}"
+        one, changed, failed = _escape(event, by, lambda kind, by: read(Path(run.repo_path), kind, by))
+        if failed:
+            store.event(run, "check_failed", reason=failed)
+        entry = index.setdefault(name, {"pr": pr, "new": False})
+        entry["new"] = entry["new"] or one.at >= since
+        keys = seen.setdefault(name, {})
+        for file in changed:
+            found = _key("escape", file)
+            keys[found] = max(one.at, keys.get(found, one.at))
+        into = new if one.at >= since else earlier
+        into.setdefault(name, [f"## Run {name}, counts as PR {pr}"]).append(_entry(one, files / COPIES / name, cleaner(runs.get(key, run))))
     records = ledger(history, run.repo)
     corrections = _corrected(seen, index, records)
     head = f"# Rounds since {_day(since)}\n\n{_about(store, run, history, floor)}\n\n{_corrections_table(corrections, index, records)}"
+    new, earlier = (["\n\n".join(section) for _, section in sorted(part.items())] for part in (new, earlier))
     (files / DIGEST).write_text("\n\n".join([head, *(new or ["No rounds since then."])]) + "\n", encoding="utf-8")
     (files / EARLIER).write_text("\n\n".join([f"# Earlier rounds, from {_day(floor)} to {_day(since)}", *(earlier or ["None."])]) + "\n", encoding="utf-8")
     (files / ROUNDS).write_text(json.dumps({**index, "corrections": corrections}, indent=2), encoding="utf-8")
@@ -515,6 +555,10 @@ def _why_no_guard(found: dict[str, Any], corrections: dict[str, Any], records: d
         return why
     if key in taken:
         return "another proposal here has the same key"
+    # Two PRs that share several files have a key for each, and one cause needs one guard.
+    prs = corrections[key]["prs"].keys()
+    if key.startswith("escape:") and any(one.startswith("escape:") and (prs <= corrections[one]["prs"].keys() or prs >= corrections[one]["prs"].keys()) for one in taken):
+        return "another proposal here is for the same PRs"
     if missing := [name for name in ("guard", "test", "check") if not found.get(name)]:
         return f"it has no {', '.join(missing)}"
     if found["guard"] not in GUARDS:

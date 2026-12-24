@@ -26,22 +26,16 @@ sys.path.insert(0, str(HERE.parent))
 from workshop import ticket_copy  # noqa: E402
 from workshop.engine_base import STOPS  # noqa: E402
 from workshop.launch import config  # noqa: E402
+from workshop.learn import FOLLOWED  # noqa: E402
 from workshop.outcomes import merged_prs  # noqa: E402
 from workshop.pipeline import SECTIONS, state_root  # noqa: E402
 from workshop.shadow import claims  # noqa: E402
 from workshop.shell import run_json  # noqa: E402
 from workshop.sources import Comment, JiraSource, make_source  # noqa: E402
 from workshop.store import read_jsonl  # noqa: E402
+from workshop.tools import fix_reason, revert_reason  # noqa: E402
 from workshop.transcripts import claude_config  # noqa: E402
 
-FOLLOWED = {"reverted": "commit", "followed_up": "fix"}  # each event, and its field for what followed
-# What git, GitHub and Claude Code write in a revert by themselves, which gives no reason.
-STOCK = re.compile(
-    r'^(?:\* )?Revert ".*"(?: \(#\d+\))*$|^This reverts commit [0-9a-f]+(?:, reversing\nchanges made to [0-9a-f]+)?\.?$'
-    r"|^Reverts \S+#\d+$|^Merge pull request #\d+ from \S+$|^(?:\* )?Merge (?:remote-tracking )?branch '.*$"
-    r"|^[\w-]+-[Bb]y: .*$|^Claude-Session: \S+$|^[^\w\n]*Generated with \[Claude Code\]\(\S+\)$|^-{3,}$",
-    re.MULTILINE,
-)
 # How each part starts that workshop writes in brief.md after the ticket and its comments.
 ADDED = re.compile(
     r"^(?:The tracker marks this ticket a bug\.|## (?:Where this branch starts|The design this ticket comes from"
@@ -131,9 +125,9 @@ def told(escape: dict[str, Any], checkout: Path) -> str:
     """The fault as the revert's own words or the fixing PR's title and description tell it."""
     if escape["type"] == "followed_up":
         fix = run_json("gh", "pr", "view", escape["by"], "--json", "title,body")
-        return f"{fix['title']}\n\n{fix['body']}".strip()
+        return fix_reason(fix)
     message = git("log", "-1", "--format=%B", escape["by"], "--", cwd=checkout).decode(errors="replace")
-    if not (reason := STOCK.sub("", message.replace("\r\n", "\n")).strip()):
+    if not (reason := revert_reason(message)):
         raise Refused(f"the revert {escape['by']} gives no reason, so pass the fault as --fault")
     return reason
 

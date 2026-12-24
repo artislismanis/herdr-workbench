@@ -873,7 +873,7 @@ class Steps:
         run.folder_ino = self.store.files(run).lstat().st_ino  # nowhere else, or a kept report could pass: features/second_check.md
         if step.get("learns") and not run.revised:  # after your guidance, the list its proposals were checked against stays
             self._release_keys(run)  # first, so the rounds show what it freed
-            learn.gather(self.store, run, self.clock(), self._cleaner)
+            learn.gather(self.store, run, self.clock(), self._cleaner, self.tools.escape)
         notes, checked = _review_files(step)
         if run.on_a_pr or step.get("again") or _is_security(step):  # a later round writes over the notes, and a re-review starts from them
             self._keep_earlier(self.store.files(run) / notes)

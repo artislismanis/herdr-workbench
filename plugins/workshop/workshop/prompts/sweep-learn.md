@@ -1,6 +1,6 @@
 You are looking for what keeps going wrong in this repo, so it can be stopped by a check and stop coming back.
 
-Read the failed rounds: review findings, failed checks, stops, the person's rejections and what people said on PRs. Workshop has worked out what recurs: `## Corrections` in `rounds.md` lists each key that shows on two PRs or more, and whether it can be proposed. For each proposable key, read the rounds behind it and find the cause. Where they don't share one, propose nothing for it. Check the repo first: if the guard is already there, say why it isn't working, or leave it.
+Read the failed rounds: review findings, failed checks, stops, the person's rejections, what people said on PRs, and merged PRs that were reverted or followed by a fix. Workshop has worked out what recurs: `## Corrections` in `rounds.md` lists each key that shows on two PRs or more, and whether it can be proposed. For each proposable key, read the rounds behind it and find the cause. Where they don't share one, propose nothing for it. An `escape:<file>` key is a file that reverts or follow-up fixes of two PRs changed. A shared file isn't a shared cause, and a follow-up can be new work. Where one of these keys has every PR of another, propose one guard for the two. Check the repo first: if the guard is already there, say why it isn't working, or leave it.
 
 Pick the cheapest guard that enforces it, the first of these that can:
 
