@@ -77,10 +77,11 @@ These have not ended, so the field is empty:
 - A run at its checks after the merge, its live check or its release steps
 - A fix whose checks passed, while its PR is open
 - A review or reply with nothing sent, until its PR closes or merges
+- A review with a new draft for you, where you posted the round before it while this one worked
 - An independent review that waits for you
 - A run whose checks you dropped after the merge, until workshop next follows its PR
 
-`Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. The event that ends a run holds the same `outcome`. A review you posted before its run finished has no such event.
+`Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. The event that ends a run holds the same `outcome`.
 
 Workshop fills an empty or missing `outcome` of an ended run from its older fields. It does so as it loads or saves the run.
 

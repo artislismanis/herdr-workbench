@@ -25,6 +25,7 @@ from workshop.features.hide_tokens import HIDDEN  # noqa: E402
 from workshop.learn import ledger  # noqa: E402
 from workshop.stats import _shadow, stats_data  # noqa: E402
 from workshop.store import Run, Store, run_fields, run_from, write_json  # noqa: E402
+from workshop.tools import ToolError  # noqa: E402
 
 PLUGIN = Path(__file__).resolve().parents[1]
 URL = "https://example.test/o/r/pull/9"
@@ -167,6 +168,14 @@ class Ends(unittest.TestCase):
         self.merges()
         self.check(self.engine.land(self.run_of(reviewing=True, reviewed="abc")), "merged", "landed", "Its PR merged.")
 
+    def test_a_review_posted_mid_round_has_not_ended_when_its_commit_cannot_be_read(self):
+        run = self.run_of(status="running", reviewing=True, reviewed="one", posted="one")
+        with mock.patch.object(self.tools, "head", side_effect=ToolError("git failed")):
+            self.engine._finish(run)
+        self.open(run)
+        self.assertTrue(self.store.load(run.repo, run.key).with_you)
+        self.assertIn("reviewed commit: git failed", [e.get("reason") for e in self.store.events(run)])
+
     def test_a_sweep_and_an_analysis(self):
         self.check(self.finish(sweeping="learn", pr=""), "swept", "swept", "The sweep ended.")
         run = self.run_of(key="8", pipeline=ANALYSIS, step=1, pr="")
@@ -265,9 +274,9 @@ def marks(tree):
 
 
 class OneSetter(unittest.TestCase):
-    # What marks no end: a handover, a restack, a green fix, and checks that stop or pass after the merge. Then what went out, which `conclude` reads next.
+    # What marks no end: a handover, a restack, a green fix, a post of the last round cleared, and checks that stop or pass after the merge. Then what went out, which `conclude` reads next.
     ALLOWED = sorted([
-        *[("engine.py", "_finish", "status", "done")] * 4, ("engine.py", "_finish", "landed", "green"), ("engine_interventions.py", "_drop", "status", "done"),
+        *[("engine.py", "_finish", "status", "done")] * 4, ("engine.py", "_finish", "landed", "green"), ("engine.py", "_finish", "posted", ""), ("engine_interventions.py", "_drop", "status", "done"),
         ("engine_reviews.py", "posted", "posted", "?"), ("engine_reviews.py", "send_replies", "replied", True), ("tools.py", "answer_thread", "posted", True),
         *[("boardview.py", "row_item", "status", "?")] * 2, ("note.py", "note", "status", "?"),  # a row's words, and a running run's own status put back
     ], key=str)

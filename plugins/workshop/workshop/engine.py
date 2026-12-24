@@ -582,7 +582,13 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 head, fork = self.tools.head(Path(run.worktree)), self.tools.fork_point(Path(run.worktree), run.base)
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"handover commit: {failed}")
-        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork, pipeline=run.pipeline.get("name", ""))
+        elif run.reviewing:
+            try:
+                run.reviewed = self.tools.head(Path(run.worktree))
+            except STOPS as failed:
+                run.posted = ""  # you posted the round before this draft: docs/reference/run-files.md
+                self.store.event(run, "check_failed", reason=f"reviewed commit: {failed}")
+        self.store.event(run, "finished", pr=run.pr, head=head, fork=fork, pipeline=run.pipeline.get("name", ""), **run.conclude())
         self._maybe_quarantine(run)
         self.save(run)
         try:
@@ -592,10 +598,6 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if auto and self._auto_ready(run, auto):
             return
         try:
-            if run.reviewing:
-                run.reviewed = self.tools.head(Path(run.worktree))
-                run.conclude()  # you may have posted a review of this commit already
-                self.save(run)
             self.review(run, run.on_a_pr or bool(run.loops.get("rework#")))
             if not run.on_a_pr:
                 self._brief_lead(run)
