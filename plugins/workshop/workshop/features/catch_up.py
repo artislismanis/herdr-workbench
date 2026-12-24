@@ -2,6 +2,7 @@
 
 import json
 import sys
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -151,25 +152,26 @@ def stuck(engine: Engine, cfg: dict[str, Any], events: list[dict[str, Any]], run
         elif event["type"] == "lead_left":
             suggested[ref_of(event)] = str(event.get("suggest") or "")
     prs = read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", [])
-    settled = Standing(runs, prs, lambda run: False, events, engine.clock(), settle.load(engine.store), cfg.get("done_hours", DONE_HOURS), rows=False).settled
+    settled = Standing(runs, prs, lambda run: False, events, time.time(), settle.load(engine.store), cfg.get("done_hours", DONE_HOURS), rows=False).settled
     found = []
     for run in runs:
         ref = name(run)
         if run.cleared or (run.repo, run.key) in settled:
             continue
         if run.on_hold:
-            found.append({"ref": ref, "at": utc(run.held_since), "why": run.reason, "suggest": ""})
+            found.append({"ref": ref, "at": utc(run.held_since), "why": run.reason})
         elif heading(run) == "Needs you" and run.status != "done":  # a draft to self-review is delivered, not stuck
             why = run.reason or (f"waits for you to talk at {run.current['id'] if run.current else 'its step'}" if run.your_turn else "")
             stopped = run.status in ("parked", "waiting")  # a talk is no stop, so it has its own start and no suggestion
             at = stops.get(ref) if stopped else ""
-            found.append({"ref": ref, "at": at or utc(run.turn_at if run.your_turn else run.stopped_at), "why": why, "suggest": suggested.get(ref, "") if stopped else ""})
+            suggest = {"suggest": suggested[ref]} if stopped and suggested.get(ref) else {}
+            found.append({"ref": ref, "at": at or utc(run.turn_at if run.your_turn else run.stopped_at), "why": why} | suggest)
     return sorted(found, key=lambda one: one["at"])
 
 
 def report(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
     spoke = transcripts.spoke_at(transcripts.transcripts(engine.store.root / "lead"), HANDED_ON.format(handover()))
-    since = utc(spoke or engine.clock() - WITHOUT_A_MESSAGE)
+    since = utc(spoke or time.time() - WITHOUT_A_MESSAGE)
     events, runs = logged(engine), runs_of(engine)
     retried, answered = retries_and_answers(events)
     new = {part: sorted((one for one in found if one["at"] >= since), key=lambda one: one["at"]) for part, found in (("merged", merges(events, runs)), ("retried", retried), ("answered", answered))}
@@ -193,7 +195,7 @@ def text_of(found: dict[str, Any]) -> str:
             *part("Merged", [f"{one['ref']} at {one['at']}: {one['pr'] or 'its PR is unknown'}" for one in found["merged"]]),
             *part("Retried", [f"{one['ref']} at {one['at']} by {one['by']}: {quoted(one['why'])}" for one in found["retried"]]),
             *part("Answered", answers),
-            *part("Still stuck", [f"{one['ref']} since {one['at']}: {quoted(one['why'])}" + (f" The lead agent suggests {quoted(one['suggest'])}" if one["suggest"] else "") for one in found["stuck"]]),
+            *part("Still stuck", [f"{one['ref']} since {one['at']}: {quoted(one['why'])}" + (f" The lead agent suggests {quoted(one['suggest'])}" if "suggest" in one else "") for one in found["stuck"]]),
         ]
     )
 

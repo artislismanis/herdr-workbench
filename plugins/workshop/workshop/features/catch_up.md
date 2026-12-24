@@ -44,4 +44,4 @@ One act can log more than one event:
 | `merged` | `ref`, `at` and `pr` |
 | `retried` | `ref`, `at`, `by` and `why` |
 | `answered` | `ref`, `at`, `ask`, `choice` and `via`. `ask` is empty where no `decided` event was logged |
-| `stuck` | `ref`, `at`, `why` and `suggest` |
+| `stuck` | `ref`, `at` and `why`. `suggest` is there only where the lead agent gave one |

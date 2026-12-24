@@ -115,6 +115,11 @@ class Caught(unittest.TestCase):
         for part in ("Merged", "Retried", "Answered", "Still stuck"):
             self.assertIn(f"{part}: none.", text)
 
+    def test_the_last_day_is_counted_on_the_clock_needs_you_reads(self):
+        self.chat([])
+        with mock.patch("time.time", return_value=datetime(2026, 11, 3, 9, 0, tzinfo=UTC).timestamp()):
+            self.assertEqual(self.caught()["since"], SPOKE)
+
     def test_each_merged_pr_comes_once(self):
         self.save("1", status="done", pr=PR, landed="merged")
         self.log("landed", "reply-1", state="merged")
@@ -194,7 +199,7 @@ class Caught(unittest.TestCase):
         self.log("lead_left", "6", when=at(0, "01"), suggest="Drop it.")  # about that stop
         self.assertEqual(
             self.caught()["stuck"],
-            [{"ref": "r/2", "at": "2026-11-01T08:00:00Z", "why": "Waits for r/1.", "suggest": ""}, {"ref": "r/1", "at": at(0, "01"), "why": "The plan step failed.", "suggest": "Drop it."}, {"ref": "r/6", "at": "2026-11-03T00:00:00Z", "why": "waits for you to talk at plan", "suggest": ""}],
+            [{"ref": "r/2", "at": "2026-11-01T08:00:00Z", "why": "Waits for r/1."}, {"ref": "r/1", "at": at(0, "01"), "why": "The plan step failed.", "suggest": "Drop it."}, {"ref": "r/6", "at": "2026-11-03T00:00:00Z", "why": "waits for you to talk at plan"}],
         )
 
     def test_text_from_an_agent_is_on_one_line_in_quotes_it_cannot_end(self):
