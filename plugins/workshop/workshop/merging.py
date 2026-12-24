@@ -778,6 +778,7 @@ def merge_listed(engine: Engine, cfg: dict[str, Any], run: Run, ready: str = "")
     moved: dict[str, tuple[str, str]] = {}  # each one's head now, and why it wasn't merged
     waiting: list[str] = []
     if "held" not in heads:  # a new go, as one carried on from a wait has this
+        engine._log_answer(run, "approved")
         try:
             end_ticks(engine, {url: heads.get(url, "") for url in urls})
         except Offline:

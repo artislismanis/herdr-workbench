@@ -361,7 +361,7 @@ class FakeTools:
         if self.shadow:
             raise Shadowed(self.shadow)
 
-    def fork_point(self, work, base):
+    def fork_point(self, work, base, ref="HEAD"):
         return "abc123"
 
     def test_edits(self, work, fork, added=False):
@@ -473,6 +473,17 @@ class FakeTools:
 
     def proof_snapshot(self, work):
         return self.proof_trees.pop(0) if self.proof_trees else "head-tree"
+
+    contents: dict = {}  # what a touched file holds, by path, where a test tells one change from the next
+
+    def blobs(self, work, ref):
+        held = {path: text for (at, path), text in ((key, text) for key, text in self.files_at.items() if isinstance(key, tuple)) if at == ref}
+        return held if ref == "abc123" else {path: self.contents.get(path, "new") for path in self.touched_files} | held
+
+    def commands_run(self, work, since, until):
+        return self.ran
+
+    ran: dict | None = {}  # each command of the agents, by the id of its call
 
     def base_tree(self, work, base, head, files):
         return "base-tree", list(self.missing)
@@ -980,7 +991,7 @@ def stacked_on_a_conflict(case, run):
     """Puts the run on a PR below that has new commits which clash with it."""
     case.engine.store.save(Run(repo=run.repo, key="DE-0", repo_path=run.repo_path, base="main", pipeline=run.pipeline, branch="workshop/de-0"))
     run = case.engine.store.load(run.repo, run.key)
-    run.below, run.below_head, run.base, run.phase = "DE-0", "abc123", "workshop/de-0", ""  # restack skips a prompted step
+    run.below, run.below_head, run.base, run.phase, run.unvetted = "DE-0", "abc123", "workshop/de-0", "", ""  # restack skips a step under way or not yet checked
     case.engine.save(run)
     case.tools.tips, case.tools.ancestor, case.tools.conflict = {"workshop/de-0": "new"}, False, True
 

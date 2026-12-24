@@ -317,7 +317,7 @@ class PrText(Edits):
                 self.approved()
                 self.on_github()
                 run = self.now_run()
-                run.pr, run.status, run.phase = self.PR, "done", ""
+                run.pr, run.status, run.phase, run.unvetted = self.PR, "done", "", ""
                 self.tools.unpushed, self.engine.self_review, self.engine.delivered = lambda *_: 1, lambda run: None, lambda run: True
                 if name == "restack":
                     self.engine.store.save(replace(run, key="DE-0", branch="below", pr=""))

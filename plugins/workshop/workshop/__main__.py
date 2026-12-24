@@ -530,7 +530,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 waited(root, lambda: rerequest(engine, cfg, argv[1]))
             case "merge":
                 shas = dict(merge_asks(argv[1:]))
-                return each(root, "merge", list(shas), lambda url: (engine.store.all(), print(merge(engine, cfg, url, shas[url]))))
+                return each(root, "merge", list(shas), lambda url: (engine.store.all(), engine.log_go(url), print(merge(engine, cfg, url, shas[url]))))
             case "reply":
                 waited(root, lambda: print(engine.explain(begin_reply(engine, cfg, argv[1]))))
             case "fix-ci":

@@ -771,6 +771,13 @@ class HooksGuard(Case):
     def test_the_stop_shows_32_characters_of_the_hash(self):
         self.assertRegex(self.parked().reason, r"Short hash: [0-9a-f]{32} for ")
 
+    def test_hooks_you_accept_are_in_the_decision_log(self):
+        run = self.parked()
+        self.engine.person, self.engine.via = True, "board"
+        self.engine.retry(run, accept_hooks=True)
+        logged = [json.loads(line) for line in (self.engine.store.root / "audit.jsonl").read_text().splitlines()]
+        self.assertEqual([e["by"] for e in logged if e["type"] == "hooks_accepted"], ["board"])
+
     def test_hooks_swapped_during_your_retry_give_a_stop_that_says_they_changed(self):
         for before in (HOOKS, "{}"):
             with self.subTest(before=before):

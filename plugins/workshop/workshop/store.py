@@ -65,6 +65,7 @@ class Run:
     baseline: list[str] = field(default_factory=list)
     read_head: str = ""  # the commit a read-only step started on, as a commit of its own leaves the status as it was
     unchecked: str = ""  # the commit an agent started on, until what it committed since is checked for secrets
+    unvetted: str = ""  # the step whose agent started, until the looks for secrets and the diff rules let it go on, so its branch stays put
     hooks_pending: list[str] = field(default_factory=list)  # fingerprints of the untrusted hooks the run last parked on
     hooks_changed: bool = False  # they differ from what an earlier stop had, which each stop says until you accept them or they go
     edit_shown: dict[str, Any] = field(default_factory=dict)  # all that a yes to a diff to a protected file covers, as `_record` in features/protected_edit.py gives it
@@ -72,6 +73,8 @@ class Run:
     edit_told: str = ""  # what became of the last such diff, which each prompt says until the step's agent is done
     edit_write: bool = False  # you said yes to that diff, and the write may have been cut off
     edit_rounds: int = 2  # how often a step's bad diff goes back to its agent, from the rounds of its profile cell
+    rules_from: list[Any] = field(default_factory=list)  # the worktree, the time, the step and the commit as it began, for the diff rules
+    rules_hit: dict[str, bool] = field(default_factory=dict)  # what a diff rule matched, and whether you accepted it
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer park it
     next_prompt: str = ""
     brief_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says
@@ -639,12 +642,25 @@ class Store:
             worktree = ""  # a broken state file is itself what some notes report
         self._log(worktree, repo, key, kind, fields)
 
-    def _log(self, worktree: str, repo: str, key: str, kind: str, fields: dict[str, Any]) -> None:
+    def decided(self, worktree: str, repo: str, key: str, kind: str, /, **fields: Any) -> None:
+        """A yes, no or pass, for the decision log alone. It goes in before the answer acts, and raises where it can't: features/audit.md."""
+        from .features import audit  # here, as it imports this file
+
+        audit.append(self.root, {"at": now(), "type": kind, "repo": repo, "key": key, **self._hidden(worktree, fields)})
+
+    def _hidden(self, worktree: str, fields: dict[str, Any]) -> dict[str, Any]:
         from .features.hide_tokens import clean  # here, as in `scrubbed`
 
-        fields = clean(self.clean(worktree, fields))  # a token of a known shape goes for every run, denial or not
+        return clean(self.clean(worktree, fields))  # a token of a known shape goes for every run, denial or not
+
+    def _log(self, worktree: str, repo: str, key: str, kind: str, fields: dict[str, Any]) -> None:
+        from .features import audit  # here, as it imports this file
+
+        fields = self._hidden(worktree, fields)
         check(kind, fields)  # before the file is opened, so a refused event writes nothing
         line = {"at": now(), "type": kind, "repo": repo, "key": key, **fields}
+        if entry := audit.entry_of(line):
+            audit.append(self.root, entry)
         with (self.root / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps(line) + "\n")
 

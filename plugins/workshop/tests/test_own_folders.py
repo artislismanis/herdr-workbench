@@ -15,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_one_off_settings import reading  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
-from workshop.tools import Tools, agent_settings, launch_profile  # noqa: E402
+from workshop.tools import Tools, agent_settings, launch_profile, own_folder_rules  # noqa: E402
 
 
 @functools.cache
@@ -93,6 +93,15 @@ class Rules(Folders):
         for folder in (self.config, self.state, self.state / "agent-settings", self.state / "lead"):
             self.assert_refused(deny, f"rm -rf {folder}", f"rm -rf {folder}/", f"mv {folder} /tmp/x")
         self.assert_refused(deny, f"cp /tmp/x {self.config}", f"cp /tmp/x {self.config}/", f"sh -c 'echo x >> {events}'")
+
+    def test_nothing_writes_the_decision_log_or_its_record(self):
+        for deny in (self.deny(), own_folder_rules(whole_state=True, lead=True)):
+            for path in (self.state / "audit.jsonl", self.state / "audit.json"):
+                self.assertTrue(refused(deny, "Write", str(path)), path)
+                for spelled in (path, f"~/{path.relative_to(self.home)}", f"$XDG_STATE_HOME/workshop/{path.name}"):
+                    self.assert_refused(deny, f"echo x >> {spelled}", f"echo x | tee -a {spelled}", f"sed -i s/a/b/ {spelled}", f"rm {spelled}", f"mv /tmp/x {spelled}", f"cp /tmp/x {spelled}", f"truncate -s 0 {spelled}")
+                self.assert_allowed(deny, f"cat {path}", f"tail -n 5 {path} > /tmp/x")
+            self.assert_allowed(deny, "workshop audit verify")
 
     def test_no_command_writes_a_workstream_record(self):
         deny = self.deny()

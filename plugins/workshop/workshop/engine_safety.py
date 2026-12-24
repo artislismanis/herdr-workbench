@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .cost import breakdown, total
-from .engine_base import BUDGET_NOTICE, COMMITTED_SECRET, Park, SETTINGS, STOPS, _same_json, hooks_of
+from .engine_base import BUDGET_NOTICE, COMMITTED_SECRET, RULED, Park, SETTINGS, STOPS, _same_json, hooks_of
 from .quarantine import label_for, latest, outcomes, standing, streak
 from .shell import write_private
 from .sources import owner
@@ -103,12 +103,17 @@ class Safety:
         except Shadowed as found:
             raise Park(str(found)) from found  # the bare reason, which the lead and learn read from its start
 
-    def _check_secrets(self, run: Run, step: dict[str, Any]) -> None:
-        """An agent's own commits get past what workshop leaves out of its own, so they're looked at as the step ends."""
+    def _check_secrets(self, run: Run, step: dict[str, Any], told: str = "") -> None:
+        """An agent's own commits get past what workshop leaves out of its own, so they're looked at as the step ends. A look that fails raises, unless you were `told` of that failure and passed the step again."""
         since = run.unchecked
         if not since:
             return
-        found = self.tools.secrets_committed(Path(run.worktree), since, run.base)
+        try:
+            found = self.tools.secrets_committed(Path(run.worktree), since, run.base)
+        except STOPS as failed:
+            if str(failed) != told:
+                raise
+            found = []
         run.unchecked = ""  # told once: a retry or pass goes on
         if found:
             raise Park(
@@ -116,6 +121,21 @@ class Safety:
                 f"such as with git reset --soft {since}, then commit again without the secret. Then retry. A retry or pass without that keeps it. "
                 "If the agent already pushed it, workshop can only report it: rewriting here doesn't take it back, so change the secret."
             )
+
+    def _check_rules(self, run: Run, step: dict[str, Any], passing: bool = False) -> bool:
+        """Whether a rule of the repo now holds the run for your yes. A rule that refuses parks it, as does any new hit where you pass the step."""
+        from .features import diff_rules  # here, as `workshop update` loads no feature file
+
+        if not (hits := diff_rules.find(self, run, step)):
+            if not step.get("read_only") or run.rules_from[2:3] == [step["id"]]:
+                run.rules_from = []
+            if not step.get("read_only") or run.unvetted == step["id"]:
+                run.unvetted = ""
+            return False
+        if passing or diff_rules.outcome(hit.rule for hit in hits) == "refuse":
+            raise Park(f"{step['id']} went against {RULED}:\n{diff_rules.told(hits)}\nUndo it in {run.worktree} or say so in a retry. A pass takes it as it is.")
+        diff_rules.hold(self, run, step, hits)
+        return True
 
     def _untrusted_hooks(self, run: Run) -> dict[str, list[str]]:
         """Hooks in the checkout's shared settings, on disk or committed, that nobody vouches for: each one's fingerprint, and where it is. Hooks run outside the deny list."""
@@ -161,6 +181,7 @@ class Safety:
         except STOPS:
             return  # the guard says why when the step starts
         if accepted := [mark for mark in found if mark in run.hooks_pending]:
+            self._log_answer(run, "hooks_accepted")
             run.hooks_accepted += accepted
             self.store.event(run, "hooks_accepted", hooks=accepted)
         run.hooks_changed = True  # whatever the guard finds after this is news to you, even a swap during this retry
