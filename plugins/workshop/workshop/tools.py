@@ -1179,7 +1179,7 @@ class Tools:
         settings = with_launch(agent_settings(work, servers, base, run_folder=RunFolder(folder)), launch)
         settings["permissions"]["deny"] += [f"Edit(/{flag})", *(f"{tool}(/{path}/**)" for tool in ("Read", "Edit") for path in closed)]
         write_private(flag, json.dumps(with_guard(with_session_hook(with_token(settings, self.env_for(True)), True), flag)))
-        argv = ["timeout", str(math.ceil(limit)), "claude", "-p", "--model", model, *(["--effort", effort] if effort else []), "--permission-mode", permission_mode(), "--output-format", "json", "--no-session-persistence", "--settings", str(flag), "--add-dir", str(folder / "in"), *launch.args]
+        argv = ["timeout", "--foreground", str(math.ceil(limit)), "claude", "-p", "--model", model, *(["--effort", effort] if effort else []), "--permission-mode", permission_mode(), "--output-format", "json", "--no-session-persistence", "--settings", str(flag), "--add-dir", str(folder / "in"), *launch.args]
         command = f"{shlex.join(argv)} < {shlex.quote(str(folder / 'prompt.md'))} > {shlex.quote(str(folder / 'answer.json'))}"
         return self.start_command(command, work, folder / "log", folder / "exit", env=self.env_for(True))
 

@@ -26,7 +26,7 @@ It gets no report of another reviewer. Deny rules keep it from reading the folde
 
 It judges by the method of `ai-review`. That can be your own or one in the repo. It has the deny rules of that step. It also has the block on hidden tests and the token for read-only agents.
 
-It takes no run slot. The run never waits for it. It stops at the time limit of `ai-review`.
+It takes no run slot. The run never waits for it. It stops at the time limit of `ai-review`. Workshop then stops whatever its `claude` left running.
 
 A usage limit can hold `ai-review` back. That holds the panel back too, as they start together. A started reviewer that hits a limit fails.
 

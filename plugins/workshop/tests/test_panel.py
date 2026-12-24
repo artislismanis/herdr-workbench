@@ -3,6 +3,7 @@
 import isolation  # noqa: F401
 import json
 import os
+import select
 import subprocess
 import sys
 import tempfile
@@ -225,6 +226,7 @@ class Failing(Panel):
         (self.tools.reviewers[0]["folder"] / "exit").write_text("124\n", encoding="utf-8")
         self.tick()
         self.assertEqual(self.failures(), ["panel: reviewer-2 passed its time limit"])
+        self.assertEqual(self.tools.stopped, [5001])  # what its claude started
 
     def test_a_reviewer_that_was_killed_is_a_failure(self):
         self.first_done()
@@ -313,6 +315,28 @@ class Real(unittest.TestCase):
         deny = json.loads((folder / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
         self.assertIn(f"Read(/{closed}/**)", deny)
         self.assertIn(f"Edit(/{folder}/settings.json)", deny)
+
+    def test_a_stop_reaches_claude_and_what_it_started(self):
+        bin_, folder, alive = self.root / "bin", self.root / "folder", self.root / "alive"
+        bin_.mkdir()
+        (folder / "checkout").mkdir(parents=True)
+        (folder / "prompt.md").write_text("read this", encoding="utf-8")
+        os.mkfifo(alive)
+        # The pipe ends only once claude and its child are both gone.
+        (bin_ / "claude").write_text("#!/bin/sh\nexec 3> ../../alive\ntail -f /dev/null &\necho $$ $! >&3\nwait\n", encoding="utf-8")
+        (bin_ / "claude").chmod(0o755)
+        read = os.open(alive, os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, read)
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_}:{os.environ['PATH']}"}):
+            pid = Tools().start_reviewer(folder, folder / "checkout", "sonnet", "", "main", [], Launch([], {"env": {}}), 60, [])
+        self.assertTrue(select.select([read], [], [], 30)[0])
+        started = [int(one) for one in os.read(read, 100).split()]
+        Tools().stop_command(pid, 1)
+        gone = bool(select.select([read], [], [], 10)[0])
+        if not gone:
+            for one in started:
+                os.kill(one, 9)
+        self.assertTrue(gone)
 
 
 if __name__ == "__main__":

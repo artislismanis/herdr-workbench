@@ -144,6 +144,8 @@ def _collect(engine: Engine, run: Run) -> None:
         late = _read(folder / "exit").strip() == "124" or not ended and engine.clock() - panel["started"] >= panel["limit"]  # 124 is what `timeout` leaves
         if not (ended or late) and engine.tools.running(one["pid"]):
             continue
+        if late and ended:
+            engine.tools.stop_command(one["pid"])
         _stop(engine, run, name)
         del panel["waiting"][name]
         if late:
