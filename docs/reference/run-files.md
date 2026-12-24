@@ -36,6 +36,8 @@ On a high-risk ticket, `panel.json` lists what the [reviewer panel](../../plugin
 
 A step can set `output`, the file it writes, and `publish`: `pr` makes it the PR description and `ticket` posts it as a ticket comment.
 
+An analysis run can hold `page/`, with an `index.html` and its files. It is the [page the Lead publishes](../../plugins/workshop/workshop/features/published.md) as an artifact. A restart sets it aside as `page-<n>/`. `places.md` holds the places you confirmed. `links.json` holds the link each one has.
+
 `protected-edit.md` is a [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md) that waits for you. An applied one stays as `protected-edit-<n>.md`, and the last one not applied is `refused-edit.md`.
 
 ## Test copies

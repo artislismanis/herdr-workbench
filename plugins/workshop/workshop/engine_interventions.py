@@ -11,6 +11,7 @@ from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLIN
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
+from .publishers import PAGE, for_lead, forget_lead_links, name_of
 from .review import proposed_places, verdicts
 from .shell import Unanswered, limited_by
 from .store import Run, run_fields
@@ -147,6 +148,8 @@ class Interventions:
             self._keep_earlier(report)
             for suffix in (".exit", ".preflight"):
                 report.with_suffix(suffix).unlink(missing_ok=True)
+        self._keep_earlier(files / PAGE)
+        forget_lead_links(files, self.publishers)
         hidden.set_aside(files / hidden.FOLDER)
 
     def _end_attempt(self, run: Run) -> None:
@@ -465,9 +468,12 @@ class Interventions:
             text = (self.store.files(run) / "report.md").read_text(encoding="utf-8") if (self.store.files(run) / "report.md").exists() else ""
             chosen = [line.strip() for line in places.replace(";", "\n").splitlines() if line.strip()] if places.strip() else proposed_places(text)
             chosen = [] if [place.lower() for place in chosen] == ["none"] else chosen
-            if unknown := [place for place in chosen if place.partition(":")[0].strip() not in self.publishers]:
+            if unknown := [place for place in chosen if name_of(place) not in self.publishers]:
                 named = ", ".join(self.publishers) or "none"
                 raise KeyError(f"No publisher is set up for {'; '.join(unknown)}. The publishers are: {named}. Answer `{PLACES_ANSWER}` with places that start with one, or `{PLACES_ANSWER} none` for the ticket alone")
+            page = self.store.files(run) / PAGE / "index.html"
+            if (theirs := for_lead(chosen, self.publishers)) and not page.is_file():
+                raise KeyError(f"{'; '.join(theirs)} needs a page to publish, and {page} is missing. Send the report back with a note that asks for the page, or answer `{PLACES_ANSWER}` with other places")
             (self.store.files(run) / PLACES).write_text("".join(f"{place}\n" for place in chosen), encoding="utf-8")
             self.store.event(run, "placed", places=chosen, changed=bool(places.strip()))
         if "section" in step:
@@ -604,6 +610,7 @@ class Interventions:
     def _set_aside(self, run: Run, at: int, *more: Path, keep: bool = True) -> None:
         """Renames what the steps from `at` on wrote, earlier rounds too, to `stale-<n>.<name>`, which no prompt's or engine's glob matches."""
         folder = self.store.files(run)
+        forget_lead_links(folder, self.publishers)
         nth = 1 + max((int(found[1]) for path in folder.glob("stale-*") if (found := re.match(r"stale-(\d+)\.", path.name))), default=0)
         steps = run.pipeline["steps"]
         names = [*more, *(folder / name for name in SELF_REVIEW_FILES)]
@@ -612,6 +619,8 @@ class Interventions:
         for step in steps[at + keeps:]:
             report = self._report(run, step)
             names += [report, *(folder / name for name in SIDE_FILES.get(step["id"], ()))]
+            if step["id"] == "write-up":
+                names.append(folder / PAGE)
             if step["kind"] == "command":
                 names += [report.with_suffix(".exit"), report.with_suffix(".preflight")]
             if step.get("prompt") == "ai-review.md":
@@ -785,6 +794,8 @@ class Interventions:
             return [(step.get("go", "Accept it"), "approve", ""), *data], change, "reject"
         if run.status == "waiting" and step.get("kind") == "ci":
             return [("Push it", "approve", "")], "Say what to change", "reject"
+        if run.status == "waiting" and run.analysing and not step:
+            return [], "The publisher and its link, such as `artifact https://claude.ai/...`", "published"
         if run.status == "waiting" and run.edit_digest:
             return [], "A note for the agent, which turns the diff down", "retry"
         if run.status == "waiting":

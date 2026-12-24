@@ -120,7 +120,10 @@ def text(run: Run, folder: Path) -> str:
         lines.append(f"{at + 1}. `{one['id']}`" + (" <- the run is here" if one is step else " (this run stops before it)" if at >= _end(run) else ""))
     lines.append("")
     if step is None:
-        lines.append("Now: finished. No step is left to run.")
+        if run.status in ("parked", "waiting"):
+            lines += [f"Now: no step is left to run, but the run is {state(run)}.", f"Why: {reason}"]
+        else:
+            lines.append("Now: finished. No step is left to run.")
     else:
         lines.append(f"Now: `{step['id']}`, {state(run)}.")
         if reason and run.status in ("parked", "waiting"):
