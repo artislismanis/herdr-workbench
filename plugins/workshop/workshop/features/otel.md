@@ -22,7 +22,7 @@ To send a new field, add `mark=ID`, `mark=NAME` or `mark=NUMBER` to its `Field`.
 
 Claude Code tags its telemetry with `repo`, `ticket` and `step`. It also tags `round`, `model` and `session_id`. A field with one of these names must mean the same.
 
-If it doesn't, set `sent_as`. The `round` of a `finding` goes out as `step_round`. A `ticket` naming another ticket goes out as `other_ticket`. The `outcome` of a run goes out as `run_outcome`, as a `finding` has an `outcome` too.
+If it doesn't, set `sent_as`. The `round` of a `finding` goes out as `step_round`. A `ticket` naming another ticket goes out as `other_ticket`. Two events can clash as well. A `finding` has its own `outcome`. The one of a run goes out as `run_outcome`.
 
 ## Streams, timestamps and where a send got to
 

@@ -62,14 +62,14 @@ A new field with a default needs no raise. An older workshop ignores the field, 
 
 | `outcome` | The run ended when |
 |---|---|
-| `merged` | Its PR merged, and that branch is no environment. A fix, review or reply takes this once its PR merges |
+| `merged` | Its PR merged to a branch that is no environment. A fix takes this too. A review or reply does where it sent nothing |
 | `released` | Its PR merged and reached prod |
-| `dropped` | Someone dropped it, or its PR closed without a merge |
-| `reviewed` | Its review or replies went out. An independent review and a second check end with their verdict |
+| `dropped` | You or workshop dropped it before a merge, or its PR closed without one |
+| `reviewed` | Its review or replies went out. A second check ends with its verdict. An independent review ends when it asks for changes, or once you settle its merge offer |
 | `swept` | A sweep ended |
 | `analysed` | A report went on the ticket, or a talk about the ticket ended |
 
-The first outcome stands. A posted review stays `reviewed` once its PR merges. Workshop clears the outcome of a run it starts again.
+The first outcome stands. A posted review stays `reviewed` once its PR merges. Workshop clears it only where a PR merged with a fault its independent review found. That review then waits for you.
 
 These have not ended, so the field is empty:
 
@@ -78,8 +78,9 @@ These have not ended, so the field is empty:
 - A fix whose checks passed, while its PR is open
 - A review or reply with nothing sent, until its PR closes or merges
 - An independent review that waits for you
+- A run whose checks you dropped after the merge, until workshop next follows its PR
 
-`Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. A file with no `outcome` gets one from its older fields as it loads. The event that ends a run holds the same `outcome`.
+`Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. An ended run with no `outcome` in its file gets one from its older fields as it loads. The event that ends a run holds the same `outcome`. A review you posted before its run finished has no such event.
 
 ## Test copies
 
