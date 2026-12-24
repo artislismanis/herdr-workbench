@@ -4,6 +4,7 @@ import isolation  # noqa: F401
 import json
 import os
 import random
+import re
 import subprocess
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ from workshop.features import diff_rules
 from workshop.lead import PERSON
 from workshop.shell import Limited, ToolError
 from workshop.sources import Comment
+from workshop.spacing import forms
 from workshop.tools import Tools
 from workshop.transcripts import ran, transcripts
 
@@ -195,19 +197,19 @@ class Rules(Case):
         self.tools.ran = dict(enumerate(whole))
         self.assert_goes_on(self.finish(run))
 
-    def test_a_command_inside_a_sum_or_after_one_is_held_to_the_rules(self):
-        push = "git push origin +x"
-        hidden = (f"echo $(( $({push}; echo 1) + 1 ))", f"(( $({push}; echo 1) ))", f'echo "$(( $({push}; echo 1) ))"', f"echo $((`{push}`))", f"echo $(( 1 #$({push})\n))", f'echo "((" ; {push}; echo "))"', f"cat <<EOF\r\nhi\r\nEOF\r\n{push}\nEOF", f"echo $(( ((1+2)) << 2 ))\n{push}\n2")
-        for command in hidden:
+    def test_a_sum_is_read_only_where_it_holds_nothing_but_names_digits_and_signs(self):
+        run = self.building(PUSH)
+        plain = ("echo $(( (1 + 2) << 2 ))\nls", '(( i > 0 )) && echo "$((i))"', "echo $((((((1))))))", "for ((i = 0; i < n; i++)); do ls; done", "echo $[ x[1] << 2 ] ${x:1<<2} ${s[0]} ${s[@]:0:2}", "s[1]=2", "cat <<EOF\r\nit's\r\nEOF\r\nls")
+        self.tools.ran = dict(enumerate(plain))
+        self.assert_goes_on(self.finish(run))
+        for command in ("echo $(( $(date +%s) - 5 ))", "echo $((`ls`))", 'echo "$(( 1 + \"1\" ))"', "(( 16#ff ))", "echo $[ $(ls) ]", "s['a']=1", 'echo "${s["a"]}"', "echo ${x:$(ls)}"):
             with self.subTest(command):
                 self.setUp()
                 run = self.building(PUSH)
                 self.tools.ran = {"a": command}
-                self.assertEqual(self.finish(run).status, "parked")
-        self.setUp()
-        run = self.building(PUSH)
-        self.tools.ran = dict(enumerate(("echo $(( $(date +%s) - 5 ))", "echo $(( (1 + 2) << 2 ))\nls", '(( i > 0 )) && echo "$((i))"', "cat <<EOF\r\nit's\r\nEOF\r\nls")))
-        self.assert_goes_on(self.finish(run))
+                run = self.finish(run)
+                self.assertEqual(run.status, "parked")
+                self.assertIn("a command workshop can't take apart", run.reason)
 
     def test_a_log_that_fails_partway_leaves_every_hit_to_be_told(self):
         run = self.building(PUSH, rule("refuse"))
@@ -280,6 +282,43 @@ class Rules(Case):
         path.write_text(json.dumps({k: v for k, v in json.loads(path.read_text()).items() if not k.startswith("rules_")}))
         self.tools.touched_files = [SQL]
         self.assert_goes_on(self.finish(self.engine.store.load("repo", run.key)))
+
+
+class Shapes(unittest.TestCase):
+    """Bash runs the push in each command here that has one."""
+
+    push = "git push origin +x"
+
+    def test_a_command_is_found_wherever_one_can_start(self):
+        P = self.push
+        for command in (
+            f"case a in (a) {P};; esac", f"case a in a|b) {P};; esac", f"function f {{ {P}; }}; f", f"function f() {{ {P}; }}; f", f"a.b() {{ {P}; }}; a.b", f"f ( ) {{ {P}; }}; f", f"coproc {P}", f"coproc X {{ {P}; }}",
+            f"for x do {P}; done", f"for ((i=0;i<1;i++)) do {P}; done", f"if (true) then {P}; fi", f"if [[ a ]] then {P}; fi", f"if {{ ls; }} then {P}; fi", f"if if ls; then ls; fi then {P}; fi",
+            f"x=\\' {P}", f"x=\\  {P}", f"x=$'\\'' {P}", f"x=$(echo a) {P}", f'x="$(echo "a b")" {P}', f'x="${{y:-"a b"}}" {P}', f"x=$[ 1 + 1 ] {P}", f"x=(1 2) {P}", f"s[1]=2 {P}", f"echo $[ 1 << 2 ]\n{P}\n2",
+        ):
+            with self.subTest(command):
+                self.assertIn(P, forms(command))
+
+    def test_a_shape_bash_can_read_in_another_way_is_refused(self):
+        P = self.push
+        for command in (
+            f"x=$(case a in a) {P};; esac)", f"(case a in a) {P};; esac)", f"cat <(case a in a) {P};; esac)", f'echo "$(case a in a) {P};; esac)"', f"((echo '('; {P}; echo ')' '))' \\'); ls)", f"echo \"$(( '$({P})' ))\"",
+            f"cat <<'a\\b'\nx\na\\b\n{P}\nab", f"cat <<$'E'\nx\nE\n{P}\n$E", f"cat <<A \"$(echo\n{P}\n)\"\nA\ncase a in a) ls;; esac # \"", f"x=$(cat <<EOF\nhi\nEOF)\n{P}\nEOF\n)", f"cat <\\\n<EOF\nhi\nEOF\n{P}",
+            f"a=(['$({P})']=3)", f"s[ 1 #$({P})\n]=3", f"a=( [ 1<<2 ]=3\n[4]=$({P})\n2\n)", f"s[1<<2 ]=3\n{P}\n2", f"echo s[a\n{P}\n]", f"echo \"${{s['$({P})']}}\"", f"echo $[ '$({P})' ]", f"echo \"$[ '$({P})' ]\"",
+            f"echo ${{x: 1 #$({P})\n}}", f"echo ${{ {P}; }}", f'echo "${{ {P}; }}"', f"echo ${{x:-a #$({P})\n}}", f"echo ${{x:-a <<b }}\n{P}\nb", f"echo \"${{x#'\"'}}\"; {P}; echo \"'}}\"; echo '}}\"' \\'", f'echo "$\\\n({P})"',
+            f"echo \\ #$({P})", f"echo $(ls)#$({P})", f"echo a\r#$({P})", f"echo $$'a\\'; {P}; echo 'b'\\'", f"echo @(a #$({P})\n)", f"[[ a =~ (a #$({P})\n) ]]", f"echo `ls # x`; {P}; echo `ls`", f"echo `echo \\`{P}\\``", f"echo `echo '`; {P}; echo `'`",
+        ):
+            with self.subTest(command), self.assertRaises(ValueError):
+                forms(command)
+
+    def test_no_script_of_the_repo_is_refused(self):
+        root = Path(__file__).resolve().parents[3]
+        scripts = [root / "install.sh", *root.glob("bin/*"), *root.glob(".github/*.sh"), *root.glob("lib/*.sh"), *root.glob("tests/*.bats"), *root.glob("plugins/workshop/evals/*.sh")]
+        texts = {path.name: text for path in scripts if path.is_file() and (text := path.read_text()) and (path.suffix in (".sh", ".bats") or re.match("#!.*sh\\b", text))}
+        self.assertLessEqual({"install.sh", "ci-part.sh", "common.sh", "run.sh", "wt-open"}, set(texts))
+        for name, text in texts.items():
+            with self.subTest(name):
+                forms(text)
 
 
 class Strictness(unittest.TestCase):

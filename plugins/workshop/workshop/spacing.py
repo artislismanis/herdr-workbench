@@ -5,67 +5,118 @@ import re
 import sys
 from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
+from typing import NamedTuple
 
-_VALUE = r"""(?:'[^']*'|"[^"]*"|[^\s'"])*"""
-_SUM = r"\(\((?P<sum>(?:[^()]|\([^()]*\))*)\)\)"  # its << starts no heredoc
-PLAIN = re.compile(rf"""
-    \\. | \$?{_SUM} | '[^']*' | \$'(?:\\.|[^'\\])*' | <<< | [<>]+[&|] | &>+
-    | (?P<comment>(?<![^\s;&|()])\#[^\n]*)
-    | <<(?P<tabs>-?)[ \t]*(?P<heredoc>(?:\\.|'[^'\n]*'|"[^"\n]*"|[^ \t\n;&|<>()'"\\])+)
-    | (?P<open>[$<>]?\(|\$\{{) | (?P<mark>["`)}}]) | (?P<end>\n|[;&|]+) | (?P<stray>')
-""", re.VERBOSE | re.DOTALL)
-QUOTED = re.compile(rf"""\\. | \${_SUM} | (?P<open>\$[({{]) | (?P<mark>["`)}}])""", re.VERBOSE | re.DOTALL)
+_BRACKETS = r"\([^()]*+\)"
+for _ in range(3):  # brackets and quotes inside each other
+    _QUOTES = rf"""\\.|'[^']*'|\$'(?:\\.|[^'\\])*'|\$\[[^]]*\]|"(?:\\.|\$(?:{_BRACKETS})|[^"\\])*+"|`[^`]*`"""
+    _BRACKETS = rf"""\((?:{_QUOTES}|{_BRACKETS}|[^()'"\\`])*+\)|\{{(?:{_QUOTES}|{_BRACKETS}|[^{{}}'"\\`])*+\}}"""
+_VALUE = rf"""(?:{_QUOTES}|{_BRACKETS}|[^\s'"\\`])*+"""  # of a variable
+_SUM = r"\(\((?:[^()]|\([^()]*\))*\)\)"  # its << starts no heredoc
+_SIGN = r"[\w\s+\-*/%=!?:,;^~&|]|[<>](?!\()|\$\w"
+_SIGNS = rf"(?:{_SIGN})*+"
+for _ in range(4):  # brackets inside each other
+    _SIGNS = rf"(?:{_SIGN}|\({_SIGNS}\)|\[{_SIGNS}\])*+"
+_INDEX = r"\[(?:[\w \t+\-*/%=!?:,^~@.]|\$\w)*+\]"
+_PART = rf"\$\{{[\#!]?(?:\w+|[@*])(?:{_INDEX})?:(?![-=?+])"  # of a string or a list, as in ${{x:0:2}}
+_ODD_BRACE = rf"\$\{{(?:[\s|]|[\#!]?\w+(?!{_INDEX})\[)|{_PART}"
+
+
+def _grammar(plain: str = "", quoted: str = "") -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """What to look for in plain text and in double quotes."""
+    return re.compile(rf"""
+        {plain} \\. | \$?{_SUM} | '[^']*' | \$'(?:\\.|[^'\\])*' | <<< | [<>]+[&|] | &>+
+        | (?P<comment>(?<![^\s;&|()])\#[^\n]*)
+        | <<(?P<tabs>-?)[ \t]*(?P<heredoc>(?:\\.|'[^'\n]*'|"[^"\n]*"|[^ \t\n;&|<>()'"\\])+)
+        | (?P<open>[$<>]?\(|\$\{{) | (?P<mark>["`)}}]) | (?P<end>\n|[;&|]+) | (?P<stray>') | \]\](?=\s)
+    """, re.VERBOSE | re.DOTALL), re.compile(rf"""{quoted} \\. | \${_SUM} | (?P<open>\$[({{]) | (?P<mark>["`)}}])""", re.VERBOSE | re.DOTALL)
+
+
+LOOSE = _grammar()
+# A sum or an index is known by all it holds. What Bash can read in another way than this file is odd.
+STRICT = _grammar(
+    rf"""\$?\(\({_SIGNS}\)\) | \$\[{_SIGNS}\] | {_PART}{_SIGNS}\}} | (?:(?<=\w)|(?=\[\S)){_INDEX}
+    | (?P<odd>\$?\(\( | \$\[ | {_ODD_BRACE} | (?<=\w)\[ | \[(?![\s\[]) | \[\s[^\[\]\n]*\]\+?= | [?*+@!]\([^()]*[\#<]
+        | (?<=\))\# | (?<=\\[\s;&|()])\# | [^\S \t\n]\# | \$\$(?=') | (?<=\S)\\\n(?=\S))
+    | (?P<case>(?<![^\s;&|(])case(?=\s)) | """,
+    rf"""\$\(\({_SIGNS}\)\) | \$\[{_SIGNS}\] | {_PART}{_SIGNS}\}} | (?P<odd>\$\(\( | \$\[ | {_ODD_BRACE} | \$\\\n) | (?P<stray>') | """,
+)
+WORD = re.compile(r"""(?:'[\w-]+'|"[\w-]+"|\\?[\w-]+)\r?""")  # the end word of a heredoc
+TICKS = re.compile(r"""`[^`\\'"\#<]*`""")
 DEEPEST = 50  # brackets and quotes inside each other, as each level is read again whole
 CLOSERS = {"(": ")", "{": "}", '"': '"', "`": "`"}
 # What Claude Code looks past to the command it runs.
-BEFORE = re.compile(rf"(?:(?:!|(?:[\w-]+ ?\(\) ?)?\{{|if|then|elif|else|while|until|do|\w+\+?={_VALUE}|(?:sudo|env|command|builtin|exec|nohup|time|nice|timeout|xargs|setsid|stdbuf)(?: -\S+| \d\S*)*) )+")
+BEFORE = re.compile(rf"(?:(?:!|(?:function|coproc) [^\s()]+(?: ?\( ?\))?(?= ?\{{)|(?:[\w-]+ ?\(\) ?)?\{{|\}}|if|then|elif|else|fi|while|until|(?:for|select) \w+(?= do )|do|done|esac|\w+(?:\[[^\]]*\])?\+?={_VALUE}|(?:coproc|sudo|env|command|builtin|exec|nohup|time|nice|timeout|xargs|setsid|stdbuf)(?: -\S+| \d\S*)*) )+")
 
 
 def fold(command: str) -> str:
     """The command with its joined lines as one, and one space for each run of spaces and tabs."""
     joined = re.sub(r"\\(.)", lambda found: "" if found[1] == "\n" else found[0], command, flags=re.DOTALL)
-    return re.sub(r"[ \t]+", " ", joined)
+    return re.sub(r"(\\.)|[ \t]+", lambda found: found[1] or " ", joined)  # a space after a \ is part of a word
 
 
-def commands(text: str, closed: bool = False, quoted: bool = False) -> Iterator[str]:
-    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out. With `closed`, it raises where a quote, bracket or heredoc never ends, and takes the commands inside a sum too. `quoted` is for text that Bash reads as if in double quotes."""
+def _in_match(text: str, at: int) -> bool:
+    """Whether this place is in the pattern of a `=~`, where a # starts no comment."""
+    line = text.rfind("\n", 0, at) + 1
+    return text.rfind("=~", line, at) > text.rfind("]]", line, at)
+
+
+class Frame(NamedTuple):
+    opener: str = ""
+    starts: tuple[int, ...] = (0,)  # where its command can start: one more after a bracket, as in `f() {` or a pattern of `case`
+    quoted: bool = False
+
+
+def commands(text: str, closed: bool = False) -> Iterator[str]:
+    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out. With `closed`, it raises where a quote, bracket or heredoc never ends, and where Bash can read the text in another way: diff_rules.md, "What it can't do"."""
     kept, size, at = [], 0, 0
-    spans, bodies = [], []
-    frames = [("", 0, quoted)]  # what closes it, where its command starts, and whether it is quoted
-    while found := (QUOTED if frames[-1][2] else PLAIN).search(text, at):
+    spans, bodies, frames = [], [], [Frame()]
+    while found := (STRICT if closed else LOOSE)[frames[-1].quoted].search(text, at):
         said, kind = found[0], found.lastgroup
-        closer, start, quoted = frames[-1]
+        opener, starts, quoted = frames[-1]
+        closer = CLOSERS.get(opener[-1:], "")
         kept.append(text[at:found.start() if kind == "comment" else found.end()])
         before, size, at = size + found.start() - at, size + len(kept[-1]), found.end()
-        if kind == "stray" and closed:
+        if closed and kind == "stray" and not quoted:
             raise ValueError("a quote in it never closes")
-        if kind == "sum" and closed:
-            yield from commands(found["sum"], closed=True, quoted=True)
-        elif kind == "heredoc":
-            if closed and any(one[0] == two[0] == ")" and two[1] - one[1] == 1 for one, two in zip(frames, frames[1:])):
-                raise ValueError("a sum in it has too many brackets to tell a shift from a heredoc")
-            bodies.append((found["tabs"], re.sub(r"""['"\\]""", "", found["heredoc"])))
+        odd = (
+            kind == "odd" or kind == "case" and closer == ")" or said == "`" != closer and not TICKS.match(text, found.start())
+            or opener == "${" and kind in ("stray", "comment") or kind == "comment" and _in_match(text, found.start())
+        )
+        if closed and odd:
+            raise ValueError("Bash can read a part of it in another way")
+        if kind == "heredoc":
+            if closed and not WORD.fullmatch(found["heredoc"]):
+                raise ValueError("the end word of a heredoc in it is no plain word")
+            bodies.append((found["tabs"], re.sub(r"""['"\\]""", "", found["heredoc"]), len(frames)))
         elif kind == "open" or kind == "mark" and said in '"`' and said != closer:
             if len(frames) > DEEPEST:
                 raise ValueError(f"it has over {DEEPEST} brackets or quotes inside each other")
-            frames.append((CLOSERS[said[-1]], size, said == '"' or quoted and said == "${"))
+            frames.append(Frame(said, (size,), said == '"' or quoted and said == "${"))
         elif kind == "mark" and said == closer:
             frames.pop()
             if said in ")`":
-                spans.append((start, before))
+                spans += [(start, before) for start in starts]
+            if opener == "(":
+                frames[-1] = frames[-1]._replace(starts=(frames[-1].starts[0], size))
+        elif said.startswith("((") or said == "]]":
+            frames[-1] = Frame(opener, (starts[0], size), quoted)
         elif (kind == "end" or said == ")") and closer in ("", ")", "`"):  # a lone bracket closes a pattern of `case`
-            spans.append((start, before))
-            frames[-1] = (closer, size, quoted)
+            spans += [(start, before) for start in starts]
+            frames[-1] = Frame(opener, (size,), quoted)
             while said == "\n" and bodies:
-                tabs, word = bodies.pop(0)
-                last = re.compile(rf"^{chr(9) + '*' if tabs else ''}{re.escape(word)}$", re.MULTILINE).search(text, at)
+                tabs, word, depth = bodies.pop(0)
+                first = rf"^{chr(9) + '*' if tabs else ''}{re.escape(word)}"
+                last = re.compile(f"{first}$", re.MULTILINE).search(text, at)
                 if closed and not last:
                     raise ValueError("a heredoc in it never ends")
+                if closed and (depth != len(frames) or re.compile(first, re.MULTILINE).search(text, at).start() != last.start()):
+                    raise ValueError("a heredoc in it can end in two places")
                 at = last.end() if last else len(text)
     if closed and len(frames) > 1:
         raise ValueError("a quote or bracket in it never closes")
     whole = "".join([*kept, text[at:]])
-    for start, end in [*spans, *((start, len(whole)) for _, start, _ in frames)]:
+    for start, end in [*spans, *((start, len(whole)) for frame in frames for start in frame.starts)]:
         yield whole[start:end]
 
 

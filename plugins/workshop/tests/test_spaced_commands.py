@@ -141,6 +141,7 @@ class Rules(unittest.TestCase):
             "cd /w && git push --force", "true | git push --force", "true & git push --force", "true\ngit push --force", "# it's\ngit push --force", "FOO='a b' git push --force", "sudo env A=1 git push --force",
             "(git push --force)", 'echo "$(git push --force)"', "echo `git push --force`", "if true; then git push --force; fi", "case x in x) git push --force;; esac", "f() { git push --force; }",
             "cat <<'EOF'\nit's\nEOF\ngit push --force", "echo $((1<<2))\ngit push --force",
+            "case x in (x) git push --force;; esac", "function f { git push --force; }", "A=$(echo 'a b') git push --force", "A=\\' git push --force",
         )
 
     def test_what_the_rules_allow_still_runs(self):
