@@ -32,7 +32,7 @@ from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .spacing import glob as _glob
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
-from .store import run_from, stamp
+from .store import UnknownFormat, run_from, stamp
 
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
@@ -561,8 +561,8 @@ def _checks_over(state: Path) -> set[str]:
     """The run folders, by name, of the checks and reviews that have ended and whose PR has merged or closed. Read from the run records alone, and one that can't be read frees no folder."""
     runs = {}
     for path in state.glob("runs/*.json"):
-        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
-            runs[path.stem] = run_from(path.read_text(encoding="utf-8"))
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, UnknownFormat):
+            runs[path.stem] = run_from(path.read_text(encoding="utf-8"), path)
     over = {name: run for name, run in runs.items() if run.merged_by or run.landed in ("merged", "closed")}
     prs_over = {run.pr for run in over.values() if run.pr}
     # `landed` is `reviewed` as a check ends, with its PR still open, so the run it read says what became of that.

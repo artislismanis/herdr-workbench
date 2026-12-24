@@ -1,5 +1,6 @@
 """Everything a run knows lives in one JSON file, so any process can pick it up."""
 
+import contextlib
 import json
 import os
 import sys
@@ -12,7 +13,9 @@ from typing import Any, Callable, Iterator
 from .events import check
 from .pipeline import moves_branch, read_together
 from .review import read_agent_file
+from .shell import ToolError
 
+FORMAT = 1  # when to raise it: docs/reference/run-files.md
 ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 SIZING = "sizes.json"  # the size suggested for each ticket you asked to prepare, until it's used
@@ -393,10 +396,21 @@ def run_fields(run: Run) -> dict[str, Any]:
     return {f: getattr(run, f) for f in RUN_FIELDS[:-1]} | {"step": run.current["id"] if run.current else "", "your_turn": run.your_turn, "waits_on": run.waits_on if run.on_hold else "", "held_since": run.held_since if run.on_hold else 0.0}
 
 
-def run_from(text: str) -> Run:
+class UnknownFormat(ToolError):
+    """A run file whose format number isn't one this version knows."""
+
+
+def check_format(saved: Any, path: Path) -> None:
+    found = saved.get("format", 1) if isinstance(saved, dict) else 1
+    if type(found) is not int or not 1 <= found <= FORMAT:
+        raise UnknownFormat(f"{path} has run format {found!r}, which this workshop doesn't know. Run `workshop update`.")
+
+
+def run_from(text: str, path: Path) -> Run:
     """Run files outlive the code that wrote them, so a field that's gone is ignored rather than a board that won't open."""
-    known = {f.name for f in fields(Run)}
-    return Run(**{name: value for name, value in json.loads(text).items() if name in known})
+    saved, known = json.loads(text), {f.name for f in fields(Run)}
+    check_format(saved, path)
+    return Run(**{name: value for name, value in saved.items() if name in known})
 
 
 def utc(at: float | None = None) -> str:
@@ -504,8 +518,11 @@ class Store:
         return self.path(repo, key).exists()
 
     def save(self, run: Run) -> None:
-        run.folder = str(self.path(run.repo, run.key).with_suffix(""))
-        write_json(self.path(run.repo, run.key), asdict(run))
+        path = self.path(run.repo, run.key)
+        with contextlib.suppress(FileNotFoundError, ValueError):  # a file that isn't JSON is replaced
+            check_format(json.loads(path.read_text(encoding="utf-8")), path)
+        run.folder = str(path.with_suffix(""))
+        write_json(path, {"format": FORMAT} | asdict(run))
         if (run.landed or run.merged_by) and (known := self.read(LABELS)).pop(f"{run.repo}/{run.key}", None):
             self.write(LABELS, known)
 
@@ -523,8 +540,16 @@ class Store:
     def all(self) -> list[Run]:
         return [self._run(p) for p in sorted((self.root / "runs").glob("*.json"))]
 
+    def readable(self) -> list[Run]:
+        """As `all`, but a run in a format this version doesn't know is left out. Only for `workshop update`, which is the way out."""
+        found = []
+        for path in sorted((self.root / "runs").glob("*.json")):
+            with contextlib.suppress(UnknownFormat):
+                found.append(self._run(path))
+        return found
+
     def _run(self, path: Path) -> Run:
-        run = run_from(path.read_text(encoding="utf-8"))
+        run = run_from(path.read_text(encoding="utf-8"), path)
         run.folder = str(path.with_suffix(""))
         return run
 
@@ -559,7 +584,7 @@ class Store:
         try:
             run = self.load(repo, key) if self.exists(repo, key) else None
             worktree = run.worktree or run.tidied_from if run else ""
-        except (OSError, ValueError, TypeError, KeyError):
+        except (OSError, ValueError, TypeError, KeyError, UnknownFormat):
             worktree = ""  # a broken state file is itself what some notes report
         self._log(worktree, repo, key, kind, fields)
 

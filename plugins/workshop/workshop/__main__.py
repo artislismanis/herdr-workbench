@@ -99,7 +99,7 @@ from .review import needs_you
 from .schedule import schedule
 from .shell import ToolError, run, run_json
 from .sources import CLAIMS, CiSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, failures, make_source, together
-from .store import SIZING, Run, Store, read_state, run_fields
+from .store import SIZING, Run, Store, UnknownFormat, read_state, run_fields
 from .system import Meter, agents_open
 from .throttle import Throttle, hours_of, usage_path
 from .tick import APPROVALS_AFTER, WATCH_CALLS, Batch, Look, advance_all, advance_talks, ask_lead, check_approvals, check_chat, check_outcomes, check_tickets, consult_lead, end_watches, hear_comments, hold_thread, look_after, look_again, look_outcomes, name_check, rerequest, restack_all, start_ready, start_sweeps, tick, timed_tick, warm_tickets, warm_watched, watch_facts, watch_prs, watched_runs
@@ -457,7 +457,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
     what = f"{command} {argv[1]}" if named and len(argv) > 1 else command
 
     def waited(root: Path, work: Callable[[], None]) -> None:
-        take_turn(root, lambda: (still(), work()), what=what)
+        take_turn(root, lambda: (engine.store.all(), still(), work()), what=what)  # one run file in an unknown format stops it: docs/reference/run-files.md
 
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
     tools.BASES[:] = [repo.get("base", "main") for repo in cfg.get("repos", {}).values()]
@@ -508,7 +508,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             case "advance":
                 locked(root, lambda: advance_all(engine), ADVANCE_WAIT, "advance")  # an agent's event comes once, so a busy tick mustn't drop it
             case "start":
-                return each(root, "start", [word for word in argv[2:] if not word.startswith("--")], lambda key: (start_check(engine, cfg, argv[1], key), print(engine.explain(begin(engine, cfg, argv[1], key, "--override" in argv, "--restart" in argv)))))
+                return each(root, "start", [word for word in argv[2:] if not word.startswith("--")], lambda key: (engine.store.all(), start_check(engine, cfg, argv[1], key), print(engine.explain(begin(engine, cfg, argv[1], key, "--override" in argv, "--restart" in argv)))))
             case "needs-you":
                 show_needs_you(engine, cfg, as_json)
             case "explain":
@@ -523,7 +523,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                 waited(root, lambda: rerequest(engine, cfg, argv[1]))
             case "merge":
                 shas = dict(merge_asks(argv[1:]))
-                return each(root, "merge", list(shas), lambda url: print(merge(engine, cfg, url, shas[url])))
+                return each(root, "merge", list(shas), lambda url: (engine.store.all(), print(merge(engine, cfg, url, shas[url]))))
             case "reply":
                 waited(root, lambda: print(engine.explain(begin_reply(engine, cfg, argv[1]))))
             case "fix-ci":
@@ -665,6 +665,9 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         return 0
     except (Park, PipelineError, ToolError, KeyError) as stop:
         print(f"workshop: {stop.args[0] if isinstance(stop, KeyError) and stop.args else stop}", file=sys.stderr)  # a KeyError quotes its message
+        if command == "board" and isinstance(stop, UnknownFormat):  # herdr closes the pane, and this text, with the process
+            print("Press any key to close this.", file=sys.stderr)
+            pick()
         return 1
 
 

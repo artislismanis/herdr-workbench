@@ -94,7 +94,7 @@ class Look:
 
     @cached_property
     def runs(self) -> list[Run]:
-        return [sound(path, lambda: run_from(path.read_text(encoding="utf-8"))) for path in sorted((self.engine.store.root / "runs").glob("*.json"))]
+        return [sound(path, lambda: run_from(path.read_text(encoding="utf-8"), path)) for path in sorted((self.engine.store.root / "runs").glob("*.json"))]
 
     @cached_property
     def going(self) -> list[Run]:
