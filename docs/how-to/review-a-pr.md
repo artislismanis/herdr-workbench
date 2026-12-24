@@ -27,13 +27,30 @@ On a draft, workshop pushes the fixes before the run ends. It then checks that G
 
 ## Fixing CI on your PR
 
-`a` on your own PR when its checks fail, in the Review tab or on the Delivery row of a draft workshop made, or `workshop fix-ci <url>`, sets an agent on it. CI comes before comments, as a fix can change what they're about. Workshop lists the failing checks for the agent, which reads their logs and finds each cause. A fault in the code it fixes, and the repo's `qa` command runs before anything is pushed. A flaky GitHub Actions or Azure Pipelines check workshop reruns on the agent's word, once the other checks have finished, and a flaky check of another CI the agent reruns with that CI's tool. Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do. Workshop then pushes the fix and watches the checks until they pass, going back to the agent up to twice more. A fix that adds a skip, xfail, retry or sleep to an existing test goes back before `qa` runs or anything is pushed, and `workshop pass` at `qa` lets those lines through. One that changes check config, as listed under `Changes checks`, waits for your go before the push, even on a draft.
+`a` on your own PR when its checks fail, in the Review tab or on the Delivery row of a draft workshop made, or `workshop fix-ci <url>`, sets an agent on it. CI comes before comments, as a fix can change what they're about. Workshop lists the failing checks for the agent, which reads their logs and finds each cause. A fault in the code it fixes, and the repo's `qa` command runs before anything is pushed. A flaky GitHub Actions or Azure Pipelines check workshop reruns on the agent's word, once the other checks have finished, and a flaky check of another CI the agent reruns with that CI's tool. Anything outside the code, such as a secret, a permission or a runner, stops the run with what you need to do. Workshop then pushes the fix and watches the checks until they pass, going back to the agent up to twice more. A fix that adds a skip, xfail, retry or sleep to an existing test goes back before `qa` runs or anything is pushed, and `workshop pass` at `qa` lets those lines through. One that changes check config, as listed under `Changes checks`, waits for your go before the push, even on a draft. Where the agent finds no safe fix, [the run stops for you](#when-a-ci-fix-stops-for-you) with no push.
 
 While the PR is a draft only you see it, so the fix goes straight out. Once it's open to your team, the fix waits: the run says `decide`, `g` shows the fix in hunk beside the agent, and `a` pushes it or tells the agent what to change. Someone else pushing to the PR in the meantime stops the run before anything is pushed, rather than overwrite it. Workshop's own update of the branch doesn't: the fix merges it in and pushes, without asking again. Where git can't compare that update with a clean merge, the run stops. It says why and pushes nothing. A fix that passes ends `green`. Each tick then reads its PR, and the run shows `merged` or `closed` once the PR does.
 
 Workshop doesn't read the logs itself, so any CI works. To say how this repo's logs are read, such as with `az pipelines` or a skill of yours, put a `fix-ci.md` in a `prompts/` folder: see Your own pipelines and step files. A PR workshop delivered is fixed in its own checkout, and a PR whose branch is checked out in your repo stops until you switch that checkout away.
 
 A check you know to be flaky can have one rerun before anyone looks for a cause. List its name, exactly as `gh pr checks` shows it, in the repo's table, as `flaky_checks = ["e2e-nightly"]`. Where every failing check is listed, the `ci` step, in a ticket as here, waits for the other checks to finish, then reruns the failed jobs with `gh run rerun --failed`, once for each run, or retries each failed Azure Pipelines build with `az devops invoke`. A second failure goes on as usual, as does any other failing check beside them, or a rerun GitHub refuses. A ticket or a sweep has another rule for [checks the base doesn't require](../reference/pipelines.md#a-red-check-the-base-doesnt-require). Only GitHub Actions and Azure Pipelines checks can be rerun, and other checks still running at the time limit end the wait. A CI fix, started with `a`, `workshop fix-ci` or the watch, still opens with its agent.
+
+### When a CI fix stops for you
+
+The agent changes nothing and stops where any of these is true:
+
+- A secret, permission, quota, runner or service is wrong.
+- The cause is outside the branch, and a log proves it, such as the same check failing on the base.
+- The only fix weakens a check.
+- The fix changes auth, secrets or CI config that the branch doesn't already change. Where the branch already changes that CI config, the agent can fix it under the rule above.
+
+A ticket stops at `implement` in the same way when red CI sends it back. Workshop pushes nothing and posts nothing on the PR.
+
+The board has the report. It gives the failing job, the cause and what a fix needs. After a `retry`, the agent looks at CI again.
+
+In a ticket, the cases above don't apply to a check [the base doesn't require](../reference/pipelines.md#a-red-check-the-base-doesnt-require). The agent fixes it where code in the branch is the cause. Otherwise it leaves that failure and fixes the others.
+
+The cases do apply where that failure made a required check fail or skip. They also apply where leaving it would leave nothing to fix.
 
 ## Keeping a PR green
 

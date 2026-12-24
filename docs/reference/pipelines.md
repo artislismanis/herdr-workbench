@@ -133,6 +133,8 @@ It waits for the required ones to pass and the rest to end. Then it reruns the f
 - Each red check goes back where the base requires none, or workshop can't read them. So does one beside a skipped required check, as a failed job can skip one.
 - A `fix-ci` or `fix-conflict` run counts every red check, and so does [`workshop merge`](../how-to/deploy.md).
 
+Where a required check fails, every red check goes back. In the report of `ci`, workshop marks the ones the base doesn't require. [When a CI fix stops for you](../how-to/review-a-pr.md#when-a-ci-fix-stops-for-you) says what the agent does with them. Workshop also lists each required check that GitHub skipped.
+
 #### A clash at ci
 
 GitHub starts no pull request workflow while a PR clashes with its base. That is why `ci` looks for a clash before it judges any check. It merges the base in. Where git can't do that alone, an agent runs the `fix-conflict` step, by the rules in [Keeping a PR green](../how-to/review-a-pr.md#keeping-a-pr-green). Then `qa` runs, workshop pushes the merge and `ci` waits afresh. An open PR waits for your go before that push.

@@ -1,6 +1,6 @@
 ## What workshop focus says
 
-`workshop focus` prints only what needs action, worst first, and `Nothing neglected` otherwise. The Lead runs it first at every look. It reads runs, logs, the last poll and GitHub. It changes no run and nothing on GitHub.
+`workshop focus` prints only what needs action, worst first, and `Nothing neglected` otherwise. [The wait of a lead](lead_wait.md) runs the same checks every 5 minutes. The command reads runs, logs, the last poll and GitHub. It changes no run and nothing on GitHub.
 
 `workshop focus --top <repo>/<key>` sets the top item. The top item is the ticket that matters most. A run agent or a workstream lead can't set it. `--json` prints `top` (`item`, `step` and `minutes`) and `lines` (`check`, `text` and `unread`).
 
