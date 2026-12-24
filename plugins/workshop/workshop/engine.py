@@ -29,7 +29,7 @@ from .engine_writes import Writes
 from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .publishers import PAGE, add_link, for_lead, links_of, name_of, publish, unposted
-from .reason_codes import checked, code_of
+from .reason_codes import checked, code_of, is_cap
 from .review import decisions, proposed_places
 from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
@@ -695,7 +695,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         run.stopped_by(code)
         run.stopped_at = self.clock()
         run.said_outside = self._outward(run)
-        self.store.event(run, "parked", reason=spoken(run.said_outside) or reason, reason_code=code, yours=yours)  # a rule can hold the command it denied
+        self.store.event(run, "parked", reason=spoken(run.said_outside) or reason, reason_code=code, round_cap=is_cap(reason, code), yours=yours)  # a rule can hold the command it denied
         self._tell(run, f"Workshop stopped: {spoken(run.said_outside) or reason}")
         self._block(run)
         self._maybe_quarantine(run)

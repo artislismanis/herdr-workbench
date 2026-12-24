@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import WEAKENING, criteria
-from .reason_codes import CAPPED, REFUSED, UNKNOWN, checked
+from .reason_codes import CAPPED, CHANGED, MOVED, REFUSED, REVIEW_CALL, RULED, UNKNOWN, UNMERGED, WAITING, checked, is_cap, own_code  # noqa: F401  # imported from here elsewhere
 from .review import section
 from .shell import ToolError
 from .store import LABELS, Run, Store, read_state
@@ -34,7 +34,6 @@ NUDGE = "Your last turn stopped with nothing new on screen, perhaps after a drop
 CUT_OFF = "The usage limit cut off your last turn. Carry on with the same step and write its report."
 BUDGET_NOTICE = 0.8  # of the budget, early enough to step in before the stop
 COMMITTED_SECRET = "committed what looks like a secret"
-RULED = "the diff rules"  # in a stop's reason: only a person clears it
 PREFIX = "[ai]"  # workshop comments as you, so its own comments mustn't count as yours
 AGENT_NAME = 32  # herdr's limit
 AGENT_MARK = 9  # how much of the run's own name, `ws-` and its hash, each step's agent must keep
@@ -45,10 +44,7 @@ CHECK_ROOM = 60_000  # characters of the diff the check is given
 CHECK_LINE = re.compile(r"(F\d+) \| (KEEP|DROP) \| (\S.*)")
 CHECKED = "checked.json"  # the findings this round's check dropped, and why. Read through _review_files, as each reviewer has its own
 STOPS = (ToolError, OSError, KeyError, ValueError, json.JSONDecodeError)
-CHANGED = "changed files, which would land in the PR"  # in a stop's reason, it keeps the lead agent off it
-WAITING = "is waiting for an answer in its pane"  # a permission prompt, which the run goes on from once the agent has finished
 PROPOSAL_FIELDS = {"create": ("title", "body", "why", "size", "risk"), "close": ("key", "why"), "comment": ("key", "text", "why"), "decision": ("line", "why"), "skip": ()}
-REVIEW_CALL = "The AI review needs your call"  # how steps.toml words that stop
 SWEEPS = "sweeps.json"  # when each ran, and what you've declined
 SETTINGS = "local-settings.json"  # by worktree: what its local settings held before any agent, and what workshop last wrote
 QUEUE = "queue.json"  # the delivery queue's order by repo, as tickets have no order of their own that every source shares
@@ -62,8 +58,6 @@ DATA_WAIT = "Waiting on data"  # the answer at a gate after the merge that leave
 DATA_GATES = ("release", "after-merge-by-hand")  # by id, as each run keeps its steps as they were made
 TALKS = ("TALK", "TALK_LARGE")  # a draft's verdict when you ask for a talk instead: over the same parts, or over the requirements alone
 OUTLINE = "outline"  # prepare-staged's first step, whose report lists the sub-topics
-MOVED = "someone else has pushed"  # in a stop's reason: the PR has a head workshop didn't put there, so only a person goes on
-UNMERGED = "into the fix failed"  # in a stop's reason: the PR's head couldn't be merged in, which a retry would only repeat
 MERGING = "merging.json"  # by PR URL: a merge that waits for checks, on a branch brought up to date or on a draft marked ready
 DROPPED = "dropped-merges.json"  # by PR URL: a go that ended without you asking, why, and whether its run was told. Kept until the PR merges or closes, or you go again
 BASES = "base-merges.json"  # by PR URL: each merge workshop made, while its CI on the base is unfinished or red, and for a while after
@@ -145,7 +139,6 @@ def closing(step: dict[str, Any]) -> str:
 
 
 TICKET_CLOSED = "The ticket was closed."  # why a run ended with nobody asking for it
-UNMERGED = "it has commits that aren't merged"  # on a branch that kept them once its worktree went: features/leftovers.md
 LEFTOVERS = "Clear up your own leftovers in the same look, and don't ask."  # lead-chat.md and claude/rules/workbench.md say it too, and a test holds them to it
 TEST_COPY = (
     "To try a merge or another commit, make a test copy with `workshop test-copy <repo>/<key> <commit> <your name>`. Take `<repo>` and `<key>` from the last folder of `{run}`, which is named `<repo>--<key>`. The command prints the folder of the copy. Merge there with `git merge --no-commit`, as a commit found nowhere else keeps the folder. Edits and new files with no such merge keep it too. Save what you want to keep outside the copy. "
@@ -341,8 +334,10 @@ def _sorts_findings(step: dict[str, Any]) -> bool:
 
 def _at_cap(run: Any) -> bool:
     """Whether a review that sorts its findings stopped for want of rounds."""
-    step = run.current or {}
-    return run.status == "parked" and _sorts_findings(step) and bool(CAPPED.match(run.reason)) and run.reason.startswith(step["id"])
+    step, code = run.current or {}, own_code(run)
+    if run.status != "parked" or not _sorts_findings(step):
+        return False
+    return is_cap(run.reason, code) if code else bool(CAPPED.match(run.reason)) and run.reason.startswith(step["id"])
 
 
 def _review_files(step: dict[str, Any]) -> tuple[str, str]:

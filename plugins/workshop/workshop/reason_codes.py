@@ -47,6 +47,26 @@ BUDGET = r"It has spent \$"  # a waiting run that stopped for its budget
 CARD = "Ask:"  # starts a card workshop writes itself, such as an offer to merge again
 CAPPED = re.compile(r"\S+ still says \S+ after \d+ rounds\.")  # how _follow words the stop at a round cap
 REFUSED = "The settings refused the agent"
+# Words the engine puts in a stop and looks for again.
+RULED = "the diff rules"
+CHANGED = "changed files, which would land in the PR"
+WAITING = "is waiting for an answer in its pane"  # a permission prompt, which the run goes on from once the agent has finished
+REVIEW_CALL = "The AI review needs your call"  # how steps.toml words that stop
+MOVED = "someone else has pushed"  # the PR has a head workshop didn't put there, so only a person goes on
+UNMERGED = "it has commits that aren't merged"  # also on a branch that kept them once its worktree went: features/leftovers.md
+SHADOWS = "which git reads in place of the branch on origin"
+# Stops only a person can clear, and loops that ran out of rounds: a retry would hand those a fresh set.
+PERSON = ("Rejected at", "trust prompt", WAITING, MOVED, UNMERGED, "is checked out in", "changed tracked files", "still says", "bad diffs for protected files", "failed twice on one premise", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "A conflict needs your call", REVIEW_CALL, "isn't merged into this branch", "watch: three pushes", "which run outside the deny list", "looks like a secret", RULED, "preflight failed", "preflight didn't finish", "preflight process died", CHANGED, SHADOWS)
+# By the name of a rule in rules.py, the code of the stop it clears and the words that stop starts with.
+RETRIES = {
+    "agent gone": ("broken", r"Agent \S+ has gone, so "),
+    "time limit": ("broken", r"\S+ ran past its time limit\. "),  # the full stop keeps it off a qa that changed files
+    "Copilot": ("broken", r"Copilot hasn't reviewed the draft after "),
+    "CI pending": ("broken", r"CI hasn't finished after "),
+    "GitHub": ("broken", r"(?si)\S+ failed: gh \S+ failed: .*(HTTP 50[234]\b|connection (timed out|reset)|i/o timeout|TLS handshake timeout)"),
+    "quiet": ("broken", r"Agent \S+ showed nothing new for "),
+    "API error": ("report", r"\S+ finished without writing \S+, as its last turn ended on a passing API error: "),
+}
 # The group of a stop, read from the words it starts with, as the rest can quote an agent, a person, a screen or a tool.
 # The first that matches wins.
 KINDS = (
@@ -101,10 +121,30 @@ OLD_TEXT = (
 NOT_A_CAP = r"watch:|\S+'s fixes failed twice|\S+ still says \S+ after \d+ tries|\S+ sent \d+ bad diffs for"  # `rounds`, but no round cap of a send-back
 
 
-def kind_of(reason: str, code: object = "") -> str:
-    """The group of a stop in the figures."""
+def is_cap(reason: str, code: object) -> bool:
+    """Whether a stop is a real round cap: work was sent back as often as it may be."""
+    return code == "rounds" and not re.match(NOT_A_CAP, reason)
+
+
+def own_code(run: Any) -> str:
+    """The code of the stop itself, which a hold sets aside, or nothing where only the text is left to go by."""
+    code = run.code_before_hold or run.reason_code
+    return code if listed(code) and code not in (UNKNOWN, ON_HOLD) else ""
+
+
+def stopped_as(run: Any, code: str) -> bool:
+    """Whether the stop has this code, or none to go by. Its text settles the rest."""
+    return own_code(run) in (code, "")
+
+
+def moved(run: Any) -> bool:
+    return stopped_as(run, "changed") and MOVED in run.reason
+
+
+def kind_of(reason: str, code: object = "", cap: object = None) -> str:
+    """The group of a stop in the figures. `cap` is `round_cap` of its event, as the text can be hidden."""
     said = next((kind for kind, words in KINDS if re.match(words, reason)), None)
-    if not listed(code) or code not in BY_CODE or re.match(RAW_ERROR, reason):
+    if not listed(code) or code not in BY_CODE or re.match(RAW_ERROR, reason) or said is None and code == "rounds" and cap is False:
         return said or "other"
     group, finer = BY_CODE[code]
     return said if said in finer else group
@@ -131,6 +171,11 @@ def wait_in_trial(reason: str, code: object) -> bool:
     return found != "budget" and (found != "gate" or reason.startswith(CARD))
 
 
+def _capped(event: dict[str, Any]) -> bool:
+    code, cap = _read(event["reason"], event.get("reason_code")), event.get("round_cap")
+    return (code == "rounds" and cap) if isinstance(cap, bool) else is_cap(event["reason"], code)
+
+
 def caps(events: list[dict[str, Any]]) -> dict[int, str]:
     """By its place among one run's events, each stop at a round cap and the step that hit it."""
     found: dict[int, str] = {}
@@ -140,7 +185,7 @@ def caps(events: list[dict[str, Any]]) -> dict[int, str]:
         if e["type"] == "step":
             last = e["step"]
             logged.add(last)
-        elif e["type"] == "parked" and _read(e["reason"], e.get("reason_code")) == "rounds" and not re.match(NOT_A_CAP, e["reason"]):
+        elif e["type"] == "parked" and _capped(e):
             first = e["reason"].partition(" ")[0]
             found[at] = first if first in logged or CAPPED.match(e["reason"]) else last
     return found

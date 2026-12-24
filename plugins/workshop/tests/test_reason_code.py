@@ -310,7 +310,7 @@ class Unknown(Case):
         for rule, (reason, step) in self.PASSING.items():
             with self.subTest(rule.name), mock.patch.object(lead, "resume_at", return_value=1.0):
                 self.setUp()
-                self.assertIs(rules.match(reason), rule)
+                self.assertIs(rules.match(reason, "broken"), rule)
                 run = self.stopped(UNKNOWN, reason, step)
                 state_root().mkdir(parents=True, exist_ok=True)
                 tick.tick(self.engine, ACTS)

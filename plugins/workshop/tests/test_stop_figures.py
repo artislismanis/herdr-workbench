@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 from unittest import mock
 
+from fakes import Case
 from test_stop_kinds import PLACE, PLUGIN, reasons
 from test_events import sources
 from workshop import learn, stats
@@ -208,16 +209,59 @@ class Figures(unittest.TestCase):
                 self.assertEqual(caps([step("ai-review"), event("parked", text, "rounds")]), {})
 
 
+class HiddenReason(Case):
+    def logged(self, text):
+        """The event of a stop in a run with a denied command, as the last of a trial's log."""
+        self.setUp()
+        self.tools.denied_text, self.tools.denials = {"a": "git push --force"}, [("a", "Bash", "bash_rule")]
+        run = self.start()
+        self.engine._park(run, text, "rounds")
+        found = [e for e in self.engine.store.events(run) if e["type"] == "parked"][-1]
+        self.assertTrue(found["reason"].startswith(ON_BOARD))
+        return found | {"repo": "r", "key": "1", "at": "2026-12-10T00:00:00Z"}
+
+    def test_a_hidden_stop_counts_as_a_cap_only_where_it_is_one(self):
+        texts, figures = {text for text, code in parked() if code == "rounds"}, Figures().figures
+        self.assertEqual(len(texts), 6)
+        for text in texts:
+            with self.subTest(text):
+                before = a_log(text, True)[:-1]
+                real = " rounds. " in text
+                stops, trial_stops, *rest = figures([*before, self.logged(text)])
+                shown = figures([*before, event("parked", "ai-review still says CHANGES_NEEDED after 2 rounds.", "rounds")])
+                self.assertEqual(rest, list(shown[2:] if real else figures(before)[2:]))
+                self.assertEqual((stops["round cap"], stops.get("other", 0)), (2, 0) if real else (1, 1))
+
+    def test_an_old_event_or_a_bad_field_counts_by_the_text(self):
+        for bad in ({}, *({"round_cap": one} for one in (None, 0, "no", [False], {}))):
+            for text, count in ((ON_BOARD, 1), ("watch: three pushes haven't settled CI.", 0), ("ai-review still says CHANGES_NEEDED after 2 rounds.", 1)):
+                with self.subTest(bad=bad, text=text):
+                    stop = event("parked", text, "rounds", **bad)
+                    self.assertEqual((len(caps([stop])), stats._stops([stop])), (count, {"round cap" if count else "watch": 1}))
+
+
 class OnePlace(unittest.TestCase):
     def test_no_figure_holds_a_pattern_for_stop_text(self):
         words = [text for _, text in reasons() if len(text) > 20] + [text for text, _ in WAITS]
-        for name in ("learn", "stats", "features/trial", "features/ladder", "features/design_note"):
+        for name in ("rules", "engine_rules", "learn", "stats", "features/trial", "features/ladder", "features/design_note"):
             source = (PLUGIN / f"workshop/{name}.py").read_text(encoding="utf-8")
             tree = ast.parse(source)
             patterns = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and len(n.value) > 8 and "\\" in n.value]
             with self.subTest(name):
                 self.assertNotIn("CAPPED", source)
                 self.assertEqual([p for p in patterns if any(re.match(p, text) for text in words)], [])
+
+    def test_no_reader_of_a_stop_holds_the_words_it_looks_for(self):
+        """The words a read of a `reason` holds, itself or by a name one of these files sets."""
+        stops, trees = [text for text, _ in [*parked(), *WAITS]], {name: ast.parse((PLUGIN / f"workshop/{name}.py").read_text(encoding="utf-8")) for name in ("rules", "engine_rules", "lead", "engine_base", "engine_interventions")}
+        literals = lambda node: [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str) and len(n.value) > 8]  # noqa: E731
+        names = lambda node: {n.id if isinstance(n, ast.Name) else n.attr for n in ast.walk(node) if isinstance(n, (ast.Name, ast.Attribute))}  # noqa: E731
+        given = {t.id: literals(n.value) for tree in trees.values() for n in tree.body if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+        for name, tree in trees.items():
+            reads = [n for n in ast.walk(tree) if (isinstance(n, (ast.Compare, ast.GeneratorExp)) or isinstance(n, ast.Call) and getattr(n.func, "attr", "") in ("startswith", "match", "search")) and "reason" in names(n)]
+            found = {word for n in reads for word in [*literals(n), *(w for one in names(n) for w in given.get(one, []))]}
+            with self.subTest(name):
+                self.assertEqual([w for w in found if any(w in text or "\\" in w and re.match(w, text) for text in stops)], [])
 
 
 if __name__ == "__main__":
