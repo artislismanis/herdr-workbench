@@ -50,7 +50,7 @@ class Capped(Case):
             report = f"{body}\nVERDICT: CHANGES_NEEDED\n" if run.current["id"] == "ai-review" else "Done\n"
             run = self.turn(run, report)
         self.assertEqual(run.status, "parked")
-        self.assertIn(lead.CAP, run.reason)
+        self.assertTrue(lead.at_cap(run))
         return run
 
     def at_cap(self, body=BLOCKING):

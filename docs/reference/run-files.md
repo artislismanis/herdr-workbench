@@ -115,9 +115,25 @@ Workshop fills an empty or missing `outcome` of an ended run from its older fiel
 
 A stopped run always has a code. A run that goes on with no hold has none. The events `parked`, `waiting`, `held` and `files_held` hold the code of the stop or hold they log. The `held` event has an empty code once a limit lifts. `workshop hold` logs no event.
 
+## What reads the reason code
+
 The figures of `workshop stats` read the code of a stop first. They read its text where the code covers more than one group, as `broken` and `failed` do. They do the same for a raw error, worded `<step> failed: <error>`. An older event has no code, so they go by its text. The patterns for that text are in `reason_codes.py`.
 
-A stop with the code `unknown` waits for you. [The lead agent](lead-agent.md) takes no look at it, and no retry rule clears it. An answer you give in the pane of its agent still sets it going. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.
+Not every `rounds` stop means work went back as often as it may. Three pushes that settle nothing are one such stop. Too many bad diffs for protected files are another.
+
+`round_cap` in the `parked` event is true for a real round cap. Workshop sets it from the full text. A denied command hides that text in the event. An event with no `round_cap` goes by its code and text.
+
+The retry rules, [the lead agent](lead-agent.md) and the cards read the code first:
+
+- A retry rule clears a stop only where the code and the text both match.
+- The lead agent leaves you `rounds` and `gate` stops, and `denied` questions. The one exception is in [The review cap](lead-agent.md#the-review-cap).
+- It also leaves you any stop that holds a phrase in `PERSON`, whatever its code.
+- The card of a review at a real round cap offers the rethink.
+- For a held run, the card goes by `code_before_hold`.
+
+`on-hold` and `unknown` say nothing of the stop itself. Where a run has no other code, its card goes by the text. The lead agent then reads a denied question and a round cap from the text too.
+
+A stop with the code `unknown` waits for you. The lead agent takes no look at it, and no retry rule clears it. An answer you give in the pane of its agent still sets it going. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.
 
 `workshop hold` gives a run the code `on-hold`. `code_before_hold` keeps the code of the stop, or of a newer stop during the hold. `workshop hold off` puts that code back. A run that a note stopped has no other code, so it stays `on-hold` until it goes on.
 

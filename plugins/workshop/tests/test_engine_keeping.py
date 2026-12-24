@@ -1615,7 +1615,7 @@ class RulePatterns(unittest.TestCase):
             "tasks finished without writing tasks.md, as its last turn ended on a passing API error: Request timed out.": rules.API,
         }
         for reason, rule in taken.items():
-            self.assertEqual(rules.match(reason), rule, reason)
+            self.assertEqual(rules.match(reason, "report" if rule is rules.API else "broken"), rule, reason)
         left = (
             "qa ran past its time limit and changed files, which would land in the PR. See qa.md.",
             "qa ran past its time limit, and workshop couldn't check whether it changed files, which would land in the PR. See qa.md.",
@@ -1638,7 +1638,7 @@ class RulePatterns(unittest.TestCase):
             "tasks asks: it finished without writing tasks.md, as its last turn ended on a passing API error: x",
         )
         for reason in left:
-            self.assertIsNone(rules.match(reason), reason)
+            self.assertEqual([rules.match(reason, code) for code in ("broken", "report")], [None, None], reason)
 
 class RetryRules(Case):
     def ruled(self):
@@ -2031,7 +2031,7 @@ class RetryRules(Case):
         self.parks(run, "tasks passed its deadline of 90 minutes, twice its time limit.")
         self.assertIn("It had said unknown for 90 minutes. Look in its pane", run.reason)
         self.assertNotIn("line one", run.reason)
-        self.assertIsNone(rules.match(run.reason))
+        self.assertIsNone(rules.match(run.reason, run.reason_code))
 
     def test_the_deadline_outlasts_a_rule_restart_but_not_your_retry(self):
         run = self.to_verify()

@@ -8,15 +8,15 @@ from pathlib import Path
 from typing import Any
 
 from . import answers, leaks, learn
-from .engine import CHANGED, REFUSED, REVIEW_CALL, STOPS, Engine
+from .engine import STOPS, Engine
 from .learn import add_decision
 from .pipeline import workflow_files, workflow_source
-from .engine_base import MOVED, RETRY_AFTER, RULED, UNMERGED
-from .reason_codes import UNKNOWN
+from .engine_base import RETRY_AFTER
+from .reason_codes import PERSON, UNKNOWN, at_round_cap, own_code, refused
 from .review import finding_blocks, findings
 from .shell import ToolError
 from .store import Run, write_json
-from .tools import SHADOWS, UsageLimit
+from .tools import UsageLimit
 
 LEAD = "lead.json"  # the question the lead agent looked at, and what it said
 MODEL = "claude-opus-5-5"
@@ -29,10 +29,7 @@ GUIDANCE = 20_000  # characters of each of the repo's AGENTS.md and CLAUDE.md, e
 TAIL = 8_000  # characters from the end of a stopped step's report, where the failure is
 PROPOSED = "lead-proposals.json"  # the standing decisions it proposed, and how you answered them
 RECENT, PART = 50, 600  # the answers a proposing look reads, and the characters of each question or answer
-CAP = "ai-review still says CHANGES_NEEDED after "  # the one stop at a round cap it takes, with `fix` in `[lead] act`
 CAP_RETRIES = 2  # a run, as each retry hands out a fresh set of rounds
-# Stops only a person can clear, and loops that ran out of rounds: a retry would hand those a fresh set.
-PERSON = ("Rejected at", "trust prompt", "is waiting for an answer in its pane", MOVED, UNMERGED, "is checked out in", "changed tracked files", "still says", "bad diffs for protected files", "failed twice on one premise", "CI still fails", "Copilot left", "Copilot threads still open", "couldn't move onto the PR below", "hit a conflict again", "nothing to sit on", "A conflict needs your call", REVIEW_CALL, "isn't merged into this branch", "watch: three pushes", "which run outside the deny list", "looks like a secret", RULED, "preflight failed", "preflight didn't finish", "preflight process died", CHANGED, SHADOWS)
 
 ASK = """You are the lead engineer on a team. An agent building a change stopped to ask a person a question. Answer it only if the person's standing decisions, or the repo's own AGENTS.md or CLAUDE.md, already settle it. Otherwise leave it for the person, with the answer you'd suggest.
 
@@ -126,7 +123,7 @@ Reply with only a JSON object, with an empty list where nothing qualifies:
 def question(run: Run) -> str:
     """Only an agent's own question. A gate, a stopped step, a spent budget or a merge offer is the person's."""
     step = run.current
-    if run.status != "waiting" or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or run.edit_digest or REFUSED in run.reason:
+    if run.status != "waiting" or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or run.edit_digest or refused(run):
         return ""  # a refused command needs the person's hands, and a look can only say so
     if step["id"] == "tasks" and run.plan_clash.get("asked"):
         return ""  # the Lead has weighed it: features/plan_clash.md
@@ -136,7 +133,7 @@ def question(run: Run) -> str:
 def stopped(run: Run) -> str:
     """A step that stopped on its own. A gate, a talk with you or a stop only you can clear stays yours."""
     step = run.current
-    if run.status != "parked" or step is None or step["kind"] == "gate" or step.get("interactive") or any(word in run.reason for word in PERSON):
+    if run.status != "parked" or step is None or step["kind"] == "gate" or step.get("interactive") or own_code(run) in ("rounds", "gate") or any(word in run.reason for word in PERSON):
         return ""
     return run.reason
 
@@ -148,7 +145,7 @@ def capped(engine: Engine, run: Run) -> str:
 
 def at_cap(run: Run) -> bool:
     step = run.current
-    return run.status == "parked" and step is not None and step["id"] == "ai-review" and run.reason.startswith(CAP)
+    return run.status == "parked" and step is not None and step["id"] == "ai-review" and at_round_cap(run)
 
 
 def yours(engine: Engine, run: Run) -> bool:
@@ -239,18 +236,18 @@ def seen_of(files: Path) -> dict[str, Any]:
     return seen
 
 
-def tried(seen: dict[str, Any], step: str, reason: str) -> bool:
+def tried(seen: dict[str, Any], step: str, run: Run) -> bool:
     """Whether the step has had its one retry for this kind of reason."""
-    return bool({f"{step}:{learn._kind(reason)}", f"{step}:*"} & set(seen.get("retried", [])))
+    return bool({f"{step}:{learn._kind(run.reason, own_code(run))}", f"{step}:*"} & set(seen.get("retried", [])))
 
 
 def repeated(engine: Engine, run: Run) -> str:
     """What the card says of a stop after the one retry of its step, or nothing."""
     step = run.current["id"] if run.current else ""
     seen = seen_of(engine.store.files(run))
-    if not stopped(run) or not tried(seen, step, run.reason):
+    if not stopped(run) or not tried(seen, step, run):
         return ""
-    kind = learn._kind(run.reason)
+    kind = learn._kind(run.reason, own_code(run))
     same = kind != "other" and f"{step}:{kind}" in seen.get("retried", [])
     return (AGAIN if same else AGAIN_UNSORTED).format(step=step)
 
@@ -281,7 +278,7 @@ def consult_stopped(engine: Engine, run: Run, settings: dict[str, Any]) -> dict[
     step = run.current["id"] if run.current else ""
     earlier = seen_of(files)
     stop = parks(engine, run)
-    if earlier.get("after", 0) > engine.clock() or earlier.get("question") == reason or tried(earlier, step, reason) or spent_today(engine, STOPS_SPEND) >= settings.get("stops_usd", STOPS_USD):
+    if earlier.get("after", 0) > engine.clock() or earlier.get("question") == reason or tried(earlier, step, run) or spent_today(engine, STOPS_SPEND) >= settings.get("stops_usd", STOPS_USD):
         return None
     named = re.search(r"See (\S+?)\.?$", reason)
     report = Path(named[1]) if named else files / f"{step}.md"
@@ -395,7 +392,7 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
         engine.store.event(run, "lead_left", suggest=seen["suggest"])
         return run
     at_cap = "stop" in seen
-    write(files, seen | ({"capped": seen_of(files).get("capped", 0) + 1} if at_cap else {"also_retried": [f"{step}:{learn._kind(run.reason)}"]}))
+    write(files, seen | ({"capped": seen_of(files).get("capped", 0) + 1} if at_cap else {"also_retried": [f"{step}:{learn._kind(run.reason, own_code(run))}"]}))
     engine.store.event(run, "lead_retried", step=step, why=seen["suggest"])
     if at_cap:  # the reviewer reads the note as a person's word, so it asks for the fixes alone
         engine.store.event(run, "lead_acted", act="fix", step=step)

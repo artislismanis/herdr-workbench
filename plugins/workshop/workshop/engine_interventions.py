@@ -12,7 +12,7 @@ from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, is_security as _is_security, moves_branch
 from .publishers import PAGE, for_lead, forget_lead_links, name_of
-from .reason_codes import code_of
+from .reason_codes import code_of, moved, stopped_as
 from .review import proposed_places, verdicts
 from .shell import Unanswered, limited_by
 from .store import Run, run_fields
@@ -42,7 +42,7 @@ class Interventions:
     def answered_prompt(self, run: Run) -> Run:
         """A permission prompt parks the run, and is then answered or blocked in the pane. Once the agent has finished its step, the run goes on by itself."""
         agent = run.step_agent or run.agent
-        if run.status != "parked" or run.hold_reason or run.phase != "prompted" or not run.reason.startswith(f"Agent {agent} {WAITING}"):
+        if run.status != "parked" or run.hold_reason or run.phase != "prompted" or not stopped_as(run, "question") or not run.reason.startswith(f"Agent {agent} {WAITING}"):
             return run
         try:
             if self.tools.agent_status(agent) in ("working", "blocked", "gone"):
@@ -127,7 +127,7 @@ class Interventions:
 
     def _watching_stopped(self, run: Run) -> bool:
         """A ci step that stopped while watching its checks, after any push, or before a fix's push because someone else had pushed."""
-        return run.status == "parked" and run.current is not None and run.current["kind"] == "ci" and (run.phase == "pushed" or run.fixing and MOVED in run.reason)
+        return run.status == "parked" and run.current is not None and run.current["kind"] == "ci" and (run.phase == "pushed" or run.fixing and moved(run))
 
     def _intervened(self, run: Run, what: str, step: str | None = None, said: str | None = None, act: str = "") -> None:
         """One event for each thing a person does to a run, for stats. Logged before the run moves on, as it would otherwise close the next stop. What they `said` at a stop is kept for the lead's proposals."""
@@ -854,9 +854,9 @@ class Interventions:
             return [], "A note for the agent, which turns the diff down", "retry"
         if run.status == "waiting":
             return [], "Your answer", "retry"
-        if self._watching_stopped(run) and MOVED in run.reason:  # running it again would only stop here again
+        if self._watching_stopped(run) and moved(run):  # running it again would only stop here again
             return [("Go on from the PR's head", "answer", "Go on from the PR's head"), ("Pass it as it is", "pass", "")], "Say what you found", "answer"
-        if run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
+        if stopped_as(run, "question") and run.reason.startswith(REVIEW_CALL):  # running it again as it is would only repeat the finding
             return [("Go with its recommendation", "retry", "Agreed, go with your recommendation"), ("Pass it as it is", "pass", "")], "Say what to do instead", "retry"
         if _at_cap(run):  # the same fix again is what failed
             return [("Rethink the approach", "rethink", ""), ("Run it again", "retry", "")], "Say what to change first", "retry"

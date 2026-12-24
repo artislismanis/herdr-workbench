@@ -6,7 +6,6 @@ from typing import Any
 
 from .engine_base import STOPS
 from .engine_base import NUDGE
-from .reason_codes import UNKNOWN
 from .rules import CI, GITHUB, GONE, QUIET, TIME, WATCH_MORE, Rule, match
 from .shell import limited_by
 from .store import Run
@@ -30,9 +29,7 @@ class Rules:
         self._park(run, reason, code)
 
     def _rule_for(self, run: Run, step: dict[str, Any], reason: str, code: str) -> Rule | None:
-        if code == UNKNOWN:  # yours, whatever its text says
-            return None
-        rule = match(reason)
+        rule = match(reason, code)
         # A gate or a talk is yours, and closing a talk's agent is your choice. A talk frozen mid-turn is no one's choice.
         # A second check never carries on: features/second_check.md.
         if rule is None or run.check_of or step["kind"] == "gate" or step.get("interactive") and rule != QUIET or run.ruled.get(f"{step['id']}:{rule.name}", 0) >= rule.times:

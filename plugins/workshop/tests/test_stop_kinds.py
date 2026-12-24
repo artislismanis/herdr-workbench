@@ -58,14 +58,14 @@ def parks() -> list[str]:
 
 def reasons() -> list[tuple[str, str]]:
     """Each reason the code parks a run for, as (where, text), from `Park(...)`, `_park(...)` and `_stopped(...)`."""
-    engine_base = constants(ast.parse((PLUGIN / "workshop/engine_base.py").read_text(encoding="utf-8")))
+    shared = {name: text for file in ("reason_codes", "engine_base") for name, text in constants(ast.parse((PLUGIN / f"workshop/{file}.py").read_text(encoding="utf-8"))).items()}
     found = []
     for path in sources():
         if path.name in CLI_ONLY:
             continue
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
-        known = engine_base | constants(tree)
+        known = shared | constants(tree)
         starts = {id(n) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) and f.name == "start" and path.name == "engine.py" for n in ast.walk(f)}
         for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call) and id(n) not in starts):
             name = call.func.id if isinstance(call.func, ast.Name) else call.func.attr if isinstance(call.func, ast.Attribute) else ""

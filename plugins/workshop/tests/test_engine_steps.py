@@ -211,7 +211,7 @@ class Commands(unittest.TestCase):
         self.assertEqual((run.status, run.phase, run.command_pid, run.preflighting, self.tools.stopped), ("parked", "", 0, False, [4242]))
         self.assertTrue(run.reason.startswith("qa process died without an exit code. See "))
         self.assertNotIn("time limit", run.reason)
-        self.assertEqual(rules.match(run.reason), None)
+        self.assertEqual(rules.match(run.reason, run.reason_code), None)
         self.assertTrue(lead.stopped(run))
         self.assertFalse([e for e in self.engine.store.events(run) if e.get("verdict") == "FAILED"])
         self.tools.dead = set()
@@ -261,7 +261,7 @@ class Commands(unittest.TestCase):
         self.assertIn("preflight process died", run.reason)
         self.assertIn("qa never ran", run.reason)
         self.assertFalse(run.reason.startswith("login:"))
-        self.assertEqual((rules.match(run.reason), lead.stopped(run)), (None, ""))
+        self.assertEqual((rules.match(run.reason, run.reason_code), lead.stopped(run)), (None, ""))
 
     def test_a_preflight_that_ends_with_its_file_between_the_checks_still_finished(self):
         run = self.at_qa({"qa": "make test", "preflight": "login"})
