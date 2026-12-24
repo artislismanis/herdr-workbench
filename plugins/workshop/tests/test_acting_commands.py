@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_one_off_settings import reading  # noqa: E402
 from test_own_folders import refused  # noqa: E402
 from workshop import features, tools  # noqa: E402
 from workshop.__main__ import COMMANDS  # noqa: E402
@@ -125,11 +126,9 @@ class Who(unittest.TestCase):
             self.assertEqual(refused(settings["permissions"]["deny"], "Bash", "herdr pane run 1-2 x"), [])
 
     def test_a_one_shot_call_is_refused_them(self):
-        done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
-        with mock.patch("workshop.tools.subprocess.run", return_value=done) as called:
+        with reading() as (_, found):
             tools.Tools().claude("hi", "haiku", [])
-        argv = called.call_args.args[0]
-        self.assertTrue(refused(json.loads(argv[argv.index("--settings") + 1])["permissions"]["deny"], "Bash", "workshop approve r/5"))
+        self.assertTrue(refused(found[-1]["permissions"]["deny"], "Bash", "workshop approve r/5"))
 
     def test_a_resume_leaves_the_acting_commands_to_the_launch_flags(self):
         work = Path(tempfile.mkdtemp())

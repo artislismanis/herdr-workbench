@@ -4,6 +4,7 @@ import isolation  # noqa: F401
 import unittest
 
 import test_land
+from workshop.merging import finish_merges
 
 
 class StackTouched(test_land.Lands):
@@ -13,8 +14,7 @@ class StackTouched(test_land.Lands):
         self.engine.store.save(type(self.run_)(**{**self.run_.__dict__, "key": "DE-2", "pr": top}))
         self.tools.stacked, self.tools.below, self.tools.required = True, (), ()
         self.tools.open_below = lambda pr: [{"html_url": url, "base": {"ref": "main"}}] if pr == top else []
-        self.tools.stack_layers = lambda pr: (3, [url, top])
-        self.tools.stack_merge = lambda work, number, pr: self.merged.append(number)
+        self.tools.open_stack = lambda pr: [url, top]
         self.tools.stack_base = lambda pr: "main"
         self.tools.pr_state = lambda pr, fresh=False: {"state": "OPEN", "isDraft": pr in ready, "baseRefName": "main", "reviewDecision": ""}
         self.tools.mark_ready = lambda work, pr: ready.remove(pr)
@@ -22,7 +22,10 @@ class StackTouched(test_land.Lands):
         cfg["repos"]["repo"]["commands"] = {"touched": "x"}
         self.cfg = lambda **how: cfg
         self.tick()
-        self.assertEqual(self.tick(), [])
+        self.now += 200
+        finish_merges(self.engine, cfg)
+        self.assertEqual((self.tick(), len(self.tools.notes)), ([], 1))
+        self.assertIn("main requires no check", self.tools.bodies[0])
 
 
 for name in [name for name in dir(test_land.Lands) if name.startswith("test_")]:

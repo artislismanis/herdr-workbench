@@ -1,10 +1,11 @@
 """What a person does to a stopped run: answer, retry, pass, drop, approve, reject or talk, and what each stop offers them."""
 
 import re
+from functools import partial
 from pathlib import Path
 from typing import Any
 
-from . import answers, hidden, ticket_copy
+from . import answers, features, hidden, ticket_copy
 from .cost import figures, summary
 from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, SELF_REVIEW_FILES, SIDE_FILES, STOPS, TICKET_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, awaits_files, counted, drop_merge, holding, no_rule, sharing, spoken, delivers, files_of, planned, unbuilt
 from .engine_proof import DEPARTURES, DISPUTED
@@ -261,11 +262,15 @@ class Interventions:
         if step["id"] == hidden.STEP:
             self._writer_done(run, "")  # or the set `proof` runs stays unfinished, and the next rewrite deletes it
         if step["kind"] == "proof":
-            run.passed_lines, run.hidden_red = run.passed_lines + [line | {"note": note} for line in run.hidden_red], []
+            again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
+            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": note} for red in run.hidden_red]
+            run.hidden_red = []
             try:
                 self._take_out_hidden(run)
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
+        for name, module in features.having("step_passed").items():
+            self._feature_hook(run, name, "step_passed", partial(module.step_passed, self, run, step))
         self._post(run, f"Passed {step['id']} by hand. {spoken(note)}".strip())
         self.store.event(run, "passed", step=step["id"], note=spoken(note))
         run.ended(step["id"], "passed by hand")
@@ -333,8 +338,22 @@ class Interventions:
 
     def drop(self, run: Run, reason: str = "", person: bool = True) -> Run:
         """End a stopped run. Its worktree, branch and workspace go where they hold no work."""
+        if run.preparing and run.status == "done" and run.landed == "queued" and not run.cleared:
+            return self._clear_queued(run)
         self._check(run, "drop")
         return self._drop(run, reason, person)
+
+    def _clear_queued(self, run: Run) -> Run:
+        """Takes a finished talk off `status`. It writes nothing to the ticket, and its files stay for the build."""
+        try:
+            said = " The ticket is still in the queue." if run.ticket in self.source_for(run).queued() else ""
+        except STOPS as failed:  # it only words what you're told, so the entry still goes
+            self.store.event(run, "check_failed", reason=f"reading the queue: {failed}")
+            said = f" The queue can't be read, so the ticket may still be in it: {failed}"
+        self._intervened(run, "drop")
+        run.cleared, run.reason = True, f"Taken off `workshop status`.{said}"
+        self.save(run)
+        return run
 
     def _drop(self, run: Run, reason: str, person: bool, clear: bool = True) -> Run:
         """`clear` is off for the hourly look, which has removed the worktree already and keeps the branch."""
@@ -853,6 +872,10 @@ class Interventions:
                 lines.append(f"Read: {facts['report']}")
             if run.hold_reason:
                 lines.append(f"On hold: {run.hold_reason}")
+        elif run.cleared:
+            lines.append(run.reason)
+        elif run.hold_reason:
+            lines.append(f"On hold: {run.hold_reason}")
         elif run.your_turn:
             lines.append(f"Your turn: it's waiting for you in herdr workspace {run.key}.")
         elif run.on_hold:
@@ -864,7 +887,7 @@ class Interventions:
         lines += [f"Left alone: {line}" for line in facts["left_alone"]]
         why = {"listed": "it is on `never_holds`", "new": "that run only adds it to a class or dict", "stopped": "that run was stopped for you for an hour"}
         lines += [f"Held nothing: `{one['path']}`, shared with {one['run']}, as {why[one['why']]}." for one in facts["left_out"]]
-        lines += [f"Passed by hand: {line['line']} Note: {line['note'] or 'none'}" for line in facts["passed_lines"]]
+        lines += [f"Passed by hand: {line['line']} Note: {' '.join(line['note'].split()) or 'none'}" for line in facts["passed_lines"]]
         if note := facts["design_note"]:
             from .boardview import clean  # it imports the engine, which loads this file
 

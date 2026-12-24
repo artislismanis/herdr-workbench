@@ -26,9 +26,10 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, system, transcripts, workstreams
+from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, spacing, system, transcripts, workstreams
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
+from .spacing import glob as _glob
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
 from .store import run_from, stamp
 
@@ -129,6 +130,7 @@ BASES: list[str] = []  # the base branch of every repo in the config, which no a
 BASE_STARTS = (" ", '"', "'", ":", "+", "refs/heads/")
 BASE_ENDS = ("", " *", '"*', "'*", ">*", "<*", "&*")
 LOCAL_SETTINGS = ".claude/settings.local.json"
+LEAD_FLAG = ".claude/settings.flag.json"  # a name the deny list keeps the lead from editing
 SHARED_SETTINGS = ".claude/settings.json"
 ENV_EXAMPLES = (".example", ".sample", ".template", ".dist")
 # Files that set the rules for agents, reviews or checks, so a change to one is worth your look first.
@@ -483,7 +485,7 @@ CHECK_VERBS = ("tee", "mv", "rm", "truncate", "dd", "cp", "rsync", "ln", "instal
 
 
 def _check_bash(name: str) -> list[str]:
-    """Few and loose, as a one-off call takes them on its command line: features/second_check.md."""
+    """Few and loose, as auto mode limits the size of the rules: features/second_check.md."""
     return [f"Bash(*>*{name}*)", *(f"Bash({verb} *{name}*)" for verb in CHECK_VERBS), *(f"Bash({verb}*{name}*)" for verb in ("sed -i*", "sed * -i*"))]
 
 
@@ -597,7 +599,7 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_fo
         *(f"Edit(/{file})" for file in files),
         # Edit only, as a Bash rule's * crosses /, so these would take in the run folders.
         *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json", f"{etags.FOLDER}/**", f"runs/*/{ticket_copy.FILE}")),
-        # Any command that names a saved answer or a copy of a ticket, however the path starts. Short, as the settings of a one-off call have a size limit.
+        # Any command that names a saved answer or a copy of a ticket, however the path starts. Short, as auto mode limits the size of the rules.
         *(f"Bash(*workshop/{name})" for name in (f"{etags.FOLDER}/*", etags.FOLDER, f"{etags.FOLDER} *", f"runs/*/{ticket_copy.FILE}*")),
         *(rule for folder in _widest(folders) for rule in _state_bash(folder, True, checks)),
         *(rule for file in _widest(files) for rule in _state_bash(file, False, checks)),
@@ -640,7 +642,7 @@ def _unmarked() -> dict[str, tuple[str, ...]]:
 
 
 def behind_suite(rules: Iterable[str]) -> list[str]:
-    """Deny rules, and a form behind `workshop suite` for each on `uv run` or `uvx`, two starts it accepts that run any program. One form for both, as settings on a command line have a size limit."""
+    """Deny rules, and a form behind `workshop suite` for each on `uv run` or `uvx`, two starts it accepts that run any program. One form for both, as auto mode limits the size of the rules."""
     rules = list(rules)
     return list(dict.fromkeys([*rules, *(f"Bash(*workshop suite *uv*{rule.partition('*')[2]}" for rule in rules if rule.startswith(("Bash(uv run *", "Bash(uvx *")))]))
 
@@ -656,9 +658,14 @@ def _flagged(drives: Iterable[str]) -> list[str]:
     return ["".join(gap + word for gap, word in zip(gaps, words)).lstrip() + "*" for words in map(str.split, drives) for gaps in product((" ", " -* "), repeat=len(words)) if " -* " in gaps]
 
 
+def _spacings(command: str) -> tuple[str, ...]:
+    """The command as typed, then with single spaces, then with its joined lines as one too. The second keeps the line breaks, as a comment that ends in a backslash joins nothing."""
+    return command, re.sub(r"[ \t]+", " ", command), spacing.fold(command)
+
+
 def refuses_acting(command: str, grant: Iterable[str] = ()) -> bool:
     """Whether a Bash command, or any part of a compound one, matches an acting rule that `grant` doesn't lift. A * takes any text."""
-    forms = (command, re.sub(r"[ \t]+", " ", command))
+    forms = [*_spacings(command), *(map(spacing.fold, spacing.commands(command)) if "\\\n" in command else ())]
     split = (part.strip() for form in forms for part in [*_parts(form), *re.split(r"[&|;()\n]", form)])  # docs/reference/safety.md: both splits, as the finer one cuts through quotes
     parts = {part for part in split if "workshop" in part or "herdr" in part}  # every acting rule names one
     patterns = [rule[len("Bash("):-1] for rule in behind_suite(rule for rule in acting_rules(grant, scans="workshop" in command) if not any(phrase in rule for phrase in AGENT_ALLOW))]
@@ -688,34 +695,18 @@ def denied_label(tool: str, kind: str, command: str, rules: list[str]) -> str:
     """A denied call as its program and rule. Nothing else of the command goes in: the program is named only where the rule that matched names it too. Claude Code doesn't write which rule it was, so it is matched here."""
     if tool != "Bash":
         return f"`{tool}`, denied by {DENIED_BY[kind]}"
-    for part in _parts(command) if kind == "bash_rule" else ():
+    parts = (part for form in reversed(_spacings(command)) for part in _parts(form))
+    for part in parts if kind in ("bash_rule", "guard") else ():
         bare = re.sub(r"""^(?:\w+=(?:'[^']*'|"[^"]*"|\S*)\s+)+""", "", part)
         for rule in rules:
             pattern = re.sub(r":\*$", "*", rule[len("Bash("):-1])
-            if rule.startswith("Bash(") and (_glob(pattern, part) or _glob(pattern, bare)):
+            if rule.startswith("Bash(") and any(_glob(one, text) for one in (pattern, *spacing.patterns(rule)) for text in (part, bare)):
                 name = next(iter(bare.split()), "").rsplit("/", 1)[-1]
                 named = re.fullmatch(r"[\w.+-]+", name) and re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", pattern)
                 shown = rule.replace(f"/{Path.home()}", "~").replace(str(Path.home()), "~")
                 who = f"`{name}`" if named else "a program that can't be told"
                 return f"{who}, denied by `{shown}`"
     return f"a Bash command, denied by {DENIED_BY[kind]}"
-
-
-def _glob(pattern: str, text: str) -> bool:
-    """Whether `text` fits `pattern`, where a * takes any text. It takes the first place each piece fits, so the time grows with the text and not with its cube, as a regex with many `.*` does."""
-    first, *rest = pattern.split("*")
-    if not rest:
-        return text == first
-    last = rest.pop()
-    if not text.startswith(first) or len(text) - len(first) < len(last) or not text.endswith(last):
-        return False
-    at, end = len(first), len(text) - len(last)
-    for piece in rest:
-        found = text.find(piece, at, end)
-        if found < 0:
-            return False
-        at = found + len(piece)
-    return True
 
 
 # Besides the writes in DENY and ISSUE_WRITES.
@@ -928,6 +919,13 @@ def with_session_hook(settings: dict[str, Any], on: bool) -> dict[str, Any]:
             kept.append(group)
         hooks[event] = kept
     return {**{k: v for k, v in settings.items() if k != "hooks"}, **({"hooks": {k: v for k, v in hooks.items() if v}} if any(hooks.values()) else {})}
+
+
+def with_guard(settings: dict[str, Any], flag: Path) -> dict[str, Any]:
+    """Settings with the guard on spacing, which reads the deny rules from `flag`, the file these settings go to."""
+    hooks = settings.get("hooks", {})
+    guard = {"matcher": "Bash", "hooks": [{"type": "command", "command": f"{GUARD_HOOK} {shlex.quote(str(flag))}"}]}
+    return settings | {"hooks": hooks | {"PreToolUse": [*hooks.get("PreToolUse", []), guard]}}
 
 
 def token_vars(agent: str, read: str, read_only: bool) -> dict[str, str]:
@@ -1326,6 +1324,7 @@ class Tools:
         settings["permissions"]["deny"] = behind_suite([*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())])
         settings["hooks"] |= LEAD_HOOK if resume else {}
         handover().parent.mkdir(parents=True, exist_ok=True)  # Claude Code gives no access to a folder that isn't there
+        settings = with_guard(settings, home / LEAD_FLAG)
         folders = [str(home.parent), *(str(Path(f.replace("~", str(Path.home()), 1))) for f in LEAD_READS)]
         local = settings | {"model": "opus", "permissions": settings["permissions"] | {"defaultMode": permission_mode(), "additionalDirectories": folders}}
         if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
@@ -1335,7 +1334,7 @@ class Tools:
             write_private(home / LOCAL_SETTINGS, text)  # a resume reads it, so it holds the Lead token
         else:
             (home / LOCAL_SETTINGS).write_text(text, encoding="utf-8")
-        flag = settings_file(home / ".claude" / "settings.flag.json", settings)  # a name the deny list keeps the lead from editing
+        flag = settings_file(home / LEAD_FLAG, settings)
         made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", label, "--focus")
         talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
         handed = handed_over(home) if resume else ""
@@ -1630,6 +1629,25 @@ class Tools:
             return []
         layers = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]
         return [layer for layer in takewhile(lambda one: one["number"] != int(number), layers) if layer["state"] == "open"]
+
+    def open_stack(self, url: str) -> list[str]:
+        """The layers of the PR's GitHub stack from the lowest that hasn't merged to the top open one, or none where this PR is in no stack or has merged.
+
+        A layer closed unmerged stays in between, as its commits would still land with those above it.
+        Each link is built from this PR's own, as GitHub's differ once the repo is renamed. Raises where the stack lacks this PR, so that never reads as no stack.
+        """
+        owner, repo, _, number = url.rstrip("/").split("/")[-4:]
+        if not (stack := self._stack(url)):
+            return []
+        every = run_json("gh", "api", f"repos/{owner}/{repo}/stacks/{stack['number']}")["pull_requests"]
+        layers = [one for one in every if not one.get("merged_at")]
+        while layers and layers[-1]["state"] != "open":
+            layers.pop()
+        if int(number) in (found := [one["number"] for one in layers]):
+            return [f"{url.rstrip('/').rsplit('/', 1)[0]}/{one}" for one in found]
+        if any(one["number"] == int(number) and one.get("merged_at") for one in every):
+            return []
+        raise ToolError(f"GitHub lists {url} in stack {stack['number']}, but not among its open layers.")
 
     def stale_below(self, url: str) -> dict[str, Any] | None:
         """The lowest of those that's behind its own base."""
@@ -1958,7 +1976,7 @@ class Tools:
         # A file, as herdr types the command into the pane, and a shell that isn't ready cuts a long line. No agent may edit it.
         settings["permissions"]["deny"].append(f"Edit(/{flag.parent}/**)")
         flag.parent.mkdir(parents=True, exist_ok=True)
-        write_private(flag, json.dumps(with_token(settings, self.env_for(read_only))))
+        write_private(flag, json.dumps(with_guard(with_token(settings, self.env_for(read_only)), flag)))
         if work is not None:
             written = self.keep_settings(work, model, advisor, before, servers, base, effort, ttl, launch.handed_over() if launch and handover else launch, read_only, own)
             if wrote:
@@ -2079,7 +2097,9 @@ class Tools:
         # The prompt first: --add-dir takes several folders, and would take the prompt for one.
         # Flags only: this can run in your main checkout, whose settings are yours.
         extra = "".join(f" {part}" for part in self.record_session(True, role="talk"))
-        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(files / 'talk-settings.json', with_token(agent_settings(prepare=False, acting=False), self.env_for(True)))}{extra}", env=clean_env())
+        flag = files / "talk-settings.json"
+        settings = with_guard(with_token(agent_settings(prepare=False, acting=False), self.env_for(True)), flag)
+        run("herdr", "pane", "run", pane, f"claude {shlex.quote(text)} --add-dir {shlex.quote(str(files))} --settings {settings_file(flag, settings)}{extra}", env=clean_env())
 
     def _clear_offer(self, name: str) -> None:
         """Closes the offer to teach auto mode, or its dialog, that Claude Code can put over an idle agent. The Enter that ends a prompt would pick `1. Yes` on it and drop the text. Keys go only to an agent that shows one of them."""
@@ -2314,10 +2334,10 @@ class Tools:
     def claude(self, prompt: str, model: str, tools: list[str], add_dirs: Sequence[Path] = (), user_settings_only: bool = False, timeout: float = CHAT_TIMEOUT, max_usd: float = 0, writes: bool = False, tags: dict[str, str] | None = None) -> dict[str, Any]:
         """One call with only these tools, or none, on stdin because --allowedTools takes all that follows it. Its dollars are the API equivalent, like everything else here. Tags tell a collector whose spend it is."""
         # Allowing tools removes none, and these calls read what others wrote. One that needs a connector keeps them.
-        settings = agent_settings(bases=False)  # on the command line below, where one argument holds 128 KiB
+        settings = agent_settings(bases=False)  # less the rules on bases: docs/reference/safety.md
         if any(t.startswith("mcp__") for t in tools):
             settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}, "hooks": settings["hooks"]}
-        # Through the environment, as settings given here go on the command line, where ps shows them.
+        # Through the environment, so no file holds the token.
         env = token_env(self.agent_token) if writes else self.env_for(True)  # a publisher writes, so it keeps the builder's
         env = clean_env(env)
         if tags:  # in the settings, as the env block of your own settings beats the process environment
@@ -2327,8 +2347,15 @@ class Tools:
         cap = ["--max-budget-usd", str(max_usd)] if max_usd else []
         # Your own settings can allow more than a call asks for, so a call that reads a checkout has no other tools at all.
         only = ["--tools", ",".join(tools)] if add_dirs and tools else []
+        # In a file, as Linux allows 128 KiB for one argument. A name of its own, as calls can overlap.
+        flag = Path(os.path.abspath(state_root())) / "agent-settings" / f"one-off-{uuid.uuid4().hex}.json"
         try:
-            done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", json.dumps(settings), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                write_private(flag, json.dumps(with_guard(settings, flag)))
+                done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", str(flag), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
+            finally:
+                flag.unlink(missing_ok=True)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         try:
@@ -2507,14 +2534,29 @@ class Tools:
         """Each file the branch changes, with its lines added and deleted, None for a binary one. A rename counts as both its paths."""
         return _numstat(work, f"origin/{base}...HEAD")
 
+    def sized_lines(self, work: Path, base: str) -> int:
+        """Lines the branch adds and deletes, committed or not, with lockfiles and generated files left out: features/big_diff.md."""
+        from .app_evidence import LOCKFILES  # here, as it imports a module that imports this one
+
+        fork = self.fork_point(work, base)
+        rows = _numstat(work, fork, self.proof_snapshot(work))  # not `snapshot`, which drops tracked files in the folders it skips
+        # The marks are read at the fork point, so the branch can't mark its own files.
+        asked = subprocess.run(["git", "check-attr", f"--source={fork}", "-z", "--stdin", "linguist-generated"], cwd=work, input=os.fsencode("".join(f"{path}\0" for path, _, _ in rows)), capture_output=True)
+        if asked.returncode != 0:
+            raise ToolError(f"git check-attr failed: {asked.stderr.decode(errors='replace').strip()}")
+        fields = os.fsdecode(asked.stdout).split("\0")
+        generated = {path for path, value in zip(fields[::3], fields[2::3]) if value in ("set", "true")}
+        locks = LOCKFILES - {"requirements.txt"}  # often written by hand
+        return sum((added or 0) + (deleted or 0) for path, added, deleted in rows if path not in generated and Path(path).name not in locks)
+
     def changed_parts(self, work: Path, base: str, ref: str = "HEAD") -> list[str]:
-        """Each part of a file the branch changes, as `path#name` or a bare path. A new class field or dict row ends in `NEW`."""
+        """Each part of a file the branch changes, as `path#name` or a bare path. A new class field, method or dict row ends in `NEW`."""
         from .features.plan_check import changed  # a feature file imports the engine, which imports this
 
         return changed(work, base, ref)
 
     def planned_parts(self, work: Path, planned: list[str]) -> list[str]:
-        """The planned list, with a new class field or dict row marked `NEW`, and the bare path for any other part not in its file."""
+        """The planned list, with a new class field, method or dict row marked `NEW`, and the bare path for any other part not in its file."""
         from .features.plan_check import planned_parts
 
         return planned_parts(work, planned)

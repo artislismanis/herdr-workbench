@@ -194,6 +194,12 @@ class Stop(Noted):
         self.assertEqual((self.tools.stopped, self.copy().exists(), self.load().hidden_laid), ([4242], False, []))
         self.stays("proof", "workshop retry")
 
+    def test_a_stop_at_proof_names_the_lines_a_pass_waives(self):
+        self.ran(self.to_proof(), "hidden-0", 1)
+        self.leave("--stop", "--no-done-line")
+        self.stays("proof", "Done line 1, 'A locked account is refused.'")
+        self.assertEqual(len(self.engine.accept(self.load()).passed_lines), 1)
+
     def test_with_a_changed_line_it_stops_before_the_tests_are_written(self):
         self.to_implement()
         self.leave("--stop", "--done-line", "1", NEW)

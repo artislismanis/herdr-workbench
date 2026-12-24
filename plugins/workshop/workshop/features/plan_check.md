@@ -22,7 +22,14 @@ Workshop names functions in a shell file only where it is plain, both before and
 - A function whose first line does not end in `{`, `()` or `}`.
 - A function whose last line does not end in `}`.
 
-A change to a class field counts as the class. A new field gives its own name, such as `Run.added`. A new row of a top-level dict does the same. [Neither holds a run](../../../../docs/reference/pipelines.md#pipelines) that names the class or dict. A comment line inside a class counts as the class, even above a new field. In a dict it counts as the dict.
+A change to a class field counts as the class. A new field gives its own name, such as `Run.added`. A new row of a top-level dict gives its own name too. [Neither holds a run](../../../../docs/reference/pipelines.md#pipelines) that names the class or dict. A comment line inside a class counts as the class, even above a new field or method. In a dict it counts as the dict.
+
+A method whose name is new to its class gives its own name where both of these are true. It then holds no run that names the class. A function inside it counts as the method.
+
+- The class is at the top level of the file.
+- The decorators and old members of the class are the same, in the same order. New fields and other new methods are fine.
+
+If not, the new method counts as its class. Then a run that names any part of the class waits. Where an old member nests too deep for Python to compare, it counts as changed.
 
 Workshop always skips blank lines. Outside any name, it also skips these:
 

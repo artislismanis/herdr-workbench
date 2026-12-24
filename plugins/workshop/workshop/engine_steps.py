@@ -1410,7 +1410,8 @@ class Steps:
         found = [hit for hit in hits if starting and hit.run.key not in run.waived and self._priority(hit.run)]
         if due:  # behind the runs that are past their own wait, or had their list first
             found += [hit for hit in hits if hit.run.key not in run.files_passed and not (hit.run.files_due and hit.run.files_at >= run.files_at)]
-        return next(((hit.run.key, waits_reason(hit.run.key, hit.path, hit.built, until)) for hit in found if not hit.left_out), ("", ""))
+        hit = next((hit for hit in found if not hit.left_out), None)
+        return (hit.run.key, waits_reason(hit.run.key, hit.path, hit.built, until, self._priority(hit.run))) if hit else ("", "")
 
     def _priority(self, run: Run) -> bool:
         return has_priority(self.store, lambda: self.source_for(run), run.repo, run.key, self.clock())

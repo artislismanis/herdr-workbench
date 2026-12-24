@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import lead, rules, tick, transcripts, workstreams  # noqa: E402
 from workshop.features.status import show_status  # noqa: E402
 from workshop.engine import CUT_OFF, RETRY_AFTER, STEP_TIMEOUT, Engine  # noqa: E402
-from workshop.engine_base import waits_for  # noqa: E402
+from workshop.engine_base import sharing  # noqa: E402
 from workshop.pipeline import expand, high_risk, load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, MarkdownSource  # noqa: E402
@@ -1201,7 +1201,8 @@ class SharedFilesAfterTasks(Case):
         run = self.engine.reject(run, "Smaller.")
         run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "FILES: src/a.py\nVERDICT: READY\n")
         self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
-        self.assertIn("DE-1", waits_for(self.engine.store, self.tools, [run], other.files_planned, "merge", set(), self.now, [], other.files_at))
+        hits = sharing(self.engine.store, self.tools, [run], other.files_planned, set(), self.now, [], other.files_at)
+        self.assertEqual([hit.run.key for hit in hits if not hit.left_out], ["DE-1"])
 
     def test_it_never_waits_for_a_layer_stacked_on_it(self):
         self.earlier(["src/a.py"], below="DE-1")
@@ -1218,7 +1219,7 @@ class SharedFilesAfterTasks(Case):
 class PriorityHolds(Case):
     """A run labelled `priority` waits for no files, and the runs that share one with it wait at their next step."""
 
-    WHY = "Waits for DE-0, which plans to change `src/a.py` too, until its PR merges."
+    WHY = "Waits for DE-0, which has the `priority` label and plans to change `src/a.py` too, until its PR merges."
 
     def setUp(self):
         super().setUp()
@@ -1385,6 +1386,26 @@ class PriorityHolds(Case):
         run = self.finish_agent(run, "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
         self.assertEqual((run.current["id"], run.waits_on, run.held_since), ("approve", "DE-0", self.now))
         return self.engine.accept(run)
+
+    def test_an_ordinary_hold_does_not_name_the_label(self):
+        self.other(at=500.0)
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "FILES: src/a.py\nVERDICT: READY\n")
+        self.assertEqual(run.reason, "Waits for DE-0, which plans to change `src/a.py` too, until its PR merges.")
+
+    def test_status_says_the_run_waited_for_has_the_label(self):
+        self.held()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            show_status(self.engine, {})
+        self.assertIn("DE-0, which has the `priority` label", out.getvalue())
+
+    def test_a_run_that_landed_or_was_dropped_loses_its_label_record(self):
+        for how in ({"landed": "merged"}, {"merged_by": "me"}, {"landed": "closed"}, {"landed": "dropped"}):
+            with self.subTest(how=how):
+                self.setUp()
+                self.held()
+                self.other(**how)
+                self.assertEqual(list(self.engine.store.read("priority.json")), ["repo/DE-1"])
 
     def test_a_pass_of_an_ordinary_hold_does_not_outlast_a_new_plan(self):
         run = self.engine.reject(self.ordinary(), "Smaller.")

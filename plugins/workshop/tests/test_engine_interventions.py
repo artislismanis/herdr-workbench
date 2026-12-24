@@ -1,4 +1,6 @@
 import isolation  # noqa: F401
+import contextlib
+import io
 import sys
 import unittest
 from pathlib import Path
@@ -7,6 +9,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import Engine, Park  # noqa: E402
+from workshop.features import status  # noqa: E402
 from workshop.pipeline import load  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.sources import Comment, Ticket  # noqa: E402
@@ -578,6 +581,50 @@ class PlanningAgain(Case):
         run.step = 0
         with self.assertRaisesRegex(KeyError, "no plan"):
             self.engine.rethink(run)
+
+
+class QueuedEntry(Case):
+    """`workshop drop` on a finished talk labelled `queued`."""
+
+    def setUp(self):
+        super().setUp()
+        self.queue, self.source.is_closed = [], True  # the ticket has merged
+        self.source.queued = lambda: self.queue
+        run = Run("repo", "prep-DE-1", str(self.root), "main", {"name": "prepare", "steps": []}, status="done", landed="queued", preparing=True)
+        self.engine.save(run)
+        (self.engine.store.files(run) / "design.md").write_text("agreed", encoding="utf-8")
+
+    def drop(self):
+        return self.engine.drop(self.engine.store.load("repo", "prep-DE-1"))
+
+    def listed(self, as_json):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            status.show_status(self.engine, {"repos": {}}, as_json)
+        return "prep-DE-1" in out.getvalue()
+
+    def test_it_leaves_status_and_writes_nothing_but_keeps_its_files(self):
+        self.assertEqual((self.listed(False), self.listed(True)), (True, True))
+        run = self.drop()
+        self.assertEqual((self.listed(False), self.listed(True)), (False, False))
+        self.assertEqual((self.source.reports, self.source.moves, self.source.finished), ([], [], []))
+        self.assertEqual((self.engine.store.files(run) / "design.md").read_text(encoding="utf-8"), "agreed")
+        self.assertEqual(self.engine.store.load("repo", "prep-DE-1").landed, "queued")
+        self.assertNotIn("still in the queue", self.engine.explain(run))
+        with self.assertRaisesRegex(KeyError, "isn't stopped"):
+            self.drop()
+
+    def test_a_split_ticket_stays_in_the_queue_with_its_parts_and_it_says_so(self):
+        self.queue = ["DE-1", "DE-2", "DE-3"]
+        self.engine.store.event(self.engine.store.load("repo", "prep-DE-1"), "split", parts=["DE-2", "DE-3"])
+        run = self.drop()
+        self.assertIn("still in the queue", self.engine.explain(run))
+        self.assertEqual(self.queue, ["DE-1", "DE-2", "DE-3"])
+        self.assertEqual(self.engine.store.parts("repo", "DE-1"), ["DE-2", "DE-3"])
+
+    def test_a_queue_that_cannot_be_read_is_said(self):
+        self.source.queued = mock.Mock(side_effect=ToolError("no answer"))
+        self.assertIn("can't be read", self.engine.explain(self.drop()))
 
 
 class DialogOnPrompt(Interventions):

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from test_one_off_settings import reading  # noqa: E402
 from test_own_folders import refused  # noqa: E402
 from workshop import tools  # noqa: E402
 from workshop.tools import agent_settings, keep_on_resume  # noqa: E402
@@ -66,12 +67,10 @@ class BasePushes(unittest.TestCase):
         deny = agent_settings(Path("/w"), base="main")["permissions"]["deny"]
         self.assertEqual(refused(deny, "Bash", 'git -C /w commit -m "Refuse a push to main"'), [])
 
-    def test_a_single_call_leaves_them_out_as_its_settings_go_on_the_command_line(self):
-        done = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
-        with mock.patch("workshop.tools.subprocess.run", return_value=done) as called, mock.patch.object(tools, "BASES", ["main"]):
+    def test_a_single_call_leaves_them_out(self):
+        with reading() as (_, found), mock.patch.object(tools, "BASES", ["main"]):
             tools.Tools().claude("hi", "haiku", [])
-        argv = called.call_args.args[0]
-        self.assertEqual(refused(json.loads(argv[argv.index("--settings") + 1])["permissions"]["deny"], "Bash", "git push origin main"), [])
+        self.assertEqual(refused(found[-1]["permissions"]["deny"], "Bash", "git push origin main"), [])
 
 
 class Bases(unittest.TestCase):

@@ -16,9 +16,17 @@ Where a note and the findings of a review differ, the builder follows the note. 
 
 Use a plain note where the agent can take it and carry on. Use `--stop` where the work in hand is wrong or wasted.
 
-`--stop` ends the agent or command at work, and the run stops for you. Edits with no commit stay in the worktree. `proof` can swap in old files for a test. Workshop first puts the new ones back.
+`--stop` ends the agent or command at work, and the run stops for you. Edits with no commit stay in the worktree. `proof` can swap in old files for a test. Workshop first puts the new ones back. The reason for the stop then has each done line that a pass would waive.
 
 Workshop treats this as a stop you made. It starts no agent and retries nothing. Carry on with `workshop answer` at an agent step and `workshop retry` at any other. The next build prompt holds the note.
+
+## `--stop` ends a check or a review
+
+`--stop` also ends a running [second check](second_check.md) or independent review. No verdict is recorded and nothing goes on the ticket or PR. No agent gets your text, as a checker takes no word from a person.
+
+`workshop retry` starts it again and `workshop drop` ends it. A dropped check starts none on that commit, but a new commit gets one. A dropped review gets no new one. A merge that waited for a check or review still waits for you.
+
+Workshop refuses a plain note to a check or review.
 
 ## A changed done line gets new tests first
 
@@ -39,6 +47,6 @@ This is for `--stop`, and for a changed done line at or past `acceptance-tests`.
 
 ## Refused notes
 
-- A run that has finished, or one with no build step.
+- A run that has finished, or one with no build step. `--stop` still works on a running check or review.
 - A note that names a hidden test, as the builder must not see it.
 - A call from the agent of a run or the lead of a workstream.

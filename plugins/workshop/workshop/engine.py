@@ -301,7 +301,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         """Every change goes through here, so herdr's sidebar shows the run's state as it changes."""
         if not run.takes_word:
             run.blocked_at = 0.0
-        if run.status not in ("parked", "waiting"):
+        if not self.holdable(run):
             run.hold_reason = ""  # features/hold.md
         self.store.save(run)
         try:
@@ -327,6 +327,10 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
 
     def delivered(self, run: Run) -> bool:
         return run.status == "done" and bool(run.pr) and not run.landed and not run.on_a_pr
+
+    def holdable(self, run: Run) -> bool:
+        """Stopped, or finished with its PR open and not merged."""
+        return run.status in ("parked", "waiting") or self.delivered(run) and not run.merged_by
 
     def reviewable(self, run: Run) -> bool:
         return self.delivered(run) and not run.opened
@@ -448,14 +452,16 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._drop_clash_fix(run)
             run.clash_head = ""
         run.pr = self.tools.find_pr(work, run.branch)
-        from .features import second_check  # here, as `workshop update` loads no feature file
+        from .features import protected_edit, second_check  # here, as `workshop update` loads no feature file
 
         if run.pr and body:  # a round after rework rewrites the text too
-            self.tools.edit_pr(work, run.pr, title, second_check.with_notes(self, run, body))
-        elif not run.pr:
+            self.tools.edit_pr(work, run.pr, title, second_check.with_notes(self, run, protected_edit.with_files(self, run, body)))
+        elif run.pr:
+            protected_edit.list_files(self, run)
+        else:
             reports = [self._report(run, s) for s in run.pipeline["steps"] if s.get("publish") == "pr"]
             body = body or (reports[0].read_text(encoding="utf-8") if reports and reports[0].exists() else f"Delivers {ticket.key}.")
-            run.pr = self.tools.create_pr(work, run.branch, run.base, title, second_check.with_notes(self, run, body))
+            run.pr = self.tools.create_pr(work, run.branch, run.base, title, second_check.with_notes(self, run, protected_edit.with_files(self, run, body)))
         if run.pr != run.counted_pr:  # a round of rework keeps its PR, a closed one is replaced by a new one
             self._count_outside_plan(run, work)
             for name, module in features.having("pr_opened").items():

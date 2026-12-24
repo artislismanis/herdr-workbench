@@ -17,6 +17,7 @@ SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
 SIZING = "sizes.json"  # the size suggested for each ticket you asked to prepare, until it's used
 FOCUS = "focus.json"  # what the last notification was about, so the board opens on it
 HERDR = "herdr.json"  # why herdr gave no answer in the last tick that asked, empty when it did
+LABELS = "priority.json"  # what each ticket last answered, and when it was asked, until its run lands
 NAMES = {"running": "working", "waiting": "decide", "parked": "fix"}  # what you do about it, which is what the screen says
 
 
@@ -33,7 +34,8 @@ class Run:
     status: str = "running"  # running, waiting (for a person, as planned), parked (stopped), done
     reason: str = ""
     held: str = ""  # why the throttle is keeping the next step back
-    hold_reason: str = ""  # why `workshop hold` keeps the tick off this stop
+    hold_reason: str = ""  # why `workshop hold` keeps the tick off this run
+    cleared: bool = False  # `workshop drop` took this finished talk off `status`, and its files stay
     merge_after: str = ""  # an order you set: its PR merges only once this is true
     worktree: str = ""
     branch: str = ""
@@ -181,6 +183,7 @@ class Run:
     send_backs: dict[str, int] = field(default_factory=dict)  # by sending step, its send-backs in this attempt, which a retry keeps
     note: dict[str, Any] = field(default_factory=dict)  # the design note the builder owes: features/design_note.md
     noted: dict[str, Any] = field(default_factory=dict)  # the latest design note written, for `explain`
+    big_diff: dict[str, Any] = field(default_factory=dict)  # what the last build counted over the size target: features/big_diff.md
     guidance: list[dict[str, Any]] = field(default_factory=list)  # each note you left while it ran, and who has read it: features/note.md
     old_reports: list[int] = field(default_factory=list)  # the write times of files set aside at a restart
     premises: dict[str, list[dict[str, str]]] = field(default_factory=dict)  # by fixing step, each finished fix not yet passed: the step that sent it and what it believed was wrong
@@ -468,6 +471,8 @@ class Store:
 
     def save(self, run: Run) -> None:
         write_json(self.path(run.repo, run.key), asdict(run))
+        if (run.landed or run.merged_by) and (known := self.read(LABELS)).pop(f"{run.repo}/{run.key}", None):
+            self.write(LABELS, known)
 
     def write(self, name: str, data: dict[str, Any]) -> None:
         write_json(self.root / name, data)

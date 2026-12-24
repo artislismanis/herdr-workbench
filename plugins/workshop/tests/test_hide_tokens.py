@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from test_leaks import BODY, VALUE  # noqa: E402
+from test_one_off_settings import reading  # noqa: E402
 from test_read_token import repo, started  # noqa: E402
 from workshop.features import hide_tokens  # noqa: E402
 from workshop.store import Store  # noqa: E402
@@ -216,8 +217,7 @@ class Settings(unittest.TestCase):
         self.assertEqual(local["hooks"]["PostToolUse"][0]["hooks"][0]["command"], "mine")
 
     def test_a_single_call_holds_it_with_a_connector_too(self):
-        reply = subprocess.CompletedProcess([], 0, json.dumps({"result": "ok", "usage": {}}), "")
         for tool in ("Read", "mcp__jira__get"):
-            with mock.patch("workshop.tools.subprocess.run", return_value=reply) as called:
+            with reading() as (_, found):
                 Tools().claude("hi", "haiku", [tool])
-            self.assertEqual(self.held(json.loads(next(arg for arg in called.call_args.args[0] if arg.startswith("{")))), ["workshop hide-tokens"] * 2)
+            self.assertEqual(self.held(found[-1]), ["workshop hide-tokens"] * 2)

@@ -84,7 +84,7 @@ Where a pipeline has the [`evidence` step](pipelines.md#pipelines) and it couldn
 
 The board shows the reason and the report, so you shouldn't need to open the workspace to decide.
 
-A run also stops as `decide` when an agent wants a protected file changed. That is `.mcp.json` or any file in a `.claude` folder. The card opens a terminal, where you read the diff and say yes. A note on the card turns it down: see [Changing a protected file](../../plugins/workshop/workshop/features/protected_edit.md). A step that keeps sending bad diffs stops as `fix`.
+A run also stops as `decide` when an agent wants a protected file changed. That is `.mcp.json` or any file in a `.claude` folder. The card opens a terminal, where you read the diff and say yes. The terminal lists [the rights it can find](../../plugins/workshop/workshop/features/protected_edit.md#the-terminal-lists-the-rights-it-can-find) above the diff. The PR text names each file a yes changed, under `## Protected files`. A note on the card turns the diff down: see [Changing a protected file](../../plugins/workshop/workshop/features/protected_edit.md). A step that keeps sending bad diffs stops as `fix`.
 
 To read a [denied command](../../plugins/workshop/workshop/features/denied.md#what-leaves-the-machine) or what an agent showed at a stop, press `g`.
 
@@ -103,6 +103,8 @@ With every slot full, an answer waits if its step needs a new agent. It also wai
 A run that waits on you holds no slot, so the next ready ticket starts. That goes for a question, a stop and a talk that waits for your turn.
 
 A tick with a free slot sends queued answers before it starts new tickets. It sends the oldest first. Until then the row leaves Needs you and says `waiting`.
+
+Workshop flags a build over the [size target](../../plugins/workshop/workshop/features/big_diff.md) before review. It asks the builder to explain the size, or to ask you about a split.
 
 From the second time one step sends work back, the builder writes a [design note](../../plugins/workshop/workshop/features/design_note.md) first.
 
