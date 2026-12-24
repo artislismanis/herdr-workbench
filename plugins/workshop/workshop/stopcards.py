@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from .boardview import EDIT_HALF, files_name
+from .boardview import EDIT_HALF, edit_counts, files_name
 from .card import Card, parse, shaped
 from .engine import Engine
 from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, listed_prs, merge_heads
@@ -122,7 +122,7 @@ def cards(engine: Engine, run: Run) -> list[Ask]:
     if run.edit_digest:  # the diff and its yes are in a terminal: see features/protected_edit.md
         asked, *reasons = run.reason.splitlines()
         rows = ((f"Read the diff and answer in a terminal: `workshop {APPLY_EDIT} {named(run)}`", APPLY_EDIT, ""), ("Drop it", DROP_IT, ""))
-        return [Ask(named(run), asked, (*reasons, *[EDIT_HALF] * run.edit_write), rows, typed, command)]
+        return [Ask(named(run), asked, (*edit_counts(run), *reasons, *[EDIT_HALF] * run.edit_write), rows, typed, command)]
     merge, own = [], options
     if (engine.store.files(run) / MERGES).exists():
         count = len(listed_prs(engine.store.files(run)))
