@@ -413,7 +413,7 @@ class Shown(unittest.TestCase):
         path = self.store.path("r", "1")
         old = json.loads(path.read_text(encoding="utf-8"))
         del old["guidance"]
-        self.assertFalse(run_from(json.dumps(old)).unread_note)
+        self.assertFalse(run_from(json.dumps(old), Path("run.json")).unread_note)
 
     def test_the_lead_and_the_skill_say_when_to_use_each_form(self):
         root = Path(__file__).resolve().parents[1]

@@ -40,6 +40,22 @@ An analysis run can hold `page/`, with an `index.html` and its files. It is the 
 
 `protected-edit.md` is a [diff to a protected file](../../plugins/workshop/workshop/features/protected_edit.md) that waits for you. An applied one stays as `protected-edit-<n>.md`, and the last one not applied is `refused-edit.md`.
 
+## The format number of a run
+
+The state of each run is in `~/.local/state/workshop/runs/<repo>--<key>.json`, beside its folder. `format` in that file says which shape it has. A file without it has format 1, and the next save adds the number.
+
+Workshop refuses a file whose `format` it does not know. The error gives the path and says to run `workshop update`. `workshop board` keeps that error on screen until you press a key.
+
+One such file stops each command that reads, starts, merges or changes a run. Some things still run:
+
+- `workshop update`, which skips such a file when it looks for agents at work
+- The install at the end of a tick, where `[lead] act` lists `install`
+- `workshop doctor`, `workshop help` and `workshop events`
+
+Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop would misread the file. That means a field you rename or remove, or a value with a new meaning.
+
+A new field with a default needs no raise. An older workshop ignores the field, and its next save drops it.
+
 ## Test copies
 
 Agents make test copies in `~/.herdr/worktrees/test-copies`, each with a file beside it that says whose it is. [Test copies](../../plugins/workshop/workshop/features/leftovers.md#test-copies) says when the tick removes them. `leftovers.json` in the state folder has the time of the last look and why each copy stayed.
