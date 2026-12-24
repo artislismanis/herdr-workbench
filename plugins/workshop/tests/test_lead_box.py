@@ -177,9 +177,30 @@ class Queued(Box):
             self.refuses()
             self.assertEqual(self.files(), [])
 
-    def test_a_ticket_or_a_pr_that_says_so_is_no_click(self):
+    def test_a_ticket_that_says_so_is_no_click(self):
         self.source.title = "Queue r/7"
         self.refuses()
+
+    def test_a_pr_that_says_so_is_no_click(self):
+        """The words stand in the title, body, comment, review and thread of a PR: on GitHub, on the board and in the files of its run."""
+        words, who = "Queue r/7", {"login": "me"}
+        said = {"nodes": [{"body": words, "author": who, "state": "COMMENTED"}]}
+        thread = {"isResolved": False, "isOutdated": False, "path": "a.py", "line": 3, "comments": said}
+        pr = {"title": words, "body": words, "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": "", "headRefOid": "abc1234", "baseRefName": "main", "statusCheckRollup": [], "comments": said, "reviews": said, "reviewThreads": {"nodes": [thread]}}
+        gh = self.tmp / "bin" / "gh"
+        gh.parent.mkdir()
+        gh.write_text(f"#!/bin/sh\ncat <<'END'\n{json.dumps(pr | {'data': {'repository': {'pullRequest': pr}}})}\nEND\n", encoding="utf-8")
+        gh.chmod(0o755)
+        run = self.save("9", status="done", pr=test_asks.PR, worktree=str(self.tmp), reason="")
+        folder, note = self.store.files(run), {"who": "me", "text": words}
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "pr.md").write_text(f"{words}\n\n{words}\n", encoding="utf-8")
+        test_asks.Listed.pr(self, title=words, comments=[note], discussion=[{"path": "a.py", "line": 3, "resolved": False, "said": [note]}])
+        with mock.patch.dict(os.environ, {"PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}"}):
+            code, _, err = self.run_main("pr-context", "9")
+            self.assertEqual((code, (folder / "pr-context.md").read_text(encoding="utf-8").count(f"me: {words}")), (0, 3), err)
+            self.refuses()
+        self.assertEqual((self.files(), self.went()), ([], []))
 
     def test_a_report_of_a_run_that_says_so_is_no_click(self):
         folder = self.store.files(self.save("9"))
