@@ -295,6 +295,8 @@ class Shapes(unittest.TestCase):
             f"case a in (a) {P};; esac", f"case a in a|b) {P};; esac", f"function f {{ {P}; }}; f", f"function f() {{ {P}; }}; f", f"a.b() {{ {P}; }}; a.b", f"f ( ) {{ {P}; }}; f", f"coproc {P}", f"coproc X {{ {P}; }}",
             f"for x do {P}; done", f"for ((i=0;i<1;i++)) do {P}; done", f"if (true) then {P}; fi", f"if [[ a ]] then {P}; fi", f"if {{ ls; }} then {P}; fi", f"if if ls; then ls; fi then {P}; fi",
             f"x=\\' {P}", f"x=\\  {P}", f"x=$'\\'' {P}", f"x=$(echo a) {P}", f'x="$(echo "a b")" {P}', f'x="${{y:-"a b"}}" {P}', f"x=$[ 1 + 1 ] {P}", f"x=(1 2) {P}", f"s[1]=2 {P}", f"echo $[ 1 << 2 ]\n{P}\n2",
+            f"function f {{\n{P}\n}}\nf", f"function f () {{ {P}; }}; f", f"function f {{ function g {{ {P}; }}; g; }}; f", f"if coproc X {{ {P}; }} then ls; fi",
+            "x=" + "$(echo " * 9 + "a" + ")" * 9 + f" {P}", f"x=$( (echo $((1 + (2 * 3)))) ) {P}", f"x=${{y// /{{}} {P}", f'x="${{y:-{{"a b"}}" {P}', f"x='a\u2003b' {P}", f"s[1 + 1]=2 {P}", f"if x=$(echo 'a b') sudo {P}; then ls; fi",
         ):
             with self.subTest(command):
                 self.assertIn(P, forms(command))
@@ -310,6 +312,18 @@ class Shapes(unittest.TestCase):
         ):
             with self.subTest(command), self.assertRaises(ValueError):
                 forms(command)
+
+    def test_a_function_or_coproc_in_no_plain_shape_is_refused(self):
+        P = self.push
+        shapes = [f"{word} if {P}; then :; fi" for word in ("function f", "coproc X")] + [f"{word} {loop} {P}; do break; done" for word in ("function f", "coproc X") for loop in ("while", "until")]
+        for command in (
+            *shapes, f"function f for x do {P}; done; f a", f"function f() if {P}; then :; fi; f", f"function f ( {P} ); f", f"function f\n{{ {P}; }}; f", f"coproc X for x do {P}; done", f"coproc X ( {P} )", f"coproc X [[ a ]] && {P}",
+            f"coproc if {P}; then :; fi", f"ls; if coproc X \\\n while {P}; do break; done; then ls; fi", f"function f {{ coproc X until {P}; do break; done; }}; f", f"echo $(coproc X if {P}; then :; fi)",
+        ):
+            with self.subTest(command), self.assertRaisesRegex(ValueError, "function or coproc"):
+                forms(command)
+        for command in ("grep -n function a.sh", "echo coproc X if", "function f() {\n  ls\n}", "coproc cat"):
+            forms(command)
 
     def test_no_script_of_the_repo_is_refused(self):
         root = Path(__file__).resolve().parents[3]

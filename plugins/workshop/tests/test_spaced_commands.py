@@ -18,7 +18,7 @@ from test_kills import NAMED, SINGLE  # noqa: E402
 from test_one_off_settings import OK, settings_file  # noqa: E402
 from test_read_token import repo, started  # noqa: E402
 from test_workstream_lead_commands import MADE, SPACES  # noqa: E402
-from workshop import livecheck, tools  # noqa: E402
+from workshop import livecheck, spacing, tools  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
 from workshop.pipeline import config_path, state_root  # noqa: E402
 from workshop.tools import LOCAL_SETTINGS, RunFolder, Tools, agent_settings, launch_profile  # noqa: E402
@@ -141,8 +141,14 @@ class Rules(unittest.TestCase):
             "cd /w && git push --force", "true | git push --force", "true & git push --force", "true\ngit push --force", "# it's\ngit push --force", "FOO='a b' git push --force", "sudo env A=1 git push --force",
             "(git push --force)", 'echo "$(git push --force)"', "echo `git push --force`", "if true; then git push --force; fi", "case x in x) git push --force;; esac", "f() { git push --force; }",
             "cat <<'EOF'\nit's\nEOF\ngit push --force", "echo $((1<<2))\ngit push --force",
-            "case x in (x) git push --force;; esac", "function f { git push --force; }", "A=$(echo 'a b') git push --force", "A=\\' git push --force",
+            "case x in (x) git push --force;; esac", "function f { git push --force; }", "A=$(echo 'a b') git push --force", "A=$(echo $(echo $(echo $(echo $(echo a))))) git push --force", "A=\\' git push --force",
         )
+
+    def test_odd_spacing_counts_in_the_name_of_a_function_and_in_quotes(self):
+        flag = self.write(agent_settings()["permissions"]["deny"])
+        for command in ("f  () { git push --force; }", "sh -c 'git  push --force'"):
+            self.assertEqual(guard(flag, call(command))[0], 2, command)
+        self.assertEqual(list(spacing.commands("echo 'a  b' && ls")), ["echo 'a  b' ", " ls"])
 
     def test_what_the_rules_allow_still_runs(self):
         reads = ("workshop decisions 2>&1", "workshop digest > /tmp/d.txt", "workshop reconcile 2>/dev/null")

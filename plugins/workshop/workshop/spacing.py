@@ -7,11 +7,6 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-_BRACKETS = r"\([^()]*+\)"
-for _ in range(3):  # brackets and quotes inside each other
-    _QUOTES = rf"""\\.|'[^']*'|\$'(?:\\.|[^'\\])*'|\$\[[^]]*\]|"(?:\\.|\$(?:{_BRACKETS})|[^"\\])*+"|`[^`]*`"""
-    _BRACKETS = rf"""\((?:{_QUOTES}|{_BRACKETS}|[^()'"\\`])*+\)|\{{(?:{_QUOTES}|{_BRACKETS}|[^{{}}'"\\`])*+\}}"""
-_VALUE = rf"""(?:{_QUOTES}|{_BRACKETS}|[^\s'"\\`])*+"""  # of a variable
 _SUM = r"\(\((?:[^()]|\([^()]*\))*\)\)"  # its << starts no heredoc
 _SIGN = r"[\w\s+\-*/%=!?:,;^~&|]|[<>](?!\()|\$\w"
 _SIGNS = rf"(?:{_SIGN})*+"
@@ -45,8 +40,17 @@ WORD = re.compile(r"""(?:'[\w-]+'|"[\w-]+"|\\?[\w-]+)\r?""")  # the end word of 
 TICKS = re.compile(r"""`[^`\\'"\#<]*`""")
 DEEPEST = 50  # brackets and quotes inside each other, as each level is read again whole
 CLOSERS = {"(": ")", "{": "}", '"': '"', "`": "`"}
-# What Claude Code looks past to the command it runs.
-BEFORE = re.compile(rf"(?:(?:!|(?:function|coproc) [^\s()]+(?: ?\( ?\))?(?= ?\{{)|(?:[\w-]+ ?\(\) ?)?\{{|\}}|if|then|elif|else|fi|while|until|(?:for|select) \w+(?= do )|do|done|esac|\w+(?:\[[^\]]*\])?\+?={_VALUE}|(?:coproc|sudo|env|command|builtin|exec|nohup|time|nice|timeout|xargs|setsid|stdbuf)(?: -\S+| \d\S*)*) )+")
+# A quote, bracket or escape that `_parts` has found the end of is hidden: each character has a stand-in, so a space in it parts no words.
+HIDE = {code: 0xE000 + code for code in range(128)}
+SHOW = {stand_in: code for code, stand_in in HIDE.items()}
+_NONE = "[{}{}]*".format(*"( ".translate(HIDE)) + ")".translate(HIDE)  # the `()` of a function
+_AT = "[\\[{}][^\\]{}]*[\\]{}]".format(*"[]]".translate(HIDE))  # the index of a value
+_FRONT = rf"!|function [^ ]+(?: ?{_NONE})? \{{|coproc [^ ]+ \{{|(?:[\w-]+ ?{_NONE} ?)?\{{|\}}|if|then|elif|else|fi|while|until|(?:for|select) \w+(?= do )|do|done|esac|\w+(?:{_AT})?\+?=[^ ]*|(?:sudo|env|command|builtin|exec|nohup|time|nice|timeout|xargs|setsid|stdbuf)(?: -[^ ]+| \d[^ ]*)*"
+# What Claude Code looks past to the command it runs, in a folded part with its quotes and brackets hidden.
+BEFORE = re.compile(rf"(?:(?:{_FRONT}|coproc) )*+")
+_KEYWORD = rf"(?:(?:if|then|else|elif|fi|case|esac|for|select|while|until|do|done|in|function|time|coproc|[{{}}!]|\[\[|\]\]) |{chr(HIDE[ord('(')])})"
+# A `function` or `coproc` in none of the plain shapes, in the same text with a space after it.
+NAMED = re.compile(rf"(?:(?:{_FRONT}|coproc(?! (?:[^ ]+ )?{_KEYWORD})) )*+(?:function|coproc) ")
 
 
 def fold(command: str) -> str:
@@ -63,20 +67,22 @@ def _in_match(text: str, at: int) -> bool:
 
 class Frame(NamedTuple):
     opener: str = ""
-    starts: tuple[int, ...] = (0,)  # where its command can start: one more after a bracket, as in `f() {` or a pattern of `case`
+    first: int = 0  # the piece it opens with
+    starts: tuple[int, ...] = (0,)  # the pieces where its command can start: one more after a bracket, as in `f() {` or a pattern of `case`
     quoted: bool = False
 
 
-def commands(text: str, closed: bool = False) -> Iterator[str]:
-    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out. With `closed`, it raises where a quote, bracket or heredoc never ends, and where Bash can read the text in another way: diff_rules.md, "Commands it can't read"."""
-    kept, size, at = [], 0, 0
-    spans, bodies, frames = [], [], [Frame()]
+def _parts(text: str, closed: bool = False) -> Iterator[str]:
+    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out, and the quotes and brackets in each are hidden. With `closed`, it raises where a quote, bracket or heredoc never ends, and where Bash can read the text in another way: diff_rules.md, "Commands it can't read"."""
+    kept, at = [], 0
+    bodies, frames = [], [Frame()]
     while found := (STRICT if closed else LOOSE)[frames[-1].quoted].search(text, at):
         said, kind = found[0], found.lastgroup
-        opener, starts, quoted = frames[-1]
+        opener, first, starts, quoted = frames[-1]
         closer = CLOSERS.get(opener[-1:], "")
-        kept.append(text[at:found.start() if kind == "comment" else found.end()])
-        before, size, at = size + found.start() - at, size + len(kept[-1]), found.end()
+        kept.append(text[at:found.start()])
+        here, at = len(kept), found.end()
+        kept.append("" if kind == "comment" else said if kind or said == "\\\n" else said.translate(HIDE))
         if closed and kind == "stray" and not quoted:
             raise ValueError("a quote in it never closes")
         odd = (
@@ -92,18 +98,19 @@ def commands(text: str, closed: bool = False) -> Iterator[str]:
         elif kind == "open" or kind == "mark" and said in '"`' and said != closer:
             if len(frames) > DEEPEST:
                 raise ValueError(f"it has over {DEEPEST} brackets or quotes inside each other")
-            frames.append(Frame(said, (size,), said == '"' or quoted and said == "${"))
+            frames.append(Frame(said, here, (len(kept),), said == '"' or quoted and said == "${"))
         elif kind == "mark" and said == closer:
             frames.pop()
             if said in ")`":
-                spans += [(start, before) for start in starts]
+                yield from ("".join(kept[start:here]) for start in starts)
+            kept[first:] = ["".join(kept[first:]).translate(HIDE)]
             if opener == "(":
-                frames[-1] = frames[-1]._replace(starts=(frames[-1].starts[0], size))
+                frames[-1] = frames[-1]._replace(starts=(frames[-1].starts[0], len(kept)))
         elif said.startswith("((") or said == "]]":
-            frames[-1] = Frame(opener, (starts[0], size), quoted)
+            frames[-1] = frames[-1]._replace(starts=(starts[0], len(kept)))
         elif (kind == "end" or said == ")") and closer in ("", ")", "`"):  # a lone bracket closes a pattern of `case`
-            spans += [(start, before) for start in starts]
-            frames[-1] = Frame(opener, (size,), quoted)
+            yield from ("".join(kept[start:here]) for start in starts)
+            frames[-1] = frames[-1]._replace(starts=(len(kept),))
             while said == "\n" and bodies:
                 tabs, word, depth = bodies.pop(0)
                 first = rf"^{chr(9) + '*' if tabs else ''}{re.escape(word)}"
@@ -115,9 +122,13 @@ def commands(text: str, closed: bool = False) -> Iterator[str]:
                 at = last.end() if last else len(text)
     if closed and len(frames) > 1:
         raise ValueError("a quote or bracket in it never closes")
-    whole = "".join([*kept, text[at:]])
-    for start, end in [*spans, *((start, len(whole)) for frame in frames for start in frame.starts)]:
-        yield whole[start:end]
+    kept.append(text[at:])
+    yield from ("".join(kept[start:]) for frame in frames for start in frame.starts)
+
+
+def commands(text: str) -> Iterator[str]:
+    """Each command in the text, and each one inside brackets or a substitution, as written."""
+    return (part.translate(SHOW) for part in _parts(text))
 
 
 def glob(pattern: str, text: str) -> bool:
@@ -145,18 +156,22 @@ def patterns(rule: str) -> tuple[str, ...]:
     return (pattern, pattern[:-2]) if re.fullmatch(r"[^*]+ \*", pattern) else (pattern,)
 
 
-def _unwrapped(parts: set[str]) -> set[str]:
-    return parts | {part[before.end():] for part in parts if (before := BEFORE.match(part))}
+def _unwrapped(parts: Iterable[str], closed: bool = False) -> set[str]:
+    """Each part of `_parts` as a deny rule reads it, with and without a wrapper such as `sudo`."""
+    folded = {fold(part).strip() for part in parts}
+    if closed and any(NAMED.match(f"{part} ") for part in folded):
+        raise ValueError("a function or coproc in it has an unusual form")
+    return {fold(form.translate(SHOW)).strip() for part in folded for form in (part, part[BEFORE.match(part).end():])}
 
 
 def forms(command: str) -> set[str]:
     """Each command in the text as a deny rule reads it, with and without a wrapper such as `sudo`. Raises where it can't be taken apart."""
-    return _unwrapped({fold(part).strip() for part in commands(command, closed=True)})
+    return _unwrapped(_parts(command, closed=True), closed=True)
 
 
 def spaced_rule(command: str, deny: Iterable[str]) -> str:
     """The deny rule that refuses a part of this command once its words have one space between them, or nothing. A part that is spaced so already is left to Claude Code."""
-    spaced = _unwrapped({fold(part).strip() for part in commands(command) if fold(part) != part})
+    spaced = _unwrapped(part for part in _parts(command) if fold(shown := part.translate(SHOW)) != shown)
     text = "\n".join(spaced)
     for rule in deny:
         if rule.startswith("Bash(") and any(glob(f"*{one}*", text) and any(glob(one, form) for form in spaced) for one in patterns(rule)):

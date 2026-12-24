@@ -58,6 +58,7 @@ Where a repo has a command rule, a step with no transcript stops the run. A comm
 - A sum or an index with more than names, numbers, brackets and arithmetic signs. `$(( $(date +%s) - 5 ))` stops, and so does `$(( ${n} + 1 ))`.
 - A `case` inside round brackets, such as `$(case ...)`.
 - A heredoc whose end word has more than letters, digits, `_` or `-`. A line in its body that starts with the end word stops the run too.
+- A `function` or `coproc`, unless it is `function f {`, `function f() {`, `coproc X {` or `coproc` with a plain command. A shell keyword in the first two words after `coproc` stops the run, so `coproc echo done` does too.
 - Backticks with a quote, a `\`, a `#` or a `<` in them.
 - Other unusual text, such as `${ ls; }` or a `#` right after a `)`.
 
@@ -65,6 +66,9 @@ Workshop stops only once for such a command. Retry or pass, and the run goes on.
 
 ## What it can't do
 
+The rules catch mistakes. They are no wall against an agent that sets out to cheat.
+
+- An agent can move the base branch in the clone, such as `origin/main`, with `git update-ref`. Workshop then reads the wrong rules. It can miss changed files too.
 - It looks once the step has ended. A push from inside the step has gone out by then. Use the [deny list](../../../../docs/reference/safety.md#what-an-agent-is-kept-from) to stop a command before it runs.
 - It can miss rare forms of Bash. It can miss those of zsh too, such as `repeat 2 git push`.
 - Text that a command runs gets past a rule. That goes for a script, the body of a heredoc and the quotes of `bash -c`, `eval`, `trap` or `[[ -v ... ]]`.
