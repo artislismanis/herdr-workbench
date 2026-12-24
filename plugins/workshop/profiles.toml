@@ -2,7 +2,7 @@
 # A cell starts from a pipeline (default ticket) and changes it. A repo replaces a whole cell with
 # [repos.<name>.profiles.<cell>], same keys. `docs/reference/pipelines.md`, Pipelines, says how a cell is chosen.
 #
-#   prepare   how much preparing a ticket of this cell gets: none, prepare-medium or prepare, read by workshop prepare
+#   prepare   how much preparing a ticket of this cell gets: small, medium, large, a pipeline of your own, or none for no run, read by workshop prepare
 #   pipeline  the pipeline the cell starts from, default ticket
 #   steps     replaces that pipeline's list of steps
 #   drop      step ids taken out of that pipeline's list (and their step tables)
@@ -17,7 +17,7 @@
 #   reviewer_models  a model for each reviewer after the first. features/panel.md
 
 [S-low]
-prepare = "none"
+prepare = "small"
 drop = ["copilot"]
 rounds = 1
 max_usd = 5
@@ -26,7 +26,7 @@ step.tasks = { model = "sonnet", effort = "medium" }
 step.implement = { model = "sonnet", effort = "medium" }
 
 [S-medium]
-prepare = "none"
+prepare = "small"
 insert = { security = "ai-review" }
 rounds = 2
 max_usd = 8
@@ -34,7 +34,7 @@ ladder = ["medium", "high", "opus"]
 independent_review = true
 
 [S-high]
-prepare = "prepare-medium"
+prepare = "medium"
 insert = { security = "ai-review" }
 rounds = 2
 max_usd = 12
@@ -47,13 +47,13 @@ reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }
 
 [M-low]
-prepare = "prepare-medium"
+prepare = "medium"
 max_usd = 10
 ladder = ["medium", "high", "opus"]
 independent_review = true
 
 [M-medium]
-prepare = "prepare-medium"
+prepare = "medium"
 insert = { acceptance-tests = "tasks", security = "ai-review" }
 rounds = 2
 max_usd = 15
@@ -61,7 +61,7 @@ ladder = ["medium", "high", "opus"]
 independent_review = true
 
 [M-high]
-prepare = "prepare"
+prepare = "large"
 insert = { approve = "tasks", acceptance-tests = "approve", security = "ai-review" }
 rounds = 3
 max_usd = 25
@@ -75,7 +75,7 @@ reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }
 
 [L-low]
-prepare = "prepare"
+prepare = "large"
 rounds = 2
 max_usd = 20
 ladder = ["medium", "high"]
@@ -83,7 +83,7 @@ independent_review = true
 step.implement = { model = "opus", effort = "medium" }
 
 [L-medium]
-prepare = "prepare"
+prepare = "large"
 insert = { acceptance-tests = "tasks", security = "ai-review" }
 rounds = 3
 max_usd = 30
@@ -92,7 +92,7 @@ independent_review = true
 step.implement = { model = "opus", effort = "medium" }
 
 [L-high]
-prepare = "prepare"
+prepare = "large"
 insert = { approve = "tasks", acceptance-tests = "approve", security = "ai-review" }
 rounds = 3
 max_usd = 50

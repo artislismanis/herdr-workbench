@@ -696,12 +696,13 @@ class Prompts(unittest.TestCase):
         self.assertIn("mine", named.call_args.args[2])
         self.assertIn("fix-ci", named.call_args.args[2])
 
-    def test_the_medium_prepare_pipeline_is_checked_with_the_rest(self):
+    def test_the_pipelines_that_prepare_a_ticket_are_checked_with_the_rest(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ".git").mkdir()
             with mock.patch("workshop.doctor.pipelines", return_value=(Result("p", True), [])) as named, mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
                 _repo("r", {"path": tmp}, {}, [])
-        self.assertIn("prepare-medium", named.call_args.args[2])
+        self.assertLessEqual({"small", "medium", "large"}, set(named.call_args.args[2]))
+        self.assertFalse({"prepare", "prepare-medium"} & set(named.call_args.args[2]))
 
     def test_a_staged_prepare_loads_and_finds_its_prompts(self):
         tmp = Path(tempfile.mkdtemp())

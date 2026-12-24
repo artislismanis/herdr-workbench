@@ -20,7 +20,7 @@ Set `ladder` in a cell of the [profile table](../../../../docs/reference/pipelin
 
 ```toml
 [repos.my-app.profiles.S-low]
-prepare = "none"
+prepare = "small"
 drop = ["copilot"]
 rounds = 1
 max_usd = 5

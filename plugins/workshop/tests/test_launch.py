@@ -265,7 +265,7 @@ class Preparing(unittest.TestCase):
         self.source.size.return_value = ""
         self.source.risk.return_value = ""
         self.source.guard.return_value = ""
-        patches = [cli_patch("make_source"), cli_patch("PrepareSource", return_value=self.source), cli_patch("load", return_value=load("prepare"))]
+        patches = [cli_patch("make_source"), cli_patch("PrepareSource", return_value=self.source)]
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -327,6 +327,7 @@ class Preparing(unittest.TestCase):
 
     def test_a_new_ticket_does_only_the_requirements(self):
         self.assertEqual(self.stage(), ["interview-work-item-requirements"])
+        self.assertEqual(self.engine.start.call_args.args[4]["name"], "large")
 
     def test_a_designed_ticket_goes_to_the_queue_talk(self):
         self.source.stages.return_value = ["planned", "designed"]
@@ -454,7 +455,7 @@ class PreparingBySize(Sized):
     def test_a_medium_ticket_gets_its_one_talk(self):
         self.begin("M")
         self.assertEqual(self.started(), ["interview-work-item"])
-        self.assertEqual(self.engine.start.call_args.args[4]["name"], "prepare-medium")
+        self.assertEqual(self.engine.start.call_args.args[4]["name"], "medium")
 
     def test_a_repo_opts_a_medium_ticket_into_a_draft(self):
         cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "prepare-draft"}}}, "r/7", "M")
@@ -563,7 +564,7 @@ class PreparingBySize(Sized):
         self.engine.start.assert_not_called()
 
     def test_a_replaced_cell_says_how_its_tickets_are_prepared(self):
-        for cell, name in (({"prepare": "prepare-draft"}, "prepare-draft"), ({"rounds": 1}, "prepare-medium")):
+        for cell, name in (({"prepare": "prepare-draft"}, "prepare-draft"), ({"rounds": 1}, "medium")):
             with self.subTest(cell), contextlib.redirect_stdout(io.StringIO()):
                 cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "profiles": {"M-low": cell}}}}, "r/7", "M")
                 self.assertEqual(self.engine.start.call_args.args[4]["name"], name)

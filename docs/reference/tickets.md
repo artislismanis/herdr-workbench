@@ -35,15 +35,15 @@ Each `tick` and `workshop refresh` saves open tickets to `~/.local/state/worksho
 
 `p` on the Backlog tab, or `workshop prepare <key>`, starts Prepare, which gets a ticket ready before you queue it. Give it an idea instead of a ticket key and it creates the ticket from your words first, using the first sentence as the title. With several repos, the key asks which one first, and the command takes `repo/` in front. It runs in its own read-only checkout, shows on the Delivery tab, and takes no `max_active` slot.
 
-`p` first asks the size of a new ticket, then its risk (low, medium or high). The two pick the ticket's [profile cell](pipelines.md#pipelines), whose `prepare` sets how much preparing it gets. At low and medium risk that goes by size:
+`p` first asks the size of a new ticket, then its risk (low, medium or high). The two pick the ticket's [profile cell](pipelines.md#pipelines), whose `prepare` names the pipeline that prepares it. At low and medium risk that goes by size:
 
-| Size | What happens | Flag |
-|---|---|---|
-| S | No talk and no agent. The ticket goes straight to `designed` and to the end of the queue, and delivery's `tasks` step is its plan | `--small` |
-| M | One talk over requirements and design together, on Sonnet. Your yes writes it under `Design`, adds `designed` and settles the queue. A repo can swap the talk for [a draft you mark up](#a-draft-instead-of-the-talk) | `--medium` |
-| L | The two talks below | `--large` |
+| Size | Pipeline | What happens | Flag |
+|---|---|---|---|
+| S | `small` | No talk and no agent. The ticket goes straight to `designed` and to the end of the queue, and delivery's `tasks` step is its plan | `--small` |
+| M | `medium` | One talk over requirements and design together, on Sonnet. Your yes writes it under `Design`, adds `designed` and settles the queue. A repo can swap the talk for [a draft you mark up](#a-draft-instead-of-the-talk) | `--medium` |
+| L | `large` | The two talks below | `--large` |
 
-At high risk, an S ticket gets M's one talk, and an M ticket gets L's two. A repo with its own `pipeline` skips the table and is prepared by size alone.
+At high risk, an S ticket gets `medium`, and an M ticket gets `large`. A ticket past new gets `large`, whatever its size. Where the repo sets `prepare_pipeline`, it gets that instead. A repo with its own `pipeline` skips the table and is prepared by size alone.
 
 The suggested size is the first option, so Enter takes it. It comes from the ticket's size label, `size-s`, `size-m` or `size-l`, or else from one Haiku read of the ticket with no tools, which `workshop size <key or idea>` makes for the board. If that read fails, M is first. The risk is suggested the same way, from the labels `risk-low`, `risk-medium` and `risk-high` or a second Haiku read of the title and body, and with neither, low is first. A risk read that is unsure, or in the wrong form, suggests high. `workshop prepare <key>` takes a flag for each, such as `--small --high-risk`, and without one uses the label. Where `needs_labels` is on for the repo, it needs a flag or one label for the size, and the same for the risk. `start` and the tick then need one label of each. Two size labels count as none, and so do two risk labels. `needs_labels` is on for GitHub and off for the rest until you set it, and a folder never needs labels. Where it's off, no flag or label means L and low. What you choose becomes the ticket's labels, so you can also set them by hand beforehand. `[backlog]` renames the risk labels with `low_risk`, `medium_risk` and `high_risk`. A ticket past new or queued isn't asked, and a flag on one is refused. A folder of intent files has no labels, so delivery reads its size and risk from the log alone.
 
@@ -79,7 +79,16 @@ Where the repo needs labels, workshop files the ticket even with one missing. A 
 
 ### A draft instead of the talk
 
-`medium_pipeline = "prepare-draft"` on a repo prepares its M tickets without the questions one at a time. The step is `write-work-item`. A fresh agent reads the ticket and the code, drafts the requirements and the design, and writes each open question where it matters, with its recommended answer. The draft is at most 12,000 characters and opens with a summary that says what was left out. It opens in the [annotate pane](https://github.com/plannotator/herdr-annotate) beside the agent. Mark it up in one sitting and send your notes from there. The agent revises it once, and again only if you ask. Your go in the agent's pane does what a talk's yes does: it writes the `Design` section, adds `designed` and settles the queue. Until then the draft and your notes stay in the run's folder, and the ticket is untouched. Where the pane can't open, the agent gives you the draft's path and takes your notes where it is. Where the draft shows it needs a talk, say `talk` in the agent's pane for the M talk, `interview-work-item`, in the same run. `talk large` starts the requirements talk instead, for a draft that opens deep questions of design, and the design talk follows at the next `p`. The talk starts from the draft and your notes, and asks only what they left open or you disputed. The ticket stays untouched until the talk ends in a yes. `prepare_pipeline = "prepare-draft"` does the same for L, with no separate requirements sign-off. `workshop stats` shows what drafted, talked and drafted-then-talked tickets cost apart. In a pipeline of your own, [`parts`](../how-to/change-a-pipeline.md#which-parts-of-a-ticket-a-step-prepares) can limit a draft or a talk to the requirements or the design. A draft of one part takes `talk` but not `talk large`. The talk covers the same part.
+A repo can swap the `medium` talk for a draft. Set `medium_pipeline = "prepare-draft"` in its config. Or write a `medium.toml` in one of the [pipeline folders](../how-to/change-a-pipeline.md#your-own-pipelines-and-step-files):
+
+```toml
+steps = ["write-work-item", "queue"]
+skips = ["interview-work-item"]
+```
+
+`skips` tells `workshop doctor` that you left the talk out on purpose.
+
+The step is `write-work-item`. A fresh agent reads the ticket and the code, drafts the requirements and the design, and writes each open question where it matters, with its recommended answer. The draft is at most 12,000 characters and opens with a summary that says what was left out. It opens in the [annotate pane](https://github.com/plannotator/herdr-annotate) beside the agent. Mark it up in one sitting and send your notes from there. The agent revises it once, and again only if you ask. Your go in the agent's pane does what a talk's yes does: it writes the `Design` section, adds `designed` and settles the queue. Until then the draft and your notes stay in the run's folder, and the ticket is untouched. Where the pane can't open, the agent gives you the draft's path and takes your notes where it is. Where the draft shows it needs a talk, say `talk` in the agent's pane for the M talk, `interview-work-item`, in the same run. `talk large` starts the requirements talk instead, for a draft that opens deep questions of design, and the design talk follows at the next `p`. The talk starts from the draft and your notes, and asks only what they left open or you disputed. The ticket stays untouched until the talk ends in a yes. `prepare_pipeline = "prepare-draft"` does the same for L, with no separate requirements sign-off. `workshop stats` shows what drafted, talked and drafted-then-talked tickets cost apart. In a pipeline of your own, [`parts`](../how-to/change-a-pipeline.md#which-parts-of-a-ticket-a-step-prepares) can limit a draft or a talk to the requirements or the design. A draft of one part takes `talk` but not `talk large`. The talk covers the same part.
 
 ### A large ticket in parts
 
