@@ -18,7 +18,7 @@ from workshop.pipeline import expand, load, prompt_text, standards, write_standa
 from workshop.store import Run  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
-PIPELINES = {"requirements": "prepare", "grill-plan": "prepare-medium"}  # the steps the ticket pipeline has none of
+PIPELINES = {"interview-work-item-requirements": "prepare", "interview-work-item": "prepare-medium"}  # the steps the ticket pipeline has none of
 
 
 def render(name: str, run: Path, since: str, branch: str = "main", pipeline: str | dict = "", fixing: bool = False, **gathered) -> str:
@@ -50,13 +50,13 @@ def filled(prompt: str, marks: dict[str, str], name: str, run: Path, base: str, 
             step = next((step for step in loaded["steps"] if step["id"] == name), None) or expand({"steps": [name]}, name)["steps"][0]
             ticket = Run(repo="", key="", repo_path="", base="main", pipeline=loaded, branch=branch, fixing=fixing)
             fills = {"{commits}": commit_rules(ticket, step), "{from}": base, "{run}": str(run), "{standards}": str(run / "standards.md"), "{rubric}": str(run / "rubric.md"),
-                     "{out}": str(run / f"{name}.md"), "{queued}": NOTHING_QUEUED if step.get("queues") else "",
+                     "{out}": str(run / step.get("output", f"{name}.md")), "{queued}": NOTHING_QUEUED if step.get("queues") else "",
                      "{named-test}": "", "{own-tests}": own_tests({}), **(values or {}), **marks}
             # As for an empty queue, and a source with no sizes to agree.
             sizes = estimating([]) if step.get("queues") and "section" in step else ""
             if packed and step[prompt] in PACKED:
                 records += pack_note(str(run / packed))
-            text = step_prompt(ticket, step, prompt_text(step[prompt]), fills, notes=sizes + notes, tests="", told=told, after=records)
+            text = step_prompt(ticket, step, prompt_text(step[prompt], parts=step.get("parts")), fills, notes=sizes + notes, tests="", told=told, after=records)
         finally:
             os.environ.clear()
             os.environ.update(kept)

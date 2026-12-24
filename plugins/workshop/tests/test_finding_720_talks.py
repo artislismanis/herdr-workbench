@@ -10,7 +10,7 @@ from board_fakes import WIDE, run
 from workshop.boardview import timeline
 
 START = 1_800_000_000
-STEPS = ("draft-plan", "light-1", "queue")
+STEPS = ("write-work-item", "light-1", "queue")
 FILES = (("draft.md", 50), ("annotations.md", 50), ("talk-settings.json", 50), ("light-1-draft.md", 150))
 
 
@@ -28,6 +28,6 @@ class Talks(unittest.TestCase):
                 os.utime(path, (START + after, START + after))
                 paths.append(str(path))
             lines = [line.text for line in timeline(done, events, tuple(paths), WIDE, earlier=True)]
-        first = next(i for i, text in enumerate(lines) if "\u25cf draft-plan" in text)
+        first = next(i for i, text in enumerate(lines) if "\u25cf write-wor" in text)
         last = next((i for i, text in enumerate(lines) if text.strip() == "Other"), len(lines))
         self.assertEqual([], [name for name, _ in FILES if not any(text.rstrip().endswith(" " + name) for text in lines[first:last])])
