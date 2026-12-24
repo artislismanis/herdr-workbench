@@ -56,7 +56,7 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
             day = mine[0]["at"][:10]
             row = found.setdefault(key, {"first_day": day, "runs": 0, "verdicts": 0, "passed": 0, "judged": 0, **dict.fromkeys(JUDGED.values(), 0), "spent": []})
             row["first_day"] = min(row["first_day"], day)
-            trial.tally(row, mine)
+            trial.tally(row, _of_rounds(mine))
             of.update({id(e): key for e in mine if e["type"] == "shadow"})
     for _, _, e, outcome in shadow_verdicts(events):
         if (key := of.get(id(e))) and outcome in JUDGED:  # a restacked one was never judged
@@ -64,6 +64,21 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
             found[key][JUDGED[outcome]] += 1
     ordered = sorted(found.items(), key=lambda item: (item[0][1], item[1]["first_day"], item[0][0]))  # by cell, as rows of one cell compare
     return [trial._row({"version": version, "cell": cell}, sums) for (version, cell), sums in ordered]
+
+
+def _of_rounds(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`events` without the verdicts that no agent's round gave, such as those of a gate, Copilot or a command."""
+    ran: set[str] = set()  # the steps with a round since their last verdict
+    found = []
+    for e in events:
+        if e["type"] == "spent" and not e.get("check"):
+            ran.add(e["step"])
+        elif e["type"] == "step" and e.get("verdict"):
+            if e["step"] not in ran:
+                continue
+            ran.remove(e["step"])
+        found.append(e)
+    return found
 
 
 def render(found: list[dict[str, Any]]) -> str:

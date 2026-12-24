@@ -18,7 +18,7 @@ from workshop import __main__ as cli  # noqa: E402
 from workshop import events  # noqa: E402
 from workshop.engine import Engine, Park  # noqa: E402
 from workshop.features import otel, versions  # noqa: E402
-from workshop.pipeline import expand, validate  # noqa: E402
+from workshop.pipeline import expand, load, validate  # noqa: E402
 from workshop.store import Store  # noqa: E402
 
 
@@ -129,6 +129,16 @@ class Claimed(Folders):
             self.engine.start("r", "1", self.repo, "main", found, self.source)
         self.source.claim.assert_not_called()
 
+    def test_a_gate_you_approve_leaves_the_pass_rate_alone(self):
+        run = self.engine.start("r", "1", self.repo, "main", load("gated"), self.source)
+        (self.engine.store.files(run) / "tasks.md").write_text("## Decision\n\nAsk: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\nVERDICT: READY\n", encoding="utf-8")
+        self.tools.statuses[run.agent] = "idle"
+        self.engine.approve(self.engine.advance(run))
+        history = self.engine.store.history()
+        self.assertIn("APPROVED", [e.get("verdict") for e in history])
+        row = versions.rows(history)[0]
+        self.assertEqual((row["verdicts"], row["passed"]), (1, 1))
+
     def test_the_otel_record_holds_it(self):
         self.start("1")
         line = self.logged()[0]
@@ -178,6 +188,13 @@ class Rows(unittest.TestCase):
     def test_a_restarted_run_counts_under_each_start(self):
         found = versions.rows([*run(2, "1", "aaaaaaaaaaaa", ["FAILED"], 1.0), *run(3, "1", "bbbbbbbbbbbb", ["PASS"], 2.0)])
         self.assertEqual([(row["version"], row["runs"], row["passed"], row["usd"]) for row in found], [("aaaaaaaaaaaa", 1, 0, 1.0), ("bbbbbbbbbbbb", 1, 1, 2.0)])
+
+    def test_only_the_verdict_of_an_agents_round_counts(self):
+        done = lambda step, verdict: ev("step", 2, "1", step=step, state="done", verdict=verdict)
+        check = ev("spent", 2, "1", step="lint", check=True, usd=0.0, minutes=0.0, tokens_in=1, tokens_out=1)
+        log = [*run(2, "1", "aaaaaaaaaaaa", ["PASS"], 1.0), done("handover", "APPROVED"), done("copilot", "COMMENTS"), done("copilot", "ANSWERED"), done("qa", "PASS"), check, done("lint", "FAILED")]
+        row = versions.rows(log)[0]
+        self.assertEqual((row["verdicts"], row["passed"], row["rounds"]), (1, 1, 1))
 
     def test_a_skipped_review_is_no_round(self):
         log = [*run(2, "1", "aaaaaaaaaaaa", [], 0), ev("review_skipped", 2, "1", step="security", head="h"), ev("step", 2, "1", step="security", state="done", verdict="PASS")]
