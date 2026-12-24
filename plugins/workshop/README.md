@@ -32,6 +32,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Board](../../docs/reference/board.md) | Board |
 | [The lead agent](../../docs/reference/lead-agent.md) | The lead agent · What it keeps, and what it proposes · Reconcile on merge · Talk to the lead |
 | [The lines that make a finding block](workshop/features/blocking_lines.md) | The three lines and the four faults that always block · What workshop turns into a note |
+| [Odd cases and causes](workshop/features/odd_cases.md) | The list the planner reads · What caused a finding · Compare before and after |
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
 | [Cost and trust](../../docs/reference/cost-and-trust.md) | Cost · Shadow verdict · Auto-approve eligibility · Scorers |
 | [Run files](../../docs/reference/run-files.md) | Run files · Temp files |

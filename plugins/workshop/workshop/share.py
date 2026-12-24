@@ -11,7 +11,7 @@ from statistics import median
 from typing import Any
 
 from . import cost
-from .causes import CAUSES, CAUSE_SOURCES
+from .causes import CAUSES, CAUSE_SOURCES, FINDING_CAUSES, UNKNOWN
 from .doctor import RANK
 from .engine_base import AFTER_MERGE_STEP, LIVE_CHECK_STEP, RESTACK_STEP
 from .findings import OUTCOMES
@@ -245,7 +245,7 @@ def _cause_counts(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     held: Counter[tuple[str, str]] = Counter()
     for source, counts in _causes(events).items():
         for cause, n in counts.items():
-            held[word(source, set(CAUSE_SOURCES)), word(cause, {*CAUSES, "unset"})] += n
+            held[word(source, set(CAUSE_SOURCES)), word(cause, {*CAUSES, *FINDING_CAUSES, UNKNOWN, "unset"})] += n
     return [{"source": source, "cause": cause, "count": n} for (source, cause), n in sorted(held.items(), key=lambda item: (item[0][0], -item[1], item[0][1]))]
 
 

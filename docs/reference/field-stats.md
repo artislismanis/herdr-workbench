@@ -65,7 +65,7 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `send_backs[].count` | how many times |
 | `self_review_reworks` | your self-reviews that sent work back |
 | `send_back_causes[].source` | who sent work back: `self-review`, `ai-review` or `copilot`, or `other` |
-| `send_back_causes[].cause` | why, from the fixed list `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, or `unset` where none was chosen. A word outside the list is `other`. Only these names and counts are exported, never a note |
+| `send_back_causes[].cause` | why, from the fixed list `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`, or `unset` where none was chosen. `ai-review` has its own list: `plan`, `build`, `test`, `ticket`, `narrow format` and `unknown`. A word on neither list is `other`. Only these names and counts are exported, never a note |
 | `send_back_causes[].count` | how many send-backs. You can choose several causes for one, so a source's counts can add up to more than its send-backs |
 | `interventions[].what` | what you did to a run: `answer`, `retry`, `pass`, `drop`, `resume`, `approve`, `reject`, `talk`, `override`, `restart` or `self-review` |
 | `interventions[].count` | how many times |

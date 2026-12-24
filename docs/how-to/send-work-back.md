@@ -25,7 +25,7 @@ The new tests replace the old ones in `hidden-tests/` in the run folder. Finishe
 
 ## Saying why it came back
 
-After a send-back from self-review, tag the cause: `workshop cause <key> tests` or `workshop cause <key> "tests, docs"`. The causes are `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`. `workshop cause <key>` with no cause reads your note and suggests one, and prints the command that confirms it. If the read fails you still choose. Leaving it out changes nothing: the send-back runs and your note goes to `feedback.md` as before. A send-back by ai-review gets a cause from the kinds of its open findings, and one by Copilot is `other`. `workshop stats` counts them by source and cause, and `stats --share` exports the counts only.
+After a send-back from self-review, tag the cause: `workshop cause <key> tests` or `workshop cause <key> "tests, docs"`. The causes are `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`. `workshop cause <key>` with no cause reads your note and suggests one, and prints the command that confirms it. If the read fails you still choose. Leaving it out changes nothing: the send-back runs and your note goes to `feedback.md` as before. A send-back by `ai-review` takes the [causes its open `blocking` findings are traced to](../../plugins/workshop/workshop/features/odd_cases.md#what-caused-a-finding). One by Copilot is `other`. `workshop stats` counts them by source and cause, and `stats --share` exports the counts only.
 
 Only `--to` renames anything. The loops that send work to `implement` by themselves, and a plan you agree in self-review, read the round before on purpose.
 
