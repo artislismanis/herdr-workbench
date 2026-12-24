@@ -2,7 +2,6 @@
 
 import json
 import sys
-import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -10,8 +9,9 @@ from typing import Any
 
 from .. import settle, transcripts
 from ..backlog import SNAPSHOT
-from ..boardview import DONE_HOURS, Standing, heading, name
+from ..boardview import DONE_HOURS, Standing, heading, name, stamp
 from ..engine import Engine
+from ..lead import suggestion
 from ..store import Run, read_state, run_from, utc
 from ..tools import HANDED_ON, handover
 from . import Command
@@ -19,6 +19,7 @@ from .asks import FOLLOW_ASK, dated
 from .lead_wait import quoted
 
 WITHOUT_A_MESSAGE = 24 * 60 * 60
+SAME_ACT = 60  # seconds: catch_up.md, "Each act is one entry"
 BY_LEAD, BY_RULE, BY_HAND = "lead agent", "rule", "person or lead"
 LEAD_NOTE = "The lead agent: "
 NAMES_PR = ("finished", "landed_by_tick", "merged_early", "independent_review", "independent_reply")
@@ -39,6 +40,10 @@ class Open:
 
 def ref_of(event: dict[str, Any]) -> str:
     return f"{event['repo']}/{event['key']}"
+
+
+def near(began: str, event: dict[str, Any]) -> bool:
+    return stamp(event["at"]) - stamp(began) < SAME_ACT
 
 
 def logged(engine: Engine) -> list[dict[str, Any]]:
@@ -82,7 +87,7 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
     answered: list[dict[str, str]] = []
     opened: dict[str, Open] = {}
     by_hand: set[str] = set()  # your command is under way
-    covered: set[str] = set()  # its `decided` is logged, so a later `answered` is workshop carrying it out
+    covered: dict[str, str] = {}  # when its `decided` was logged, as an `answered` right after is workshop carrying it out
 
     def retry(event: dict[str, Any], by: str, why: str, **marks: bool) -> None:
         entry = {"ref": ref_of(event), "at": event["at"], "by": by, "why": why}
@@ -96,9 +101,11 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
 
     for event in events:
         ref, kind, note = ref_of(event), event["type"], str(event.get("note") or "")
+        if ref in opened and not near(opened[ref].entry["at"], event):
+            del opened[ref]
         one = opened.get(ref)
         if kind in ("intervened", "parked", "waiting"):
-            covered.discard(ref)
+            covered.pop(ref, None)
             if kind == "intervened":
                 by_hand.add(ref)
                 opened.pop(ref, None)
@@ -123,7 +130,7 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
                 retry(event, BY_LEAD, note.removeprefix(LEAD_NOTE))
             else:
                 retry(event, BY_HAND, note, takes=True, by_hand=ref in by_hand)
-        elif kind == "answered" and (not one or one.stopped) and ref not in covered:
+        elif kind == "answered" and (not one or one.stopped) and not (ref in covered and near(covered[ref], event)):
             if event.get("where") == "pane":
                 answer(event, "pane")
             else:
@@ -137,22 +144,15 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
                 one.among.remove(one.entry)
             opened.pop(ref, None)
             by_hand.discard(ref)
-            covered.add(ref)
+            covered[ref] = event["at"]
     return retried, answered
 
 
 def stuck(engine: Engine, cfg: dict[str, Any], events: list[dict[str, Any]], runs: list[Run]) -> list[dict[str, str]]:
     """Each run stopped for you or waiting on a file hold now, whenever that began."""
-    stops: dict[str, str] = {}
-    suggested: dict[str, str] = {}
-    for event in events:
-        if event["type"] in ("parked", "waiting"):
-            stops[ref_of(event)] = event["at"]
-            suggested.pop(ref_of(event), None)
-        elif event["type"] == "lead_left":
-            suggested[ref_of(event)] = str(event.get("suggest") or "")
+    stops = {ref_of(event): event["at"] for event in events if event["type"] in ("parked", "waiting")}
     prs = read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", [])
-    settled = Standing(runs, prs, lambda run: False, events, time.time(), settle.load(engine.store), cfg.get("done_hours", DONE_HOURS), rows=False).settled
+    settled = Standing(runs, prs, lambda run: False, events, engine.clock(), settle.load(engine.store), cfg.get("done_hours", DONE_HOURS), rows=False).settled
     found = []
     for run in runs:
         ref = name(run)
@@ -164,14 +164,14 @@ def stuck(engine: Engine, cfg: dict[str, Any], events: list[dict[str, Any]], run
             why = run.reason or (f"waits for you to talk at {run.current['id'] if run.current else 'its step'}" if run.your_turn else "")
             stopped = run.status in ("parked", "waiting")  # a talk is no stop, so it has its own start and no suggestion
             at = stops.get(ref) if stopped else ""
-            suggest = {"suggest": suggested[ref]} if stopped and suggested.get(ref) else {}
-            found.append({"ref": ref, "at": at or utc(run.turn_at if run.your_turn else run.stopped_at), "why": why} | suggest)
+            said = suggestion(engine, run, events) if stopped else ""
+            found.append({"ref": ref, "at": at or utc(run.turn_at if run.your_turn else run.stopped_at), "why": why} | ({"suggest": said} if said else {}))
     return sorted(found, key=lambda one: one["at"])
 
 
 def report(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
     spoke = transcripts.spoke_at(transcripts.transcripts(engine.store.root / "lead"), HANDED_ON.format(handover()))
-    since = utc(spoke or time.time() - WITHOUT_A_MESSAGE)
+    since = utc(spoke or engine.clock() - WITHOUT_A_MESSAGE)
     events, runs = logged(engine), runs_of(engine)
     retried, answered = retries_and_answers(events)
     new = {part: sorted((one for one in found if one["at"] >= since), key=lambda one: one["at"]) for part, found in (("merged", merges(events, runs)), ("retried", retried), ("answered", answered))}
@@ -195,7 +195,7 @@ def text_of(found: dict[str, Any]) -> str:
             *part("Merged", [f"{one['ref']} at {one['at']}: {one['pr'] or 'its PR is unknown'}" for one in found["merged"]]),
             *part("Retried", [f"{one['ref']} at {one['at']} by {one['by']}: {quoted(one['why'])}" for one in found["retried"]]),
             *part("Answered", answers),
-            *part("Still stuck", [f"{one['ref']} since {one['at']}: {quoted(one['why'])}" + (f" The lead agent suggests {quoted(one['suggest'])}" if "suggest" in one else "") for one in found["stuck"]]),
+            *part("Still stuck", [f"{one['ref']} since {one['at']}: {quoted(one['why'])}" + (f" Lead agent: {quoted(one['suggest'])}" if "suggest" in one else "") for one in found["stuck"]]),
         ]
     )
 

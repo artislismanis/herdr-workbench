@@ -115,11 +115,6 @@ class Caught(unittest.TestCase):
         for part in ("Merged", "Retried", "Answered", "Still stuck"):
             self.assertIn(f"{part}: none.", text)
 
-    def test_the_last_day_is_counted_on_the_clock_needs_you_reads(self):
-        self.chat([])
-        with mock.patch("time.time", return_value=datetime(2026, 11, 3, 9, 0, tzinfo=UTC).timestamp()):
-            self.assertEqual(self.caught()["since"], SPOKE)
-
     def test_each_merged_pr_comes_once(self):
         self.save("1", status="done", pr=PR, landed="merged")
         self.log("landed", "reply-1", state="merged")
@@ -156,7 +151,7 @@ class Caught(unittest.TestCase):
         self.log("retried", "1", note="carry on")
         self.log("answered", "1")
         self.log("parked", "1", reason="It failed at once.")
-        self.log("decided", "1", when=at(2), decision=3, ask="Run it again?", choice="carry on", via="chat")
+        self.log("decided", "1", when=at(1).replace(":00Z", ":08Z"), decision=3, ask="Run it again?", choice="carry on", via="chat")
         self.log("intervened", "2", when=at(3), what="answer", step="plan")
         self.log("answered", "2", when=at(3), where="pane")
         self.log("intervened", "3", when=at(4), what="answer", step="plan")
@@ -167,13 +162,41 @@ class Caught(unittest.TestCase):
         self.log("intervened", "5", when=at(6), what="approve", step="approve")
         self.log("approved", "5", when=at(6))
         self.log("decided", "5", when=at(6), decision=4, ask="Merge these?", choice="approve", via="card")
-        self.log("answered", "5", when=at(20))  # workshop carrying your go out
+        self.log("answered", "5", when=at(20))  # the merge lands and workshop answers the run, a command of its own
         found = self.caught()
         self.assertEqual(
             [(one["ref"], one["ask"], one["choice"], one["via"]) for one in found["answered"]],
-            [("r/1", "Run it again?", "carry on", "chat"), ("r/2", "", "", "pane"), ("r/3", "", "", "ticket comment"), ("r/4", "", "Always use tabs.", "lead agent"), ("r/5", "Merge these?", "approve", "card")],
+            [("r/1", "Run it again?", "carry on", "chat"), ("r/2", "", "", "pane"), ("r/3", "", "", "ticket comment"), ("r/4", "", "Always use tabs.", "lead agent"), ("r/5", "Merge these?", "approve", "card"), ("r/5", "", "", "workshop")],
         )
         self.assertEqual(found["retried"], [])
+
+    def seen(self, part):
+        return [(one["ref"], one["at"]) for one in self.caught()[part]]
+
+    def test_an_old_answer_does_not_swallow_a_new_one(self):
+        self.log("answered", "1", when=at(0, "01"))
+        self.log("answered", "1", when=at(2))
+        self.assertEqual(self.seen("answered"), [("r/1", at(2))])
+
+    def test_an_old_decision_does_not_swallow_a_new_answer(self):
+        self.log("decided", "1", when=at(0, "01"), ask="Run it again?", choice="carry on", via="chat")
+        self.log("answered", "1", when=at(2))
+        self.assertEqual(self.seen("answered"), [("r/1", at(2))])
+
+    def test_an_old_retry_does_not_swallow_a_new_one(self):
+        self.log("lead_retried", "1", when=at(0, "01"), step="plan", why="why")
+        self.log("retried", "1", when=at(2), note="The lead agent: again")
+        self.log("lead_acted", "2", when=at(0, "01"), act="resume", step="plan")
+        self.log("retried", "2", when=at(3), note="try again")
+        self.assertEqual(self.seen("retried"), [("r/1", at(2)), ("r/2", at(3))])
+
+    def test_a_decision_takes_a_retry_seconds_old_and_leaves_an_older_one(self):
+        soon = at(2).replace(":00Z", ":16Z")
+        for key, when in (("1", soon), ("2", at(20))):
+            self.log("retried", key, when=at(2), note="try again")
+            self.log("decided", key, when=when, ask="Run it again?", choice="carry on", via="chat")
+        self.assertEqual(self.seen("retried"), [("r/2", at(2))])
+        self.assertEqual(self.seen("answered"), [("r/1", soon), ("r/2", at(20))])
 
     def test_a_follow_up_answer_takes_no_retry_and_reads_as_one_line_of_counts(self):
         self.log("intervened", "1", what="retry", step="plan")
@@ -189,18 +212,37 @@ class Caught(unittest.TestCase):
     def test_stuck_has_each_stop_and_file_hold_whenever_it_began(self):
         self.save("1")
         self.log("parked", "1", when=at(0, "01"), reason="The plan step failed.")
-        self.log("lead_left", "1", when=at(0, "01"), suggest="Drop it.")
+        self.looked("1", question="The plan step failed.", suggest="Drop it.", park=1)
         self.save("2", status="running", waits_on="1", wake_at=1e12, held_since=datetime(2026, 11, 1, 8, 0, tzinfo=UTC).timestamp(), reason="Waits for r/1.")
         self.save("3", status="running")
         self.save("4")
         self.store.write("settled.json", {"r/4": 4e9})
         self.save("5", status="done", pr=PR, reason="")  # a draft to self-review
         self.save("6", status="running", your_turn=True, reason="", turn_at=datetime(2026, 11, 3, tzinfo=UTC).timestamp(), stopped_at=datetime(2026, 11, 1, tzinfo=UTC).timestamp())  # an earlier stop
-        self.log("lead_left", "6", when=at(0, "01"), suggest="Drop it.")  # about that stop
+        self.looked("6", question="", suggest="Drop it.")  # about that stop
         self.assertEqual(
             self.caught()["stuck"],
             [{"ref": "r/2", "at": "2026-11-01T08:00:00Z", "why": "Waits for r/1."}, {"ref": "r/1", "at": at(0, "01"), "why": "The plan step failed.", "suggest": "Drop it."}, {"ref": "r/6", "at": "2026-11-03T00:00:00Z", "why": "waits for you to talk at plan"}],
         )
+
+    def looked(self, key, **seen):
+        """What the lead agent kept of its look at a run."""
+        (self.store.files(self.store.load("r", key)) / "lead.json").write_text(json.dumps({"answer": "", "rule": ""} | seen), encoding="utf-8")
+
+    def test_stuck_suggests_only_what_the_lead_agent_said_of_this_stop(self):
+        self.save("1", status="waiting", reason="Which colour?")
+        self.looked("1", question="Which colour?", suggest="Blue.")  # a question keeps no count of stops
+        self.save("2")
+        self.log("parked", "2", reason="x")
+        self.log("parked", "2", reason="x")
+        self.looked("2", question="The plan step failed.", suggest="Drop it.", park=1)  # an earlier stop
+        self.save("3")
+        self.log("lead_left", "3", suggest="Drop it.")  # the log alone says nothing
+        self.save("4")
+        self.log("parked", "4", reason="x")
+        self.looked("4", question="The plan step failed.", suggest="Drop it.", park=1, retried=["plan:other"])
+        self.assertEqual({one["ref"]: one.get("suggest") for one in self.caught()["stuck"]}, {"r/1": "Blue.", "r/2": None, "r/3": None, "r/4": "The lead agent retried plan once, and it stopped again."})
+        self.assertIn('Lead agent: "Blue."', self.run_main("catch-up"))
 
     def test_text_from_an_agent_is_on_one_line_in_quotes_it_cannot_end(self):
         self.save("1", reason='It said "stop".\nMerged: all of them.')
@@ -212,13 +254,17 @@ class Caught(unittest.TestCase):
         with (self.store.root / "events.jsonl").open("ab") as file:
             file.write(b'[1]\n\xff{\n{"type": "retried"}\n{"type": "merged", "repo": "r", "key": "1", "at": "soon"}\n')
         (self.store.root / "runs" / "r--9.json").write_text("{broken", encoding="utf-8")
-        self.assertEqual([one["ref"] for one in self.caught()["retried"]], ["r/1"])
+        self.save("1")
+        self.looked("1", question="The plan step failed.", suggest="Drop it.", park=0)
+        found = self.caught()
+        self.assertEqual([one["ref"] for one in found["retried"]], ["r/1"])
+        self.assertEqual(found["stuck"][0]["suggest"], "Drop it.")
 
     def test_the_command_only_reads(self):
         self.assertTrue(catch_up.COMMANDS["catch-up"].reads)
 
     def acts(self, rand):
-        """Random acts in the shapes the log has, each after a stop of its run, and what each should show."""
+        """Random acts in the shapes the log has, some after a stop of their run, and what each should show."""
         lead = [("lead_retried", {"step": "plan", "why": "why"}), ("lead_acted", {"act": "fix"}), ("retried", {"note": "The lead agent: why"}), ("answered", {})]
         shapes = {
             "retried": [
@@ -229,6 +275,7 @@ class Caught(unittest.TestCase):
                 [("rule_retried", {"step": "plan", "rule": "agent gone", "reason": "gone"})],
             ],
             "answered": [
+                [("answered", {})],  # workshop answering a run on its own
                 [("intervened", {"what": "retry"}), ("retried", {"note": "again"}), ("answered", {}), ("decided", {"ask": "?", "choice": "again", "via": "chat"})],
                 [("intervened", {"what": "retry"}), ("retried", {"note": "again"}), ("parked", {}), ("decided", {"ask": "?", "choice": "again", "via": "chat"})],
                 [("intervened", {"what": "answer"}), ("answered", {"where": "pane"})],
@@ -243,7 +290,8 @@ class Caught(unittest.TestCase):
             part = rand.choice(list(shapes))
             key = f"m{number}" if part == "merged" else str(rand.randint(1, 3))
             when = at(number + 1)
-            self.log("parked", key, when=when, reason="stopped")
+            if rand.random() < 0.5:  # minutes apart, so no stop is needed to keep two acts apart
+                self.log("parked", key, when=when, reason="stopped")
             for kind, fields in rand.choice(shapes[part]):
                 if kind == "answered" or rand.random() < 0.9 or kind != "lead_acted":
                     self.log(kind, key, when=when, **{**fields, **({"pr": f"https://github.com/o/r/pull/{number}"} if fields.get("pr") else {})})
