@@ -50,7 +50,7 @@ The check on the text refuses those four uses too, where it can read them. It re
 
 `gh` lets a flag before `create` take a word from after it. So the check reads no order. It looks anywhere for `issue` or `pr` plus `create`, `new` or `edit`.
 
-Any word there can then count as the label. The one after `--remove-label` is spared. With the default label `ai`, that refuses harmless commands such as these:
+Any word there can then count as the label. The one after `--remove-label` is spared, as is `--remove-label=ai`. With the default label `ai`, that refuses harmless commands such as these:
 
 - `--title ai`, `--title -lai` or `--title --add-label=ai`.
 - A body with a line or a comma part that is only `ai`.
@@ -58,7 +58,7 @@ Any word there can then count as the label. The one after `--remove-label` is sp
 - A body such as `- email ai`, which starts with `-` and has `l` before `ai`.
 - A list by that label, as in `gh issue list -l ai --search edit`.
 
-Give such a body with `--body-file`.
+Give such a body with `--body-file`. The check also refuses `--remove-label=x,ai`, for the comma. Write it as `--remove-label x,ai`.
 
 ### The check on the text starts stricter
 
@@ -118,7 +118,6 @@ The check on the words `gh` gets stops mistakes, not someone who goes round it. 
 - `gh` by its path, `gh.exe` or a changed `PATH`. `sudo` or a login file can replace it. The check on the text still refuses a label it can read.
 - An alias or an extension, as `gh` expands or runs it after the check.
 - A file that `gh api` reads, such as through `--input`. The check reads no file.
-- `-l "$L"` on a create, where `L` is `--remove-label=x,ai`.
 - A command sent to another pane, or to another program that has its own `PATH`.
 
 The check on the text doesn't see a `!` command you type in the tab. The check on the words can refuse one.

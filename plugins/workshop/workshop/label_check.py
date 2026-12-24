@@ -26,14 +26,15 @@ def labels_in(cfg: Mapping[str, Any]) -> set[str]:
 def _values(word: str) -> Iterator[str]:
     """All that a word could give a label flag as its value."""
     yield word
-    yield word.partition("=")[2]
+    if not word.startswith("--remove-label="):  # `--remove-label=ai` passes: features/without_me.md
+        yield word.partition("=")[2]
     if word.startswith("-") and not word.startswith("--"):
         yield from (word[at:] for at, letter in enumerate(word, 1) if letter == "l")
 
 
 def _removed(before: str, word: str) -> bool:
     """Whether a word is the label that `--remove-label` takes off."""
-    return word.startswith("--remove-label=") or before == "--remove-label" and not word.startswith("-")
+    return before == "--remove-label" and not word.startswith("-")
 
 
 def _label_flag(word: str) -> bool:

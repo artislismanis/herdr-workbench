@@ -146,9 +146,10 @@ class Lead(unittest.TestCase):
             "issue --help edit 5 --help=false --add-label ai", "--help pr edit 5 --help=false --add-label ai", "--help api repos/o/r/issues/5/labels --help=false -f labels[]=x", "label --help edit queued --help=false --name ai",
             "pr -dl create ai -t t", "pr -dt create -b --label ai --body x", "issue -wl create ai -t t", "issue -w -l create ai -t t",
             "issue create -t --remove-label --label=ai", "issue create -t --remove-label -lai", "issue create --title ai",
+            "issue edit 5 --add-label --remove-label=x,ai", "issue create -wl --remove-label=x,ai", "pr -dl create --remove-label=x,ai -t t", "-l --remove-label=x,ai pr new", "issue edit 5 --remove-label=x,ai",
         )
         allowed = (
-            "issue edit 5 --remove-label ai", "issue edit 5 --remove-label=ai", "issue list --label ai", "issue list -l ai", "pr list --label=ai", "issue edit 5 --add-label size-s,risk-low", "issue view ai", "search issues --label ai", "api repos/o/r/labels", "label create ai",
+            "issue edit 5 --remove-label ai", "issue edit 5 --remove-label=ai", "issue edit 5 --remove-label x,ai", "issue list --label ai", "issue list -l ai", "pr list --label=ai", "issue edit 5 --add-label size-s,risk-low", "issue view ai", "search issues --label ai", "api repos/o/r/labels", "label create ai",
         )
         for words in refused:
             with self.subTest(words=words):
