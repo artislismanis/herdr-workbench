@@ -1269,8 +1269,9 @@ class Board:
     def status(self) -> Line:
         """One quiet line at the bottom, under the keys, the same on every tab: what's left of the limits and machine, when the lists were last fetched, and why new work waits."""
         sources = {**{f"{name}'s backlog": found for name, found in self.snapshot.get("repos", {}).items()}, **({"PRs": self.snapshot["prs"]} if "prs" in self.snapshot else {})}
-        times = [found.get("polled_at", 0) for found in sources.values() if found.get("polled_at")]
-        age = f"updated {ago(self.clock() - min(times))} ago" if times else "not updated yet"
+        lists = (("backlogs", self.snapshot.get("repos", {}).values()), ("PRs", [self.snapshot.get("prs", {})]))
+        ages = [f"{name} updated {ago(self.clock() - min(times))} ago" for name, found in lists if (times := [one["polled_at"] for one in found if one.get("polled_at")])]
+        age = ", ".join(ages) or "not updated yet"
         failed = [name for name, found in sources.items() if found.get("error")]
         held = self.engine.throttle.hold_new(len([r for r in self.runs if r.status == "running"])) or (full_pile(self.runs, self.snapshot.get("prs", {}).get("items", []), limit, set(self.standing().settled)) if (limit := self.cfg.get("max_waiting", 0)) else "") or load_held(self.cfg)
         from .features.github_limit import Meter, clock_time  # here, as `workshop update` loads no feature file

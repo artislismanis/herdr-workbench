@@ -50,8 +50,10 @@ def slug_of(url: str) -> str:
 
 def pr_scope(cfg: dict[str, Any]) -> str:
     """Workshop only reviews PRs in repos it's set up for, so by default the PR lists hold just those. [prs] search replaces that."""
-    if search := cfg.get("prs", {}).get("search", ""):
-        return search
+    return cfg.get("prs", {}).get("search", "") or repo_scope(cfg)
+
+
+def repo_scope(cfg: dict[str, Any]) -> str:
     return " ".join(sorted({f"repo:{found}" for repo in cfg["repos"].values() if repo.get("path") and (found := github_repo(Path(repo["path"]).expanduser()))}))
 
 

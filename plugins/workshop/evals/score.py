@@ -170,12 +170,14 @@ def change(case: Path) -> str:
     what that round judges: its last commit, the builder's fix."""
     with tempfile.TemporaryDirectory() as work:
         def said(*command: str) -> str:
-            return subprocess.run(command, cwd=work, capture_output=True, text=True, check=True).stdout
+            return subprocess.run(command, cwd=work, capture_output=True, text=True, errors="replace", check=True).stdout
 
         said("bash", str(case / "place-files.sh"))
-        diff = ["git", "diff", *(["HEAD~1", "HEAD"] if rounds(Path(work) / "run", "ai-review") else [])]
-        files = "".join(f"\n=== {name}\n{(Path(work) / name).read_text(encoding='utf-8')}" for name in said(*diff, "--name-only").splitlines())
-        return said(*diff) + files
+        said("git", "add", "--intent-to-add", ".")  # a plain diff leaves out a file git doesn't know
+        diff = ["git", "diff", *(["HEAD~1"] if rounds(Path(work) / "run", "ai-review") else []), "HEAD"]
+        changed = [(name, Path(work) / name) for name in said(*diff, "--name-only", "-z").split("\0") if name]
+        files = [(name, path.read_bytes()) for name, path in changed if path.is_file()]  # not one the change deletes
+        return said(*diff) + "".join(f"\n=== {name}\n{content.decode(errors='replace')}" for name, content in files if b"\0" not in content)
 
 
 def known(case: Path) -> dict[str, dict[str, Any]]:

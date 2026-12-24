@@ -975,7 +975,7 @@ class OpenLead(unittest.TestCase):
         self.assertIn("Bash(git push --force*)", kept["permissions"]["deny"])
         self.assertIn("mcp__*", kept["permissions"]["deny"])
         self.assertIn(f"Edit(/{lead}/.claude/settings*.json)", kept["permissions"]["deny"])
-        self.assertEqual(kept["permissions"]["additionalDirectories"], [str(lead.parent), f"{home}/.config/workshop", f"{home}/.herdr/worktrees"])
+        self.assertEqual(kept["permissions"]["additionalDirectories"], [str(lead.parent), f"{home}/.config/workshop", f"{home}/.herdr/worktrees", f"{home}/.local/state/lead-handover"])
         asked.assert_called_with("herdr", "tab", "create", "--workspace", "w2", "--cwd", str(lead), "--label", "Lead", "--focus")
         self.assertEqual(called.call_args.args[:4], ("herdr", "pane", "run", "w2:p5"))
         self.assertEqual((typed[:2], typed[3:]), (["claude", "--settings"], ["--name", "Lead", "--continue"]))

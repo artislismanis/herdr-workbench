@@ -1127,6 +1127,26 @@ class TicketCi(Case):
         run = self.red_then_fixed(run)
         self.assertEqual((run.current["id"], run.step_agent), ("ai-review", "ws-fd420d-de-1-ai-review-2"))
 
+    def test_a_fix_that_needs_you_stops_the_ticket_and_a_retry_fixes_ci_again(self):
+        run = self.at_ci()
+        pushes, commits = self.tools.pushes, list(self.tools.commits)
+        run = self.red_then_fixed(run, "VERDICT: NEEDS_YOU\n")
+        self.assertEqual((run.status, run.current["id"]), ("parked", "implement"))
+        self.assertEqual(run.reason, f"CI needs something only a person can do. See {self.kept() / 'implement.md'}.")
+        self.assertEqual((self.tools.pushes, self.tools.commits), (pushes, commits))
+        self.assertEqual(self.reviews_started(), ["ws-fd420d-de-1-ai-review-1"])
+        sent = set(self.kept().glob("prompt-implement-*.md"))
+        run = self.engine.retry(run)
+        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        again = set(self.kept().glob("prompt-implement-*.md")) - sent
+        self.assertEqual(len(again), 1)
+        self.assertIn("CI is failing on", again.pop().read_text(encoding="utf-8"))
+
+    def test_a_build_not_sent_back_for_ci_goes_on_whatever_its_last_line(self):
+        run = self.finish_agent(self.start(), "ws-fd420d-de-1", "tasks", "VERDICT: READY\n")
+        run = self.finish_agent(run, run.step_agent, "implement", "VERDICT: NEEDS_YOU\n")
+        self.assertEqual((run.status, run.current["id"]), ("running", "ai-review"))
+
     def at_ci_with_pr_text(self):
         env = mock.patch.dict(os.environ, {"WORKSHOP_PIPELINES": str(self.root / "none")})  # the shipped pipeline, not yours
         env.start()

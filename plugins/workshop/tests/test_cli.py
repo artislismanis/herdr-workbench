@@ -1237,7 +1237,15 @@ class Cli(unittest.TestCase):
             with self.subTest(text=text), mock.patch.object(cli.Tools, "open_lead") as opened:
                 self.config.write_text(text, encoding="utf-8")
                 self.assertEqual(self.run_main("lead"), (0, ""))
-                opened.assert_called_once_with(cli.state_root() / "lead", [], [], name, "")
+                opened.assert_called_once_with(cli.state_root() / "lead", [], [], name, "", fresh=False)
+
+    def test_lead_fresh_asks_for_a_fresh_chat_and_another_word_is_refused(self):
+        self.config.write_text("[repos]\n", encoding="utf-8")
+        with mock.patch.object(cli.Tools, "open_lead") as opened:
+            self.assertEqual(self.run_main("lead", "--fresh"), (0, ""))
+            self.assertTrue(opened.call_args.kwargs["fresh"])
+            self.assertEqual(self.run_main("lead", "--new")[0], 2)
+            opened.assert_called_once()
 
     def test_the_lead_gets_your_tag_with_tickets_and_none_without(self):
         for text, tag in (('[lead]\nact = ["tickets"]\n[repos]\n', "[ai]"), ('comment_prefix = "[bot]"\n[lead]\nact = ["tickets"]\n[repos]\n', "[bot]"), ('[lead]\nact = ["fix"]\n[repos]\n', "")):

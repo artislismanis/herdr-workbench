@@ -84,7 +84,9 @@ Where a pipeline has the [`evidence` step](pipelines.md#pipelines) and it couldn
 
 The board shows the reason and the report, so you shouldn't need to open the workspace to decide.
 
-A run also stops as `decide` when an agent wants a protected file changed. That is `.mcp.json` or any file in a `.claude` folder. The card opens a terminal, where you read the diff and say yes. A note on the card turns it down: see [Changing a protected file](../../plugins/workshop/workshop/features/protected_edit.md). A step that keeps sending bad diffs stops as `fix`.
+A run also stops as `decide` when an agent wants a protected file changed. That is `.mcp.json` or any file in a `.claude` folder. The card opens a terminal, where you read the diff and say yes. The terminal lists [the rights it can find](../../plugins/workshop/workshop/features/protected_edit.md#the-terminal-lists-the-rights-it-can-find) above the diff. The PR text names each file a yes changed, under `## Protected files`. A note on the card turns the diff down: see [Changing a protected file](../../plugins/workshop/workshop/features/protected_edit.md). A step that keeps sending bad diffs stops as `fix`.
+
+Red CI sends a ticket back to `implement`. Where the agent finds no safe fix, the run stops there as `fix` with no push. See [when a CI fix stops for you](../how-to/review-a-pr.md#when-a-ci-fix-stops-for-you).
 
 To read a [denied command](../../plugins/workshop/workshop/features/denied.md#what-leaves-the-machine) or what an agent showed at a stop, press `g`.
 

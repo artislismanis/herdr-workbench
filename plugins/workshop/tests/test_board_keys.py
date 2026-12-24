@@ -282,6 +282,16 @@ class Keys(unittest.TestCase):
         self.assertIn("updated 5m ago", self.board.status().text)
         self.tools.assert_not_called()
 
+    def test_every_tab_draws_from_files_and_the_ages_of_prs_and_backlogs_are_told_apart(self):
+        self.store.write(SNAPSHOT, {"repos": {"r": {"polled_at": 9000.0 - 1200, "error": "", "items": []}, "s": {"polled_at": 9000.0, "error": "", "items": []}}, "prs": {"polled_at": 9000.0 - 300, "error": "", "items": [pr()]}})
+        self.board.clock = lambda: 9000.0
+        with mock.patch("workshop.shell.subprocess.run", side_effect=AssertionError("a call to a tool")), mock.patch("workshop.shell.subprocess.Popen", side_effect=AssertionError("a call to a tool")):
+            self.board.reload()
+            for tab in range(6):
+                self.board.tab = tab
+                self.board.lines(100)
+                self.assertIn("backlogs updated 20m ago, PRs updated 5m ago", self.board.status().text)
+
     def test_what_a_step_was_told_stays_off_the_board(self):
         found = run("1", "parked")
         self.store.save(found)

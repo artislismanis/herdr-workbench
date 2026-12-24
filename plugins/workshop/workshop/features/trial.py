@@ -30,6 +30,26 @@ def draw(step: dict[str, Any]) -> dict[str, Any]:
     return {"arm": arm, "model": (arm == "trial" and trial.get("model")) or step.get("model", ""), "share": trial["share"]}
 
 
+def no_round(e: dict[str, Any], skipped: set[str]) -> bool:
+    """Whether `e` tells of a skipped review, which ran no round: the notice, or the `done` after it."""
+    if e["type"] == "review_skipped":
+        skipped.add(e["step"])
+    elif e["type"] == "step" and e["state"] == "done" and e["step"] in skipped:
+        skipped.discard(e["step"])
+    else:
+        return False
+    return True
+
+
+def tally(row: dict[str, Any], events: list[dict[str, Any]]) -> None:
+    """Adds one run to a row's sums: its rounds with a verdict, those that passed and what they spent."""
+    ended = [e["verdict"] for e in events if e["type"] == "step" and e.get("verdict") not in UNGRADED]
+    row["runs"] += 1
+    row["verdicts"] += len(ended)
+    row["passed"] += sum(verdict in PASSED for verdict in ended)
+    row["spent"] += [e for e in events if e["type"] == "spent"]
+
+
 def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, str], tuple[str, str]] = lambda step, model: (step, model)) -> list[dict[str, Any]]:
     """Sums for each step, arm and model, over the runs that drew an arm. `named` renames a step and model, and rows that then match are added up."""
     found: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -61,11 +81,7 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                 step = at if e["type"] in ("parked", "waiting") and "step" not in e else e.get("step", "")
                 if step not in arms:
                     continue
-                if e["type"] == "review_skipped":
-                    skipped.add(step)  # the `done` after it ran no round
-                elif e["type"] == "step" and e["state"] == "done" and step in skipped:
-                    skipped.discard(step)
-                elif e["type"] in ("step", "spent", "parked", "waiting") and e["at"][:10] >= since:
+                if not no_round(e, skipped) and e["type"] in ("step", "spent", "parked", "waiting") and e["at"][:10] >= since:
                     mine.setdefault((step, *arms[step]), []).append(e)
             drawn = tuple((step, *arm) for step, arm in arms.items())
             builds.update({id(e): drawn for e in attempt if e["type"] == "step" and e.get("pr")})
@@ -74,12 +90,8 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
                     row(*key)["ci_failures"] += failed
             for key, some in mine.items():
                 sums = row(*key)
-                ended = [e["verdict"] for e in some if e["type"] == "step" and e.get("verdict") not in UNGRADED]
-                sums["runs"] += 1
-                sums["verdicts"] += len(ended)
-                sums["passed"] += sum(verdict in PASSED for verdict in ended)
+                tally(sums, some)
                 sums["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and not NOT_ASKING.match(e["reason"]) for e in some)
-                sums["spent"] += [e for e in some if e["type"] == "spent"]
     built: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {}  # by PR, the rows of the run that had last built it by now
     numbered: dict[tuple[str, str], tuple[str, str]] = {}
     checked: defaultdict[tuple[tuple[str, str], tuple[tuple[str, str, str], ...]], set[tuple[str, str]]] = defaultdict(set)  # the second check's blocking findings
@@ -108,13 +120,20 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
     for _, drawn, _ in fixes:
         for key in drawn:
             row(*key)["follow_up_fixes"] += 1
-    return [_row(*key, sums) for key, sums in sorted(found.items())]
+    return [_row({"step": step, "arm": arm, "model": model}, sums) for (step, arm, model), sums in sorted(found.items())]
 
 
-def _row(step: str, arm: str, model: str, row: dict[str, Any]) -> dict[str, Any]:
+def _row(names: dict[str, str], row: dict[str, Any]) -> dict[str, Any]:
     total = _totals(row.pop("spent"))
     rate = round(row["passed"] / row["verdicts"], 4) if row["verdicts"] else None
-    return {"step": step, "arm": arm, "model": model, **row, "pass_rate": rate, "rounds": total["rounds"], "usd": round(total["usd"], 4), "minutes": round(total["minutes"], 1), "unpriced": total["unpriced"]}
+    return {**names, **row, "pass_rate": rate, "rounds": total["rounds"], "usd": round(total["usd"], 4), "minutes": round(total["minutes"], 1), "unpriced": total["unpriced"]}
+
+
+def figures(row: dict[str, Any]) -> tuple[str, str]:
+    """A row's pass rate, then its cost and time, as its line of text says them."""
+    rate = "none" if row["pass_rate"] is None else f"{row['pass_rate']:.0%} of {row['verdicts']}"
+    unpriced = " plus unpriced" if row["unpriced"] else ""
+    return rate, f"${row['usd'] / row['runs']:.2f}{unpriced} and {row['minutes'] / row['runs']:.1f} min a run"
 
 
 def render(found: Iterable[dict[str, Any]]) -> str:
@@ -125,11 +144,10 @@ def render(found: Iterable[dict[str, Any]]) -> str:
             last = row["step"]
             lines.append(last)
         runs = row["runs"]
-        rate = "none" if row["pass_rate"] is None else f"{row['pass_rate']:.0%} of {row['verdicts']}"
-        unpriced = " plus unpriced" if row["unpriced"] else ""
         said = [f"{runs} runs"]
         if runs:  # a model that never started has no figures to average
-            said += [f"pass rate {rate}", f"{row['stops']} stops for you", f"{row['rounds']} rounds", f"${row['usd'] / runs:.2f}{unpriced} and {row['minutes'] / runs:.1f} min a run"]
+            rate, spend = figures(row)
+            said += [f"pass rate {rate}", f"{row['stops']} stops for you", f"{row['rounds']} rounds", spend]
         if row["failed_starts"]:
             said.append(f"{row['failed_starts']} failed starts")
         if runs or any(row[name] for name in LATER):
