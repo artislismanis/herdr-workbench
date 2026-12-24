@@ -10,7 +10,7 @@ from typing import Any
 
 from ..checkouts import default_branch
 from ..engine import Engine
-from ..pipeline import REPO_PAIRS
+from ..pipeline import REPO_PAIRS, own_pairs
 from ..shell import ToolError, run as shell
 from ..tools import tracking_ref
 from . import Command
@@ -106,32 +106,61 @@ def _said(values: set[str]) -> str:
     return ", ".join(map(repr, sorted(values)))
 
 
-def _pairs(root: Path) -> list[Any]:
-    if not os.path.lexists(root / REPO_PAIRS):
-        return []
+def _own_map(root: Path) -> Path:
+    """Your map for this repo. A worktree takes the folder name of the main checkout, or of the git folder where there is none."""
+    git_folder, shared = shell("git", "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir", cwd=root).splitlines()
+    main = root if git_folder == shared else Path(shell("git", "worktree", "list", "--porcelain", "-z", cwd=root).split("\0")[0].removeprefix("worktree "))
+    return own_pairs(main.name)
+
+
+def _own_text(file: Path) -> str:
+    """What your map holds, or an empty string where there is none. A link to nothing is a fault, as a map was meant to be there."""
     try:
-        table = tomllib.loads(_read(root, REPO_PAIRS)[1])
+        return _text(file.read_bytes())
+    except FileNotFoundError as gone:
+        if broken := next((place for place in (file, *file.parents) if place.is_symlink() and not place.exists()), None):
+            raise ToolError(f"`{file}` can't be read: `{broken}` is a link to nothing") from gone
+        return ""
+    except OSError as bad:
+        raise ToolError(f"`{file}` can't be read: {bad}") from bad
+
+
+def _pairs(source: str, text: str) -> list[Any]:
+    try:
+        table = tomllib.loads(text)
     except (ValueError, RecursionError) as bad:
-        raise ToolError(f"`{REPO_PAIRS}` isn't valid TOML: {bad}") from bad
+        raise ToolError(f"`{source}` isn't valid TOML: {bad}") from bad
     if set(table) - {"pair"} or not isinstance(table.get("pair", []), list):
-        raise ToolError(f"`{REPO_PAIRS}` holds only `[[pair]]` tables. It has: {', '.join(table)}.")
+        raise ToolError(f"`{source}` holds only `[[pair]]` tables. It has: {', '.join(table)}.")
     return table.get("pair", [])
+
+
+def _name(pair: Any) -> str | None:
+    name = pair.get("name") if isinstance(pair, dict) else None
+    return name if isinstance(name, str) else None
 
 
 def pairs_command(engine: Engine, cfg: dict[str, Any], argv: list[str], locked: Callable) -> int:
     if argv[1:] and (len(argv) != 3 or argv[1] != "--base" or not argv[2]):
         raise ToolError(f"Say `workshop {USAGE}`.")
     root = Path(shell("git", "rev-parse", "--show-toplevel", cwd=Path.cwd()).strip()).resolve()
-    if not (pairs := _pairs(root)):
-        print(f"This repo has no map of pairs in `{REPO_PAIRS}`, so there is nothing to check.")
+    own = _own_map(root)
+    shared = _pairs(REPO_PAIRS, _read(root, REPO_PAIRS)[1] if os.path.lexists(root / REPO_PAIRS) else "")
+    mine = _pairs(str(own), _own_text(own))
+    replaced = {_name(pair) for pair in mine} - {None}
+    pairs = [(REPO_PAIRS, number, pair) for number, pair in enumerate(shared, 1) if _name(pair) not in replaced]
+    pairs += [(str(own), number, pair) for number, pair in enumerate(mine, 1)]
+    if not pairs:
+        print(f"This repo has no map of pairs in `{REPO_PAIRS}` or `{own}`, so there is nothing to check.")
         return 0
-    fork, broken = _fork(engine, root, argv[2] if argv[1:] else ""), 0
-    for number, pair in enumerate(pairs, 1):
-        name, faults = pair.get("name") if isinstance(pair, dict) else None, _faults(root, fork, pair)
-        broken += bool(faults)
+    fork, broken = _fork(engine, root, argv[2] if argv[1:] else ""), []
+    for source, number, pair in pairs:
+        name, faults = _name(pair), _faults(root, fork, pair)
+        broken += [source] if faults else []
         for fault in faults:
-            print(f"Pair {number}{f' {name!r}' if isinstance(name, str) else ''}: {fault}.")
-    print(f"{len(pairs)} checked against {fork[:12]}, {broken} failed." + (f" Where a pair is out of date, fix or delete it in `{REPO_PAIRS}`." if broken else ""))
+            print(f"`{source}`: Pair {number}{f' {name!r}' if name is not None else ''}: {fault}.")
+    maps = " or ".join(f"`{source}`" for source in dict.fromkeys(broken))
+    print(f"{len(pairs)} checked against {fork[:12]}, {len(broken)} failed." + (f" Where a pair is out of date, fix or delete it in {maps}." if broken else ""))
     return 1 if broken else 0
 
 

@@ -113,6 +113,11 @@ def _repos() -> Path:
     return Path(os.environ.get("WORKSHOP_REPOS", "~/.config/workshop/repos")).expanduser()
 
 
+def own_pairs(repo: str) -> Path:
+    """Your map of hand-copied values for a repo, named as its main checkout is: features/pairs.md."""
+    return _repos() / repo / "pairs.toml"
+
+
 def folders(kind: str, path: Path | None = None, repo: str = "") -> list[tuple[str, Path]]:
     """Where your and a repo's pipelines or prompts live, the first with the file winning: yours for this repo, the repo's, then yours for every repo."""
     # The repo's main checkout, never a run's worktree: a PR under review can't rewrite its own reviewer.
