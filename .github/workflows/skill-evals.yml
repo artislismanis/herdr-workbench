@@ -3,6 +3,8 @@ name: skill-evals
 # changes. It needs a CLAUDE_CODE_OAUTH_TOKEN repo secret (from
 # `claude setup-token`, runs count against that subscription's limits) or an
 # ANTHROPIC_API_KEY (runs cost API credit), and skips without either.
+# Each skill has its own job. When each one runs its trials, and when it reuses a pass:
+# docs/reference/skill-evals.md.
 on:
   pull_request:
     paths:
@@ -15,7 +17,16 @@ permissions:
   contents: read
 
 jobs:
-  workshop-config:
+  trials:
+    name: ${{ matrix.skill }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - skill: workshop-config
+            max_cost_usd: 5
+          - skill: operate-workshop
+            max_cost_usd: 2
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -23,6 +34,7 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
       HAS_CREDENTIAL: ${{ secrets.ANTHROPIC_API_KEY != '' || secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
       CLAUDE_CODE_VERSION: 2.1.319
+      SKILL: ${{ matrix.skill }}
     steps:
       - name: Skip without a credential
         if: env.HAS_CREDENTIAL != 'true'
@@ -30,11 +42,42 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.HAS_CREDENTIAL == 'true'
+        with:
+          fetch-depth: 2 # the base too, to see what the pull request changes
+
+      # A run by hand starts every skill. A pull request starts the ones whose inputs it changes.
+      - name: Find the inputs of the skill
+        id: inputs
+        if: env.HAS_CREDENTIAL == 'true'
+        run: |
+          key="$(.github/skill-evals-key.sh key "$SKILL" "$CLAUDE_CODE_VERSION")"
+          start=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            start="$(.github/skill-evals-key.sh touched "$SKILL")"
+          fi
+          [ "$start" = true ] || echo "::notice::This pull request changes no input of $SKILL, so its trials didn't run."
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "start=$start" >> "$GITHUB_OUTPUT"
+
+      # A run by hand looks for no stored pass.
+      - name: Look for a stored pass
+        id: pass
+        if: github.event_name != 'workflow_dispatch' && steps.inputs.outputs.start == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/skill-pass
+          key: ${{ steps.inputs.outputs.key }}
+          lookup-only: true
+
+      - name: Say the pass was reused
+        if: steps.pass.outputs.cache-hit == 'true'
+        run: echo "::notice::Reused the stored pass of $SKILL, as its inputs haven't changed, so its trials didn't run."
 
       # The eval refuses to grant Bash without a sandbox. Ubuntu 24.04's AppArmor
       # blocks the unprivileged user namespaces bubblewrap needs.
       - name: Install Claude Code and its sandbox
-        if: env.HAS_CREDENTIAL == 'true'
+        id: install
+        if: steps.inputs.outputs.start == 'true' && steps.pass.outputs.cache-hit != 'true'
         run: |
           # Ubuntu's sources only: a third-party list such as packages.microsoft.com can answer 403.
           .github/apt-install.sh bubblewrap socat
@@ -49,39 +92,43 @@ jobs:
           mkdir -p "$RUNNER_TEMP/eval"
           echo "TMPDIR=$RUNNER_TEMP/eval" >> "$GITHUB_ENV"
 
-      - name: Run the workshop-config evals
-        if: env.HAS_CREDENTIAL == 'true'
+      - name: Run the evals
+        id: evals
+        if: steps.install.outcome == 'success'
+        env:
+          MAX_COST_USD: ${{ matrix.max_cost_usd }}
         run: |
-          claude plugin eval claude/skills/workshop-config \
+          claude plugin eval "claude/skills/$SKILL" \
             --runs 3 --ablation none --scaffold --trust-plugin \
             --allow-tools Bash Write Edit \
-            --threshold 0.8 --max-cost-usd 5 \
-            --no-publish --keep-temp --report eval-report.html \
-            --output-dir "$RUNNER_TEMP/skill-evals/workshop-config"
+            --threshold 0.8 --max-cost-usd "$MAX_COST_USD" \
+            --no-publish --keep-temp --report "eval-report-$SKILL.html" \
+            --output-dir "$RUNNER_TEMP/skill-evals/$SKILL"
 
-      - name: Run the operate-workshop evals
-        if: ${{ !cancelled() && env.HAS_CREDENTIAL == 'true' }}
-        run: |
-          claude plugin eval claude/skills/operate-workshop \
-            --runs 3 --ablation none --scaffold --trust-plugin \
-            --allow-tools Bash Write Edit \
-            --threshold 0.8 --max-cost-usd 2 \
-            --no-publish --keep-temp --report eval-report-operate.html \
-            --output-dir "$RUNNER_TEMP/skill-evals/operate-workshop"
+      # Only trials that ran and passed are stored: the key's being there is the pass.
+      - name: Mark the pass
+        if: success() && steps.evals.outcome == 'success'
+        run: echo "$GITHUB_RUN_ID" > "$RUNNER_TEMP/skill-pass"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: success() && steps.evals.outcome == 'success'
+        with:
+          path: ${{ runner.temp }}/skill-pass
+          key: ${{ steps.inputs.outputs.key }}
 
       # The judge and the report see only a run's first and last 12 messages, so a failed run keeps
       # the whole traces too. The repo is public, so a passing run keeps none.
       - name: Keep the whole traces of a failed run
         id: keep
-        if: always() && env.HAS_CREDENTIAL == 'true'
+        if: always() && steps.install.outcome != 'skipped'
         env:
           KEEP_TRACES: ${{ job.status == 'failure' && '1' || '' }}
         run: .github/keep-traces.sh "$RUNNER_TEMP/skill-evals" eval-report*.html
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && env.HAS_CREDENTIAL == 'true' && steps.keep.outcome == 'success'
+        if: always() && steps.keep.outcome == 'success'
         with:
-          name: skill-eval-report
+          name: skill-eval-report-${{ matrix.skill }}
           retention-days: 7
           path: |
             eval-report*.html
