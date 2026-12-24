@@ -82,7 +82,8 @@ Keep the work short:
 
 To steer runs:
 
-- `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. A file list from a design talk wins over that line. Where the wait says `has changed`, read the diff of that run instead. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
+- `workshop pass <repo>/<key> "<note>"` ends a wait on shared files. First compare the `FILES:` lines in the `tasks.md` of each run. That line replaces the list of a design talk once the plan is ready and past any gate. Where the wait says the other run `has no written plan yet`, its path is from an older list. Leave that one, as it ends by itself once the plan leaves the path out. Where the wait says `has changed`, read the diff of that run instead. Lift the hold where the overlap is small. Leave it where the runs share most files. The person's standing go to unblock runs covers this.
+- A run can wait for the Lead to weigh a clash with another plan. The tick makes that look and settles a clash of low or medium risk. Leave it alone. A risky one comes to the person as a question, with both rules and the advice.
 - Before any start or `prepare`, check for a size and a risk label. Starts of agents outside workshop count too. Add any that is missing. An AI rating is fine.
 - Start more work while load is under about three quarters of the cores. Hold back once load passes the core count.
 - As a PR opens, check for a clash with `main`. On a clash, run `workshop fix-conflict <url>` once that run has finished.

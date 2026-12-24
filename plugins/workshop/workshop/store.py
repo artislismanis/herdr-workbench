@@ -206,7 +206,8 @@ class Run:
     left_alone: list[str] = field(default_factory=list)  # proposals you approved that weren't done, and why. A later failure overwrites reason
     agreed: list[str] = field(default_factory=list)  # the standing decisions you've said yes to, added or removed, which are all a sweep may write
     bug: bool = False  # the tracker or the task list says so, and it stays so, so the builder can't call its bug a task
-    files_planned: list[str] = field(default_factory=list)  # the `FILES:` line of the last tasks report, which a design talk's list outranks
+    files_planned: list[str] = field(default_factory=list)  # the `FILES:` line of the last tasks report, which replaces a design talk's list once the plan stands
+    plan_clash: dict[str, Any] = field(default_factory=dict)  # the plans its planner was shown, and each clash with one, open or settled: features/plan_clash.md
     files_at: float = 0.0  # when its first tasks step ended, which orders two runs that wait on a file they share
     files_due: bool = False  # its tasks step ended with no talk list, and it has yet to pass its check of shared files
     replan: bool = False  # restarted or rethought, and its tasks step has yet to end

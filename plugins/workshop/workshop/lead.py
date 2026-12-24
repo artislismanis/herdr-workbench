@@ -127,6 +127,8 @@ def question(run: Run) -> str:
     step = run.current
     if run.status != "waiting" or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or run.edit_digest or REFUSED in run.reason:
         return ""  # a refused command needs the person's hands, and a look can only say so
+    if step["id"] == "tasks" and run.plan_clash.get("asked"):
+        return ""  # the Lead has weighed it: features/plan_clash.md
     return run.reason
 
 
