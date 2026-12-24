@@ -344,6 +344,19 @@ class Told(unittest.TestCase):
         self.assertLess(line.index("Ask the person before you publish"), line.index("private artifact"))
         self.assertLess(line.index("private artifact"), line.index("workshop published"))
 
+    def test_each_doc_gives_the_publisher_the_wait_and_the_command(self):
+        docs = PLUGIN.parents[1] / "docs" / "reference"
+        texts = {"published.md": (PLUGIN / "workshop" / "features" / "published.md").read_text(encoding="utf-8")}
+        for name in ("pipelines.md", "workflow.md", "run-files.md"):
+            lines = (docs / name).read_text(encoding="utf-8").splitlines()
+            texts[name] = next(line for line in lines if "features/published.md" in line)
+        example = (PLUGIN / "config.example.toml").read_text(encoding="utf-8")
+        texts["config.example.toml"] = example.partition('name = "artifact"')[2].partition("\n\n")[0]
+        for name, text in texts.items():
+            for words in ("lead = true", "waits", "workshop published"):
+                with self.subTest(name, words=words):
+                    self.assertIn(words, text)
+
 
 if __name__ == "__main__":
     unittest.main()
