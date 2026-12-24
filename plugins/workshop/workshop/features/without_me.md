@@ -16,20 +16,20 @@ Each word is a size and a risk, from `S-low` to `L-high`. No word stands for eve
 
 ### Queueing by the lead
 
-`workshop queue <repo>/<key>` adds the delivery label. In Jira it then moves the ticket too. It refuses the lead a ticket that `queue` leaves out. It also refuses one that lacks a size or a risk. Two more commands start work, and the same list holds the lead there:
+`workshop queue <repo>/<key>` adds the delivery label. In Jira it then moves the ticket too. It refuses the lead a ticket that `queue` leaves out, unless [you clicked for it](#queueing-on-your-click-in-the-lead-chat). It also refuses one that lacks a size or a risk. Two more commands start work, and the same list holds the lead there:
 
 - `workshop start` on a ticket that isn't queued. The lead can always start one that is in the queue or ran already.
 - `workshop prepare` on a ticket that needs no talk, as it goes straight to the queue.
 
 ### Queueing on your click in the Lead chat
 
-Ask the Lead for any ticket. It opens a question box with the title, the size and the risk. The box also says what the ticket waits on and what it clashes with. Your click on `Queue <repo>/<key>` lets the Lead queue that ticket, whatever the list holds. Your typed words alone never do.
+Ask the Lead to queue any ticket. It opens a question box with the title, the size and the risk. The box also says what the ticket waits on and what it clashes with. Your click on `Queue <repo>/<key>` lets the Lead queue that ticket, whatever the list holds. Your typed words alone never do.
 
-- A click counts once, for 24 hours. It ends early if the title, size or risk changes.
+- The Lead can use a click once, within 24 hours. The click ends early if the title, size or risk changes.
 - It queues only the tickets the box names. A split ticket needs its own question or a place on the list.
 - It doesn't count for a merge or for changed hooks.
 - `Not now` queues nothing and takes back an unused click.
-- `workshop events` lists each such ticket as `queued_by_go`, with the question and your choice. They stay on this machine.
+- `workshop events` lists each such ticket as `queued_by_go`, with the question and your choice. These events stay on this machine.
 
 ### Settling a gate on your click
 
@@ -39,7 +39,7 @@ In the Lead tab, `approve`, `reject`, `answer` and `decide` settle a gate only a
 
 One hook runs before the box opens. It checks the text against what workshop reads and notes the id of the call. It refuses a call that already holds `answers`. A second hook runs after your click and saves it only for a noted id.
 
-Both files sit in `agent-settings/goes/` in the state folder, where the Lead is refused writes. A box saves nothing while `askUserQuestionTimeout` is set, as Claude Code can then end the box by itself.
+The noted id and the saved click are files in `agent-settings/goes/` in the state folder. The Lead is refused writes there. A box saves nothing while `askUserQuestionTimeout` lets Claude Code end it by itself.
 
 ### Queueing from a talk or the board
 
@@ -121,7 +121,7 @@ A merge or a start is yours where you press a key on the board. It is yours too 
 
 The same rule says whose `workshop retry` accepts [changed hooks](../../../../docs/reference/safety.md#safety). A retry that counts as from the lead accepts none, even after your yes. That takes in `! workshop retry` in a Claude session.
 
-Your own merge needs no table, unless workshop fixes a conflict in it first. A separate setting, `merge = "admin"` under `[repos.my-app]`, lets your own merges skip a missing review. It isn't part of the `without_me` table. The Lead tab can't merge past the table, even on your word. Press `M` on the board, or run the command in your own terminal. For a ticket, [your click in the chat](#queueing-on-your-click-in-the-lead-chat) is enough.
+Your own merge needs no table, unless workshop fixes a conflict in it first. A separate setting, `merge = "admin"` under `[repos.my-app]`, lets your own merges skip a missing review. It isn't part of the `without_me` table. The Lead tab can't merge past the table, even on your word. Press `M` on the board, or run the command in your own terminal. To queue a ticket the list leaves out, [your click in the chat](#queueing-on-your-click-in-the-lead-chat) is enough.
 
 ### Limits of the guard
 
@@ -132,8 +132,8 @@ The settings of the Lead tab refuse the merge commands of `gh`. They refuse the 
 - It can write in the folder of a run, and so fake the report of a talk. A faked `QUEUE:` line queues only what the list holds.
 - A connector in `[lead] mcp` that writes to Jira can add the label there.
 - An agent you start outside workshop has none of these rules.
-- A script of the Lead can fake a click, as it runs as you. It can write the saved click or hide its session.
-- An agent you start outside workshop and a workstream lead can press keys in the pane of the Lead. The Lead itself is refused `herdr` commands that type into its own pane.
+- A script of the Lead can fake a click, as it runs as you. It can write the saved click or hide that it runs in the Lead tab.
+- A workstream lead can press keys in the pane of the Lead. So can an agent you start outside workshop. The Lead itself is refused `herdr` commands that type into its own pane.
 
 The check on the words `gh` gets stops mistakes, not someone who goes round it. These get past it:
 
