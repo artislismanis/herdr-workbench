@@ -38,7 +38,7 @@ Delivery owns a ticket until your self-review lets it go with `prefix+shift+u`. 
 
 ## Reviewing a PR
 
-The Review tab works like Delivery: Needs you, With agents, With people and Snoozed, then a `Done lately N` count. A draft you opened yourself, with no run behind it, shows under Needs you as `draft`. What reaches you comes from one list, so a tab's count, Now, the reminders and the sidebar agree. A run on a PR that merged without workshop handling it settles and leaves Needs you, and a done run with no open PR settles after `done_hours`. If a settled run stops again, it returns to Needs you. `z` puts an ask aside until later. See `docs/reference/board.md`.
+The Review tab works like Delivery: Needs you, Merging by itself, Parked, With agents, With people and Snoozed, then a `Done lately N` count. A draft you opened yourself, with no run behind it, shows under Needs you as `draft`. What reaches you comes from one list, so a tab's count, Now, the reminders and the sidebar agree. A run on a PR that merged without workshop handling it settles and leaves Needs you, and a done run with no open PR settles after `done_hours`. If a settled run stops again, it returns to Needs you. `z` puts an ask aside until later. See `docs/reference/board.md`.
 
 1. `a` on someone else's PR runs the repo's checks and a fresh AI review. The row shows `working`, under With agents, and its detail shows the stages.
 2. When it's done, the row moves to Needs you as `check`. Its detail gives the AI's recommendation and what to do next, then a four line briefing to read before the diff: the intent, what the code delivers against it, the challenges, and the recommendation.
@@ -73,10 +73,13 @@ Anything that needs you says what you do next.
 |---|---|---|
 | `fix` | Something went wrong: a failure, a time limit, a command whose process died, an agent that's gone, or your PR's CI | Read why, then choose |
 | `decide` | It stopped as planned, at a gate or with a question, or a Prepare talk waits for your answer | Read what's shown and decide, or `g` to answer in the talk |
+| `ask` | The Lead has a question, on Now alone | `a` answers it |
 | `check` | An agent's work waits for your check: your draft's self-review, AI review notes, or replies | `g`, then `prefix+shift+u` when you're happy |
 | `merge` | Your PR is approved | Merge it on GitHub |
 | `respond` | Your PR has comments or changes requested | `a` has an agent draft the fixes and replies |
 | `review` | Someone's PR needs your review | `a` starts the AI review |
+
+Each row starts with the number of its decision. A finished ticket that workshop merges is under Merging by itself instead, and a run on hold is under Parked. See [the groups on the board](board.md#groups-and-tabs).
 
 Everything else says `working` with an agent, `waiting` on people, or how it ended: `merged`, `closed`, `dropped` or `done`.
 

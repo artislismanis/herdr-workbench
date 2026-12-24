@@ -924,7 +924,7 @@ class Board:
                 self.hold_enter()
             elif not self.failed:
                 self.say(f"{run.key}: {run.label}")
-                if waiting := next((r for r in self.runs if self.run_actions(r).get(ANSWER)), None):
+                if waiting := next((r for r in self.runs if self.run_actions(r).get(ANSWER) and not r.hold_reason), None):
                     self.picked = (waiting.repo, waiting.key)
 
     def step_ask(self, run: Run, note: str) -> Ask | None:

@@ -13,6 +13,7 @@ While the hold stands:
 - No [second check](second_check.md) or independent review starts. One already running carries on, so [stop it with a note](note.md#--stop-ends-a-check-or-a-review).
 - A `not safe` sends the run back only after the hold ends.
 - The tick doesn't [merge](land.md) its PR.
+- The board lists the run under Parked with the reason. It stays under Needs you where another run on its PR waits for you.
 - `workshop status` and `workshop explain` give the reason. In `--json` it is `hold_reason`.
 - `workshop focus` prints no `stopped` line for it.
 

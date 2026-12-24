@@ -206,6 +206,15 @@ class Parked(Numbered):
         self.assertEqual((self.under(lines, "Needs you"), self.under(lines, "Parked")), ([("r", "reply-926")], []))
         self.assertEqual(self.numbers(self.board(), DELIVERY), {url(926): next(one["number"] for one in self.decisions() if one["ref"] == "r/reply-926")})
 
+    def test_an_answer_moves_on_past_a_held_run(self):
+        self.add("1", status="waiting", reason="x", hold_reason="later")
+        self.add("2", status="waiting", reason="Which?")
+        self.add("9", status="running")
+        board = self.board()
+        board.follow = {"r/9": None}
+        board.follow_up()
+        self.assertEqual(board.picked, ("r", "2"))
+
     def test_now_says_nothing_needs_you_with_only_a_parked_run(self):
         shown = "\n".join(line.text for line in self.listing(self.board(), NOW))
         self.assertIn("Nothing needs you.", shown)

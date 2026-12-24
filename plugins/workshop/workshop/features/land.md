@@ -84,6 +84,17 @@ Once the tick has marked a PR ready, you are told of a failed check. You are als
 
 Where GitHub reads a PR as merged, the tick counts its merge as landed. That holds even after an error. Where GitHub can't be read then, the tick records the merge once it can.
 
+### Where the board lists it
+
+Each tick saves what it made of each finished PR in `landing-verdicts.json`, in the state folder. The board sorts by that file and asks GitHub nothing.
+
+- **Merging by itself**: the tick waits and tries again. The row says what it waits for. Red checks stay here too, as `checks red`.
+- **Needs you**: the PR is left to the Lead, its merge failed, your go was dropped or you cancelled it.
+
+A ticket that finished since the last tick is under Merging by itself, where your config lets the tick merge in that repo. Where no tick has ended for 15 minutes, the row moves to Needs you. A stopped schedule then hides nothing.
+
+### Your own go
+
 You give a go with `M`, `workshop merge` or `merge-listed`. The tick may have a merge of the PR waiting. Your go then reads the head from GitHub first. The saved merge of the tick ends where you named that head, or named no commit. Your go then runs like any other. The rules on this page don't hold it.
 
 A go at any other commit is refused as moved. It is refused even where the tick itself moved the head. Where GitHub can't be reached, the go isn't taken, so give it again. After either refusal, the merge of the tick waits as before. A go refused later leaves the PR to the next tick. Where the tick had updated the branch, it leaves the PR to the Lead unless a review passed on the new head.
