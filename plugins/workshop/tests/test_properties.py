@@ -53,7 +53,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_review_blocks_a_named_rule_with_no_test(self):
         for name in (*FULL, *LIGHT):
-            self.says(name, *KINDS, "A named rule with no such test is `blocking`", "needs no property test", "gets no finding", "is `needs you`")
+            self.says(name, *KINDS, "A named rule of these four kinds with no test is `blocking`", "hand-picked inputs alone don't count", "needs no property test", "gets no finding", "is `needs you`")
 
     def test_a_light_reviews_finding_stays_blocking(self):
         for name in LIGHT:
