@@ -7,7 +7,33 @@ status: draft
 ---
 `.github/workflows/skill-evals.yml` runs the cases of `claude/skills/operate-workshop` and `claude/skills/workshop-config`, three times each. One run of a case scores the share of its graders that pass. A case fails where its mean score is below 0.8. One lost mark in one of three runs doesn't fail it.
 
-Each workflow run attaches the HTML report, each skill's `aggregate-result.json` (every grader's judge votes; the runner records no reasons) and, when a case fails, each case run's whole trace under `traces/`. The repo is public, so a passing run keeps no trace, and every upload is kept for 7 days. Files holding a credential are deleted first.
+## When the trials run
+
+`workshop-config` and `operate-workshop` are two jobs, run side by side. A PR starts the workflow when it changes `claude/skills/**`, `plugins/workshop/config.example.toml` or the workflow file. Each job then runs its trials only when the PR changes one of its inputs:
+
+| Job | Inputs |
+| --- | --- |
+| `workshop-config` | `claude/skills/workshop-config/`, `plugins/workshop/config.example.toml`, the workflow file |
+| `operate-workshop` | `claude/skills/operate-workshop/`, the workflow file |
+
+A job stores its pass under a key. The key comes from its inputs and the pinned Claude Code version (`.github/skill-evals-key.sh`). A later PR run with the same key reuses the pass. It installs nothing and runs no trials.
+
+A failed or cancelled job stores nothing, and neither does a job without a credential. One PR can't see a pass that another PR stored.
+
+A run started by hand (`gh workflow run skill-evals.yml --ref <branch>`) runs both skills in full. Without `--ref`, it tests the default branch.
+
+## What the key leaves out
+
+Some cases copy files that aren't inputs:
+
+- `workshop-config`: `pipelines/`, `steps.toml` and `README.md` from `plugins/workshop/`, and the root `docs/`
+- `operate-workshop`: the code of workshop, plus `pipelines/`, `steps.toml` and `config.example.toml` from `plugins/workshop/`
+
+A push that changes only those reuses the pass, so start a run by hand to test them.
+
+## What a run keeps
+
+Each job that runs its trials attaches the HTML report. It also attaches the `aggregate-result.json` of its skill (every grader's judge votes, with no reasons). When a case fails, it adds the whole trace of each case run under `traces/`. The repo is public, so a passing run keeps no trace, and every upload is kept for 7 days. Files holding a credential are deleted first.
 
 These results sit here, away from the cases, so an eval run can't read its own answers.
 
@@ -124,7 +150,7 @@ The regex of grader 06 is fitted to the order 2.1.319 writes a result's keys in.
 
 ## Cost per pull request
 
-The table has the cost of one run a case. The workflow runs three, so a pull request costs about three times as much. `--max-cost-usd` in the workflow caps each skill.
+The table has the cost of one run a case. The workflow runs three, so a pull request costs about three times as much. `max_cost_usd` in the workflow caps each skill.
 
 | | A pass of both skills |
 | --- | --- |
