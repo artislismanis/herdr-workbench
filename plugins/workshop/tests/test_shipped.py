@@ -222,12 +222,13 @@ class View(Case):
 
     def test_a_long_repo_name_is_cut_before_the_ticket_and_the_pr(self):
         events = [*delivery("DATA-1234", 1234), *delivery("DATA-1235", 1235), *delivery("DATA-1236", 1236, usd=9.0, rounds=3)]
-        self.log(*({**e, "repo": "data-platform-pipelines"} for e in events))
+        self.log(*({**e, "repo": "data-platform-pipelines-and-exports"} for e in events))
         for width in (55, 56, 80):
             lines = self.view(width)
             for number in (1234, 1235, 1236):
                 self.assertEqual(sum(f"/DATA-{number} #{number} " in line for line in lines), 1, (width, number))
             self.assertRegex(next(line for line in lines if "Dearest" in line), r"/DATA-1236( |$)")
+            self.assertRegex(next(line for line in lines if "Most rounds" in line), r"/DATA-1236(,|$)")
             self.assertLessEqual(max(map(columns, lines)), width)
 
     def test_a_revert_is_in_the_digest_of_the_week_it_was_seen(self):
