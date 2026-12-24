@@ -30,7 +30,7 @@ The board logs an hour after it last did, then starts afresh. A tab without time
 
 If you quit within the hour, you lose its times. Where a write fails, the message line says so. The board keeps the times and tries again in an hour.
 
-The two times cover the newest `10,000` of one kind. The count takes in all of them.
+Each tab keeps its newest `10,000` times of each kind. The median and the slow time come from those. The count takes in all of them.
 
 ## Where to find it
 
