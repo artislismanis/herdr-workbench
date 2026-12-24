@@ -1,6 +1,6 @@
 # A page the Lead publishes
 
-An analysis report can come with a page, such as one with charts. Give a publisher `lead = true`, and the Lead tab puts that page out as a private Claude artifact. The tool that makes artifacts works in an open session alone. Workshop has none of its own, so it hands the page to the Lead.
+An analysis report can come with a page, such as one with charts. Give a publisher `lead = true` to publish it as a private Claude artifact. The Lead tab does that. Only an open session has the tool, and the agents of workshop run without it.
 
 ```toml
 [[publishers]]
@@ -26,15 +26,15 @@ The ticket gets no report and doesn't move to `done` before each such place has 
 
 - One publisher can have two places. Each call then fills the first open one in `places.md`. Each needs its own link.
 - It takes one `http` or `https` address. Workshop doesn't check what is behind it.
-- It refuses a run that isn't waiting for the Lead. It also refuses a link the run already has, so a repeat changes nothing.
+- It refuses a run that isn't waiting for the Lead. It also refuses a link the run already has. A repeat changes nothing.
 
 ## Ways out of the wait
 
 - `workshop retry` comes back to the same wait and posts nothing twice.
-- `workshop retry <repo>/<key> "<note>" --to write-up` changes the report or the page. The run then needs a new link.
+- `workshop retry <repo>/<key> "<note>" --to write-up` sends the run back to change the report or the page. The Lead then publishes again. Other places already posted keep the old report.
 - `workshop drop` ends the run. The ticket never gets the report, though other places have it.
 - `workshop start <repo> <key> --restart` starts afresh, with a new page and a new link.
 
 ## What workshop doesn't check
 
-Workshop takes the text of denied commands out of the report before it posts. It doesn't do that for the files in `page/`. Look at the page before you say go.
+Workshop takes the text of denied commands out of the report before it posts. It doesn't do that for the files in `page/`. Look at the page before you let the Lead publish it.
