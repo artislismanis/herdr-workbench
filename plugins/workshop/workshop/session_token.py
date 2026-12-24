@@ -44,8 +44,8 @@ def began_on_your_login(record: Path) -> bool:
     try:
         written = record.stat().st_mtime
         near = {at: settings for settings in record.parents[1].glob("*.json") if not settings.name.startswith("one-off-") and 0 <= written - (at := settings.stat().st_mtime) <= SETTINGS_LEAD}
-        return bool(near) and not set(gh_login.TOKEN_KEYS) & set(json.loads(near[max(near)].read_text(encoding="utf-8")).get("env", {}))
-    except (OSError, ValueError):
+        return bool(near) and {*gh_login.TOKEN_KEYS}.isdisjoint({**json.loads(near[max(near)].read_text(encoding="utf-8")).get("env", {})})
+    except (OSError, ValueError, AttributeError, TypeError):
         return False
 
 

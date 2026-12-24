@@ -251,6 +251,7 @@ class Starts(Case):
             "of a later start": lambda settings, at: held(settings, "{}", at + 60),
             "cut short": lambda settings, at: held(settings, '{"env"', at),
             "of a single call": lambda settings, at: settings.rename(settings.with_name("one-off-1.json")),
+            **{f"of the wrong shape: {text}": lambda settings, at, text=text: held(settings, text, at) for text in ("[]", "null", '{"env": null}', '{"env": []}', '{"env": "x"}')},
         }.items():
             files, session, seen = self.before_the_update("", READ)
             settings = self.home / "state" / "workshop" / "agent-settings" / f"{session}.json"
