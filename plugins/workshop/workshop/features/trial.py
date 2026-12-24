@@ -1,13 +1,12 @@
 """A step's trial of a second model or prompt: the draw, the figures by arm and when a result is overdue a read. See trial.md."""
 
-import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from typing import Any
 
 from .. import scoring
 from ..events import ID, NAME, REASON, Event, Field
-from ..learn import BUDGET
+from ..reason_codes import wait_in_trial
 from ..shadow import claims
 from ..stats import _totals
 
@@ -19,7 +18,6 @@ PASSED = ("PASS", "READY", "DONE", "FIXED", "REPLIED", "REWORK", "TALK", "TALK_L
 UNGRADED = ("APPROVE", "COMMENT", "REQUEST_CHANGES", "SKIPPED", "", None)  # no pass or fail of the round, as a review verdict judges the PR
 STOPPING = ("BLOCKED", "CHANGES_NEEDED", "FAILED", "NOT_SHOWN", "COULD_NOT_RUN", "NEEDS_YOU", "RERUN", "REJECTED")  # a `done` the run can stop after
 LATER = ("second_checks", "second_check_bugs", "ci_failures", "follow_up_fixes")  # the bugs found after the review, and the PRs checked
-NOT_ASKING = re.compile(BUDGET + r"|\S+ needs your approval\.\Z|The report needs your go: ")  # a wait for the budget or at a gate
 NO_ARM = "No run has an arm yet. Set `trial` on a step: see docs/reference/pipelines.md."
 
 
@@ -91,7 +89,7 @@ def rows(events: list[dict[str, Any]], since: str = "", named: Callable[[str, st
             for key, some in mine.items():
                 sums = row(*key)
                 tally(sums, some)
-                sums["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and not NOT_ASKING.match(e["reason"]) for e in some)
+                sums["stops"] += sum(e["type"] == "parked" or e["type"] == "waiting" and wait_in_trial(e["reason"], e.get("reason_code")) for e in some)
     built: dict[tuple[str, str], tuple[tuple[str, str, str], ...]] = {}  # by PR, the rows of the run that had last built it by now
     numbered: dict[tuple[str, str], tuple[str, str]] = {}
     checked: defaultdict[tuple[tuple[str, str], tuple[tuple[str, str, str], ...]], set[tuple[str, str]]] = defaultdict(set)  # the second check's blocking findings

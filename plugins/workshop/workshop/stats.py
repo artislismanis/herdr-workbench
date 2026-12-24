@@ -13,9 +13,10 @@ from .engine_base import OUTLINE
 from .engine_planning import DEPTHS, TOPIC_STEP
 from .events import ended_as
 from .findings import OUTCOMES
-from .learn import ASKED, BUDGET, _kind, ledger
+from .learn import ledger
 from .outcomes import Merged, merged_prs
 from .pipeline import INTERVIEW, PREPARES, RISKS, SIZES, WRITE
+from .reason_codes import kind_of, wait_in_stops
 from .shadow import claims
 from .usage import spent_at
 
@@ -578,7 +579,7 @@ def _causes(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
 
 def _stops(events: list[dict[str, Any]]) -> dict[str, int]:
     """Why runs stopped, most first."""
-    stops = Counter(_kind(e["reason"]) for e in events if e["type"] == "parked" or e["type"] == "waiting" and re.match(f"{ASKED}|{BUDGET}", e["reason"]))
+    stops = Counter(kind_of(e["reason"], e.get("reason_code")) for e in events if e["type"] == "parked" or e["type"] == "waiting" and wait_in_stops(e["reason"], e.get("reason_code")))
     return dict(stops.most_common())
 
 

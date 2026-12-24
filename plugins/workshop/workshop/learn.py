@@ -1,4 +1,4 @@
-"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only events, leaks, pipeline, review, shell and store, as lead imports the engine and the engine imports this."""
+"""The learn sweep's side of things: what failed lately, gathered into its folder, as its agent can't read other runs' folders. Imports only events, leaks, pipeline, reason_codes, review, shell and store, as lead imports the engine and the engine imports this."""
 
 import json
 import re
@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 from . import leaks
 from .events import ended_as
 from .pipeline import prompt_dirs, prompt_source, workflow_files
+from .reason_codes import kind_of
 from .review import finding_blocks, findings, load_notes, verdicts
 from .shell import ToolError, passes
 from .store import Run, Store, stamp
@@ -32,42 +33,9 @@ GUARDS = ("lint", "test", "qa", "standard", "prompt")  # cheapest that enforces 
 COUNTED = ("blocking", "needs you")  # the findings that send work back
 # A `path:line` in prose. It can't start after a slash, so a URL or a path outside the worktree is no match.
 SITE = re.compile(r"(?<![\w./@+-])((?:[\w.@+\[\]-]+/)*[\w.@+\[\]-]*\.[A-Za-z]\w*|(?:[\w.@+\[\]-]+/)+[\w.@+\[\]-]+):\d+")
-ASKED = r"[a-z][a-z0-9-]* asks:"  # a waiting run that asked something, not one at a gate
-BUDGET = r"It has spent \$"  # a waiting run that stopped for its budget
-# Why a run stopped, read from engine.py's own words so older events group too. Each matches only where the reason starts,
-# as the rest can quote an agent, a person, a screen or a tool. The first that matches wins.
-STOPPED = (
-    ("login", r"login:"),
-    ("budget", BUDGET),
-    ("watch", r"watch:"),
-    ("conflict", r"A conflict needs your call|A merge is still in progress|fix-conflict failed:"),
-    ("round cap", r"\S+ still says \S+ after \d+ (rounds|tries)|CI still fails|\S+ sent \d+ bad diffs for"),
-    ("time limit", r"\S+ ran past its time limit"),
-    ("command died", r"\S+ process died"),
-    ("agent gone", r"Agent \S+ has gone, so"),
-    ("quiet", r"Agent \S+ showed nothing new for"),
-    ("deadline", r"\S+ passed its deadline of"),
-    ("question", ASKED + r"|Agent \S+ is waiting for an answer in its pane|The ticket needs clarifying|The AI review needs your call"),
-    ("Copilot", r"Copilot |GitHub didn't request a Copilot review|copilot failed:"),
-    ("CI", r"CI hasn't finished|No checks ran|CI needs|ci failed:"),
-    ("setup", r"Set git user|no prompt called|\S+ has gone, and \S+ with it|\S+ is checked out in|The worktree (may|still) hold|Putting the change's files back|The diff you said yes to may be only partly applied|\S+ is blocked at Claude Code's trust prompt|\S+ has changed since the last review|\S+ holds no work, and workshop can't"),
-    ("stack", r"The PR for \S+ below it|\S+ has commits of its own on|Moving onto"),
-    ("safety", r"\S+ (went against|ended, but) the diff rules|\S+ committed what looks like a secret|\S+ adds or changes hooks|The hooks in|\S+ changed (lockfiles|tracked files)|\S+ left processes running|\S+ is read-only but changed|The agreed glossary and ADRs look like|The clone at .+ has a (tag|local branch) named"),
-    ("commit refused", r"origin/\S+ isn't merged into|Merging the PR's head|Couldn't move|The agreed glossary and ADRs weren't written|The ticket's design has a glossary"),
-    ("push refused", r"Someone else pushed|The PR's head is|The PR is \S+, so workshop won't push|The worktree is on|The fixes in|GitHub has"),
-    ("report", r"\S+ finished without writing|\S+ gave no valid verdict|\S+ left (hidden tests|a report)|\S+ showed nothing:|\S+ has nothing to check|\S+ needs (branch|a title)|The line `OWNS:|PR \d+ and PR \d+ both own|A HANDOFF line|PR \d+'s size wasn't set|The report's glossary|\S+ is missing, so there is nothing to post|You approved proposal|\S+ has no readable|\S+ says .* with no blocking finding|This TOPIC line in|\S+ lists no sub-topics"),
-    ("proof", r"The proof's|A hidden test's run|The hidden tests go where|A finding's test run would write"),
-    ("step failed", r"\S+ failed\. |The fix after qa failed changed no files|\S+'s fixes failed twice"),
-    ("tool error", r"\S+( \S+){0,2} +failed: |GitHub didn't merge |Attaching \S+ to \S+ failed|Publishing to .* failed|The failed checks couldn't be rerun"),
-    ("blocked", r"No tests could be written|The app couldn't be run"),
-    ("rejected", r"Rejected at "),
-    ("your note", r"You stopped it at \S+ with a note|Done line \d+ is saved, but"),
-    ("nothing to do", r"The agents changed nothing|\S+ has no new commits|This run works on a PR that exists|\S+ hasn't stopped"),
-)
-
 
 def _kind(reason: str) -> str:
-    return next((kind for kind, words in STOPPED if re.match(words, reason)), "other")
+    return kind_of(reason)
 
 
 def _section(text: str) -> tuple[str, str, str, str]:
@@ -232,7 +200,7 @@ def _of_run(store: Store, run: Run, events: list[dict[str, Any]], floor: float) 
         posted = _posted(events)
         found = [one for one in found if one.at <= posted]
     # A stop is nobody's draft. One that matches no pattern would pool unrelated stops under one key.
-    found += [Round(f"stopped, {kind}", stamp(e["at"]), e["reason"], False) for e in events if e["type"] == "parked" and (kind := _kind(e["reason"])) != "other"]
+    found += [Round(f"stopped, {kind}", stamp(e["at"]), e["reason"], False) for e in events if e["type"] == "parked" and (kind := kind_of(e["reason"], e.get("reason_code"))) != "other"]
     kept = {(one.name, one.at): one for one in found if one.at >= floor}  # two qa failures can name one output
     if any(one.failed for one in kept.values()):
         for path in folder.glob("implement*.md"):

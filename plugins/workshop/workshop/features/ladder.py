@@ -3,10 +3,10 @@
 from typing import Any
 
 from ..cost import RATES, breakdown, by_step, total
-from ..engine_base import CAPPED
 from ..events import ID, NAME, NUMBER, Event, Field
 from ..pipeline import EFFORT, EFFORTS
 from ..profiles import MODELS, model_rank
+from ..reason_codes import caps
 from ..store import Run
 from .second_check import SENDER as SECOND_CHECK
 
@@ -99,7 +99,7 @@ def prompted(engine: Any, run: Run, step: dict[str, Any]) -> None:
         engine.store.event(run, "stepped_up", step=step["id"], rung=up["rung"], model=up["model"], effort=up["effort"], by=up["by"])
 
 
-def _settles(up: dict[str, Any], e: dict[str, Any]) -> bool | None:
+def _settles(up: dict[str, Any], e: dict[str, Any], capped: str | None) -> bool | None:
     """Whether this later event of the run says the step up fixed the problem, says it didn't, or neither."""
     by, kind = up["by"], e["type"]
     if kind in ("claimed", "dropped"):
@@ -114,7 +114,7 @@ def _settles(up: dict[str, Any], e: dict[str, Any]) -> bool | None:
         return True
     if kind == "sent_back" and e["by"] == by or kind == "passed" and e["step"] == by:
         return False
-    return False if kind == "parked" and e["reason"].startswith(f"{by} ") and CAPPED.match(e["reason"]) else None
+    return False if capped == by else None
 
 
 def figures(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
@@ -124,11 +124,12 @@ def figures(events: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
         runs.setdefault((e["repo"], e.get("delivery") or e["key"]), []).append(e)  # a second check logs under its own key
     found: dict[int, dict[str, int]] = {}
     for mine in runs.values():
+        capped = caps(mine)
         for at, up in enumerate(mine):
             if up["type"] != "stepped_up":
                 continue
             row = found.setdefault(up["rung"], {"taken": 0, "fixed": 0, "open": 0})
-            fixed = next((said for e in mine[at + 1 :] if (said := _settles(up, e)) is not None), None)
+            fixed = next((said for n, e in enumerate(mine[at + 1 :], at + 1) if (said := _settles(up, e, capped.get(n))) is not None), None)
             row["taken"] += 1
             row["fixed"] += fixed is True
             row["open"] += fixed is None
