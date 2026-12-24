@@ -22,7 +22,7 @@ from workshop.tools import agent_settings, keep_on_resume, launch_profile  # noq
 
 SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "operate-workshop" / "SKILL.md"
 # Commands that read, or that workshop's timer and the board run, or that only open something. None acts for the person.
-NOT_ACTING = {"tick", "advance", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "refresh", "board", "open-board", "lead", "session-token", "acting-guard", "reset-auto", "help", "events"}
+NOT_ACTING = {"tick", "advance", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "refresh", "board", "open-board", "lead", "session-token", "label-check", "acting-guard", "reset-auto", "help", "events"}
 WORDINGS = (("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'), ("cd /w && ", ""))
 EXAMPLE = {"cause": "r/5 flaky", "finish": "", "schedule": "", "update": "", "decisions": "go 1", "digest": "no 2", "reconcile": "apply 3", "workstream": "on r/5", "follow-ups": "file 1", "focus": "--top r/5"}
 
