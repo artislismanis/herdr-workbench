@@ -79,13 +79,21 @@ def shown(engine: Any, run: Run, others: dict[str, Run]) -> str:
     """The prompt text on these plans, which then count as seen. Nothing where there are none."""
     if not others:
         return ""
-    rules = [f"- {key}: {'the rule of ' + one['pick'] + ' holds' if one['pick'] else 'settled, ' + one['why']}" for key, one in run.plan_clash.get("settled", {}).items() if key in others]
-    settled = "\n\nThese clashes are settled. Follow each one, and keep its block with its `Settled` line:\n\n" + "\n".join(rules) if rules else ""
+    known = {key: one for key, one in run.plan_clash.get("settled", {}).items() if key in others}
+    rules = [f"- {key}: {'the rule of ' + one['pick'] + ' holds: ' + held(run, one) if one['pick'] else 'settled, ' + one['why']}" for key, one in known.items()]
+    settled = "\n\nThese clashes are settled. Follow each one, and keep its block as it was, with its `Settled` line:\n\n" + "\n".join(rules) if rules else ""
     signs = "\n".join(section(contract_text("weigh-clash.md", run.repo), "what counts as high"))
     text = filled("plan-clash.md", run.repo, {"key": run.key, "signs": signs, "plans": "\n".join(listed(engine, other) for other in others.values()) + settled})
     rounds = written(engine, run.repo)
     run.plan_clash["seen"] |= {key: rounds[key] for key in others}  # last, so an error above leaves them to be shown as the plan ends
+    for one in known.values():
+        one["owed"] = False
     return text
+
+
+def held(run: Run, rule: dict[str, Any]) -> str:
+    """The text of the rule that was picked."""
+    return rule["ours" if rule["pick"] == run.key else "theirs"]
 
 
 def prompt_added(engine: Any, run: Run, step: dict[str, Any]) -> str:
@@ -125,20 +133,23 @@ def read(text: str, key: str, known: set[str]) -> tuple[dict[str, dict[str, str]
     return found, wrong
 
 
-def same(one: dict[str, Any], other: dict[str, Any]) -> bool:
-    return all(one_line(one.get(rule)).casefold() == one_line(other.get(rule)).casefold() for rule in ("ours", "theirs"))
+def is_settled(run: Run, block: dict[str, str]) -> bool:
+    """Whether this pair of rules was settled, whoever did it. Other rules on the same ticket are a new clash."""
+    rule = run.plan_clash.get("settled", {}).get(block["ticket"])
+    return rule is not None and all(one_line(block.get(side)).casefold() == one_line(rule[side]).casefold() for side in ("ours", "theirs"))
 
 
-def unmarked(run: Run, found: dict[str, dict[str, str]], live: dict[str, Run]) -> list[str]:
-    """What is wrong with the record of each pick of the Lead: the plan has to say which rule holds."""
-    wrong = []
+def named(block: dict[str, str]) -> str:
+    return block.get("settled", "").strip("`.").lstrip("#")
+
+
+def unmarked(run: Run, found: dict[str, dict[str, str]], live: dict[str, Run]) -> dict[str, str]:
+    """By ticket, what is wrong with the record of each pick of the Lead: the plan has to say which rule holds."""
+    wrong = {}
     for ticket, rule in run.plan_clash.get("settled", {}).items():
-        if ticket not in live or rule["by"] != "lead":
-            continue
         block = found.get(ticket, {})
-        said = block.get("settled", "").strip("`.").lstrip("#")
-        if said != rule["pick"] and (not block or said or same(block, rule)):
-            wrong.append(f"The clash with {ticket} is settled, and the rule of {rule['pick']} holds. Its block needs the line `- Settled: {rule['pick']}`.")
+        if ticket in live and rule["by"] == "lead" and named(block) != rule["pick"] and (not block or is_settled(run, block)):
+            wrong[ticket] = f"The clash with {ticket} is settled, and the rule of {rule['pick']} holds. Its block needs the line `- Settled: {rule['pick']}`."
     return wrong
 
 
@@ -158,15 +169,18 @@ def stops(engine: Any, run: Run, step: dict[str, Any]) -> bool:
     if new:
         tell(engine, run, f"These plans were written after you were last shown any. Compare your plan with them too, then write `{report}` again.\n\n{shown(engine, run, new)}")
         return True
-    if wrong := wrong + unmarked(run, found, live):
+    if tell_picks(engine, run, live):
+        return True
+    left_out = unmarked(run, found, live)
+    if wrong := [*wrong, *left_out.values()]:
         if state.get("told"):
-            ask(engine, run, unread_card(run, report))
+            state["on_card"] = list(left_out)
+            ask(engine, run, unread_card(run, report, left_out))
         else:
             state["told"] = True
             tell(engine, run, f"The `## Plan clash` section of `{report}` has to be put right. {' '.join(wrong)} Keep the rest as it is, and write the report again.")
         return True
-    settled = state.get("settled", {})
-    state["open"] = [clash_of(one) for ticket, one in found.items() if ticket in live and not (ticket in settled and (settled[ticket]["by"] == "person" or one.get("settled") or same(one, settled[ticket])))]
+    state["open"] = [clash_of(one) for ticket, one in found.items() if ticket in live and not is_settled(run, one)]
     if not state["open"]:
         return False
     for clash in state["open"]:
@@ -222,6 +236,8 @@ def carry_on(engine: Any, run: Run) -> bool:
         return True
     for clash in list(state["open"]):
         rule = clash["ruling"]
+        if rule["by"] == "lead" and (yours := decided(engine, live[clash["ticket"]] if rule["pick"] == run.key else run)):
+            clash["ruling"] = rule = rule | {"by": "person", "risk": "high", "yours": yours}
         if rule["by"] == "lead" and rule["pick"] == run.key and not merged(live[clash["ticket"]]):
             try:
                 pass_on(engine, run, live[clash["ticket"]], clash)
@@ -236,13 +252,33 @@ def carry_on(engine: Any, run: Run) -> bool:
             clash["merged"] = merged(live[clash["ticket"]])
         ask(engine, run, card(run, state["open"]))
         return True
-    if owed := [(ticket, one) for ticket, one in state.get("settled", {}).items() if one.pop("owed", False)]:
-        state.pop("told", None)
-        said = "\n\n".join(f"The Lead weighed the clash with the plan of {ticket}. The rule of {one['pick']} holds: {one['ours' if one['pick'] == run.key else 'theirs']} Why: {one['why']}\nAdd `- Settled: {one['pick']}` to its block." for ticket, one in owed)
-        tell(engine, run, f"{said}\n\nChange the plan to follow this wherever it says otherwise, then write `{engine.store.files(run) / 'tasks.md'}` again with its verdict line.")
+    if tell_picks(engine, run, live):
         return True
     run.held, state["released"] = "", True
     return False
+
+
+def tell_picks(engine: Any, run: Run, live: dict[str, Run]) -> bool:
+    """Gives the planner each pick of the Lead it has yet to hear. One that can't be sent stays owed."""
+    owed = {ticket: one for ticket, one in run.plan_clash.get("settled", {}).items() if one.get("owed") and ticket in live}
+    if not owed:
+        return False
+    run.plan_clash.pop("told", None)
+    said = "\n\n".join(f"The Lead weighed the clash with the plan of {ticket}. The rule of {one['pick']} holds: {held(run, one)} Why: {one['why']}\nAdd `- Settled: {one['pick']}` to its block, and keep both rules there as they are." for ticket, one in owed.items())
+    tell(engine, run, f"{said}\n\nChange the plan to follow this wherever it says otherwise, then write `{engine.store.files(run) / 'tasks.md'}` again with its verdict line.")
+    for one in owed.values():
+        one["owed"] = False
+    return True
+
+
+def decided(engine: Any, run: Run) -> str:
+    """What the person has said on a ticket whose rule would give way, or nothing. Its planning run counts too."""
+    if any(step["kind"] == "gate" and step.get("report") == PLANNER for step in run.pipeline["steps"][: run.step + 1]):
+        return f"The pick goes against {run.key}, whose plan you approved or have been asked to"
+    on_it = [e for e in engine.store.history() if e["repo"] == run.repo and e["key"] in (run.key, f"prep-{run.key}")]
+    if any(e["type"] == "intervened" and e["what"] in ("answer", "reject") or e["type"] == "note_left" and e.get("by") != note.LEAD for e in on_it):
+        return f"The pick goes against {run.key}, where you gave an answer or a note"
+    return ""
 
 
 def pass_on(engine: Any, run: Run, other: Run, clash: dict[str, Any]) -> None:
@@ -254,18 +290,23 @@ def pass_on(engine: Any, run: Run, other: Run, clash: dict[str, Any]) -> None:
     rule = clash["ruling"]
     text = f"The Lead weighed a clash between this plan and the plan of {run.key}. The rule of {run.key} holds: {clash['ours']} It replaces this rule: {clash['theirs']} Why: {rule['why']} (clash {clash['id']})"
     line = ["--done-line", rule["line"], rule["new_line"]] if rule["line"] not in ("", "0") else ["--no-done-line"]
-    note.note(engine, ["note", f"{other.repo}/{other.key}", text, *line])
+    note.note(engine, ["note", f"{other.repo}/{other.key}", text, *line], note.LEAD)
 
 
 def settle_one(engine: Any, run: Run, clash: dict[str, Any]) -> None:
     rule, state = clash["ruling"], run.plan_clash
-    if not any(e["type"] == "plan_clash_settled" and e["clash"] == clash["id"] for e in engine.store.events(run)):
-        engine.store.event(run, "plan_clash_settled", clash=clash["id"], other=clash["ticket"], by=rule["by"], pick=rule["pick"], risk=rule["risk"], why=rule["why"])
+    log(engine, run, clash["id"], clash["ticket"], rule)
     if rule["by"] != "ended":  # that ticket can come back with a new plan
-        state.setdefault("settled", {})[clash["ticket"]] = {"ours": clash["ours"], "theirs": clash["theirs"], "by": rule["by"], "pick": rule["pick"], "why": rule["why"], "owed": rule["by"] == "lead"}
+        state.setdefault("settled", {})[clash["ticket"]] = {"id": clash["id"], "ours": clash["ours"], "theirs": clash["theirs"], "by": rule["by"], "pick": rule["pick"], "risk": rule["risk"], "why": rule["why"], "owed": rule["by"] == "lead"}
     state["open"].remove(clash)
     if rule["by"] in ("none", "ended"):  # nothing for the planner to change, so workshop closes the block for the builder
         mark(engine.store.files(run) / "tasks.md", run.key, clash["ticket"], f"no clash. {rule['why']}")
+
+
+def log(engine: Any, run: Run, clash: str, ticket: str, rule: dict[str, Any]) -> None:
+    """Once for each who settles it, as the person can overrule a pick of the Lead."""
+    if not any(e["type"] == "plan_clash_settled" and (e["clash"], e["by"]) == (clash, rule["by"]) for e in engine.store.events(run)):
+        engine.store.event(run, "plan_clash_settled", clash=clash, other=ticket, by=rule["by"], pick=rule["pick"], risk=rule["risk"], why=rule["why"])
 
 
 def mark(path: Path, key: str, ticket: str, said: str) -> None:
@@ -282,10 +323,19 @@ def mark(path: Path, key: str, ticket: str, said: str) -> None:
 def by_person(engine: Any, run: Run, found: dict[str, dict[str, str]]) -> None:
     """Takes the answer as given. The planner has it, and its `Settled` line says what it made of it."""
     state = run.plan_clash
+
+    def ruled(ticket: str, risk: str) -> dict[str, Any]:
+        said = named(found.get(ticket, {}))
+        return {"by": "person", "pick": said if said in (run.key, ticket) else "", "risk": risk, "why": "by the person, in `answers.md`"}
+
     for clash in list(state.get("open", [])):
-        said = found.get(clash["ticket"], {}).get("settled", "").strip("`.").lstrip("#")
-        clash["ruling"] = {"by": "person", "pick": said if said in (run.key, clash["ticket"]) else "", "risk": clash["ruling"]["risk"], "why": "by the person, in `answers.md`"}
+        clash["ruling"] = ruled(clash["ticket"], clash["ruling"]["risk"])
         settle_one(engine, run, clash)
+    for ticket in state.pop("on_card", []):
+        rule = state["settled"][ticket]
+        if named(found.get(ticket, {})) != rule["pick"]:
+            rule |= ruled(ticket, rule["risk"])
+            log(engine, run, rule["id"], ticket, rule)
     state["asked"] = False
 
 
@@ -316,7 +366,22 @@ def card(run: Run, clashes: list[dict[str, Any]]) -> str:
     return "\n".join(said)
 
 
-def unread_card(run: Run, report: Path) -> str:
+def unread_card(run: Run, report: Path, left_out: dict[str, str]) -> str:
+    """The card once the planner was told and the section is still wrong. A pick of the Lead it leaves out is the person's to keep or overrule."""
+    if left_out:
+        said = ["Overview: Each card is one pick of the Lead that the plan leaves out."] if len(left_out) > 1 else []
+        for ticket in left_out:
+            rule = run.plan_clash["settled"][ticket]
+            other = ticket if rule["pick"] == run.key else run.key
+            said += [
+                f"Ask: Does the pick of the Lead hold in the clash of {run.key} with {ticket}?",
+                f"Why now: The Lead picked {rule['pick']}: {short(held(run, rule))}.",
+                "Why now: The planner was told once, and its plan still leaves that out.",
+                f"Option 1: The rule of {rule['pick']} holds. The planner adds it, for one more turn.",
+                f"Option 2: The rule of {other} holds, or no clash is left.{f' You then tell {ticket}, with `workshop note`.' if other == ticket else ''}",
+                f"Recommendation: 1, the advice of the Lead. {short(rule['why'])}",
+            ]
+        return "\n".join(said)
     return "\n".join([
         f"Ask: How does the plan of {run.key} settle its clash with another plan?",
         "Why now: The planner names a clash in a form workshop can't read, and was told once.",

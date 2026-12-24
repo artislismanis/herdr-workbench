@@ -38,13 +38,19 @@ The Lead can pick the rule of the waiting run. The other run then gets a [note](
 
 Where you pick the rule of the waiting run yourself, tell the other run with `workshop note`.
 
+## A new pair of rules is a new clash
+
+A settled clash stays settled for the same two rules, whoever settled it. If either rule changes, the run waits again.
+
+Workshop tells the planner each pick of the Lead. If the plan still lacks one after a reminder, workshop asks you. You can keep the pick or overrule it.
+
 ## What counts as high
 
 The Lead can raise the rating the planner gave, never lower it. A clash is high where any of these is true:
 
 - It changes the design of workshop or the format of saved state. It changes a guard or a permission.
 - It changes what you see or have to do.
-- It reverses something you decided, or git can't undo it.
+- It reverses something you decided, or git can't undo it. Workshop looks for your say on the ticket that would lose. You get the clash if you approved its plan, or were asked to. An answer, rejection or note from you on it counts too.
 - Either ticket is high risk, or has no rating workshop can read.
 - The Lead is not sure.
 
@@ -52,6 +58,6 @@ You also get the clash where the lead agent is off or over its daily budget. The
 
 ## The log
 
-`plan_clash_found` has the other ticket and the rating of the planner. `plan_clash_settled` has who picked, the pick and the reason. `by` is `none` where the Lead saw no clash. It is `ended` where the other run had no plan any more.
+`plan_clash_found` has the other ticket and the rating of the planner. `plan_clash_settled` has who picked, the pick and the reason. `by` is `none` where the Lead saw no clash. It is `ended` where the other run had no plan any more. Where you overrule the Lead, workshop logs `plan_clash_settled` again. That line has the same `clash`, with `by` as `person`.
 
 The `clashes` in `workshop stats` are something else: [conflicts the file hold missed](plan_check.md#clashes-the-hold-let-through).

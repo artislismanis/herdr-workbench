@@ -13,6 +13,7 @@ from fakes import Case, to_draft  # noqa: E402
 from workshop import lead, tick  # noqa: E402
 from workshop.features import note, plan_clash, versions  # noqa: E402
 from workshop.pipeline import contract_text, expand, load  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run, run_from  # noqa: E402
 from workshop.tools import UsageLimit  # noqa: E402
 
@@ -42,8 +43,8 @@ class Clashes(Case):
         engine.never_holds_for = lambda run: ["src/**"]
         return engine
 
-    def begin(self, key, **more):
-        return self.engine.start("repo", key, self.root, "main", expand({"steps": ["tasks", "implement"]}, "ticket"), self.source, **more)
+    def begin(self, key, steps=("tasks", "implement"), **more):
+        return self.engine.start("repo", key, self.root, "main", expand({"steps": list(steps)}, "ticket"), self.source, **more)
 
     def ends(self, run, text):
         (self.engine.store.files(run) / "tasks.md").write_text(text, encoding="utf-8")
@@ -390,6 +391,138 @@ class Settled(Clashes):
         run = self.engine.advance(self.load())
         self.assertIn(f"The rule of DE-2 holds: {OURS}", self.told(run)[-1])
         self.assertEqual((len(self.tools.asked), len(self.load("DE-1").guidance), len(self.logged("plan_clash_settled"))), (1, 1, 1))
+
+
+class LeadsNote(Clashes):
+    """A note of the Lead never reads as the word of a person."""
+
+    STEPS = ({"id": "implement", "kind": "agent"}, {"id": "ai-review", "kind": "agent", "read_only": True})
+
+    def left(self):
+        self.clashing()
+        self.says(pick="DE-2")
+        with mock.patch.object(note, "deliver"):
+            self.look()
+        return self.load("DE-1")
+
+    def test_each_text_names_the_lead_and_rules_out_no_finding(self):
+        run = self.left()
+        self.assertEqual([e.get("by") for e in self.logged("note_left", "DE-1")], ["lead"])
+        build, review = (note.prompt_added(self.engine, run, step) for step in self.STEPS)
+        ended = note.turn_ended(self.engine, run, self.STEPS[0])
+        self.tools.statuses[run.step_agent or run.agent] = "working"
+        note.deliver(self.engine, run, self.STEPS[0])
+        for text in (build, review, ended, self.tools.told[-1][1]):
+            self.assertIn(f"The rule of DE-2 holds: {OURS}", text)
+            self.assertIn("The Lead, an agent, settled a clash between two plans. No person decided it.", text)
+            self.assertNotIn("A person", text)
+        self.assertIn("It rules out no finding", review)
+
+    def test_a_note_of_a_person_beside_it_keeps_its_own_words(self):
+        self.left()
+        note.note(self.engine, ["note", "repo/DE-1", "Use the old parser.", "--no-done-line"])
+        said = note.prompt_added(self.engine, self.load("DE-1"), self.STEPS[1])
+        yours, _, leads = said.partition("## Notes of the Lead on this run")
+        self.assertIn("## A person's notes on this run", yours)
+        self.assertIn("Use the old parser.", yours)
+        self.assertNotIn(OURS, yours)
+        self.assertIn(OURS, leads)
+
+
+class Decided(Clashes):
+    """A pick of the Lead never reverses what the person decided."""
+
+    def look(self):
+        """The look at the clash alone, as an approval also starts a look for proposals, which would take the reply."""
+        plan_clash.settle(self.engine, plan_clash.consult(self.engine, {}))
+        return self.load()
+
+    def gated(self, approved):
+        run = self.ends(self.begin("DE-1", steps=("tasks", "approve", "implement")), plan())
+        run = self.ends(run, plan())  # its first end asks for a card
+        self.assertEqual((run.status, run.current["id"]), ("waiting", "approve"))
+        if approved:
+            self.assertEqual(self.engine.approve(run).current["id"], "implement")
+        self.ends(self.begin("DE-2"), plan(block()))
+
+    def test_a_plan_at_or_past_its_approval_changes_only_on_the_word_of_the_person(self):
+        for approved in (False, True):
+            with self.subTest(approved=approved):
+                self.tearDown()
+                self.doCleanups()
+                self.setUp()
+                self.gated(approved)
+                before = self.tasks_of("DE-1")
+                self.says(pick="DE-2", done_line=1, new_line="Another line.")
+                run = self.look()
+                self.assertEqual((run.status, self.logged("plan_clash_settled")), ("waiting", []))
+                for part in ("DE-1, whose plan you approved or have been asked to", "The risk is high", "Recommendation: 1, the advice of the Lead"):
+                    self.assertIn(part, run.reason)
+                self.assertEqual((self.tasks_of("DE-1"), self.load("DE-1").guidance), (before, []))
+
+    def test_an_approved_plan_that_wins_needs_no_word(self):
+        self.gated(approved=True)
+        self.says(pick="DE-1")
+        self.assertEqual(self.look().status, "running")
+
+    def test_an_answer_or_a_note_on_the_ticket_that_loses_gives_the_person_the_clash(self):
+        for loser, winner in (("DE-1", "DE-2"), ("DE-2", "DE-1")):
+            for key in (loser, f"prep-{loser}"):
+                for kind, more in (("intervened", {"what": "answer", "step": "tasks"}), ("intervened", {"what": "reject", "step": "approve"}), ("note_left", {"step": "implement", "stop": False, "line": 0})):
+                    with self.subTest(key=key, kind=kind, more=more):
+                        self.tearDown()
+                        self.doCleanups()
+                        self.setUp()
+                        self.clashing()
+                        self.engine.store.note("repo", key, kind, **more)
+                        self.says(pick=winner)
+                        run = self.look()
+                        self.assertEqual(run.status, "waiting")
+                        self.assertIn(f"The pick goes against {loser}, where you gave an answer or a note", run.reason)
+
+    def test_an_answer_on_the_ticket_that_wins_changes_nothing(self):
+        self.clashing()
+        self.engine.store.note("repo", "DE-1", "intervened", what="answer", step="tasks")
+        self.says(pick="DE-1")
+        self.assertEqual(self.look().status, "running")
+
+
+class Again(Clashes):
+    def test_a_pick_left_out_twice_is_named_on_the_card_and_the_person_can_overrule_it(self):
+        self.clashing()
+        self.says()
+        run = self.ends(self.look(), plan())
+        run = self.ends(run, plan())
+        for part in ("Does the pick of the Lead hold in the clash of DE-2 with DE-1?", f"The Lead picked DE-1: {THEIRS}.", "Option 2: The rule of DE-2 holds", "Recommendation: 1, the advice of the Lead. It is older"):
+            self.assertIn(part, run.reason)
+        run = self.engine.answer(run, "No clash is left. Build it.")
+        self.assertEqual(self.ends(run, plan()).current["id"], "implement")
+        self.assertEqual([(e["by"], e["pick"]) for e in self.logged("plan_clash_settled")], [("lead", "DE-1"), ("person", "")])
+
+    def test_a_pick_the_person_keeps_stays_the_leads(self):
+        self.clashing()
+        self.says()
+        run = self.ends(self.ends(self.look(), plan()), plan())
+        run = self.engine.answer(run, "It holds")
+        self.assertEqual(self.ends(run, plan(block(settled="DE-1"))).current["id"], "implement")
+        self.assertEqual([e["by"] for e in self.logged("plan_clash_settled")], ["lead"])
+
+    def test_one_rule_that_changed_is_a_new_clash(self):
+        self.clashing()
+        self.says()
+        run = self.ends(self.look(), plan(block(settled="DE-1", ours="The lead deletes each agent")))
+        self.assertTrue(plan_clash.waits(run))
+        self.assertEqual(len(self.logged("plan_clash_found")), 2)
+
+    def test_a_pick_that_could_not_be_sent_is_sent_once_the_run_resumes(self):
+        self.clashing()
+        self.says()
+        with mock.patch.object(self.tools, "prompt", side_effect=ToolError("herdr is down")):
+            run = self.look()
+        self.assertEqual(run.status, "parked")
+        self.assertFalse(any("The rule of DE-1 holds" in text for text in self.told(run)))
+        run = self.engine.advance(self.engine.resume(run))
+        self.assertIn(f"The rule of DE-1 holds: {THEIRS}", self.told(run)[-1])
 
 
 class Rules(Clashes):

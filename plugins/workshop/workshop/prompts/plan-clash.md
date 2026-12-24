@@ -27,4 +27,4 @@ The risk of a clash is high where any of these is true:
 
 Leave the rest of your plan as it is and give your usual verdict. Never put the clash in `ask.md`. Workshop holds the run before its build, and the Lead weighs the clash first.
 
-You then hear which rule holds. Change your plan to follow it. Keep the block, and end it with `- Settled: <the ticket whose rule holds>`. Where the person settles it some other way, write their answer on the `Settled` line in a few words.
+You then hear which rule holds. Change your plan to follow it. Keep the block, with both rules word for word. Changed rules count as a new clash. End the block with `- Settled: <the ticket whose rule holds>`. Where the person settles it some other way, write their answer on the `Settled` line in a few words.
