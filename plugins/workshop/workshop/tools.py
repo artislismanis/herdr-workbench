@@ -662,6 +662,7 @@ def own_folder_rules(work: Path | None = None, whole_state: bool = False, run_fo
         *(f"Edit(/{state}/{name})" for state in states for name in ("*.json", "*.jsonl", "lock", "runs/*.json", f"{etags.FOLDER}/**", f"runs/*/{ticket_copy.FILE}")),
         # Any command that names a saved answer or a copy of a ticket, however the path starts. Short, as auto mode limits the size of the rules.
         *(f"Bash(*workshop/{name})" for name in (f"{etags.FOLDER}/*", etags.FOLDER, f"{etags.FOLDER} *", f"runs/*/{ticket_copy.FILE}*")),
+        *_check_bash("workshop/audit.json"),  # the decision log and its record in one, and few for the same reason
         *(rule for folder in _widest(folders) for rule in _state_bash(folder, True, checks)),
         *(rule for file in _widest(files) for rule in _state_bash(file, False, checks)),
         *(f"Bash({verb} *{spelled}{end})" for state in _widest([*states, *moves]) for spelled in _spellings(state) for verb in ("rm", "mv") for end in ("", "/", " *", "/ *")),
@@ -1315,8 +1316,8 @@ class Tools:
     def _been_on(self, work: Path, ref: str) -> list[str]:
         return list(dict.fromkeys(run("git", "log", "--walk-reflogs", "--format=%H", ref, "--", cwd=work).split()))
 
-    def fork_point(self, work: Path, base: str) -> str:
-        return run("git", "merge-base", f"origin/{base}", "HEAD", cwd=work).strip()
+    def fork_point(self, work: Path, base: str, ref: str = "HEAD") -> str:
+        return run("git", "merge-base", f"origin/{base}", ref, cwd=work).strip()
 
     def workspace(self, path: Path, label: str) -> str:
         made = run_json("herdr", "workspace", "create", "--cwd", str(path), "--label", label, "--no-focus")
@@ -2145,6 +2146,9 @@ class Tools:
     def denied_calls(self, work: Path, since: float, until: float) -> list[tuple[str, str, str]]:
         return transcripts.denials(transcripts.transcripts(work), since, until)
 
+    def commands_run(self, work: Path, since: float, until: float) -> dict[str, str] | None:
+        return transcripts.ran(transcripts.transcripts(work), since, until)
+
     def timed_calls(self, work: Path, since: float, until: float, wanted: Callable[[str], bool]) -> list[tuple[float, float]]:
         return transcripts.timed(transcripts.transcripts(work), since, until, wanted)
 
@@ -2392,6 +2396,10 @@ class Tools:
     def touched(self, work: Path, before: str, after: str) -> list[str]:
         """The files that differ between two snapshots. Trees, as a file that was already modified looks the same to git status."""
         return _names(work, "diff-tree", "-r", "--name-only", before, after)
+
+    def blobs(self, work: Path, ref: str) -> dict[str, str]:
+        """The mode and hash of each file in a tree, by path."""
+        return {path: held for held, _, path in (line.partition("\t") for line in _names(work, "ls-tree", "-r", ref))}
 
     def listed(self, work: Path, pattern: str) -> list[str]:
         """The files a pattern finds in the worktree, new ones included and ignored ones left out."""
