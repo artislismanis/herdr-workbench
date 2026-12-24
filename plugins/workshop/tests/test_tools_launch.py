@@ -11,7 +11,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import transcripts  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
-from workshop.tools import Tools, agent_settings, keep_on_resume, launch_profile, token_env  # noqa: E402
+from workshop.tools import Tools, agent_settings, keep_on_resume, launch_profile, protected_edits, token_env  # noqa: E402
 
 WORK = Path("/w/t")
 DENY = f"Edit(/{WORK}/**)"
@@ -36,20 +36,20 @@ class Profile(unittest.TestCase):
         self.assertIn("--disable-slash-commands", args)
         self.assertEqual(settings["autoMemoryEnabled"], False)
         self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"})
-        self.assertNotIn("permissions", settings)  # a reviewer tries a finding by changing the code for a moment
+        self.assertEqual(settings["permissions"], {"deny": protected_edits(WORK)})  # and not the code: a reviewer tries a finding by changing the code for a moment
 
     def test_a_read_only_step_without_edit_cannot_write_in_the_checkout(self):
         args, settings, _ = launch_profile(blocks()["tasks"], WORK, skills=True)
         self.assertNotIn("Edit", next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(","))
         self.assertIn("Write", next(a for a in args if a.startswith("--tools=")).partition("=")[2].split(","))
-        self.assertEqual(settings["permissions"], {"deny": [DENY]})
+        self.assertEqual(settings["permissions"], {"deny": [*protected_edits(WORK), DENY]})
         self.assertNotIn("--disable-slash-commands", args)
 
     def test_a_builder_keeps_the_default_tools(self):
         args, settings, _ = launch_profile(blocks()["implement"], WORK, skills=False)
         self.assertFalse(any(a.startswith("--tools") for a in args))
         self.assertIn("--strict-mcp-config", args)
-        self.assertEqual((settings["autoMemoryEnabled"], "permissions" in settings), (False, False))
+        self.assertEqual((settings["autoMemoryEnabled"], settings["permissions"]), (False, {"deny": protected_edits(WORK)}))
 
     def test_a_step_that_names_a_server_leaves_connectors_to_the_allowlist(self):
         args, *_ = launch_profile(blocks()["implement"] | {"mcp": ["slack"]}, WORK, skills=True)
@@ -114,7 +114,7 @@ class HiddenTests(unittest.TestCase):
         flag, local = self.start("implement", None, repo())
         for deny in (flag, json.loads(local)["permissions"]["deny"]):
             self.assertFalse([rule for rule in deny if "hidden-tests" in rule])
-        self.assertNotIn("permissions", launch_profile(blocks()["implement"], WORK, skills=False).settings)
+        self.assertEqual(launch_profile(blocks()["implement"], WORK, skills=False).settings["permissions"], {"deny": protected_edits(WORK)})
 
 
 class Saw(unittest.TestCase):

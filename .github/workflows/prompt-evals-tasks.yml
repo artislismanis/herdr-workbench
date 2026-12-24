@@ -1,12 +1,14 @@
 name: prompt-evals-tasks
-# Runs the tasks prompt on a clear and a vague ticket, when tasks.md, its evals, the code they build on or the
-# harness change.
+# Runs the tasks prompt on a clear ticket, a vague one and one about a saved file, when tasks.md, its evals, the
+# code they build on or the harness change.
 # Once a pull request, when it's marked ready for review or labeled `evals`, and not on every push (#424).
 on:
   pull_request:
     types: [ready_for_review, labeled]
     paths:
       - "plugins/workshop/workshop/prompts/tasks.md"
+      - "plugins/workshop/workshop/prompts/odd-cases.md"
+      - "plugins/workshop/workshop/features/odd_cases.py"
       - "plugins/workshop/evals/tasks/**"
       - "plugins/workshop/evals/ai-review/fixture/**"
       - "plugins/workshop/evals/run.sh"

@@ -1102,7 +1102,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
     found, bad = publishers(cfg)
     later.extend(Result(f"publisher {name}", False, why) for name, why in bad.items())
     for name, publisher in found.items():
-        said = publisher_warnings(publisher)
+        said = publisher_warnings(publisher, runs.parent if runs else None)
         warned = said.startswith("warning:")
         later.append(Result(f"publisher {name}", not said or warned, "" if warned else said, said if warned else ""))
     if probe:

@@ -16,6 +16,7 @@ from . import adr, app_evidence, covering, features, findings as ledger, hidden,
 from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
+from .publishers import PAGE
 from .proof import bug_flag, form_problems
 from .review import addressed, as_notes, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
@@ -43,7 +44,8 @@ def _kept_verdict(step: dict[str, Any]) -> str:
 
 
 def _armed(run: Run, step: dict[str, Any]) -> dict[str, Any]:
-    """The step on the model its run drew for it, where that is the trial one."""
+    """The step on the rung of the effort ladder its run has climbed to, or on the model its run drew for it, where that is the trial one."""
+    step = step | {key: value for key, value in run.rungs.get(step.get("id", ""), {}).items() if key in ("model", "effort")}
     drawn = run.arms.get(step.get("id", ""), {})
     return step | {"model": drawn["model"]} if drawn.get("arm") == "trial" else step
 
@@ -509,8 +511,11 @@ class Steps:
         return True
 
     def _report_hash(self, run: Run) -> str:
-        report = self.store.files(run) / "report.md"
-        return ":" + hashlib.sha256(report.read_bytes()).hexdigest() if report.exists() else ""
+        files = self.store.files(run)
+        report = files / "report.md"
+        page = [path for path in sorted((files / PAGE).rglob("*")) if path.is_file()]
+        marks = [f"{path.relative_to(files)}={hashlib.sha256(path.read_bytes()).hexdigest()}" for path in page]
+        return "".join(f":{mark}" for mark in [hashlib.sha256(report.read_bytes()).hexdigest(), *marks]) if report.exists() else ""
 
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
@@ -844,10 +849,10 @@ class Steps:
     def _replaces(self, run: Run, step: dict[str, Any], status: str) -> bool:
         """Whether the run's own agent, though not gone, gives way to a new one."""
         # A token of another kind, or a start that failed at the trust prompt, as a step in progress has a phase. One answered in its pane isn't blocked, and one blocked at any other prompt is used as it is.
-        return run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
+        return bool(run.rungs.get(step["id"], {}).get("stale")) or run.agent_kind != self.tools.kind(bool(step.get("read_only"))) or (status == "blocked" and on_screen(self.tools.screen(run.pane)) == TRUST)
 
     def _prompt_agent(self, run: Run, step: dict[str, Any]) -> None:
-        from .features import note as guidance  # here, as `workshop update` loads no feature file
+        from .features import ladder, note as guidance  # here, as `workshop update` loads no feature file
 
         work = Path(run.worktree)
         # Before anything is moved or deleted, so a start held for a busy pane leaves the step as it was.
@@ -861,6 +866,9 @@ class Steps:
                 self._guard_pane(run, run.pane)
         self._restore_settings(run)  # first, as it takes out any hooks an agent put in the local settings
         self._guard_hooks(run)
+        if ladder.stops(self, run, step):
+            return
+        climbed = run.rungs.get(step["id"], {}).get("stale")  # a new rung needs a new agent, where the step keeps one
         wanted = self._criteria(run) if step["id"] == app_evidence.STEP else []
         if step["id"] == app_evidence.STEP:
             if not wanted:  # before an agent is paid for, as nothing checked mustn't pass
@@ -910,6 +918,8 @@ class Steps:
                 self._replace_agent(run, agent, step)
             elif hidden.in_pipeline(run.pipeline):
                 self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
+            else:
+                self._lock_protected(run, True)  # a handover took it out, and a rework is with the same agent
         if step.get("again"):
             self._keep_disputed(run, step)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
@@ -945,7 +955,7 @@ class Steps:
             run.brief_changed = bool(step.get("fresh") and len(own) > 1)  # where the run's own agent has more steps to take, such as fixes sent back to it, a fresh reviewer doesn't use the line up
         # A reply or CI fix is reviewed on its own, without the rest of the PR.
         told = self._told_tests(run) if run.sent_back and not step.get("read_only") and _sorts_findings(sender) else ""
-        if last and step.get("fresh") and not step.get("read_only"):  # a new agent remembers nothing of the round before
+        if last and (step.get("fresh") or climbed) and not step.get("read_only"):  # a new agent remembers nothing of the round before
             told += f"\n\nThis step ran before, in another session, and wrote `{last}`. Start from it, keep its `##` sections, and write `{{out}}` in full."
         if step["id"] == hidden.STEP:
             told += self._writer_notes(run)
@@ -972,7 +982,7 @@ class Steps:
         if "{rubric}" in asked:
             fills["{rubric}"] = str(self._rubric(run))
         if "{publishers}" in asked:
-            fills["{publishers}"] = ", ".join(f"`{name}`" for name in self.publishers) or "none, so list none"
+            fills["{publishers}"] = ", ".join(f"`{name}`" + " (needs a page)" * ("lead" in publisher) for name, publisher in self.publishers.items()) or "none, so list none"
         if "{topic" in asked:
             fills |= self._topic_fills(run, step)
         if "{own-tests}" in asked:  # after the others, so a mark in a command stays as written
@@ -1012,6 +1022,7 @@ class Steps:
         sent.write_text((rest if skill else text).strip() + "\n", encoding="utf-8")
         self.tools.prompt(agent, f"{skill} Then read `{sent}` and follow it." if skill else f"Read `{sent}` and follow it.")
         guidance.got(run, step, text)
+        ladder.prompted(self, run, step)
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running", usage=self.throttle.snapshot())
         for name, module in features.having("prompted").items():
@@ -1571,7 +1582,7 @@ class Steps:
         blocks_of = finding_blocks(text)
         reasons = self._ask_checker(run, step, new, blocks_of)
         run.loops[asked] = 1  # only now, so a tick killed during the call checks again
-        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]], "files": ledger.named(blocks_of[f["id"]]), "text": blocks_of[f["id"]]} for f in new if f["id"] in reasons]
+        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]], "files": ledger.named(blocks_of[f["id"]]), "cause": f.get("cause", ledger.UNKNOWN), "text": blocks_of[f["id"]]} for f in new if f["id"] in reasons]
         self.store.event(run, "checked", step=step["id"], kept=[f["id"] for f in new if f["id"] not in reasons], dropped=[d["id"] for d in gone])
         return gone
 
@@ -1651,6 +1662,8 @@ class Steps:
         ledger.save(self.store.files(run) / ledger.FILE, known)  # first, so a tick killed here loses an event and never logs it twice
         for entry in due:
             why = {"reason": spoken(theirs) if entry["reason"] == theirs else entry["reason"]} if entry["reason"] else {}
+            if entry["kind"] == "blocking":
+                why["cause"] = entry.get("cause", ledger.UNKNOWN)
             self.store.event(run, "finding", step=entry["step"], id=entry["id"], kind=entry["kind"], outcome=entry["outcome"], round=entry["round"], model=entry["model"], **why)
 
     def _ask_checker(self, run: Run, step: dict[str, Any], new: list[dict[str, str]], blocks_of: dict[str, str]) -> dict[str, str]:
@@ -1743,16 +1756,19 @@ class Steps:
     def _brief_lead(self, run: Run) -> None:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
         lead, status = self._lead_step(run), self.tools.agent_status(run.agent)
-        if gone := status == "gone" or run.agent_kind != self.tools.kind(bool(lead.get("read_only"))):  # a live agent with another kind's token starts again
-            self._restore_settings(run)
-            if status == "gone":
-                self._start_agent(run, run.agent, run.pane, lead, handover=True)
+        try:
+            if gone := status == "gone" or run.agent_kind != self.tools.kind(bool(lead.get("read_only"))):  # a live agent with another kind's token starts again
+                self._restore_settings(run)
+                if status == "gone":
+                    self._start_agent(run, run.agent, run.pane, lead, handover=True)
+                else:
+                    self._guard_pane(run, run.pane)
+                    self._replace_agent(run, run.agent, lead, handover=True)
+                self.tools.point_review(Path(run.worktree), run.pane)
             else:
-                self._guard_pane(run, run.pane)
-                self._replace_agent(run, run.agent, lead, handover=True)
-            self.tools.point_review(Path(run.worktree), run.pane)
-        else:
-            self._keep_lead(run)
+                self._keep_lead(run)
+        finally:  # a failed start has written its settings too, and a fix can still be at work here
+            self._lock_protected(run, False)
         told = len(list(self.store.files(run).glob("prompt-self-review-*.md")))
         sent = self.store.files(run) / f"prompt-self-review-{told + 1}.md"
         text = prompt_text("self-review.md", Path(run.repo_path), run.repo).replace("{run}", str(self.store.files(run))).replace("{pr}", run.pr).replace("{key}", f"{run.repo}/{run.key}")

@@ -104,10 +104,10 @@ class Recording(base.SendBack):
         self.assertIn("No cause given", (self.kept() / "feedback.md").read_text())
         self.assertEqual(stats_data(self.engine.store.history(), {})["send_back_causes"]["self-review"], {"unset": 1})
 
-    def test_the_reviewers_send_back_takes_a_cause_from_its_finding_kind(self):
+    def test_the_reviewers_send_back_takes_its_findings_cause_and_never_wrong_approach(self):
         self.delivered()
-        self.assertEqual([(e["source"], e["causes"]) for e in self.events("send_back_cause")], [("ai-review", ["wrong approach"])])
-        self.assertEqual(stats_data(self.engine.store.history(), {})["send_back_causes"]["ai-review"], {"wrong approach": 1})
+        self.assertEqual([(e["source"], e["causes"]) for e in self.events("send_back_cause")], [("ai-review", ["unknown"])])
+        self.assertEqual(stats_data(self.engine.store.history(), {})["send_back_causes"]["ai-review"], {"unknown": 1})
 
     def test_a_copilot_send_back_is_other(self):
         run = self.delivered()

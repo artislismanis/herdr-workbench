@@ -28,6 +28,7 @@ Write your report to `{out}`:
   - `note`: a weakness worth knowing that sends nothing back.
   - `pre-existing`: the fault is already there at the base, whatever this change does. Check it against `{from}` with git. It sends nothing back.
 - A `blocking` finding that a few lines in one place would end gets a line `Small fix: yes` in its body. Never give it to a finding that is still open after a round.
+- Each `blocking` finding also gets a line `Traced to:` in its body, naming what caused it: `plan`, `build`, `test`, `ticket` or `narrow format`. Write one of these and nothing after it. `plan`: the plan in `{run}/tasks.md`, if there is one, missed the case or got it wrong. `build`: the code is wrong where the plan was right. `test`: a test is missing, wrong or proves nothing. `ticket`: the ticket didn't say, or asked for the wrong thing. `narrow format`: a check misses a form that the tool behind it accepts. Workshop only records it.
 - Where this step ran before, an `## Addressed` section with a bullet for each earlier finding fixed or closed since the last report, written exactly as `- F1 fixed: what and where`, with `fixed`, `withdrawn` (you were wrong to raise it), `disputed` (the builder or a person shows it's wrong) or `accepted` (a person keeps the code as it is). None of those goes under `## Findings`.
 - No `## Handover` section: workshop builds it from your findings.
 - A last line that is exactly `VERDICT: CHANGES_NEEDED` where any finding is `blocking`, else `VERDICT: PASS`.

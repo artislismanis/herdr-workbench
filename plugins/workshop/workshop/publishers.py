@@ -1,5 +1,6 @@
-"""Publishers post an approved analysis report somewhere other than its ticket, and each gives back one link. They are `[[publishers]]` tables in config, each with a name and either a command or an agent."""
+"""Publishers post an approved analysis report somewhere other than its ticket, and each gives back one link. They are `[[publishers]]` tables in config, each with a name and a command, an agent or `lead = true`."""
 
+import json
 import os
 import re
 import shutil
@@ -7,15 +8,19 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
-from .pipeline import contract_text
+from .engine_base import PLACES
+from .pipeline import contract_text, state_root
 from .shell import ToolError, run
 from .tools import CHAT_TIMEOUT
 
-KEYS = {"name", "command", "agent", "tools", "model", "max_usd"}
+KEYS = {"name", "command", "agent", "lead", "tools", "model", "max_usd"}
+WAYS = ("command", "agent", "lead")
 MODEL = "claude-sonnet-5-5"
 MAX_USD = 1.0
 COMMAND_SECONDS = 120
 LINKS = "links.json"  # in the run folder: each place a report went, with its publisher and link
+PAGE = "page"  # in the run folder: the page a lead publisher puts out, with its index.html
+ADDRESS = re.compile(r"https?://\S+")
 DELETES = re.compile(r"delete|remove|archive|trash|destroy|purge", re.IGNORECASE)  # tool names a publisher has no use for
 
 
@@ -41,8 +46,10 @@ def publishers(cfg: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[str
 def _wrong(raw: dict[str, Any]) -> str:
     if unknown := sorted(set(raw) - KEYS):
         return f"unknown keys {unknown}"
-    if ("command" in raw) == ("agent" in raw):
-        return "needs a command or an agent, not both"
+    if sum(way in raw for way in WAYS) != 1:
+        return "needs one of command, agent and lead = true, and only one"
+    if "lead" in raw:
+        return "" if raw["lead"] is True else "lead is true, or left out"
     if "command" in raw:
         command = raw["command"]
         if not (isinstance(command, list) and command and all(isinstance(part, str) for part in command) and command[0].startswith(("/", "~"))):
@@ -56,8 +63,11 @@ def _wrong(raw: dict[str, Any]) -> str:
     return ""
 
 
-def warnings(publisher: dict[str, Any]) -> str:
-    """What doctor says of a publisher set up right: a command it can't run, or an agent with tools that can delete."""
+def warnings(publisher: dict[str, Any], state: Path | None = None) -> str:
+    """What doctor says of a publisher set up right: a command it can't run, an agent with tools that can delete, or no Lead tab to publish from."""
+    if "lead" in publisher:
+        ready = ((state or state_root()) / "lead" / "CLAUDE.md").exists()  # written as the tab opens
+        return "" if ready else f"warning: {publisher['name']} publishes from the Lead tab, which has never been opened here. Run `workshop lead`"
     if "command" in publisher:
         path = Path(publisher["command"][0]).expanduser()
         return "" if os.access(path, os.X_OK) else f"{path} isn't there, or can't run"
@@ -68,9 +78,41 @@ def warnings(publisher: dict[str, Any]) -> str:
 
 def link_in(text: str) -> str:
     found = [line.strip() for line in text.splitlines() if line.strip()]
-    if not found or not re.fullmatch(r"https?://\S+", found[-1]):
+    if not found or not ADDRESS.fullmatch(found[-1]):
         raise ToolError(f"gave no link: {text.strip()[-200:]!r}")
     return found[-1]
+
+
+def name_of(place: str) -> str:
+    return place.partition(":")[0].strip()
+
+
+def links_of(files: Path) -> list[dict[str, str]]:
+    kept = files / LINKS
+    return json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else []
+
+
+def add_link(files: Path, place: str, link: str) -> None:
+    (files / LINKS).write_text(json.dumps([*links_of(files), {"place": place, "publisher": name_of(place), "link": link}], indent=2), encoding="utf-8")
+
+
+def unposted(files: Path) -> list[str]:
+    """The places you confirmed that have no link yet, in order."""
+    places = (files / PLACES).read_text(encoding="utf-8").splitlines() if (files / PLACES).exists() else []
+    posted = [found["place"] for found in links_of(files)]
+    return [place for place in places if place.strip() and place not in posted]
+
+
+def for_lead(places: list[str], known: dict[str, dict[str, Any]]) -> list[str]:
+    return [place for place in places if known.get(name_of(place), {}).get("lead")]
+
+
+def forget_lead_links(files: Path, known: dict[str, dict[str, Any]]) -> None:
+    """A new report has a new page, so the link to the old one goes."""
+    links = links_of(files)
+    kept = [found for found in links if not for_lead([found["place"]], known)]
+    if kept != links:
+        (files / LINKS).write_text(json.dumps(kept, indent=2), encoding="utf-8")
 
 
 def publish(tools: Any, publisher: dict[str, Any], report: Path, where: str, spent: Callable[[dict[str, Any]], None], tags: dict[str, str] | None = None) -> str:
