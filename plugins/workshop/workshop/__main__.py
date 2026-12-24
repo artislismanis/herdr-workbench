@@ -1,5 +1,5 @@
 # Keep the assignment, as `python -OO` strips a docstring. See `test_usage_without_docstrings.py`.
-__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | rerequest <url> | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | reset-auto <repo> <source> | refresh | board | open-board | lead | session-token | acting-guard | hide-tokens | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
+__doc__ = """Usage: workshop tick | advance | start <repo> <key>... [--override] [--restart] | needs-you [--json] | explain [--json] <[repo/]key> | resume <[repo/]key> | pr <url> [--claimed|--silent] | rerequest <url> | reply <url> | fix-ci <url> | fix-conflict <url> | talk <[repo/]key> | merge <url> [sha] [<url> [sha]]... | merge-listed <[repo/]key> | merge-cancel <url> | merge-after <[repo/]key> [order] | claim <[repo/]key> | review <[repo/]key> | pr-context <[repo/]key> | ci <[repo/]key> | follow-up <[repo/]key> <file> | sample | update | prepare <[repo/]key or idea> [--small|--medium|--large] [--low-risk|--medium-risk|--high-risk] | size <[repo/]key or idea> | cause <[repo/]key> [<cause>[, <cause>]...] | sweep <repo> <name> | finish | approve <[repo/]key> [places] | reject <[repo/]key> <note> [--to <step>] | answer <[repo/]key> <text> | keep <[repo/]key> <text> | answers | decisions [go|no <number>] | reconcile [apply|skip <number>] | follow-ups [--json] | follow-ups file|skip <number>... | retry <[repo/]key> [note] [--to <step>] | rethink <[repo/]key> [note] | pass <[repo/]key> [note] | drop <[repo/]key> [reason] | tidy <[repo/]key> | list [--json] | doctor [--no-launch] [--probe] | schedule [<every>|off] | reset-auto <repo> <source> | refresh | board | open-board | lead [--fresh] | session-token | acting-guard | hide-tokens | suite -- <command> | workstream on|off|open <[repo/]key> [<usd>] | help | events"""
 
 import fcntl
 import json
@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import acting, answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, tools, updates, workstream_lead
+from . import acting, answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
@@ -91,6 +91,7 @@ from .launch import (
 )
 from .launch import waited as take_turn
 from .merging import cancel, merge, merge_listed
+from .open_prs import shared
 from .pipeline import PROSE_SKILLS, RISKS, PipelineError, load
 from .publishers import publishers
 from .remind import remind
@@ -278,6 +279,10 @@ def show_refresh(cfg: dict[str, Any], store: Store) -> None:
     for name, repo in snapshot["repos"].items():
         print(f"{name}: {repo['error'] or str(len(repo['items'])) + ' open'}")
     print(f"PRs: {snapshot['prs']['error'] or len(snapshot['prs']['items'])}")
+    try:
+        shared(store.root, cfg)
+    except STOPS as failed:
+        print(f"Checks and clashes of open PRs: {failed}")
 
 
 def show_doctor(cfg: dict[str, Any], launch: bool, probe: bool) -> int:
@@ -340,6 +345,8 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
             refusal = f"Refused: the guard can't read this call or the config ({failed})."
         print(refusal, end="\n" if refusal else "", file=sys.stderr)
         return 2 if refusal else 0
+    if command == "acting-guard" and argv[1:]:
+        return spacing.main(argv[1])
     if command == "acting-guard":
         try:
             allow = config().get("agents", {}).get("allow", [])
@@ -638,7 +645,10 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                     raise ToolError(f"The cap must be a number over 0, not {argv[3]}.") from None
                 waited(root, lambda: print(workstream_lead.open_session(engine, cfg, argv[2]) if argv[1] == "open" else workstream_lead.switch(engine, cfg, argv[2], argv[1] == "on", cap)))
             case "lead":
-                engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []), cfg.get("lead", {}).get("name", tools.LEAD_TAB), prefix if "tickets" in acts_of(cfg) else "")
+                if argv[1:] not in ([], ["--fresh"]):
+                    print(usage, file=sys.stderr)
+                    return 2
+                engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []), cfg.get("lead", {}).get("name", tools.LEAD_TAB), prefix if "tickets" in acts_of(cfg) else "", fresh=len(argv) > 1)
             case _:
                 return added[command].run(engine, cfg, [*argv, "--json"] if as_json else argv, partial(waited, root)) or 0
         return 0

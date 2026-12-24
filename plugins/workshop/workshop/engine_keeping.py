@@ -77,6 +77,9 @@ class Keeping:
         run.below_head = tip if run.below else ""
         self.store.event(run, "restacked", onto=onto, below=layer, was=was, now=tip, merged=merged, head=head)
         self.save(run)
+        from .features import protected_edit  # here, as `workshop update` loads no feature file
+
+        protected_edit.list_files(self, run)
         if merged and workstreams.find(self.store, f"{run.repo}/{run.key.removeprefix('prep-')}")[0]:
             self._new_start(run)
         return run
@@ -335,6 +338,9 @@ class Keeping:
             note = lambda name: "" if name in reran else f" (not rerun: {refused[name]})" if name in refused else " (not rerun)"
             left = [f"{'Failed' if c['state'] in FAILED_CHECKS else 'Still rerunning after a failure'}, though {run.base} doesn't require it{note(c['name'])}: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS or c["name"] in reran and unfinished([c])]
         run.left_red = {head: left} if left else {}
+        if verdict == "FAILED" and needed:
+            left = [f"Failed, though {run.base} doesn't require it: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] in FAILED_CHECKS and c["name"] not in needed]
+            left += [f"Skipped, though {run.base} requires it: {c['name']} {c['link']}".rstrip() for c in checks if c["state"] == "SKIPPED" and c["name"] in needed]
         report = self._report(run, step)
         self._keep_earlier(report)
         report.write_text("\n\n".join(part for part in (check_lines(checks), "\n".join(f"- {line}" for line in left), f"VERDICT: {verdict}") if part) + "\n", encoding="utf-8")
@@ -640,6 +646,9 @@ class Keeping:
                 self.store.event(run, "pushed")
             else:
                 self._push_fix(run, work, theirs)
+        from .features import protected_edit  # here, as `workshop update` loads no feature file
+
+        protected_edit.list_files(self, run)  # on a retry too, as a stop can come between the push and this
         if pushed or not run.fixing:
             self._start_draft_ci(run, work)
         run.phase, run.started_at, run.watch_until, run.clash_head = "pushed", self.clock(), 0.0, ""

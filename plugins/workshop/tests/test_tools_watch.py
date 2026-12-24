@@ -32,12 +32,12 @@ def reply(*nodes):
 
 
 class ReadWatched(unittest.TestCase):
-    def read(self, urls, *replies, approvals=()):
+    def read(self, urls, *replies, approvals=(), healths=None):
         patch = mock.patch("workshop.tools.run_json", side_effect=list(replies))
         self.gh = patch.start()
         self.addCleanup(patch.stop)
         self.tools = Tools()
-        return self.tools.read_watched(urls, approvals)
+        return self.tools.read_watched(urls, approvals, urls if healths is None else healths)
 
     def test_one_query_serves_a_prs_health_conversation_and_approvals(self):
         self.assertEqual(self.read([url(7)], reply(node()), approvals=[url(7)]), {})
@@ -63,6 +63,13 @@ class ReadWatched(unittest.TestCase):
         self.tools.health(url(1))
         self.tools.health(url(2))
         self.assertEqual(self.gh.call_count, 3)
+
+    def test_only_a_pr_whose_health_is_asked_for_costs_its_checks(self):
+        lean = {k: v for k, v in node().items() if k in ("reviews", "comments", "reviewThreads", "author", "approvals")}
+        self.read([url(1), url(2)], reply(lean, node()), SINGLE | {"headRefOid": "live"}, healths=[url(2)])
+        self.assertEqual(self.gh.call_args.args[-1].count("statusCheckRollup"), 1)
+        self.assertEqual([self.tools.health(url(n))["head"] for n in (1, 2)], ["live", "abc"])
+        self.assertEqual((self.tools.conversation(url(1))["viewer"], self.gh.call_count), ("me", 2))
 
     def test_an_empty_approval_list_is_still_a_warmed_read(self):
         self.read([url(1)], reply(node() | {"approvals": {"nodes": []}}), approvals=[url(1)])

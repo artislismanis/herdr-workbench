@@ -17,6 +17,7 @@ from typing import Any, NamedTuple
 
 from . import settle
 from .backlog import COLUMNS, SNAPSHOT
+from .edit_rights import NONE, counted, rights
 from .engine_base import BASES, CHECKED, EDIT_FILE, FAILED_CHECKS, MERGE_HEADS, MERGES, PLACES, PR_BODY, REFUSED_EDIT, SELF_REVIEW_FILES, hidden_notes, hooks_of
 from .pipeline import shipped
 from .prs import FAILING
@@ -159,9 +160,22 @@ def edit_hooks(files: dict[str, list[list[Any]]]) -> str:
     return new if new != old else ""
 
 
-def edit_card(run: Run) -> list[str]:
-    """What the terminal prints above the diff: the ask, a line for each file with its reason, then what a yes means."""
-    lines = [*run.reason.splitlines(), EDIT_WARNING, *[EDIT_HALF] * run.edit_write]
+def _edit_rights(run: Run) -> list[tuple[str, str]] | None:
+    """Each right the diff changes, read afresh from the bytes a yes writes, or None where that record was altered."""
+    return rights(run.edit_shown["files"]) if edit_digest(run.edit_shown) == run.edit_digest else None
+
+
+def edit_counts(run: Run) -> list[str]:
+    """One line for the board, which holds no diff."""
+    return [] if (found := _edit_rights(run)) is None else [counted(found)]
+
+
+def edit_card(run: Run, listed: bool = True) -> list[str]:
+    """What the terminal prints above the diff: the ask, each right that changes, a line for each file with its reason, then what a yes means. Not `listed` where the diff is another one by now."""
+    asked, *reasons = run.reason.splitlines()
+    found = _edit_rights(run) if listed else None
+    told = [] if found is None else [visible(line).replace("\n", "<U+000A>").replace("\t", "<U+0009>") for _, line in found] or [f"{NONE} Read the diff all the same."]
+    lines = [asked, *told, *reasons, EDIT_WARNING, *[EDIT_HALF] * run.edit_write]
     if edit_digest(run.edit_shown) != run.edit_digest or not (hooks := edit_hooks(run.edit_shown["files"])):
         return lines
     lines.append("A yes also accepts these hooks, which run outside the deny list:" if run.edit_shown["accepts"] else "A yes does not accept these hooks, as the checkout already holds hooks you haven't accepted. The run stops over them next:")

@@ -148,6 +148,18 @@ class Label(unittest.TestCase):
         for kind in transcripts.DENIALS:
             self.assertNotIn(PLAIN, told(COMMAND, kind))
 
+    def test_the_label_is_the_same_in_every_spacing(self):
+        for command in ("git push --force", "git  push --force", "git\tpush --force", "git push \\\n--force", "# note \\\ngit push --force", "# note \\\ngit  push --force"):
+            self.assertEqual(denied_label("Bash", "bash_rule", command, ["Bash(git push --force*)"]), "`git`, denied by `Bash(git push --force*)`", command)
+
+    def test_a_command_with_no_more_words_is_told_by_the_rule_that_takes_it(self):
+        for kind, command in (("bash_rule", "gh pr close"), ("guard", "gh  pr close"), ("guard", "gh pr close  ")):
+            self.assertEqual(denied_label("Bash", kind, command, ["Bash(gh pr close *)"]), "`gh`, denied by `Bash(gh pr close *)`", command)
+
+    def test_a_refusal_of_the_guard_that_no_rule_matches_names_the_guard(self):
+        self.assertEqual(denied_label("Bash", "guard", "git  status", ["Bash(git push --force*)"]), "a Bash command, denied by the acting guard of workshop")
+
+
 class KeptIn(Logged):
     """A token in a denied command, which the agent then quotes everywhere it writes."""
 

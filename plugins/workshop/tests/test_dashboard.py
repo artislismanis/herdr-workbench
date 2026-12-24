@@ -31,6 +31,7 @@ def run_sql(query, **frames):
         db.create_function("SUBSTRING_INDEX", 3, lambda text, sep, n: sep.join(text.split(sep)[:n] if n > 0 else text.split(sep)[n:]))
         db.create_function("FLOOR", 1, math.floor)
         db.create_function("CEIL", 1, math.ceil)
+        db.create_function("CONCAT", -1, lambda *parts: "".join(map(str, parts)))
         for name, (columns, rows) in frames.items():
             db.execute(f"CREATE TABLE {name} ({', '.join(columns)})")
             db.executemany(f"INSERT INTO {name} VALUES ({', '.join('?' * len(columns))})", rows)

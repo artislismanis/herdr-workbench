@@ -28,7 +28,7 @@ RESOLV = Path("/etc/resolv.conf")
 
 
 class ToolError(RuntimeError):
-    pass
+    out = ""  # what the command printed before it failed
 
 
 TRUST = "a folder-trust prompt"
@@ -221,11 +221,13 @@ def run(*argv: str, cwd: Path | str | None = None, stdin: str | None = None, env
             limited = Limited(said)
             limited.until = meter.used_up(argv) if meter else 0.0
             raise limited
-        raise (Offline if offline else Unchanged if argv[0] == "gh" and UNCHANGED.search(done.stderr) else ToolError)(said)
+        failed = (Offline if offline else Unchanged if argv[0] == "gh" and UNCHANGED.search(done.stderr) else ToolError)(said)
+        failed.out = done.stdout
+        raise failed
     if meter:
         meter.answered(argv, done.stdout)
     return done.stdout
 
 
-def run_json(*argv: str, cwd: Path | str | None = None) -> Any:
-    return json.loads(run(*argv, cwd=cwd))
+def run_json(*argv: str, cwd: Path | str | None = None, timeout: float | None = None) -> Any:
+    return json.loads(run(*argv, cwd=cwd, timeout=timeout))

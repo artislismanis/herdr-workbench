@@ -10,6 +10,14 @@ Before you write new production code, go up this ladder and take the first rung 
 
 <!-- workshop -->
 
+Change nothing, and end with `VERDICT: NEEDS_YOU`, where any failure is one of these:
+
+- Its cause is outside this branch, such as a base that is already red. Show it with the log of the same check failing on the base. Without that log, treat the failure as code or flaky.
+- The only fix weakens a check, such as a looser rule, a lower threshold or a skipped test.
+- The fix changes auth, secrets or CI config that this branch doesn't already change.
+
+`{run}/ci.md` can list a failure again as `Failed, though <base> doesn't require it`. Leave that failure out of this rule, unless a required check failed or was skipped because of it, such as a job that needs every part to pass. A skipped one is listed again as `Skipped, though <base> requires it`. Read the CI config to see which failed job skipped it, as that can be a required one. Fix the marked failure where its cause is code in this branch and none of the three cases fits. Otherwise change nothing for it, say so in the report, fix the other failures and take the verdict from them. Where that leaves no other failure, this rule counts them all.
+
 {own-tests}
 
 Send all output of a test or lint run to a file in your scratchpad, then read the summary lines from that file. Never run a suite again to see its result.
@@ -27,7 +35,7 @@ Don't rerun GitHub Actions or Azure Pipelines checks: end with `VERDICT: RERUN` 
 Write your report to `{out}`:
 
 - For each failing check: what failed, the cause with the log lines that show it, its kind, and what you did.
-- A `## Needs you` section with what only a person can do, or nothing under it.
+- A `## Needs you` section with what only a person can do, or nothing under it. For each failure you leave to a person, give the failing job, the cause with its log lines, and what a fix would need.
 - Where the report this step wrote before has `## Acceptance criteria` and `## How to revert`, both sections too, updated for what you changed. The table keeps its columns `| Criterion | Status | Evidence |`.
 - A `## Handover` section: two to four short bullets on what changed and what's worth a look.
 

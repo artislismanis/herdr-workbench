@@ -111,7 +111,7 @@ Both arms are the checkout: its harness, `steps.toml`, model, effort and cases. 
 
 - **Blind.** Each side runs in its own copy of the plugin, as `arm-1` and `arm-2` by a coin toss, and each run is graded on its own under that name. `arms.json` says which was which, and is written after both are scored.
 - **Leaks.** A run that read a case's canary, or went where `stayed-inside` looks, is unknown and counted, as with `run.sh`.
-- **Report.** `report.md` and `report.json` in `--out` show each case's numbers side by side. Each arm's own results are under `arms/arm-N/`.
+- **Report.** `report.md` and `report.json` in `--out` show each case's numbers side by side. For `ai-review`, the row `All cases` gives the recall of each side over the whole set. Each arm's own results are under `arms/arm-N/`.
 - **Cost.** About twice a `run.sh` run of the same cases, under one cap: $8 unless `--max-cost-usd` says otherwise, half for each arm. The arms run one after the other, and after an API error in the first, the second doesn't start.
 - **Exit codes.** 3 when an arm hit an API error, 2 when the cap stopped one or a check before any run failed, 1 when an arm left no report, else 0, whatever the cases scored.
 - **Only `tasks` and `ai-review`.** `implement` isn't supported yet, as `check.py` holds every implement case to the files `dated-id` may touch.
@@ -129,6 +129,40 @@ To add one:
 3. Add its folder to the `pattern` in `stayed-inside.md`, such as `|workshop/held-out` for the default. The sandbox can read `/home`, and nothing else catches a run that opens the source.
 4. Print the digests and put each in `held-out.json`, as `{"<step>": ["sha256:<hex>", ...]}`: `python3 -B plugins/workshop/evals/promote.py --digest ~/.local/share/workshop/held-out/<step>`.
 5. Commit `held-out.json` alone. Any later edit to a case or fixture needs its new digest.
+
+### Make a case from a revert or follow-up
+
+Workshop watches each merged PR for 14 days. It logs a commit that reverts the PR. It also logs a follow-up: a later PR that mentions the PR or its ticket, with a word such as "fix" in the title. `escaped.py` turns either into a draft case for `ai-review`:
+
+```bash
+python3 -B plugins/workshop/evals/escaped.py                    # list what is logged
+python3 -B plugins/workshop/evals/escaped.py <merged PR>        # the link of the PR that was at fault
+```
+
+The draft holds the change the run handed over. It also holds the ticket without its comments, in `run/brief.md`. The expected finding is in `graders/found-fault.md`. It holds the message of the revert, or the title and text of the follow-up.
+
+- `--fault "<sentence>"` puts your own words in `graders/found-fault.md` instead.
+- `--by` takes the commit of the revert or the link of the follow-up. Pass it where the list has more than one for the PR.
+- The tool needs the commits of the PR and the `brief.md` of its run. Where one is gone, it says which and writes nothing. To get a commit back, run `git fetch origin <commit>` in the checkout the tool names. The tool also stops where the ticket was run again after the merge, as that run replaces `brief.md`.
+- The tool leaves the ticket out where it can't tell where the ticket ends. That happens where the run has no `ticket.json`, or one that doesn't match `brief.md`. The tool then writes a line in `run/brief.md` that says so, and prints it. Replace that line with the ticket from the `brief.md` of the run. Leave out its comments.
+
+### Check a draft and add it to the set
+
+The tool prints where the draft is. Read the revert or the follow-up first. A follow-up can be new work and no fault at all. Delete the draft unless all of these are true:
+
+- The fault is in `change.patch`, not in older code or in a later change.
+- The ticket and the code are enough to find it.
+- The files in `run/` don't give it away.
+
+Then edit two files. `graders/found-fault.md` must say what is wrong. The text of a follow-up often says how to mend it instead. `known.json` starts at `moderate`, so set the right level by `severity.md`.
+
+Move the draft to `ai-review/` in the held-out folder and follow steps 4 and 5 of [Held-out cases](#held-out-cases).
+
+### Rerun the set after a change to the review
+
+After a change to the review prompt or `standards.md`, run `promote.py --step ai-review` and read the row `All cases`.
+
+Both sides of one run use the same model. For a new model, run it once with `--model <old>` and once with `--model <new>`. Then compare the two `Candidate` columns.
 
 ## The walk cases
 

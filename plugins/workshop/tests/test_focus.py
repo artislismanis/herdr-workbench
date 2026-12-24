@@ -541,7 +541,7 @@ class Settings(unittest.TestCase):
 class Brief(unittest.TestCase):
     def test_the_lead_sets_both_schedules_and_acts_on_each_line(self):
         job = section(lead_brief(""), "Drive delivery", "##")
-        for wanted in ("as the chat opens", "again after a restart", "every 5 minutes", "`workshop focus`", "every hour", "what landed", "did the top item move", "what was missed", "follow-up ticket", "in the same look", "merged, installed and measured", "`workshop ask` until it is cleared", "second fault of one kind", "while the last small fix", "evidence is enough", "a run can finish"):
+        for wanted in ("as the chat opens", "again after a restart", "`workshop wait`", "`workshop focus`", "every hour", "what landed", "did the top item move", "what was missed", "follow-up ticket", "in the same look", "merged, installed and measured", "`workshop ask` until it is cleared", "second fault of one kind", "while the last small fix", "evidence is enough", "a run can finish"):
             with self.subTest(wanted):
                 self.assertIn(wanted, job)
 

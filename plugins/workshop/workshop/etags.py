@@ -53,7 +53,7 @@ def _fits(value: Any, shape: Any) -> bool:
         return isinstance(value, list) and all(_fits(item, shape[0]) for item in value)
     if isinstance(shape, dict):
         return isinstance(value, dict) and all(_fits(value.get(name, ...), inner) for name, inner in shape.items())
-    return isinstance(value, shape) and not isinstance(value, bool)  # Python counts true as an int
+    return isinstance(value, shape) and (shape is bool or not isinstance(value, bool))  # Python counts true as an int
 
 
 def _last(saved: Path, shape: Any) -> tuple[str, Any]:

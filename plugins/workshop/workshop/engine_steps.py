@@ -1106,14 +1106,20 @@ class Steps:
             signed = True
         run.phase = ""  # before the verdict is acted on, so a stop there resumes with the step run afresh
         # A step sent back for red CI has no verdicts of its own, so the report is read for it.
-        if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI and verdicts(report.read_text(encoding="utf-8"))[-1:] == ["RERUN"]:
+        said = verdicts(report.read_text(encoding="utf-8"))[-1:] if ((run.prompted_with[:1] or [""])[0] or step.get("prompt")) == RED_CI else []
+        if said == ["RERUN"]:
             run.rerun_red = self.tools.head(Path(run.worktree))
+        elif said == ["NEEDS_YOU"] and not allowed:
+            step, verdict = step | {"then": blocks()["fix-ci"]["then"]}, "NEEDS_YOU"
+            if run.prompted_with:
+                self._as_before(run, step)
         try:
             if step["id"] == "after-merge":
                 self._open_fix_pr(run, report)
             for name, module in features.having("step_finished").items():
                 self._feature_hook(run, name, "step_finished", partial(module.step_finished, self, run, step))
-            self._record_attempt(run, step)
+            if verdict != "NEEDS_YOU":
+                self._record_attempt(run, step)
             self._step_done(run, step, report, verdict)
         except Limited:
             run.phase = "signed" if signed else "finished"  # its agent has gone, so the wait resumes from its report
@@ -1250,6 +1256,9 @@ class Steps:
         launched, run.launched_at = run.launched_at, 0.0
         if not step.get("fresh") and not launched:  # a shared agent's first turn counts for the round that started it, and not for the ones after
             spent.pop("setup_tokens", None)
+        from .features import model_mark  # here, as `workshop update` loads no feature file
+
+        model_mark.record(self, run, step["id"], spent.get("model", ""))
         self.store.event(run, "spent", step=step["id"], asked=self._asks(run), launch="trimmed", round=run.rounds, **spent)
         self._log_hidden_touched(run, step, since, until)
         from .features import test_minutes  # here, as `workshop update` loads no feature file
