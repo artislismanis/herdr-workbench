@@ -73,6 +73,7 @@ To read a row, run its `Resume` line on the machine under `host`. Claude Code ma
 
 - The session log stays under `~/.claude/projects/`, in a file named for the `session_id`.
 - A `-` for `session_id` means the round logged none, so there is nothing to resume.
+- The table skips a row whose `session_id` is neither blank nor a UUID. Anything else can hold a command, so it never reaches `Resume`.
 
 ## Long ranges
 

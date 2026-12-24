@@ -872,7 +872,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(10, max_over_time({service_name=\"workshop\"} | type=\"spent\" | host=~\"$host\" | check=\"\" | launch!=\"\" | label_format session_id=`{{ if .session_id }}{{ .session_id }}{{ else }}-{{ end }}`,host=`{{ if .host }}{{ .host }}{{ else }}-{{ end }}` | label_format ts=`{{ __timestamp__ | unixEpoch }}` | unwrap minutes [$__range]) by (repo, ticket, step, host, session_id, ts)) or label_replace(label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\"), \"host\", \"-\", \"\", \"\"), \"session_id\", \"-\", \"\", \"\")",
+          "expr": "topk(10, max_over_time({service_name=\"workshop\"} | type=\"spent\" | host=~\"$host\" | check=\"\" | launch!=\"\" | session_id=~\"([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?\" | label_format session_id=`{{ if .session_id }}{{ .session_id }}{{ else }}-{{ end }}`,host=`{{ if .host }}{{ .host }}{{ else }}-{{ end }}` | label_format ts=`{{ __timestamp__ | unixEpoch }}` | unwrap minutes [$__range]) by (repo, ticket, step, host, session_id, ts)) or label_replace(label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\"), \"host\", \"-\", \"\", \"\"), \"session_id\", \"-\", \"\", \"\")",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true
@@ -883,7 +883,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "topk(10, sum by (repo, ticket, step, host, session_id) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | step!=\"\" | role!=\"lead\" | label_format session_id=`{{ if .session_id }}{{ .session_id }}{{ else }}-{{ end }}`,host=`{{ if .host }}{{ .host }}{{ else }}-{{ end }}` | unwrap cost_usd [$__range]))) or label_replace(label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\"), \"host\", \"-\", \"\", \"\"), \"session_id\", \"-\", \"\", \"\")",
+          "expr": "topk(10, sum by (repo, ticket, step, host, session_id) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | host=~\"$host\" | step!=\"\" | role!=\"lead\" | session_id=~\"([0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})?\" | label_format session_id=`{{ if .session_id }}{{ .session_id }}{{ else }}-{{ end }}`,host=`{{ if .host }}{{ .host }}{{ else }}-{{ end }}` | unwrap cost_usd [$__range]))) or label_replace(label_replace(label_replace(label_replace(label_replace(vector(0), \"repo\", \"-\", \"\", \"\"), \"ticket\", \"-\", \"\", \"\"), \"step\", \"-\", \"\", \"\"), \"host\", \"-\", \"\", \"\"), \"session_id\", \"-\", \"\", \"\")",
           "queryType": "instant",
           "legendFormat": "",
           "hide": true

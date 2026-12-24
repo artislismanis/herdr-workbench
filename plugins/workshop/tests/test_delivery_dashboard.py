@@ -203,6 +203,20 @@ class Top(unittest.TestCase):
         for target in panels()["Slowest and dearest steps"]["targets"][:2]:
             self.assertIn("by (repo, ticket, step, host, session_id", target["expr"])
 
+    def test_only_a_uuid_or_a_blank_reaches_the_resume_line(self):
+        slow = {"type": "spent", "launch": "trimmed"}
+        dear = {"event_name": "api_request", "step": "qa"}
+        uuid = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        hostile = ("x; touch /tmp/pwned #", f"{uuid}; id", f"id #{uuid}", f"{uuid}\nid", f"$({uuid})", uuid[:-1], uuid.upper())
+        for target, row in zip(panels()["Slowest and dearest steps"]["targets"], (slow, dear)):
+            expr = target["expr"]
+            with self.subTest(query=target["refId"]):
+                self.assertTrue(passes(expr, row))
+                self.assertTrue(passes(expr, row | {"session_id": uuid}))
+                for session in hostile:
+                    self.assertFalse(passes(expr, row | {"session_id": session}), session)
+                self.assertLess(expr.index("| session_id=~"), expr.index("| label_format"))
+
 
 class Page(unittest.TestCase):
     def test_the_page_names_each_panel_and_what_the_figures_leave_out(self):
