@@ -72,6 +72,7 @@ class Run:
     loops: dict[str, int] = field(default_factory=dict)
     arms: dict[str, dict[str, Any]] = field(default_factory=dict)  # by step id, the arm, model and share of its trial
     model_refused: dict[str, str] = field(default_factory=dict)  # by step id, Claude Code's words where it can't use the trial model
+    panel: dict[str, Any] = field(default_factory=dict)  # the extra reviewers of a high-risk change: features/panel.md
     off_trial: dict[str, int] = field(default_factory=dict)  # by step id, the rounds on the trial prompt before the run left for good
     last: list[str] = field(default_factory=list)  # the [step, verdict] that last finished, for where.md, so a save needn't read the log
     ran: list[str] = field(default_factory=list)  # the steps that have ended at least once, for where.md
@@ -145,6 +146,8 @@ class Run:
     cell: str = ""  # the profile cell it was sized into, for telemetry tags
     tag_cell: str = ""  # on a run from a PR, the size and risk of its ticket. Only its telemetry tags read it
     rounds: int = 0  # times the work went back, which a person stepping in does not clear
+    ladder: list[str] = field(default_factory=list)  # the rungs a build climbs as it comes back: features/ladder.md
+    rungs: dict[str, dict[str, Any]] = field(default_factory=dict)  # by build step id, where it is on that ladder: features/ladder.py
     cell_usd: float = 0.0  # the budget its profile cell gives it, where the repo and config set none
     wants_review: bool = False  # a delivery whose cell asks for an independent review
     reviewed_by: str = ""  # the key of that review run, once it has started, so a delivery gets one

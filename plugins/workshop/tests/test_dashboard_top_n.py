@@ -37,9 +37,9 @@ class TopN(unittest.TestCase):
 class SeriesCap(unittest.TestCase):
     def test_every_grouped_loki_query_caps_its_series_in_logql(self):
         for panel in json.loads(DASHBOARD.read_text(encoding="utf-8"))["panels"]:
-            for t in panel["targets"]:
+            for t in panel.get("targets", []):
                 expr = t.get("expr", "")
-                if "sum by" in expr:
+                if "sum by" in expr and t["datasource"]["type"] == "loki":
                     self.assertIn("topk(", expr, (panel["id"], expr))
 
     def test_ticket_table_caps_tickets_before_it_splits_by_step(self):

@@ -440,7 +440,8 @@ class Planning:
             ticket = source.create(found["title"], body + (f"\n\nSeen in: {seen}" if seen else ""), found.get("size", ""), found.get("risk", ""))
             self.store.event(run, "created", ticket=ticket, title=found["title"])
             if one:
-                self.store.event(run, "correction", correction=one["key"], state="approved", ticket=ticket, guard=found["guard"])
+                for key in learn.asked_with(self.store, run, one["key"]):
+                    self.store.event(run, "correction", correction=key, state="approved", ticket=ticket, guard=found["guard"], asked=one["key"])
         elif found["action"] == "skip":
             pass
         elif why := self._blocked(run.repo, key) or source.out_of_reach(key):  # the run first, as a running ticket is claimed, so it's left the backlog
@@ -487,8 +488,10 @@ class Planning:
     def _propose(self, run: Run, proposals: list[dict[str, Any]]) -> None:
         """Each correction is in the ledger before you're asked, so no other sweep asks too. This runs again on later ticks, and logs each once."""
         for found in proposals:
-            if (one := learn.correction(self.store, run, found)) and learn.ledger(self.store.history(), run.repo).get(one["key"], {}).get("key") != run.key:
-                self.store.event(run, "correction", correction=one["key"], state="proposed", guard=found["guard"])
+            if one := learn.correction(self.store, run, found):
+                # The asked key goes last, so a tick killed here logs the rest next time.
+                for key in reversed(learn.question(self.store, run, one["key"])):
+                    self.store.event(run, "correction", correction=key, state="proposed", guard=found["guard"], asked=one["key"])
 
     def _release_keys(self, run: Run) -> None:
         """A ticket closed before any run took it leaves no event, so the tracker is asked, and its key released. A run's own events decide for a ticket that has one."""
@@ -566,7 +569,8 @@ class Planning:
         entry["declined"] = list(dict.fromkeys([*entry.get("declined", []), found.get("title") or line or found.get("why", "")]))
         self.store.write(SWEEPS, seen)
         if one := learn.correction(self.store, run, found):
-            self.store.event(run, "correction", correction=one["key"], state="rejected", guard=found["guard"])
+            for key in learn.asked_with(self.store, run, one["key"]):
+                self.store.event(run, "correction", correction=key, state="rejected", guard=found["guard"], asked=one["key"])
         self.store.event(run, "skipped", proposal=run.sent + 1)
         return self._decided(run, "skip")
 

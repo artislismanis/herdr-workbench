@@ -82,7 +82,7 @@ The Lead tab also checks the words `gh` gets. So a variable can't hide [the deli
 
 It also refuses some sessions with no record. Those start in a run worktree under `~/.herdr/worktrees`, until the run merges, closes or finishes. The refusal takes in a session you open there by hand. It takes in `!workshop approve` in the pane of a run agent too. Run those from your own terminal.
 
-Workshop puts a `pre-push` hook in the worktree of each run, before each agent starts or resumes. The hook refuses a push or a delete of a base branch. That means the base of the run and of each repo in the config. It refuses you too, so push a base branch from the main checkout.
+Workshop puts a `pre-push` hook in the worktree of each run, before each agent starts or resumes. So does the checkout of each extra reviewer in the [reviewer panel](../../plugins/workshop/workshop/features/panel.md). The hook refuses a push or a delete of a base branch. That means the base of the run and of each repo in the config. It refuses you too, so push a base branch from the main checkout.
 
 The hooks of the repo run after the hook of workshop. Workshop adds an `includeIf` entry to the config of the repo. The entry sets `core.hooksPath` for that worktree alone. It stays after the worktree goes. Git reads it again for a new worktree of the same name. A tool that installs hooks, such as `pre-commit install`, can refuse to run there.
 

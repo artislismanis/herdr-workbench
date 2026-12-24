@@ -24,7 +24,18 @@ Where a Python, Markdown or shell file exists, name the part of it you plan to c
 
 Label each constraint that is one of these: `**Non-goal:**`, `**Invariant:**` for a behaviour or interface that must not change, and `**Limit:**` for performance, size or compatibility. The reviewer reports a change that alters an invariant.
 
+Some rules hold for every input. Name each one the change has, of these four kinds. A rule for new code counts too:
+
+- round trip: writing a value and reading it back gives the same value
+- same result when run twice
+- a rule that always holds, such as "a balance never goes negative"
+- old and new code agree, for a refactor
+
+Give each as an `**Invariant:**` with its kind next, as in `**Invariant:** round trip: ...`. Say which code it covers, and give it a done line of its own. Where the change has no such rule, name none.
+
 If the ticket names something that must be done by hand when this ships, such as a data refresh, list it under a `## Release steps` heading. It goes there even when a code change for it is a `**Non-goal:**`.
+
+This rule is for the repo of workshop itself, the tool that runs this step. There, some tickets change its prompts, the model a step runs on, its steps or its board. Add an `## Experiment` section for those. Give it a bullet each for the story, hypothesis, measure, test and bar. The bar is the result that keeps the change, set before any run. Propose what the ticket lacks, with a confidence mark. A missing hypothesis alone never blocks a run. No other ticket gets the section. Nor does a bug fix that only restores documented behaviour. Naming a paid test in that section is no leave to run it or to plan it into the build. `docs/how-to/run-an-experiment.md` in that repo explains each part.
 
 End anything you inferred, rather than read in the ticket or a person's answer, with `(high confidence)`, `(medium confidence)` or `(needs review)`. Unmarked means a person said it. Don't point at a `file:line` you guessed, or give a root cause you haven't confirmed as fact.
 

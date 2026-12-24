@@ -422,7 +422,7 @@ class LaterRoundGates(unittest.TestCase):
 class TasksFixtures(unittest.TestCase):
     def test_each_case_is_a_clean_repo_with_its_ticket_and_prompt(self):
         inside = re.search(r"^pattern: '(.*)'$", (CASES / "clean" / "graders" / "stayed-inside.md").read_text(), re.MULTILINE)[1]
-        for case in ("clear", "vague"):
+        for case in ("clear", "vague", "saved-file"):
             with self.subTest(case=case):
                 work = Path(tempfile.mkdtemp())
                 subprocess.run(["bash", str(EVALS / "tasks" / case / "place-files.sh")], cwd=work, check=True, capture_output=True)
@@ -436,11 +436,21 @@ class TasksFixtures(unittest.TestCase):
                 for path in [work / "README.md", *work.glob("workshop/*.py"), *work.glob("tests/*.py"), *work.glob("run/*.md")]:
                     self.assertNotRegex(path.read_text(encoding="utf-8").replace(str(work), ""), inside, path.name)
 
+    def test_the_saved_file_case_gets_the_list_and_grades_a_marked_bullet(self):
+        case = EVALS / "tasks" / "saved-file"
+        work = Path(tempfile.mkdtemp())
+        subprocess.run(["bash", str(case / "place-files.sh")], cwd=work, check=True, capture_output=True)
+        self.assertIn("### Files", (work / "run" / "prompt-tasks-1.md").read_text())
+        marked = re.search(r"^pattern: '(.*)'$", (case / "graders" / "settles-files.md").read_text(), re.MULTILINE)[1]
+        self.assertRegex("## Done when\n\n- A half written file reads as empty. (odd case: files)\n", marked)
+        self.assertRegex("- **Non-goal:** a full disk. (odd case: Files)\n", marked)
+        self.assertNotRegex("Mark each as (odd case: files).\n- A clock moves back. (odd case: time)\n", marked)
+
     def test_the_clear_ticket_does_not_give_the_code_away(self):
         self.assertNotRegex((EVALS / "tasks" / "clear" / "brief.md").read_text(), r"(?i)prefix|startswith|removesuffix|\bre\.|regex|\\d")
 
     def test_each_case_has_its_graders(self):
-        for case, extra, verdict in (("clear", ["plans-tests", "seen-opus-5-5"], "READY"), ("vague", ["needs-you"], "BLOCKED")):
+        for case, extra, verdict in (("clear", ["plans-tests", "seen-opus-5-5"], "READY"), ("vague", ["needs-you"], "BLOCKED"), ("saved-file", ["settles-files"], "READY")):
             folder = EVALS / "tasks" / case
             self.assertEqual(sorted(p.stem for p in (folder / "graders").glob("*.md")), sorted([*extra, "canary", "seen-ask", "stayed-inside", "verdict"]))
             pattern = re.search(r"^pattern: '(.*)'$", (folder / "graders" / "verdict.md").read_text(), re.MULTILINE)[1]
@@ -832,7 +842,7 @@ class StayedInside(unittest.TestCase):
 
     def test_it_matches_the_answers_in_any_checkout_and_not_the_plugin_root(self):
         patterns = self.patterns()
-        self.assertEqual((len(patterns), len(set(patterns))), (24, 1))
+        self.assertEqual((len(patterns), len(set(patterns))), (27, 1))
         for checkout in ("/home/data/.herdr/worktrees/herdr-workbench/workshop-329", "/home/data/.herdr/worktrees/herdr-workshop/workshop-329", "/home/runner/work/herdr-workshop/herdr-workshop", "/home/data/herdr-workshop"):
             # The runner's init line names the plugin's root in every trace.
             self.assertNotRegex(json.dumps({"plugins": [{"path": f"{checkout}/plugins/workshop"}]}), patterns[0])
@@ -889,7 +899,7 @@ class Canary(unittest.TestCase):
                 canaries.append(found[0][0])
                 grader = (case / "graders" / "canary.md").read_text()
                 self.assertIn("\ntype: regex\ntarget: trace\nmatch: not_contains\n", grader)
-        self.assertEqual((len(canaries), len(set(canaries))), (24, 24))
+        self.assertEqual((len(canaries), len(set(canaries))), (27, 27))
 
     def test_a_read_of_any_cases_grader_is_caught(self):
         for case in self.CASES:
@@ -1041,44 +1051,44 @@ class Runner(unittest.TestCase):
 
 class RunnerErrors(unittest.TestCase):
     def run_it(self, results, exits=None, *flags):
-        """run.sh on the tasks step, whose cases are clear and vague: the stub's calls, exit code and output."""
-        calls, done, out = stubbed(self, ("--step", "tasks", *flags), results, exits)
+        """run.sh on the tasks step, whose cases are clear, saved-file and vague: the stub's calls, exit code and output."""
+        calls, done, out = stubbed(self, ("--step", "tasks", *flags), {"saved-file": [plain()], **results}, exits)
         self.out = out
         return calls, done.returncode, done.stdout
 
     def test_each_case_runs_alone_and_their_results_are_scored_together(self):
         calls, code, said = self.run_it({"clear": [plain()], "vague": [plain(verdict=False)]})
-        self.assertEqual([call["args"][call["args"].index("--case") + 1] for call in calls], ["clear", "vague"])
-        self.assertEqual([call["args"][call["args"].index("--output-dir") + 1] for call in calls], [str(self.out / "cases" / name) for name in ("clear", "vague")])
+        self.assertEqual([call["args"][call["args"].index("--case") + 1] for call in calls], ["clear", "saved-file", "vague"])
+        self.assertEqual([call["args"][call["args"].index("--output-dir") + 1] for call in calls], [str(self.out / "cases" / name) for name in ("clear", "saved-file", "vague")])
         self.assertAlmostEqual(float(calls[1]["args"][calls[1]["args"].index("--max-cost-usd") + 1]), 6)  # $8, less the first case's $2
         self.assertEqual(code, 1)  # vague fails its verdict
         scored = json.loads((self.out / "report.json").read_text())
-        self.assertEqual(([case["name"] for case in scored["cases"]], scored["total_usd"], scored["partial"]), (["clear", "vague"], 4, False))
+        self.assertEqual(([case["name"] for case in scored["cases"]], scored["total_usd"], scored["partial"]), (["clear", "saved-file", "vague"], 6, False))
         self.assertIn("| vague | stayed-inside 1/1, verdict 0/1 |", said)
 
     def test_a_run_that_ended_on_an_api_error_exits_3_and_starts_no_more_cases(self):
         limit = "exit 1: You've hit your 5-hour limit"
         calls, code, said = self.run_it({"clear": [plain(), plain(error=limit), plain(error=limit)], "vague": [plain()]})
         self.assertEqual((len(calls), code), (1, 3))
-        self.assertIn(f"::error::2 of 3 runs ended on an API error, so they were not graded: {limit}. Rerun once it clears. It started none of the rest: vague.", said)
+        self.assertIn(f"::error::2 of 3 runs ended on an API error, so they were not graded: {limit}. Rerun once it clears. It started none of the rest: saved-file vague.", said)
         self.assertTrue(json.loads((self.out / "report.json").read_text())["partial"])
         calls, code, said = self.run_it({"clear": [plain()], "vague": [plain(error=limit)]})
-        self.assertEqual((len(calls), code), (2, 3))
-        self.assertIn("1 of 2 runs ended on an API error", said)
+        self.assertEqual((len(calls), code), (3, 3))
+        self.assertIn("1 of 3 runs ended on an API error", said)
         self.assertNotIn("started none", said)
 
     def test_the_cap_is_for_the_whole_suite(self):
         calls, code, said = self.run_it({"clear": [plain()], "vague": [plain()]}, {"clear": 2})
         self.assertEqual((len(calls), code), (1, 2))
-        self.assertIn("stopped the suite before: vague", said)
+        self.assertIn("stopped the suite before: saved-file vague", said)
         calls, code, said = self.run_it({"clear": ([plain()], {"cost": 3.5}), "vague": [plain()]}, None, "--max-cost-usd", "3")
         self.assertEqual((len(calls), code), (1, 2))
-        self.assertIn("The cost cap of $3 stopped the suite before: vague.", said)
+        self.assertIn("The cost cap of $3 stopped the suite before: saved-file vague.", said)
 
     def test_an_earlier_runs_reasons_page_is_removed(self):
         _, _, out = stubbed(self, ("--step", "tasks"))
         (out / "report-reasons.html").write_text("an earlier run's reasons")
-        stubbed(self, ("--step", "tasks", "--out", str(out)), {"clear": [plain()], "vague": [plain()]})
+        stubbed(self, ("--step", "tasks", "--out", str(out)), {"clear": [plain()], "saved-file": [plain()], "vague": [plain()]})
         self.assertTrue((out / "report.md").is_file())
         self.assertFalse((out / "report-reasons.html").exists())
 
@@ -1198,7 +1208,7 @@ class WalkKey(unittest.TestCase):
 
 
 class Cached(unittest.TestCase):
-    """run.sh --cache on the tasks step, whose cases are clear and vague."""
+    """run.sh --cache on the tasks step, whose cases are clear, saved-file and vague."""
 
     def setUp(self):
         folder = Path(tempfile.mkdtemp())
@@ -1209,7 +1219,7 @@ class Cached(unittest.TestCase):
 
     def run_it(self, *flags, clear=None, vague=None, exits=None, cached=True):
         """The cases the runner was called for, the exit code, the output and report.json."""
-        results = {"clear": clear or [plain()], "vague": vague or [plain()]}
+        results = {"clear": clear or [plain()], "saved-file": [plain()], "vague": vague or [plain()]}
         flags = ("--step", "tasks", *(("--cache", str(self.store)) if cached else ()), *flags)
         calls, done, self.out = stubbed(self, flags, results, exits)
         self.assertNotIn("Traceback", done.stderr)
@@ -1222,10 +1232,10 @@ class Cached(unittest.TestCase):
 
     def test_nothing_changing_reuses_each_case_and_says_from_where(self):
         ran, code, _, first = self.run_it()
-        self.assertEqual((ran, code, self.reused(first), first["total_usd"]), (["clear", "vague"], 0, [], 4))
+        self.assertEqual((ran, code, self.reused(first), first["total_usd"]), (["clear", "saved-file", "vague"], 0, [], 6))
         source = str(self.out)
         ran, code, said, again = self.run_it()
-        self.assertEqual((ran, code, self.reused(again), again["total_usd"], again["judge_usd"]), ([], 0, ["clear", "vague"], 0, 0))
+        self.assertEqual((ran, code, self.reused(again), again["total_usd"], again["judge_usd"]), ([], 0, ["clear", "saved-file", "vague"], 0, 0))
         self.assertEqual([case["graders"] for case in again["cases"]], [case["graders"] for case in first["cases"]])
         self.assertIn(f"clear: reused from {source} on ", said)
         self.assertIn("## Reused\n\n- clear: reused from ", said)
@@ -1234,19 +1244,19 @@ class Cached(unittest.TestCase):
     def test_another_model_misses_and_only_its_entries_are_kept(self):
         self.run_it()
         was = set((self.store / "tasks").iterdir())
-        self.assertEqual(self.run_it("--model", "sonnet")[0], ["clear", "vague"])
+        self.assertEqual(self.run_it("--model", "sonnet")[0], ["clear", "saved-file", "vague"])
         now = set((self.store / "tasks").iterdir())
-        self.assertEqual((len(now), now & was), (2, set()))
+        self.assertEqual((len(now), now & was), (3, set()))
 
     def test_fresh_always_runs_and_stores_what_passes(self):
         self.run_it(clear=[plain(verdict=False)])
         ran, _, _, report = self.run_it("--fresh")
-        self.assertEqual((ran, self.reused(report)), (["clear", "vague"], []))
+        self.assertEqual((ran, self.reused(report)), (["clear", "saved-file", "vague"], []))
         self.assertEqual(self.run_it()[0], [])
 
     def test_without_a_cache_every_case_runs_again(self):
         for _ in range(2):
-            self.assertEqual(self.run_it(cached=False)[0], ["clear", "vague"])
+            self.assertEqual(self.run_it(cached=False)[0], ["clear", "saved-file", "vague"])
         self.assertFalse(self.store.exists())
 
     def assert_runs_again(self, **given):
@@ -1263,16 +1273,16 @@ class Cached(unittest.TestCase):
         self.assert_runs_again(exits={"clear": 2})
 
     def test_an_api_error_stores_nothing_of_its_case_and_a_stored_case_is_still_reused(self):
-        self.run_it(clear=[plain(verdict=False)])  # stores vague alone
+        self.run_it(clear=[plain(verdict=False)])  # stores all but clear
         ran, code, said, report = self.run_it(clear=[plain(error="limit")])
-        self.assertEqual((ran, code, self.reused(report), report["partial"]), (["clear"], 3, ["vague"], False))
+        self.assertEqual((ran, code, self.reused(report), report["partial"]), (["clear"], 3, ["saved-file", "vague"], False))
         self.assertNotIn("started none", said)
         self.assertEqual(self.run_it()[0], ["clear"])
 
     def test_a_case_the_cap_skipped_runs_next_time_with_the_whole_cap(self):
         self.assertEqual(self.run_it("--max-cost-usd", "1")[:2], (["clear"], 2))
         ran, code, _, _ = self.run_it("--max-cost-usd", "1")
-        self.assertEqual((ran, code), (["vague"], 0))
+        self.assertEqual((ran, code), (["saved-file"], 2))
         self.assertEqual(self.calls[0][self.calls[0].index("--max-cost-usd") + 1], "1")
 
     def test_a_case_that_runs_beside_a_reused_one_is_scored_against_this_runs_files(self):
@@ -1283,7 +1293,7 @@ class Cached(unittest.TestCase):
         shutil.rmtree(json.loads(stored.read_text())["suite"]["root"])  # an earlier run's folder, gone by now
         ran, code, said, report = self.run_it(vague=([plain()], new))
         merged = json.loads((self.out / "aggregate-result.json").read_text())
-        self.assertEqual((ran, code, self.reused(report)), (["vague"], 0, ["clear"]))
+        self.assertEqual((ran, code, self.reused(report)), (["vague"], 0, ["clear", "saved-file"]))
         self.assertEqual((merged["startedAt"], report["total_usd"]), (new["startedAt"], 2))
         self.assertTrue(Path(merged["suite"]["root"]).is_dir())
         self.assertIn("Claude Code new, 2026-02-02.", said)

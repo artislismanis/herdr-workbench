@@ -20,7 +20,7 @@ class NoTranscript(Case):
         self.engine.save(run)
         self.tools.denied_commands = lambda work: {}  # Claude Code deleted the transcript
         sweep = a_run(self.engine.store, self.root, "sweep-learn-2", repo=run.repo, sweeping="learn")
-        learn.gather(self.engine.store, sweep, time.time(), self.engine._cleaner)
+        learn.gather(self.engine.store, sweep, time.time(), self.engine._cleaner, self.engine.tools.escape)
         copy = next(self.engine.store.files(sweep).rglob("ai-review.md")).read_text(encoding="utf-8")
         self.assertNotIn(TOKEN, copy)
 

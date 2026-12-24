@@ -600,7 +600,10 @@ class Reviews:
             notes = self.store.files(run) / name
             self._keep_earlier(notes)
             notes.write_text("[]\n", encoding="utf-8")  # you've kept or dropped them in hunk, so the next review mustn't bring them back
+        from .features import ladder  # here, as `workshop update` loads no feature file
+
         run.status, run.reason, run.step, run.phase = "running", "", run.index_of("implement"), ""
+        ladder.back(run, run.step, "self-review")
         run.next_prompt, run.sent_back = "rework.md", ""
         self.save(run)
         return self.advance(run)
