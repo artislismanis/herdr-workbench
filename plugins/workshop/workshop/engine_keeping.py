@@ -24,8 +24,8 @@ class Keeping:
     """The part of the engine that looks after an open PR."""
 
     def restack(self, run: Run) -> Run:
-        """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent or a proof works in the checkout, or another run is live on its PR, such as a fix."""
-        if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.phase.startswith("proof-") or run.proof_laid or run.your_turn or run.over_budget or (run.current or {}).get("rules") or self.other_run(run) or not self.store.exists(run.repo, run.below):
+        """A layer of a stack follows the PR below it: onto its new commits, and onto its base once it merges. Never while an agent or a proof works in the checkout, another run is live on its PR, such as a fix, or the check at the end of a step stopped it."""
+        if not run.below or not run.worktree or run.landed or run.phase == "prompted" or run.phase.startswith("proof-") or run.proof_laid or run.your_turn or run.over_budget or run.unvetted or self.other_run(run) or not self.store.exists(run.repo, run.below):
             return run
         below = self.store.load(run.repo, run.below)
         if below.landed in ("closed", "dropped"):

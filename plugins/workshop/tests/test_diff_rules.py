@@ -13,11 +13,13 @@ from pathlib import Path
 from unittest import mock
 
 from fakes import Case
+from workshop.engine_base import COMMITTED_SECRET
 from workshop.features import diff_rules
 from workshop.lead import PERSON
 from workshop.shell import Limited, ToolError
 from workshop.sources import Comment
 from workshop.spacing import forms
+from workshop.store import Run
 from workshop.tools import Tools
 from workshop.transcripts import ran, transcripts
 
@@ -154,6 +156,61 @@ class Rules(Case):
         with mock.patch.object(self.engine, "other_run") as asked:
             self.engine.restack(run)
         asked.assert_not_called()
+
+    def stack(self, run):
+        """Puts the run, with its PR open, on a branch that has new commits."""
+        self.engine.store.save(Run(repo=run.repo, key="DE-0", repo_path=run.repo_path, base="main", pipeline=run.pipeline, branch="workshop/de-0"))
+        run.below, run.below_head, run.base, run.pr = "DE-0", "abc123", "workshop/de-0", "https://github.com/o/r/pull/7"
+        self.tools.tips, self.tools.ancestor = {"workshop/de-0": "new"}, False
+        self.engine.save(run)
+        return run
+
+    def assert_unmoved(self, run):
+        self.engine.restack(run)
+        self.assertEqual((getattr(self.tools, "moved", []), getattr(self.tools, "forced", [])), ([], []))
+
+    def assert_unmoved_until_cleared(self, run):
+        self.assertEqual(run.status, "parked")
+        self.assert_unmoved(run)
+        run = self.engine.retry(run)  # nothing is put right yet as the step starts again
+        self.assertEqual((run.status, run.phase), ("running", "prompted"), run.reason)
+        self.assert_unmoved(run)
+        self.tools.touched_files, self.tools.secrets, self.tools.files_at[BASE] = [], [], rule()
+        self.assert_goes_on(self.finish(run))
+        self.assertEqual((len(self.tools.moved), self.tools.forced), (1, [run.branch]))
+
+    def test_a_run_stopped_for_a_refused_change_never_moves(self):
+        self.assert_unmoved_until_cleared(self.stack(self.built(rule("refuse"))))
+
+    def test_a_run_stopped_for_a_secret_never_moves(self):
+        run = self.building()
+        self.tools.secrets = [".env"]
+        run = self.stack(self.finish(run))
+        self.assertIn(COMMITTED_SECRET, run.reason)
+        self.assert_unmoved_until_cleared(run)
+
+    def test_a_run_stopped_as_its_rules_cannot_be_checked_never_moves(self):
+        for began in (rule(), ""):  # with rules as the step began, and with none
+            self.setUp()
+            run = self.building(began)
+            self.tools.files_at[BASE] = "nonsense"
+            run = self.stack(self.finish(run))
+            self.assertIn("can't be checked", run.reason)
+            self.assert_unmoved_until_cleared(run)
+
+    def test_a_stopped_change_never_moves_past_a_read_only_step_or_a_no(self):
+        run = self.engine.retry(self.stack(self.built(rule("refuse"))), to="tasks")
+        run = self.finish_agent(run, run.step_agent or run.agent, "tasks", "VERDICT: READY\n")
+        self.assertEqual((run.status, run.current["id"]), ("running", "implement"))
+        self.assert_unmoved(run)
+        self.setUp()
+        self.assert_unmoved(self.engine.reject(self.stack(self.built(rule())), "Not this table"))
+
+    def test_a_pass_or_a_yes_lets_the_branch_move(self):
+        for action, answer in (("refuse", "accept"), ("gate", "approve")):
+            self.setUp()
+            self.assert_goes_on(getattr(self.engine, answer)(self.stack(self.built(rule(action)))))
+            self.assertEqual(len(self.tools.forced), 1)
 
     def test_a_pass_of_another_stop_tells_of_a_hit_once(self):
         run = self.building(rule())

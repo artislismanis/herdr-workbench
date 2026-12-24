@@ -111,6 +111,7 @@ class Safety:
         found = self.tools.secrets_committed(Path(run.worktree), since, run.base)
         run.unchecked = ""  # told once: a retry or pass goes on
         if found:
+            run.unvetted = run.unvetted or step["id"]
             raise Park(
                 f"{step['id']} {COMMITTED_SECRET}: {', '.join(found)}. To take it out, rewrite the commits in {run.worktree}, "
                 f"such as with git reset --soft {since}, then commit again without the secret. Then retry. A retry or pass without that keeps it. "
@@ -121,9 +122,12 @@ class Safety:
         """Whether a rule of the repo now holds the run for your yes. A rule that refuses parks it, as does any new hit where you pass the step."""
         from .features import diff_rules  # here, as `workshop update` loads no feature file
 
+        run.unvetted = run.unvetted or step["id"]  # ahead of the look, which can raise
         if not (hits := diff_rules.find(self, run, step)):
             if not step.get("read_only") or run.rules_from[2:3] == [step["id"]]:
                 run.rules_from = []
+            if not step.get("read_only") or run.unvetted == step["id"]:
+                run.unvetted = ""
             return False
         if passing or diff_rules.outcome(hit.rule for hit in hits) == "refuse":
             raise Park(f"{step['id']} went against {RULED}:\n{diff_rules.told(hits)}\nUndo it in {run.worktree} or say so in a retry. A pass takes it as it is.")

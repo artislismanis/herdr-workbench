@@ -35,6 +35,7 @@ Rules for you alone go in `~/.config/workshop/repos/<repo>/diff-rules.toml`. Bot
 - Nothing undoes a command. Workshop stops once for each time it ran.
 - The stop, the ticket and the logs hold the purpose of a command rule. They never hold the command.
 - Each match is a `rule_hit` event, and has an entry in [the decision log](audit.md).
+- In a stack, the branch of a held or stopped run does not move. It moves again once a step passes the check, or you say yes or pass.
 
 ## What counts
 
