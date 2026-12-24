@@ -109,7 +109,7 @@ EVENTS = {
         "2026-12-13",
         "A learn sweep's proposal to guard against a recurring mistake was put to you, or you answered it.",
         {"correction": Field("its key, such as `review:blocking:app.py`"), "state": Field("`proposed`, `approved`, `rejected` or `released` (released: its ticket was closed before any run took it)", mark=NAME)},
-        {"guard": Field("the kind of guard proposed", mark=NAME), "ticket": Field("the ticket filed for it, once approved", mark=ID, sent_as="other_ticket")},
+        {"guard": Field("the kind of guard proposed", mark=NAME), "ticket": Field("the ticket filed for it, once approved", mark=ID, sent_as="other_ticket"), "asked": Field("the key named in the question, which can cover several", "2026-12-24")},
     ),
     "created": Event("2026-11-01", "A sweep's proposal you agreed to filed a ticket.", {"ticket": replace(TICKET, sent_as="other_ticket")}, {"title": Field("the ticket's title", "2026-12-01")}),
     "decision_kept": Event("2026-11-22", "You kept an answer as a standing decision for the repo, or a sweep wrote or removed one you agreed."),
