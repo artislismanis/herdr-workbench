@@ -5,7 +5,9 @@ import contextlib
 import io
 import json
 import os
+import random
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -18,8 +20,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from cli_patch import cli_patch  # noqa: E402
 from fakes import FakeTools  # noqa: E402
 from workshop import __main__ as cli  # noqa: E402
-from workshop import stopcards  # noqa: E402
+from workshop import settle, stopcards, workstreams  # noqa: E402
 from workshop.boardview import moved_at  # noqa: E402
+from workshop.engine import Engine  # noqa: E402
 from workshop.features import asks  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -650,6 +653,94 @@ class Listed(unittest.TestCase):
         self.assertEqual(code, 0)
         dropped.assert_called_once()
         self.assertIn("isn't logged: broken file", err)
+
+
+    def holds(self):
+        return {one["ref"] or one["ask"]: one["holds"] for one in self.listed()}
+
+    def test_holds_has_its_own_ticket_the_runs_behind_and_the_later_parts_with_no_run(self):
+        self.stop("1")
+        self.save("2", status="running", below="1")
+        self.save("3", status="running", waits_on="2", wake_at=1e12)
+        workstreams.split(self.store, "r", [("1", ""), ("2", "1"), ("4", "3"), ("5", "4"), ("6", "")], "design")
+        self.assertEqual(self.holds(), {"r/1": ["r/1", "r/2", "r/3", "r/4", "r/5"]})
+
+    def test_a_planning_run_counts_as_its_ticket(self):
+        self.stop("prep-1", preparing=True)
+        workstreams.split(self.store, "r", [("1", ""), ("2", "1")], "design")
+        self.assertEqual(self.holds(), {"r/prep-1": ["r/1", "r/2"]})
+
+    def test_a_merged_ticket_and_a_drafted_follow_up_hold_nothing(self):
+        self.stop("1", status="waiting", step=1, reason="Release it?", pr=PR, merged_by="me")
+        self.save("2", status="running", below="1", pr="https://github.com/o/r/pull/8")
+        self.pr(state="merged", move="done", url="https://github.com/o/r/pull/8")
+        self.store.write("follow-ups.json", {"drafts": [{"number": 1, "state": "waiting", "repo": "r", "key": "1", "title": "t", "problem": "p", "fix": "f"}]})
+        self.assertEqual([one["holds"] for one in self.listed()], [[], []])
+
+    def test_a_loop_of_waits_ends_with_each_ticket_once(self):
+        self.stop("1", below="2")
+        self.save("2", status="running", below="1", waits_on="1", wake_at=1e12)
+        workstreams.split(self.store, "r", [("1", "2"), ("2", "1")], "design")
+        self.assertEqual(self.holds(), {"r/1": ["r/1", "r/2"]})
+
+    def test_a_lead_question_holds_what_it_names_and_all_behind(self):
+        self.save("2", status="running", below="1")
+        workstreams.split(self.store, "r", [("7", ""), ("8", "7")], "design")
+        (self.tmp / "card.md").write_text(CARD + "Holds up: r/1 and r/7, see https://github.com/o/r/pull/9 and/or later.\n", encoding="utf-8")
+        self.run_main("ask", str(self.tmp / "card.md"))
+        self.assertEqual(self.only()["holds"], ["r/1", "r/2", "r/7", "r/8"])
+
+    def test_a_ticket_counts_once_however_it_waits_and_a_loop_ends(self):
+        rand = random.Random(747)
+        for case in range(200):
+            keys = [str(n) for n in range(rand.randint(2, 7))]
+            runs = [Run("r", key, "/x", "main", PIPELINE, status="running", below=rand.choice(["", *keys]), waits_on=rand.choice(["", *keys]), wake_at=1e12) for key in keys[: rand.randint(1, len(keys))]]
+            after = {f"r/{key}": [f"r/{rand.choice(keys)}" for _ in range(rand.randint(0, 3))] for key in keys}
+            tickets = {f"r/{run.key}": f"r/{run.key}" for run in runs}
+            held = asks.held_by(runs, after, tickets, set(), ["r/0", "r/0"])
+            with self.subTest(case=case):
+                self.assertEqual(held, sorted(set(held)))
+                waiting = {ref for one in held for ref in asks.behind(runs, "r", one.removeprefix("r/"))} | {part for one in held for part in after[one] if part not in tickets}
+                self.assertLessEqual(waiting | {"r/0"}, set(held))
+
+    def test_no_decision_comes_before_an_unsnoozed_one_that_holds_up_more(self):
+        rand = random.Random(747)
+        for case in range(25):
+            with self.subTest(case=case):
+                shutil.rmtree(self.store.root)
+                self.store = Store(cli.state_root())
+                keys = [str(n) for n in range(1, rand.randint(3, 8))]
+                for key in keys:
+                    below = rand.choice(["", "", *keys])
+                    if rand.random() < 0.6:
+                        self.stop(key, below=below)
+                    else:
+                        self.save(key, status="running", below=below)
+                workstreams.split(self.store, "r", [(key, rand.choice(["", *keys])) for key in [*keys, "90", "91"]], "design")
+                for _ in range(rand.randint(0, 2)):
+                    (self.tmp / "card.md").write_text(CARD + f"Holds up: {' '.join('r/' + key for key in rand.sample(keys, 2))}\n", encoding="utf-8")
+                    self.run_main("ask", str(self.tmp / "card.md"))
+                settle.put_aside(self.store, f"r/{rand.choice(keys)}", 4e9, "")
+                found = asks.listing(Engine(FakeTools(self.tmp), self.store, None, None), {"repos": {"r": {}}})
+                counts = [(one.order[0], -len(one.holds)) for one in found]
+                self.assertEqual(counts, sorted(counts))
+                self.assertEqual([one.holds for one in found], [sorted(set(one.holds)) for one in found])
+
+    def test_decided_says_where_the_decision_stood_on_the_list(self):
+        self.stop("1")
+        self.stop("2")
+        self.save("3", status="running", below="2")
+        second = self.listed()[1]
+
+        def carried_on(engine, run, *args, **kwargs):
+            run.status = "running"
+            engine.store.save(run)
+            return run
+
+        with mock.patch("workshop.engine.Engine.retry", autospec=True, side_effect=carried_on), mock.patch("workshop.engine.Engine.explain", return_value=""):
+            self.assertEqual(self.run_main("decide", str(second["number"]), "yes")[0], 0)
+            self.assertEqual(self.run_main("retry", "r/2")[0], 0)
+        self.assertEqual([(e["key"], e["place"]) for e in self.decided()], [("1", 2), ("2", 1)])
 
 
 if __name__ == "__main__":

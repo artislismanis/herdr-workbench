@@ -96,6 +96,8 @@ Press `a` on anything stopped for you. A card opens at the bottom with a short b
 
 `workshop needs-you` numbers each open decision. `workshop decide <number> <choice>` answers one without the board. Name numbers in the Lead chat and the Lead does this for you. See [the list of open decisions](../../plugins/workshop/workshop/features/asks.md).
 
+The [Lead chat](lead-agent.md#talk-to-the-lead) opens with what happened since you last spoke. Then it brings the decisions that hold up the most tickets, one at a time.
+
 You can [steer a run while it works](../../plugins/workshop/workshop/features/note.md) with `workshop note`. A builder or a `tasks` agent hears the note at once. Any other step leaves it for the next build. Where the reviews pass and a note is unread, the run goes back to the builder. `--stop` ends the step and stops the run for you. Where the pipeline has `acceptance-tests`, a changed done line sends the run back there for new tests.
 
 An answer or retry note goes to a live agent even with every slot full. More than `max_active` runs can then be going until some stop or finish.

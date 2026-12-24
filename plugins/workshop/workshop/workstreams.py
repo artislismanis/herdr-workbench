@@ -3,7 +3,7 @@
 from typing import Any
 
 from . import leaks
-from .store import Run, Store
+from .store import Run, Store, read_state
 
 FOLDER = "workstreams"
 ONE_PR = "planned.json"  # the files each design of one PR plans to change, by ticket, kept out of the records so the ticket joins no workstream
@@ -25,6 +25,16 @@ def find(store: Store, ref: str) -> tuple[str, dict[str, Any]]:
         if any(t.get("ticket") == ref for t in record.get("tickets", [])):
             return name, record
     return "", {}
+
+
+def after(store: Store) -> dict[str, list[str]]:
+    """Each ticket, with those the records put after it."""
+    found: dict[str, list[str]] = {}
+    for path in sorted((store.root / FOLDER).glob("*/record.json")):
+        for one in read_state(store, f"{FOLDER}/{path.parent.name}/record.json").get("tickets", []):
+            if one.get("after") and one.get("ticket"):
+                found.setdefault(one["after"], []).append(one["ticket"])
+    return found
 
 
 def _write(store: Store, name: str, tickets: list[tuple[str, str]], owns: dict[str, list[str]] | None = None, **changes: Any) -> None:

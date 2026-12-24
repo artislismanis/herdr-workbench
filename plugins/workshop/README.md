@@ -36,6 +36,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
 | [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |
 | [Lead cost](workshop/features/lead_cost.md) | Lead cost per merged ticket |
+| [What happened since you last spoke](workshop/features/catch_up.md) | `workshop catch-up` and its JSON |
 | [Cost and trust](../../docs/reference/cost-and-trust.md) | Cost · Shadow verdict · Auto-approve eligibility · Scorers |
 | [Run files](../../docs/reference/run-files.md) | Run files · Temp files |
 | [Glossary and ADRs](../../docs/reference/glossary-and-adrs.md) | Glossary and ADRs |

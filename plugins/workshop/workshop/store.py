@@ -371,9 +371,14 @@ def run_from(text: str) -> Run:
     return Run(**{name: value for name, value in json.loads(text).items() if name in known})
 
 
+def utc(at: float | None = None) -> str:
+    """A time as every log writes it, of now where no seconds since the epoch are given."""
+    return (datetime.now(UTC) if at is None else datetime.fromtimestamp(at, UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def now() -> str:
     """The time, as every log writes it."""
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return utc()
 
 
 def stamp(at: str) -> float:

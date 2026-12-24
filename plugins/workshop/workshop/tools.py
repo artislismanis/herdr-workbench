@@ -163,6 +163,7 @@ LEAD_MERGES = (
 HANDOVERS = "~/.local/state/lead-handover"  # beside the state folder, as each lead is refused edits inside it
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees", HANDOVERS)  # with its state folder, the places lead-chat.md names
 HANDOVER_READ = "handover.read"  # in the Lead's folder: the time of the handover its last fresh chat began from
+HANDED_ON = "Read {} first, then carry on from it."  # typed into a fresh chat, so catch-up never takes it for the person's
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
 SHADOWS = "which git reads in place of the branch on origin"  # in each such stop, so lead.py and learn.py know it
@@ -1420,7 +1421,7 @@ class Tools:
         handed = handed_over(home) if resume else ""
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
         pane = made["result"]["root_pane"]["pane_id"]
-        run("herdr", "pane", "run", pane, f"claude --settings {flag} --name {shlex.quote(name)}" + (f" {shlex.quote(f'Read {handover()} first, then carry on from it.')}" if handed else " --continue" if talked else ""))
+        run("herdr", "pane", "run", pane, f"claude --settings {flag} --name {shlex.quote(name)}" + (f" {shlex.quote(HANDED_ON.format(handover()))}" if handed else " --continue" if talked else ""))
         if handed:
             (home / HANDOVER_READ).write_text(handed, encoding="utf-8")
         return pane
