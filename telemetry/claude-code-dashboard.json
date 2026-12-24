@@ -953,34 +953,11 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\"))",
+          "expr": "(sum by (step) (sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\")) unless on (step, model) topk by (step) (1, sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\")))) or 0 * sum by (step) (sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\")))) / sum by (step) (sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_cost_usage_USD_total{host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\"))) and on (step) topk by (step) (1, sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\")))",
           "range": true,
           "instant": false,
           "interval": "1d",
-          "legendFormat": "",
-          "hide": true
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "topk by (step) (1, sum by (step, model) (label_replace(label_replace(label_replace(label_replace(label_join(max_over_time(claude_code_token_usage_tokens_total{type=~\"cacheRead|cacheCreation\", host=~\"$host\"}[1d] offset -1d), \"gap\", \";\", \"step\", \"role\", \"cell\", \"round\", \"repo\", \"ticket\"), \"step\", \"untagged\", \"gap\", \";.*\"), \"step\", \"one-shot\", \"gap\", \";;;;.*\"), \"step\", \"own session\", \"gap\", \";;;;;\"), \"step\", \"lead\", \"gap\", \";lead;.*\")))",
-          "range": true,
-          "instant": false,
-          "interval": "1d",
-          "legendFormat": "",
-          "hide": true
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "__expr__",
-            "uid": "__expr__"
-          },
-          "type": "sql",
-          "expression": "SELECT A.time, A.step, 1 - SUM(CASE WHEN A.model = B.model THEN A.__value__ ELSE 0 END) / SUM(A.__value__) AS share FROM A JOIN B ON B.time = A.time AND B.step = A.step GROUP BY A.time, A.step ORDER BY 1, 2"
+          "legendFormat": "{{step}}"
         }
       ],
       "fieldConfig": {
@@ -991,26 +968,12 @@
           "custom": {
             "drawStyle": "line",
             "showPoints": "always"
-          },
-          "displayName": "${__field.labels.step}"
+          }
         },
         "overrides": []
       },
       "options": {},
-      "interval": "1d",
-      "transformations": [
-        {
-          "id": "partitionByValues",
-          "options": {
-            "fields": [
-              "step"
-            ],
-            "naming": {
-              "asLabels": true
-            }
-          }
-        }
-      ]
+      "interval": "1d"
     },
     {
       "id": 19,

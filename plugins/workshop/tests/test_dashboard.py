@@ -288,20 +288,21 @@ class StepCosts(unittest.TestCase):
         spend = queries(p[self.SPEND])[0]
         self.assertTrue(spend.startswith("sum by (step, model) ("))
         self.assertIn(self.COST, spend)
-        cost, main, _ = queries(p[self.SHARE])
-        self.assertEqual(cost, spend)
-        self.assertTrue(main.startswith("topk by (step) (1, sum by (step, model) ("))
-        self.assertIn(self.MAIN, main)
         tokens = queries(p[self.TOKENS])[0]
         self.assertTrue(tokens.startswith("sum by (step) ("))
         self.assertIn(f'{self.TOKEN}{{type="output"', tokens)
 
     def test_share_is_what_goes_to_any_model_but_the_main_one(self):
-        cost = [(1, "ai-review", "opus", 4.0), (1, "ai-review", "fable", 5.0), (1, "ai-review", "haiku", 1.0), (1, "qa", "opus", 3.0), (2, "ai-review", "fable", 2.0)]
-        main = [(1, "ai-review", "opus", 9.0), (1, "qa", "opus", 9.0), (2, "ai-review", "fable", 9.0)]
-        columns = ("time", "step", "model", "__value__")
-        rows = run_sql(queries(panels()[self.SHARE])[2], A=(columns, cost), B=(columns, main))
-        self.assertEqual([(r["time"], r["step"], round(r["share"], 6)) for r in rows], [(1, "ai-review", 0.6), (1, "qa", 0), (2, "ai-review", 0)])
+        cost = queries(panels()[self.SPEND])[0]
+        main = f"topk by (step) (1, {cost.replace(self.COST + '{', self.TOKEN + '{' + self.MAIN + ', ')})"
+        total = f"sum by (step) ({cost})"
+        outside = f"sum by (step) ({cost} unless on (step, model) {main})"
+        self.assertEqual(queries(panels()[self.SHARE]), [f"({outside} or 0 * {total}) / {total} and on (step) {main}"])
+
+    def test_no_chart_runs_sql_as_it_fails_on_an_empty_range(self):
+        for pid in (self.SPEND, self.SHARE, self.TOKENS):
+            with self.subTest(panel=pid):
+                self.assertEqual({t["datasource"]["type"] for t in panels()[pid]["targets"]}, {"prometheus"})
 
     def test_a_blank_step_gets_the_gap_name_of_the_other_panels(self):
         cases = {
