@@ -13,12 +13,13 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from . import basewatch, tools
+from .boardview import Landing
 from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
-from .engine_base import CANCELLED, CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, LANDED, LANDING, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
+from .engine_base import CANCELLED, CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, LANDED, LANDING, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, VERDICTS, end_go, listed_prs, merge_heads, unfinished
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
 from .shell import Offline, ToolError
-from .store import Run, read_state
+from .store import Run, Store, read_state
 from .tools import owner_repo, sets_checks
 from .without_me import allowed, alone, merge_check, merge_refusal, not_ready, review_hold, skips_review
 
@@ -292,6 +293,12 @@ def landing_on(cfg: dict[str, Any]) -> bool:
     return {"land", "merge"} <= acts_of(cfg)
 
 
+def saved_landing(store: Store, cfg: dict[str, Any]) -> Landing:
+    """What the board sorts finished drafts by, from the files alone."""
+    repos = {name for name in cfg.get("repos", {}) if landing_on(cfg) and allowed(cfg, name, "merge")}
+    return Landing(*(read_state(store, file) for file in (MERGING, DROPPED, CANCELLED, LANDING, LANDED, VERDICTS)), repos)
+
+
 def delivered(runs: list[Run], name: str, url: str) -> Run | None:
     """The finished run that delivered the PR."""
     return next((r for r in runs if r.repo == name and r.pr == url and r.status == "done" and not (r.landed or r.held or r.on_a_pr or r.independent or r.preparing)), None)
@@ -367,6 +374,13 @@ def hold_green(engine: Engine, seen: dict[str, list[dict[str, str]]], why: str) 
     for layer, checks in seen.items():
         if ci_state(checks) == "passed":
             engine.holds.setdefault(layer, why)
+
+
+def judge(engine: Engine, layers: Iterable[str], kind: str, why: str) -> None:
+    """Saves the verdict on each layer for the board, whatever its checks say. One the PR has from this tick stays."""
+    for layer in layers:
+        said = re.sub(r"\S+/pull/(\d+) holds its stack", r"#\1 holds its stack", why.removeprefix(f"{layer} holds its stack: "))
+        engine.verdicts.setdefault(layer, {"kind": kind, "why": said})
 
 
 def local_hold(engine: Engine, cfg: dict[str, Any], url: str) -> tuple[str, str]:
@@ -904,6 +918,8 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
         if kind in ("leave", "refuse"):
             give_up(engine, cfg, url, pending, f"The tick won't merge it: {why}.")
             return
+        if kind:
+            judge(engine, seen, kind, why)
         if stack and kind:
             hold_green(engine, seen, why)
         if kind == "held" and head == pending["approved"]:  # tried again once clear, and the next PR may go meanwhile
@@ -936,6 +952,7 @@ def finish_merge(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[st
     elif red:
         if tick:  # it waits out a red base
             engine.holds[url] = red
+            judge(engine, seen, "wait", red)
         else:
             give_up(engine, cfg, url, pending, red)
     elif ci_state(every) == "failed":
@@ -988,6 +1005,7 @@ def give_up(engine: Engine, cfg: dict[str, Any], url: str, pending: dict[str, An
     if pending.get("drafted"):
         why += back_to_draft(engine, url)
     engine.store.write(DROPPED, engine.store.read(DROPPED) | {url: {"why": why, "run": pending["run"], "told": True}})
+    engine.verdicts.update({layer: {"kind": "leave", "why": why} for layer in pending.get("stack") or [url]})
     engine.store.note(repo_of(cfg, url)[0], key_of(engine, url), "merge_held", pr=url, why=why)
     engine.tools.notify(f"Workshop: #{url.rsplit('/', 1)[-1]} wasn't merged", f"{why} {url}")
     if pending["run"]:

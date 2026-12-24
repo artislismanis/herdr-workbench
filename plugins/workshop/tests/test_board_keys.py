@@ -798,7 +798,7 @@ class Keys(unittest.TestCase):
         self.board.seen = None
         self.board.reload()
         self.board.tab = 0
-        kinds = {line.ref: line.text.split()[0] for line in self.board.listing(WIDE) if line.ref}
+        kinds = {line.ref: line.text.split()[1] for line in self.board.listing(WIDE) if line.ref}  # after its number
         self.assertEqual([kinds[ref] for ref in (("r", "4"), ("r", "6"), ("#pr", "u"))], ["▸", "⟳", "⌕"])
 
     def test_now_with_nothing_says_so(self):

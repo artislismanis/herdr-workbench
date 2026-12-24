@@ -94,6 +94,31 @@ class Listed(unittest.TestCase):
         self.pr()
         self.assertEqual(self.only()["kind"], "draft")
 
+    def test_a_row_only_a_key_clears_has_a_number_and_decide_names_the_key(self):
+        for kind, fields, way in (
+            ("review", {"mine": False, "state": "needs review"}, f"workshop pr {PR}"),
+            ("fix", {"state": "checks failing", "checks": "FAILURE"}, f"workshop fix-ci {PR}"),
+            ("respond", {"state": "comments to address"}, f"workshop reply {PR}"),
+            ("respond", {"state": "re-review"}, f"workshop rerequest {PR}"),
+            ("ready", {"state": "draft"}, f"gh pr ready {PR}"),
+        ):
+            with self.subTest(kind, state=fields["state"]):
+                self.pr(**fields, threads=0, reviews={}, beaten=[])
+                self.refuses(kind, way)
+        self.store.write("board.json", {})
+        self.store.write("base-merges.json", {PR: {"repo": "r", "slug": "o/r", "branch": "main", "commit": "c1", "at": 1.0, "red": ["ci"], "red_at": 1.0, "done": True}})
+        self.refuses("red", "Press enter on it")
+
+    def refuses(self, kind, way):
+        one = self.only()
+        self.assertEqual((one["kind"], one["ref"], one["options"]), (kind, PR, []))
+        with cli_patch("begin_reply") as sent:
+            code, _, err = self.run_main("decide", str(one["number"]), "yes")
+        self.assertEqual((code, self.decided()), (1, []))
+        self.assertIn(way, err)
+        sent.assert_not_called()
+        self.assertEqual(self.only()["number"], one["number"])
+
     def test_a_number_stays_and_a_new_stop_gets_a_new_one(self):
         self.stop("1")
         first = self.only()["number"]

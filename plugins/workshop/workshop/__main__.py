@@ -19,7 +19,7 @@ from typing import Any
 from . import acting, answers, autoapprove, causes, events, features, followups, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
-from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
+from .boardview import DONE_HOURS, LISTED, Standing, Work, heading, red_advice, red_merges
 from .chat import CHAT, Chat
 from .doctor import doctor, Result
 from .engine_base import BASES, DATA_WAIT, DROPPED
@@ -231,11 +231,11 @@ def keep(engine: Engine, run: Run, text: str) -> str:
 
 
 def show_needs_you(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> None:
-    """The runs the board lists under Needs you, and under Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
+    """The runs the board lists under Needs you, Merging by itself, Parked and Snoozed, as you asked for the full list: stopped ones, and ones waiting for you to finish them, such as a review for prefix+shift+u. A settled run is left out. Then each go on a merge that ended without you asking."""
     from .features import asks  # here, as `workshop update` loads no feature file
 
     standing = Standing.of(engine.store, engine.reviewable, time.time(), cfg.get("done_hours", DONE_HOURS))
-    runs = [run for row in standing.rows if row.group in ("Needs you", "Snoozed") for run in row.people if heading(run) == "Needs you"]
+    runs = [run for row in standing.rows if row.group in LISTED for run in row.people if heading(run) == "Needs you"]
     dropped, red = read_state(engine.store, DROPPED), red_merges(read_state(engine.store, BASES))
     if as_json:
         listed = [run_fields(run) | {"next": engine.next_action(run), "choices": engine.choices_data(run)} for run in runs]
