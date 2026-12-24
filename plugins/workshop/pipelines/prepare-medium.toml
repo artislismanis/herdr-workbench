@@ -1,3 +1,2 @@
-# A medium ticket: one talk over what's needed and how to build it, then whether it's queued and
-# where, for a ticket that's already designed.
+# The older name of medium. It stays for saved runs and for configs that name it.
 steps = ["interview-work-item", "queue"]

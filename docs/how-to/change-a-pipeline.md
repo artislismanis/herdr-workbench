@@ -64,7 +64,7 @@ The first `p` drafts the requirements and ends. The next `p` runs `queue`.
 | `["requirements", "design"]`, or not set | `Design` | `designed` | `Design` | yes |
 
 - `parts` decides these four settings, so a pipeline can't set `section`, `label`, `stage` or `queues` on these steps.
-- A pipeline can use a name once. To run a step once for each part, add the part to the end of its name. The `prepare` pipeline lists `interview-work-item-requirements` and `interview-work-item-design`.
+- A pipeline can use a name once. To run a step once for each part, add the part to the end of its name. The `large` pipeline lists `interview-work-item-requirements` and `interview-work-item-design`.
 - A step with one part writes `requirements.md` or `design.md`, unless you set `output`.
 - One prompt of your own serves each value of `parts`. Start a line with `<!-- only design -->` to keep it for `["design"]` alone. `only requirements` works the same way. `only both` means the two together, and `<!-- only design, both -->` names two values.
 - Your own pipelines can list the older steps `requirements`, `design`, `grill-plan` and `draft-plan`.

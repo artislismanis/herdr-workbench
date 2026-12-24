@@ -25,7 +25,7 @@ from . import autoapprove, features, hidden, scanners, updates
 from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
-from .profiles import preparing, table
+from .profiles import preparing, stand_in, table
 from .pipeline import RISKS, SIZES, EFFORT, PipelineError, blocks, keeps_skills, load, prose_skill, pipeline_source, prompt_dirs, prompts_of, shipped, shipped_steps, standards, workflow_choices, workflow_files
 from .quarantine import label_for, standing
 from .publishers import publishers, warnings as publisher_warnings
@@ -812,14 +812,14 @@ def _repo(name: str, repo: dict[str, Any], jira: dict[str, str], used: list[dict
     base = repo.get("base", "main")
     found = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"origin/{base}"], cwd=path, capture_output=True)
     results.append(Result(f"{name} base branch", found.returncode == 0, f"no origin/{base}"))
-    named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), repo.get("prepare_pipeline", "prepare"), repo.get("medium_pipeline", "prepare-medium"), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
+    named = [repo.get("pipeline", "ticket"), repo.get("review_pipeline", "review"), repo.get("reply_pipeline", "reply"), stand_in(repo, "large", path, name), stand_in(repo, "medium", path, name), repo.get("ci_pipeline", "fix-ci"), repo.get("conflict_pipeline", "fix-conflict"), *(f"sweep-{sweep}" for sweep in repo.get("sweeps", {}))]
     named += [entry["pipeline"] for entry in repo.get("sources", []) if not bad_sources(name, repo) and "pipeline" in entry]
     results.extend(analysis_connectors(name, repo))
     shown, cells = table_of or profiles(name, repo, path)
     # A run loads these too, whatever the repo's config names.
     named += ["independent-review", "analysis", "fix-conflict"]
     if shown.ok:
-        named += [talks for size in SIZES for risk in RISKS if (talks := preparing(repo, size, risk)) != "none"]
+        named += [talks for size in SIZES for risk in RISKS if (talks := preparing(repo, size, risk, path, name)) != "none"]
     found, loaded = pipelines(name, path, named)
     used += [pipeline | {"repo": name} for pipeline in loaded + cells]
     results.extend([found, left_out(name, path, named), shown, prompts(name, path, loaded), workflow(name, path), standards_in_use(name, path, base), worktree_files(name, path), repo_settings(name, path)])

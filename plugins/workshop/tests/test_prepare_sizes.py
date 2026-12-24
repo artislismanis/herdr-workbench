@@ -1,0 +1,269 @@
+import isolation  # noqa: F401
+import contextlib
+import io
+import os
+import random
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from workshop import __main__ as cli  # noqa: E402
+from workshop.doctor import Result, _repo  # noqa: E402
+from workshop.engine import Engine, Park  # noqa: E402
+from workshop.pipeline import PipelineError, load  # noqa: E402
+from workshop.profiles import CELLS, cell_for, shipped  # noqa: E402
+from workshop.sources import PrepareSource  # noqa: E402
+from workshop.store import Store  # noqa: E402
+from cli_patch import cli_patch  # noqa: E402
+from fakes import FakeThrottle, FakeTickets, FakeTools  # noqa: E402
+from test_launch import Sized  # noqa: E402
+
+OLD = ("prepare", "prepare-medium", "prepare-draft")
+ONE, DRAFT = [("interview-work-item", "sonnet", "medium")], [("write-work-item", "sonnet", "medium")]
+TWO = [("interview-work-item-requirements", "opus", "medium"), ("interview-work-item-design", "opus", "medium")]
+STAGED = [("outline", "sonnet", "medium"), ("join", "opus", "medium")]
+QUEUE = [("queue", "opus", "medium")]
+# What a new ticket's run lists before `queue`, for S, M and L at low, medium and high risk. None is no run.
+TODAY = (
+    ({}, (None, None, ONE, ONE, ONE, TWO, TWO, TWO, TWO)),
+    ({"pipeline": "ticket"}, (None, None, None, ONE, ONE, ONE, TWO, TWO, TWO)),
+    ({"medium_pipeline": "prepare-draft"}, (None, None, DRAFT, DRAFT, DRAFT, TWO, TWO, TWO, TWO)),
+    ({"prepare_pipeline": "prepare-staged"}, (None, None, ONE, ONE, ONE, STAGED, STAGED, STAGED, STAGED)),
+)
+BEFORE = dict(zip(CELLS, ("none", "none", "prepare-medium", "prepare-medium", "prepare-medium", "prepare", "prepare", "prepare", "prepare"), strict=True))
+
+
+def old_preparing(repo, size, risk):
+    """`preparing` as it was before the three names, with the table it read, for the test that compares the two."""
+    name = BEFORE[cell_for(size)]
+    if "pipeline" not in repo:
+        cell = cell_for(size, risk)
+        name = repo.get("profiles", {}).get(cell, {}).get("prepare", BEFORE[cell])
+    key = {"prepare-medium": "medium_pipeline", "prepare": "prepare_pipeline"}.get(name)
+    return repo.get(key, name) if key else name
+
+
+def own_folder(case):
+    """An empty folder for the repo's own pipelines, with none of the person's in reach."""
+    root = Path(tempfile.mkdtemp())
+    env = mock.patch.dict(os.environ, {"WORKSHOP_REPOS": str(root), "WORKSHOP_PIPELINES": str(root / "none"), "WORKSHOP_PROMPTS": str(root / "none")})
+    env.start()
+    case.addCleanup(env.stop)
+    folder = root / "r" / "pipelines"
+    folder.mkdir(parents=True)
+    return folder
+
+
+def listed(steps):
+    return [(step["id"], step["model"], step["effort"]) for step in steps]
+
+
+class BySize(Sized):
+    """What `begin_prepare` starts, with the engine faked."""
+
+    def setUp(self):
+        super().setUp()
+        self.own = own_folder(self)
+
+    def begun(self, repo, size="", risk="", labels=()):
+        """The pipeline and the steps of it that start, or None for no run."""
+        self.engine.start.reset_mock()
+        self.inner.labels.return_value = list(labels)
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x"} | repo}}, "r/7", size, risk)
+        if not (call := self.engine.start.call_args):
+            return None
+        pipeline = call.args[4]
+        return pipeline, pipeline["steps"][call.kwargs["at"] : call.kwargs["until"]]
+
+    def test_each_size_risk_and_config_gets_the_steps_it_got_before(self):
+        for repo, wanted in TODAY:
+            for cell, steps in zip(CELLS, wanted, strict=True):
+                with self.subTest(repo=repo, cell=cell):
+                    found = self.begun(repo, *cell.split("-"))
+                    if steps is None:
+                        self.assertIsNone(found)
+                        continue
+                    self.assertEqual(listed(found[0]["steps"]), steps + QUEUE)
+                    self.assertEqual(listed(found[1]), TWO[:1] if steps == TWO else steps)
+
+    def test_a_ticket_past_new_goes_on_as_it_did_before(self):
+        for repo, _ in TODAY:
+            staged = "prepare_pipeline" in repo
+            for labels, steps in ((["planned", "size-s"], STAGED if staged else TWO[1:]), (["designed", "size-m"], QUEUE)):
+                with self.subTest(repo=repo, labels=labels):
+                    pipeline, started = self.begun(repo, labels=labels)
+                    self.assertEqual(listed(pipeline["steps"]), (STAGED if staged else TWO) + QUEUE)
+                    self.assertEqual(listed(started), steps)
+
+    def test_old_and_new_code_agree_on_generated_configs(self):
+        pick = random.Random(1209)
+        names = ("none", "prepare", "prepare-medium", "prepare-draft", "prepare-staged")
+        for _ in range(300):
+            repo = {key: pick.choice(names) for key in ("medium_pipeline", "prepare_pipeline") if pick.random() < 0.4}
+            repo |= {"pipeline": "ticket"} if pick.random() < 0.2 else {}
+            repo |= {"profiles": {cell: pick.choice([{"rounds": 1}, {"prepare": pick.choice(names)}]) for cell in pick.sample(CELLS, pick.randint(0, 5))}}
+            past = pick.choice([(), (), (), ("planned",), ("planned", "designed")])
+            size, risk = ("", "") if past else (pick.choice(("", "S", "M", "L")), pick.choice(("", "low", "medium", "high")))
+            with self.subTest(repo=repo, size=size, risk=risk, past=past):
+                name = repo.get("prepare_pipeline", "prepare") if past else old_preparing(repo, size or "L", risk or "low")
+                found = self.begun(repo, size, risk, past)
+                self.assertEqual(found and found[0]["steps"], None if name == "none" else load(name)["steps"])
+
+    def test_medium_and_large_list_what_the_older_names_do(self):
+        for new, old in (("medium", "prepare-medium"), ("large", "prepare")):
+            self.assertEqual(load(new) | {"name": old}, load(old))
+
+    def test_every_shipped_cell_names_one_of_the_three(self):
+        self.assertEqual({cell: settings["prepare"] for cell, settings in shipped().items()}, dict(zip(CELLS, ["small"] * 2 + ["medium"] * 3 + ["large"] * 4, strict=True)))
+
+    def test_a_config_that_names_an_older_pipeline_still_gets_it(self):
+        for name in OLD:
+            for repo, size in (({"prepare_pipeline": name}, "L"), ({"medium_pipeline": name}, "M"), ({"profiles": {"M-low": {"prepare": name}}}, "M")):
+                with self.subTest(repo=repo):
+                    self.assertEqual(self.begun(repo, size)[0], load(name))
+
+    def test_a_cell_gives_way_to_the_repos_key_under_either_name(self):
+        for key, names in (("medium_pipeline", ("medium", "prepare-medium")), ("prepare_pipeline", ("large", "prepare"))):
+            for name in names:
+                with self.subTest(name):
+                    self.assertEqual(self.begun({key: "prepare-draft", "profiles": {"S-low": {"prepare": name}}}, "S")[0]["name"], "prepare-draft")
+
+    def test_your_own_file_under_an_older_name_runs_until_one_has_the_new_name(self):
+        for new, old, size in (("medium", "prepare-medium", "M"), ("large", "prepare", "L")):
+            with self.subTest(new):
+                (self.own / f"{old}.toml").write_text('steps = ["write-work-item", "queue"]\n')
+                self.assertEqual(listed(self.begun({}, size)[1]), DRAFT)
+                (self.own / f"{new}.toml").write_text('steps = ["outline", "join", "queue"]\n')
+                self.assertEqual(listed(self.begun({}, size)[1]), STAGED)
+        (self.own / "large.toml").unlink()
+        self.assertEqual(listed(self.begun({}, labels=["planned"])[1]), DRAFT)
+
+    def test_a_small_of_your_own_with_a_talk_runs_it(self):
+        (self.own / "small.toml").write_text('steps = ["interview-work-item", "queue"]\n')
+        self.assertEqual(listed(self.begun({}, "S")[1]), ONE)
+
+    def test_a_small_ticket_the_lead_cant_queue_is_refused_before_any_label(self):
+        self.engine.person = False
+        with self.assertRaisesRegex(Park, "waits for you"):
+            self.begun({"without_me": {"queue": ["M-low"]}}, "S", "low")
+        self.assertEqual(self.tagged(), [])
+
+    def test_a_cell_that_names_no_pipeline_is_refused_before_any_label(self):
+        with self.assertRaisesRegex(PipelineError, "no pipeline called smal"):
+            self.begun({"profiles": {"S-low": {"prepare": "smal"}}}, "S")
+        self.assertEqual(self.tagged(), [])
+
+
+class Doctor(unittest.TestCase):
+    def setUp(self):
+        self.own, self.path = own_folder(self), Path(tempfile.mkdtemp())
+        (self.path / ".git").mkdir()
+
+    def found(self, **repo):
+        with mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
+            return {result.name: result for result in _repo("r", {"path": str(self.path)} | repo, {}, [])}
+
+    def test_it_lists_your_own_file_in_use(self):
+        (self.own / "prepare-medium.toml").write_text('steps = ["write-work-item", "queue"]\n')
+        self.assertEqual(self.found()["r pipelines"].note, "prepare-medium from yours for this repo")
+        (self.own / "medium.toml").write_text('steps = ["write-work-item", "queue"]\nskips = ["interview-work-item"]\n')
+        found = self.found()
+        self.assertEqual((found["r pipelines"].note, found["r pipeline steps"].note), ("medium from yours for this repo", ""))
+
+    def test_it_names_the_cell_whose_prepare_is_no_pipeline(self):
+        found = self.found(profiles={"S-low": {"prepare": "smal"}})["r profiles"]
+        self.assertEqual((found.ok, found.detail), (False, "profiles.S-low: no pipeline called smal"))
+
+
+class Tickets(FakeTickets):
+    """A ticket whose labels are the ones workshop has put on it."""
+
+    def __init__(self):
+        super().__init__()
+        self.label = "ai"
+
+    def labels(self, key):
+        return list(self.tags)
+
+
+class EndToEnd(unittest.TestCase):
+    """Each pipeline on a real engine, from `workshop prepare` to its end."""
+
+    REPORT = "### What\n\nA thing.\n\nQUEUE: hold\nVERDICT: READY\n"
+
+    def setUp(self):
+        self.own, self.root = own_folder(self), Path(tempfile.mkdtemp())
+        self.tools, self.ticket = FakeTools(self.root), Tickets()
+        patch = cli_patch("make_source", return_value=self.ticket)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.cfg = {"repos": {"r": {"path": str(self.root)}}}
+        self.engine = self.restarted()
+
+    def restarted(self):
+        """An engine that knows only what was saved."""
+        return Engine(self.tools, Store(self.root / "state"), lambda run: PrepareSource(self.ticket, {}) if run.preparing else self.ticket, FakeThrottle(), clock=lambda: 1000.0)
+
+    def prepare(self, size="", risk=""):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return cli.begin_prepare(self.engine, self.cfg, "r/7", size, risk)
+
+    def agree(self, run):
+        (self.engine.store.files(run) / run.current.get("output", f"{run.current['id']}.md")).write_text(self.REPORT)
+        self.tools.statuses[run.step_agent] = "idle"
+        return self.engine.advance(run)
+
+    def test_small_queues_the_ticket_with_no_run_and_delivery_starts_at_tasks(self):
+        self.cfg["repos"]["r"]["without_me"] = {"queue": ["S-low"]}
+        self.assertIsNone(self.prepare("S", "low"))
+        self.assertEqual((self.ticket.tags, self.engine.store.all()), (["size-s", "risk-low", "ai", "designed"], []))
+        self.assertEqual(cli.begin(self.engine, self.cfg, "r", "7").current["id"], "tasks")
+
+    def test_small_runs_the_queue_step_on_a_designed_ticket_and_ends(self):
+        self.cfg["repos"]["r"]["prepare_pipeline"] = "small"
+        self.ticket.tags = ["designed"]
+        run = self.prepare()
+        self.assertEqual((run.pipeline["name"], run.current["id"]), ("small", "queue"))
+        self.assertEqual(self.agree(run).status, "done")
+
+    def test_medium_signs_off_the_design_from_a_talk_or_a_draft(self):
+        for step in ("interview-work-item", "write-work-item"):
+            with self.subTest(step):
+                self.setUp()
+                if step == "write-work-item":
+                    (self.own / "medium.toml").write_text('steps = ["write-work-item", "queue"]\nskips = ["interview-work-item"]\n')
+                run = self.prepare("M", "low")
+                self.assertEqual((run.pipeline["name"], run.current["id"]), ("medium", step))
+                self.assertEqual(self.agree(run).status, "done")
+                self.assertTrue(self.ticket.text.startswith("## Design\n"))
+                self.assertEqual(self.ticket.tags, ["size-m", "risk-low", "designed"])
+
+    def test_large_signs_off_the_requirements_then_the_design(self):
+        for step, section, label in (("interview-work-item-requirements", "Requirements", "planned"), ("interview-work-item-design", "Design", "designed")):
+            run = self.prepare(*(() if self.ticket.tags else ("L", "low")))
+            self.assertEqual((run.pipeline["name"], run.current["id"]), ("large", step))
+            self.assertEqual(self.agree(run).status, "done")
+            self.assertIn(f"## {section}\n", self.ticket.text)
+            self.assertEqual(self.ticket.tags[-1], label)
+
+    def test_a_saved_run_on_an_older_pipeline_loads_and_moves_on(self):
+        for name, label in (("prepare", "planned"), ("prepare-medium", "designed"), ("prepare-draft", "designed")):
+            with self.subTest(name):
+                self.setUp()
+                saved = self.engine.start("r", "prep-7", self.root, "main", load(name), PrepareSource(self.ticket, {}), preparing=True, until=1)
+                self.engine = self.restarted()
+                run = self.engine.store.load("r", "prep-7")
+                self.assertEqual((run.pipeline, run.current["id"]), (load(name), saved.current["id"]))
+                run = self.agree(run)
+                self.assertEqual((run.status, run.landed, self.ticket.tags), ("done", label, [label]))
+                self.assertEqual(self.prepare().current["id"], "interview-work-item-design" if label == "planned" else "queue")
+
+
+if __name__ == "__main__":
+    unittest.main()

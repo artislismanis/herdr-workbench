@@ -1,5 +1,4 @@
-# One talk per stage: what's needed, how to build it, then whether it's queued and where. Each run
-# does the next stage the ticket hasn't reached, and the design talk asks about the queue too.
+# The older name of large. It stays for saved runs and for configs that name it.
 steps = ["interview-work-item-requirements", "interview-work-item-design", "queue"]
 
 [step.interview-work-item-requirements]
