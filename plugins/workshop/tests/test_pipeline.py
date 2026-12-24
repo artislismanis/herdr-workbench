@@ -527,7 +527,7 @@ class Prompts(unittest.TestCase):
 
     def test_every_step_prompt_has_a_mark(self):
         for name in resources.files("workshop.prompts").iterdir():
-            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "same-finding.md", "rethink.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md", "reports.md", "panel-review.md", "panel-check.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
+            if name.name.endswith(".md") and name.name not in {"asking.md", "decision.md", "proposals.md", "contract.md", "check-findings.md", "rubric.md", "premise-reset.md", "same-premise.md", "same-finding.md", "rethink.md", "check-premise.md", "score.md", "publish.md", "finding-test.md", "fix-finding-tests.md", "visible.md", "reports.md", "odd-cases.md", "panel-review.md", "panel-check.md"}:  # the checks, the scorers, the publishers and what's added to a step's prompt are no step's: nothing of yours replaces them
                 self.assertIn(MARK, name.read_text(encoding="utf-8"), name.name)
 
 
@@ -807,6 +807,13 @@ class Profiles(unittest.TestCase):
             with self.subTest(cell):
                 with self.assertRaisesRegex(PipelineError, text):
                     profiles.build("S-low", cell)
+
+    def test_a_ladder_rises_from_efforts_to_models(self):
+        profiles.check("S-low", {"ladder": ["low", "high", "sonnet", "claude-opus-5-6"]})
+        for ladder in ("high", [], [1], ["max"], ["gpt"], ["high", "high"], ["high", "medium"], ["opus", "high"], ["opus", "sonnet"]):
+            with self.subTest(ladder=ladder):
+                with self.assertRaisesRegex(PipelineError, "ladder is a list"):
+                    profiles.check("S-low", {"ladder": ladder})
 
     def test_a_repos_override_replaces_one_whole_cell(self):
         repo = {"profiles": {"S-low": {"rounds": 2, "max_usd": 7}}}

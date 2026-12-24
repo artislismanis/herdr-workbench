@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .findings import FINDING_CAUSES, UNKNOWN
 
 RISK_LINE = re.compile(r"^[-*\s]*(Risk|Safe|Confidence):\*{0,2}\s*(.+?)[\s.*]*$")
 SAFE = ("new tests", "docs", "logging", "refactor with no behaviour change", "dead code removal", "patch dependency bump")
@@ -21,6 +22,7 @@ SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*
 ADDRESSED = re.compile(rf"^[-*] +(F\d+) +(?:{WHERE} +)?(fixed|withdrawn|disputed|accepted): *(.*)$", re.IGNORECASE)
 KIND = re.compile(rf"^(\W*F\d+ +(?:{WHERE} +)?)blocking", re.IGNORECASE)  # up to the kind, on the first line of a blocking finding
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
+TRACED = re.compile(r"^[-*+\s]*[*_`]*Traced to[*_`]*:(.*)$", re.IGNORECASE)
 SMALL_FIX = re.compile(r"^[-*\s]*[*`]*Small fix:[*`]*\s*yes[*`.\s]*$", re.IGNORECASE)
 VERDICT = re.compile(r"^VERDICT: ([A-Z_]+)\s*$", re.MULTILINE)
 # A line that reads as a verdict, or as a blocking fault, however it's marked up.
@@ -122,6 +124,10 @@ def _parsed(text: str) -> tuple[list[tuple[int, dict[str, str]]], int] | None:
             found[-1][1]["tried"] = tried[1].strip()
         elif found and number not in code and SMALL_FIX.match(lines[number]):
             found[-1][1]["small"] = "yes"
+        elif found and number not in code and (traced := TRACED.match(lines[number])):
+            said = traced[1].strip(" *_`.").lower()
+            # A word off the list, or a second cause, leaves it unknown, and the reviewer's own word goes no further.
+            found[-1][1]["cause"] = said if said in FINDING_CAUSES and found[-1][1].get("cause", said) == said else UNKNOWN
     return found, end
 
 

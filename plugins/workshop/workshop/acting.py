@@ -16,7 +16,7 @@ from .store import Store
 
 def refusal(argv: list[str]) -> str:
     """Why this command isn't run, or nothing. It is refused where a Claude session that started it is a run agent whose step doesn't grant it."""
-    if not argv or argv[0] in ("acting-guard", "session-token") or not (sessions := _sessions()):  # hooks, run at each call, which load no feature file
+    if not argv or argv[0] in ("acting-guard", "session-token", "label-check") or not (sessions := _sessions()):  # hooks, run at each call, which load no feature file
         return ""
     forms = [argv, [word for word in argv if word != "--json"]]  # some commands drop it before they act, and others take it as a word
 

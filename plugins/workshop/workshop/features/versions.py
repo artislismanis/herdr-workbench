@@ -11,7 +11,7 @@ from ..engine_base import closing
 from ..pipeline import MARK, contract_text, prompt_text, prompts_of, shipped, workflow_files
 from ..shadow import claims
 from ..stats import shadow_verdicts
-from . import trial
+from . import odd_cases, trial
 
 NO_VERSION = "No run has a version yet, so there's nothing to compare."
 JUDGED = {"matched": "matched", "false": "false_approvals", "missed": "missed_savings"}  # by the outcome of a shadow verdict
@@ -21,13 +21,13 @@ def digest(pipeline: dict[str, Any], cell: str, settings: dict[str, Any], path: 
     """A short hash of what a run starts with. It reads what files hold and never where they sit, so two machines agree."""
     rules = lambda name: contract_text(name, repo).partition(MARK)[2] if shipped(name) else ""  # noqa: E731
     prompts = {name: prompt_text(name, path, repo, own=True) + rules(name) for name in prompts_of(pipeline)}
-    added = {name: contract_text(name, repo) for name in _added(pipeline, prompts)}
+    added = {name: contract_text(name, repo) for name in _added(pipeline, cell, prompts)}
     shared = [contract_text("contract.md", repo), contract_text("reports.md", repo), *(file.read_text(encoding="utf-8").strip() for file in workflow_files(path, repo))]
     made = json.dumps([pipeline, cell, settings, prompts, added, shared], sort_keys=True)
     return hashlib.sha256(made.encode()).hexdigest()[:12]
 
 
-def _added(pipeline: dict[str, Any], prompts: dict[str, str]) -> set[str]:
+def _added(pipeline: dict[str, Any], cell: str, prompts: dict[str, str]) -> set[str]:
     """The files workshop puts after a prompt, for the steps this pipeline has."""
     agents = [step for step in pipeline["steps"] if step["kind"] == "agent"]
     names = {closing(step) for step in agents} - {""}
@@ -35,6 +35,8 @@ def _added(pipeline: dict[str, Any], prompts: dict[str, str]) -> set[str]:
         names.add("rubric.md")
     if {"tasks", app_evidence.STEP} <= {step["id"] for step in pipeline["steps"]}:
         names.add("visible.md")
+    if any(odd_cases.listed(step, cell) for step in agents):
+        names.add("odd-cases.md")
     if any("{tests}" in text for text in prompts.values()):
         names |= {"finding-test.md", "fix-finding-tests.md"}
     return names

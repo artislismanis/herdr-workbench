@@ -8,6 +8,8 @@ from typing import Any
 FILE = "findings.json"
 SETTLED = ("fixed", "dropped", "disputed", "accepted")
 OUTCOMES = (*SETTLED, "open")
+FINDING_CAUSES = ("plan", "build", "test", "ticket", "narrow format")  # what caused a blocking finding, as its reviewer says: features/odd_cases.md
+UNKNOWN = "unknown"
 NAMED = re.compile(r"(?<![\w/.@+-])(/?[\w.@+-]+(?:/[\w.@+-]+)*):\d+")  # the path of a "path:line"
 
 Ledger = dict[str, dict[str, Any]]
@@ -49,6 +51,12 @@ def _entry(ledger: Ledger, finding: dict[str, str], step: str, round_: int, mode
     return ledger.setdefault(key(step, finding["id"]), {"id": finding["id"], "kind": finding["kind"], "summary": finding["summary"], "files": [], "step": step, "round": round_, "model": model, "outcome": "", "reason": "", "settled": 0, "tree": "", "logged": False})
 
 
+def _caused(entry: dict[str, Any], finding: dict[str, Any]) -> None:
+    """A round that gives no cause keeps an earlier round's."""
+    if finding.get("cause", UNKNOWN) != UNKNOWN:
+        entry["cause"] = finding["cause"]
+
+
 def _settle(entry: dict[str, Any], outcome: str, reason: str, round_: int, tree: str) -> None:
     entry.update(outcome=outcome, reason=reason, settled=round_, tree=tree)
 
@@ -60,9 +68,11 @@ def take(ledger: Ledger, step: str, round_: int, model: str, tree: str, found: l
         if entry["outcome"] and entry["settled"] < round_:  # raised again, so it isn't settled after all
             entry.update(outcome="", reason="", settled=0, tree="")
         entry.update(kind=finding["kind"], summary=finding["summary"])  # a `needs you` becomes `blocking` once answered
+        _caused(entry, finding)
         entry["files"] = sorted({*entry["files"], *named(blocks_of.get(finding["id"], ""))})
     for drop in dropped:  # by the check of new blocking findings, so it was one
         entry = _entry(ledger, drop | {"kind": "blocking"}, step, round_, model)
+        _caused(entry, drop)
         if entry["outcome"] not in SETTLED:
             entry["files"] = sorted({*entry["files"], *drop.get("files", [])})
             _settle(entry, "dropped", drop["reason"], round_, tree)

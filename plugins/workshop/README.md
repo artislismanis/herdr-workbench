@@ -23,6 +23,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Write a qa command](../../docs/how-to/write-a-qa-command.md) | Writing a qa command |
 | [Change a pipeline](../../docs/how-to/change-a-pipeline.md) | Your own pipelines and step files · Changing a pipeline · Changing how a step works |
 | [Deploy](../../docs/how-to/deploy.md) | Deploy |
+| [Run an experiment](../../docs/how-to/run-an-experiment.md) | Write it down first · Test agent output offline · Test in the field · Stop when more stops helping · Record the result |
 | [Run on a schedule](../../docs/how-to/run-on-a-schedule.md) | Running it on a schedule · Maintain |
 | [Connect chat](../../docs/how-to/connect-chat.md) | Chat |
 | [Commands](../../docs/reference/commands.md) | Commands · JSON output |
@@ -32,11 +33,14 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Board](../../docs/reference/board.md) | Board |
 | [The lead agent](../../docs/reference/lead-agent.md) | The lead agent · What it keeps, and what it proposes · Reconcile on merge · Talk to the lead |
 | [The lines that make a finding block](workshop/features/blocking_lines.md) | The three lines and the four faults that always block · What workshop turns into a note |
+| [Odd cases and causes](workshop/features/odd_cases.md) | The list the planner reads · What caused a finding · Compare before and after |
 | [The reviewer panel](workshop/features/panel.md) | `reviewers` and `reviewer_models` |
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
 | [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |
+| [A page the Lead publishes](workshop/features/published.md) | `lead = true` on a publisher · `workshop published` |
 | [Lead cost](workshop/features/lead_cost.md) | Lead cost per merged ticket |
 | [What happened since you last spoke](workshop/features/catch_up.md) | `workshop catch-up` and its JSON |
+| [Effort ladder](workshop/features/ladder.md) | The model and effort a build or CI fix climbs to |
 | [Cost and trust](../../docs/reference/cost-and-trust.md) | Cost · Shadow verdict · Auto-approve eligibility · Scorers |
 | [Run files](../../docs/reference/run-files.md) | Run files · Temp files |
 | [Glossary and ADRs](../../docs/reference/glossary-and-adrs.md) | Glossary and ADRs |

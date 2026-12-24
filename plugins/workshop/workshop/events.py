@@ -128,7 +128,7 @@ EVENTS = {
             "round": Field("the round of the step that raised it", mark=NUMBER, sent_as="step_round"),
             "model": Field("the model of that round, empty if not recorded", mark=NAME),
         },
-        {"reason": Field("what was said as it was settled")},
+        {"reason": Field("what was said as it was settled"), "cause": Field("on a `blocking` finding, what the reviewer traced it to: `plan`, `build`, `test`, `ticket` or `narrow format`, else `unknown`", "2026-12-24", mark=NAME)},
     ),
     "finished": Event(
         "2026-10-31",
@@ -273,7 +273,7 @@ EVENTS = {
         {"step": STEP, "rule": Field("the rule's name", mark=NAME), "reason": Field("the stop's words, or the names of the rerun checks")},
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a rerun of checks", mark=NUMBER)},
     ),
-    "send_back_cause": Event("2026-12-20", "Why work came back: the causes you chose for a self-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back.", {"source": Field("`self-review`, `ai-review` or `copilot`", mark=NAME), "causes": Field("a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`", mark=NAME)}),
+    "send_back_cause": Event("2026-12-20", "Why work came back: the causes you chose for a self-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back.", {"source": Field("`self-review`, `ai-review` or `copilot`", mark=NAME), "causes": Field("a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`. On `ai-review`, from `plan`, `build`, `test`, `ticket`, `narrow format` and `unknown`, or on older lines the first list", mark=NAME)}),
     "sent_back": Event("2026-11-08", "A step's verdict, or your `reject --to` or `retry --to`, sent the work back to an earlier step.", {"step": Field("the step it went back to", mark=ID), "by": Field("the step that sent it, the gate you rejected at, `self-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` for your no", mark=NAME)}),
     "scored": Event(
         "2026-12-14",

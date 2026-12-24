@@ -490,6 +490,15 @@ class Config(unittest.TestCase):
         self.assertIn("once `[lead] act` has merge", doctor({"repos": {"a": {"without_me": table}}})[0].note)
 
 
+LABELLING = (  # test_label_check.py runs these in a shell too
+    "gh issue edit 5 --add-label ai", "gh issue edit 5 --add-label=ai", "gh issue edit 5 --add-label 'size-m,ai'", 'gh issue edit 5 --add-label "bug, AI"', "gh issue edit --add-label ai 5", "gh issue create -t x -l ai", "gh issue create -lai", "gh issue new --label Ai",
+    "gh -R o/r issue edit 5 --add-label ai", "gh issue -R o/r edit 5 --add-label a\\i", "bash -c 'gh issue edit 5 --add-label ai'", "cd /x; gh issue edit 5 --title 'a; b' --add-label ai", "L=ai; gh issue edit 5 --add-label $L", "gh issue edit 5 --add-label `cat x`", "echo ai | xargs gh issue edit 5 --add-label",
+    "gh issue edit 5 \\\n  --add-label ai", "gh label edit queued --name ai", "gh api repos/o/r/issues/5/labels -f 'labels[]=ai'", "/usr/bin/gh issue edit 5 --add-label ai",
+    "$(gh issue create -l ai)", "(gh issue edit 5 --add-label ai)", "gh issue edit 5 --add-label ai>/dev/null", "gh issue edit 5 --add-label ai<x", "gh issue edit 5 --add-label={ai,bug}", "gh issue edit 5 --add-label a?",
+    "F=--add-label; gh issue edit 5 $F ai", 'A=--add; gh issue edit 5 "$A-label=ai"', "V=edit; gh issue $V 5 --add-label ai", 'bash -c "gh issue edit 5 $A"', "gh issue create -t \"$(gh issue edit 5 --add-label ai)\"", "gh -R o/r label -R o/r edit queued --name ai", "gh label $V queued --name ai",
+)
+
+
 class LeadTab(unittest.TestCase):
     def test_no_other_command_merges_or_passes_for_you(self):
         files, brief = opened(lambda tools, home: tools.open_lead(home, tickets="[ai]"))
@@ -505,13 +514,7 @@ class LeadTab(unittest.TestCase):
         self.assertIn("without_me", brief)
 
     def test_no_gh_command_adds_the_delivery_label(self):
-        for command in (
-            "gh issue edit 5 --add-label ai", "gh issue edit 5 --add-label=ai", "gh issue edit 5 --add-label 'size-m,ai'", 'gh issue edit 5 --add-label "bug, AI"', "gh issue edit --add-label ai 5", "gh issue create -t x -l ai", "gh issue create -lai", "gh issue new --label Ai",
-            "gh -R o/r issue edit 5 --add-label ai", "gh issue -R o/r edit 5 --add-label a\\i", "bash -c 'gh issue edit 5 --add-label ai'", "cd /x; gh issue edit 5 --title 'a; b' --add-label ai", "L=ai; gh issue edit 5 --add-label $L", "gh issue edit 5 --add-label `cat x`", "echo ai | xargs gh issue edit 5 --add-label",
-            "gh issue edit 5 \\\n  --add-label ai", "gh label edit queued --name ai", "gh api repos/o/r/issues/5/labels -f 'labels[]=ai'", "/usr/bin/gh issue edit 5 --add-label ai",
-            "$(gh issue create -l ai)", "(gh issue edit 5 --add-label ai)", "gh issue edit 5 --add-label ai>/dev/null", "gh issue edit 5 --add-label ai<x", "gh issue edit 5 --add-label={ai,bug}", "gh issue edit 5 --add-label a?",
-            "F=--add-label; gh issue edit 5 $F ai", 'A=--add; gh issue edit 5 "$A-label=ai"', "V=edit; gh issue $V 5 --add-label ai", 'bash -c "gh issue edit 5 $A"', "gh issue create -t \"$(gh issue edit 5 --add-label ai)\"", "gh -R o/r label -R o/r edit queued --name ai", "gh label $V queued --name ai",
-        ):
+        for command in LABELLING:
             self.assertTrue(adds_label(command, {"ai"}), command)
         for command in ("gh issue edit 5 --add-label risk-low,size-m", "gh issue list --label ai", "gh issue edit 5 --remove-label ai", "gh issue create --label bug --title \"Fix the edit box\"", "gh issue create --title 'label edit' --label bug", "(gh issue edit 5 --add-label bug)>/dev/null 2>&1", 'cd "$W" && gh issue create --label bug --body "$(cat x)" --title "costs $5"', "gh issue create -t 'ai thing' -b 'say ai' --label bug", "gh api repos/o/r/labels", "workshop queue repo/5", "git commit -m 'add label ai'"):
             self.assertFalse(adds_label(command, {"ai"}), command)
