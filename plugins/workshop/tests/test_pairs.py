@@ -46,7 +46,7 @@ class Repo(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.work = self.root / "work"
         git(self.root, "init", "-q", "--bare", "-b", "main", "origin.git")
-        git(self.root, "clone", "-q", "origin.git", "work")
+        git(self.root, "clone", "-q", "-c", "maintenance.autoDetach=false", "origin.git", "work")
         self.write({"api.py": API, "client.ts": CLIENT, ".workshop/pairs.toml": table()})
         self.commit()
         git(self.work, "push", "-q", "origin", "main")
