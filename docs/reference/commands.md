@@ -70,8 +70,6 @@ Without `json=True`, `--json` stays where you typed it, like any other word.
 
 `workshop list`: The tickets each repo has ready.
 
-`workshop catch-up`: [What happened since you last spoke](../../plugins/workshop/workshop/features/catch_up.md) in the Lead chat.
-
 `workshop board`: Draws [the board](board.md). `prefix+shift+b` in herdr opens it in its own workspace.
 
 `workshop finish`: Ends a review from its workspace, on `prefix+shift+u`: see [the board](board.md).
