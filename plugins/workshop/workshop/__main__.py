@@ -666,7 +666,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
                     return 2
                 if argv[1:] == ["--fresh"] and (why := lead_wait.keep_chat(engine, root / "lead")):
                     raise ToolError(f"The Lead tab stays open, as {why}. Where the person asks for a restart anyway, run `workshop lead --fresh --now`.")
-                engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []), cfg.get("lead", {}).get("name", tools.LEAD_TAB), prefix if "tickets" in acts_of(cfg) else "", fresh="--fresh" in argv)
+                engine.tools.open_lead(root / "lead", cfg.get("lead", {}).get("mcp", []), cfg.get("lead", {}).get("allow", []), cfg.get("lead", {}).get("name", tools.LEAD_TAB), prefix if "tickets" in acts_of(cfg) else "", fresh="--fresh" in argv, remote_control=cfg.get("lead", {}).get("remote_control", False))
             case _:
                 return added[command].run(engine, cfg, [*argv, "--json"] if as_json else argv, partial(waited, root)) or 0
         return 0
