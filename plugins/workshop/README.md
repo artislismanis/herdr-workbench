@@ -23,6 +23,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Write a qa command](../../docs/how-to/write-a-qa-command.md) | Writing a qa command |
 | [Change a pipeline](../../docs/how-to/change-a-pipeline.md) | Your own pipelines and step files · Changing a pipeline · Changing how a step works |
 | [Deploy](../../docs/how-to/deploy.md) | Deploy |
+| [Run an experiment](../../docs/how-to/run-an-experiment.md) | Write it down first · Test agent output offline · Test in the field · Stop when more stops helping · Record the result |
 | [Run on a schedule](../../docs/how-to/run-on-a-schedule.md) | Running it on a schedule · Maintain |
 | [Connect chat](../../docs/how-to/connect-chat.md) | Chat |
 | [Commands](../../docs/reference/commands.md) | Commands · JSON output |
