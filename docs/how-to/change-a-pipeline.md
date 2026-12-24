@@ -46,7 +46,7 @@ A `[step.<name>]` table under one of workshop's names changes workshop's step, e
 
 ## Which parts of a ticket a step prepares
 
-Two steps prepare a ticket. `interview-work-item` asks you one question at a time, then writes. `write-work-item` drafts first, and you mark it up. `parts` says what each covers:
+Two steps can cover the requirements, the design or both. `interview-work-item` asks you one question at a time, then writes. `write-work-item` drafts first, and you mark it up. `parts` says what each covers:
 
 ```toml
 steps = ["write-work-item", "queue"]
@@ -55,6 +55,8 @@ steps = ["write-work-item", "queue"]
 parts = ["requirements"]
 ```
 
+The first `p` drafts the requirements and ends. The next `p` runs `queue`.
+
 | `parts` | Section on the ticket | Label | Stage | Asks about the queue |
 |---|---|---|---|---|
 | `["requirements"]` | `Requirements` | `planned` | `Plan` | no |
@@ -62,12 +64,12 @@ parts = ["requirements"]
 | `["requirements", "design"]`, or not set | `Design` | `designed` | `Design` | yes |
 
 - `parts` decides these four settings, so a pipeline can't set `section`, `label`, `stage` or `queues` on these steps.
-- A pipeline can use a name once. To run a step for each part, end its name in the part. `prepare` lists `interview-work-item-requirements` and `interview-work-item-design`.
+- A pipeline can use a name once. To run a step once for each part, add the part to the end of its name. The `prepare` pipeline lists `interview-work-item-requirements` and `interview-work-item-design`.
 - A step with one part writes `requirements.md` or `design.md`, unless you set `output`.
-- A prompt of your own serves each value of `parts`. Start a line with `<!-- only design -->` to keep it for that part. `requirements` and `both` work too. Commas join them.
+- One prompt of your own serves each value of `parts`. Start a line with `<!-- only design -->` to keep it for `["design"]` alone. `only requirements` works the same way. `only both` means the two together, and `<!-- only design, both -->` names two values.
 - Your own pipelines can list the older steps `requirements`, `design`, `grill-plan` and `draft-plan`.
 
-The two steps don't read a prompt you wrote for an older step. Rename `grill-requirements.md`, `grill-design.md` or `grill-plan.md` to `interview-work-item.md`. Rename `draft-plan.md` to `write-work-item.md`.
+The two steps don't read a prompt you wrote for an older step. Rename `draft-plan.md` to `write-work-item.md`. Put your `grill-*.md` prompts in one `interview-work-item.md`. Start each line from `grill-requirements.md` with `<!-- only requirements -->`. Use `<!-- only design -->` for `grill-design.md` and `<!-- only both -->` for `grill-plan.md`.
 
 ## Changing how a step works
 

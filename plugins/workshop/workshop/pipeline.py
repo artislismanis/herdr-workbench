@@ -57,7 +57,7 @@ PARTS = {  # what each part of a work item decides. With both, the last one does
 }
 # By id, the step of steps.toml it is and the parts it covers. An id ending in one part covers that part, so a pipeline can list both.
 PREPARES = {f"{step}{end}": (step, parts) for step in (INTERVIEW, WRITE) for end, parts in (("", list(PARTS)), *((f"-{part}", [part]) for part in PARTS))}
-ONLY = re.compile(r"^<!-- only ([a-z, ]+) --> ?(.*)$")  # starts a line of a prompt that only some parts get
+ONLY = re.compile(r"^<!-- only ((?:requirements|design|both|, ?)+) --> ?(.*)$")  # starts a line of a prompt that only some parts get. A misspelt one stays in the text, where it shows
 LENT = ("security",)  # workshop's steps where a table that sets a prompt is a step of the repo's own
 RUBRICS = ("high-risk",)  # a stricter bar a step's reviewer is also held to
 HIGH_RISK = SHIPPED.parent / "rubric-high.md"  # beside STANDARDS, for the same reason
@@ -222,7 +222,7 @@ def for_parts(text: str, parts: list[str]) -> str:
     """A prompt without the lines meant for other parts. See docs/how-to/change-a-pipeline.md, "Which parts of a ticket a step prepares"."""
     wanted = "both" if len(parts) > 1 else parts[0]
     lines = ((line, ONLY.match(line)) for line in text.split("\n"))
-    kept = [found[2] if found else line for line, found in lines if not found or wanted in found[1].split(", ")]
+    kept = [found[2] if found else line for line, found in lines if not found or wanted in re.split(", ?", found[1])]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(kept))
 
 

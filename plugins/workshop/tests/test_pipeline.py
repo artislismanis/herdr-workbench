@@ -553,6 +553,13 @@ class Prompts(unittest.TestCase):
                 self.assertEqual(("Draw it first." in text, "`QUEUE:`" in text), (drawn, "design" in parts))
                 self.assertNotIn("<!--", text)
 
+    def test_a_mark_can_name_two_and_a_misspelt_one_drops_nothing(self):
+        (self.mine / "interview-work-item.md").write_text("Ask.\n<!-- only design, both --> One.\n<!-- only design,both --> Two.\n<!-- only desing --> Three.\n")
+        for parts, kept in ((["requirements"], False), (["design"], True), (["requirements", "design"], True)):
+            with self.subTest(parts=parts):
+                text = prompt_text("interview-work-item.md", parts=parts)
+                self.assertEqual(("One." in text, "Two." in text, "Three." in text), (kept, kept, True))
+
     def test_a_line_for_some_parts_is_left_alone_in_any_other_prompt(self):
         (self.mine / "fix.md").write_text("Fix it.\n<!-- only design --> A note of yours.\n")
         self.assertIn("<!-- only design --> A note of yours.", prompt_text("fix.md"))

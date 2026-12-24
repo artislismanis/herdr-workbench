@@ -247,7 +247,7 @@ Each gives a talk the `tasks` fixture's repo and a ticket whose done lines are b
 
 ### Numbers
 
-These were measured on `grill-plan`, whose case `interview-work-item` has.
+The figures below come from the `grill-plan` prompt. Its case sits under `interview-work-item`.
 
 2026-12-16, `grill-plan/dated-id`'s `behaviour` rubric as of #560, Claude Code 2.1.348 (CI pins 2.1.332), our judge (Haiku at `low`, 3 votes a text). The commit is `a74ece5` on #560's branch. The fixed texts are the plan that failed in run 49791991328, and the same plan with its done lines swapped for "Add a function that strips the date" and "All tests pass". They were judged by calling `score.vote` on each, with no committed case.
 
