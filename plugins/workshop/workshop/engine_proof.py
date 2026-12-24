@@ -8,7 +8,7 @@ from typing import Any
 
 from . import hidden
 from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
-from .pipeline import REPO_STANDARDS
+from .pipeline import REPO_PAIRS, REPO_STANDARDS
 from .proof import criteria, regression, resolved, table_problems, weakened, weakenings, from_another
 from .review import section, with_needs_you
 from .shell import Offline
@@ -18,6 +18,7 @@ EVIDENCE = "evidence.md"  # what the reviewer judges from: never the builder's o
 DISPUTED = "disputed.md"  # what a re-review weighs of the builder's report, without the rest of it
 DEPARTURES = "departures.md"  # where the builder left the standards or the code around, and why, without its pass and fail
 STANDARDS_CHANGED = f"- This PR changes `{REPO_STANDARDS}`, and was judged by the base branch's copy. Check that change yourself."
+PAIRS_CHANGED = f"- This PR changes `{REPO_PAIRS}`, the map of hand-copied values. Check that change yourself, as dropping a pair makes a failed check pass."
 TAIL = 40  # lines of each run's output in the report
 NOT_REACHED = "- Unverified: the hidden acceptance tests didn't run, as the proof stopped before them."
 GREEN_AT_BASE = "The test passes at the base, and a test that passes there proves nothing."
@@ -421,14 +422,14 @@ class Proof:
         if added := [line for line in self._unverified(run, self.store.events(run)) if line not in said]:
             report.write_text(with_needs_you(text, added), encoding="utf-8")
 
-    def _say_standards_changed(self, run: Run, step: dict[str, Any]) -> None:
-        """Tells you where the change edits the standards file. In code, so no reviewer can miss it. It sends nothing back."""
+    def _say_rules_changed(self, run: Run, step: dict[str, Any]) -> None:
+        """Tells you where the change edits the standards file or the map of pairs. In code, so no reviewer can miss it. It sends nothing back."""
         report = self._report(run, step)
         if step.get("prompt") != "ai-review.md" or not report.exists() or not run.worktree:
             return
         work = Path(run.worktree)
-        if not self.tools.edits(work, self.tools.fork_point(work, run.base), REPO_STANDARDS):
-            return
+        fork = self.tools.fork_point(work, run.base)
         text = report.read_text(encoding="utf-8", errors="replace")
-        if STANDARDS_CHANGED not in section(text, "needs you"):
-            report.write_text(with_needs_you(text, [STANDARDS_CHANGED]), encoding="utf-8")
+        said = section(text, "needs you")
+        if added := [line for path, line in ((REPO_STANDARDS, STANDARDS_CHANGED), (REPO_PAIRS, PAIRS_CHANGED)) if line not in said and self.tools.edits(work, fork, path)]:
+            report.write_text(with_needs_you(text, added), encoding="utf-8")
