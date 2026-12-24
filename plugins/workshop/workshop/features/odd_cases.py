@@ -29,9 +29,15 @@ def settled(plan: str) -> int:
     return sum(number not in code and bool(MARKED.match(line)) for number, line in enumerate(lines))
 
 
+def _sent(engine: Any, run: Run, step: dict[str, Any]) -> bool:
+    """Whether the prompt this round was sent held the list."""
+    sent = engine.store.files(run) / f"prompt-{step['id']}-{engine._round(run, step)}.md"
+    return sent.exists() and "## Odd cases" in sent.read_text(encoding="utf-8").splitlines()
+
+
 def _cases(engine: Any, run: Run, step: dict[str, Any]) -> int | None:
     report = engine._report(run, step)
-    return settled(report.read_text(encoding="utf-8", errors="replace")) if asked(run, step) and report.exists() else None
+    return settled(report.read_text(encoding="utf-8", errors="replace")) if asked(run, step) and _sent(engine, run, step) and report.exists() else None
 
 
 def turn_ended(engine: Any, run: Run, step: dict[str, Any]) -> str:

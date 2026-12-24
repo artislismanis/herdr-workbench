@@ -71,6 +71,12 @@ class Listed(Case):
         self.assertEqual(run.current["id"], "implement")
         self.assertEqual(self.logged(), [9])
 
+    def test_a_plan_passed_by_hand_logs_its_count(self):
+        run = self.park_gone(self.start())
+        (self.kept() / "tasks.md").write_text(plan(3), encoding="utf-8")
+        self.engine.accept(run)
+        self.assertEqual(self.logged(), [3])
+
     def test_eight_go_through_and_so_do_too_few_or_a_blocked_plan(self):
         for cases, verdict, at in ((8, "READY", "implement"), (0, "READY", "implement"), (0, "BLOCKED", "tasks")):
             with self.subTest(cases=cases, verdict=verdict):
@@ -143,6 +149,19 @@ class Logged(Case):
         run = self.finish_agent(run, run.step_agent, "implement")
         self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\n## Addressed\n\n- F1 fixed: app.py:1\n\nVERDICT: PASS\n")
         self.assertEqual([(e["id"], e["outcome"], e["cause"]) for e in self.events("finding")], [("F1", "fixed", "narrow format")])
+
+    def test_a_send_back_takes_causes_from_open_blocking_findings_only(self):
+        run = self.reviewed("Traced to: plan\n\n### F2 note: naming\n\napp.py:2")
+        run = self.finish_agent(run, run.step_agent, "implement")
+        again = report("Traced to: build", "### F3 blocking: it breaks again")
+        self.finish_agent(run, run.step_agent, "ai-review", f"{again}\n## Addressed\n\n- F1 fixed: app.py:1\n\nVERDICT: CHANGES_NEEDED\n")
+        self.assertEqual([e["causes"] for e in self.events("send_back_cause")], [["plan"], ["build"]])
+
+    def test_a_finding_dropped_by_the_check_logs_the_cause_given(self):
+        self.tools.replies = ["F1 | DROP | app.py:1 handles it"]
+        run = self.reviewed("Traced to: build")
+        self.finish_agent(run, run.step_agent, "ai-review", "## Findings\n\nVERDICT: PASS\n")
+        self.assertEqual([(e["id"], e["outcome"], e["cause"]) for e in self.events("finding")], [("F1", "dropped", "build")])
 
     def test_no_cause_is_unknown_and_still_sends_the_work_back(self):
         run = self.reviewed("Traced to: PIZZA-4471")
