@@ -15,7 +15,7 @@ from workshop.remind import notice
 
 PR = "https://example.test/pr/1"
 AGENT = "ws-fd420d-de-1-restack-1"
-TURN = "Your turn on requirements: g on the board goes there."
+TURN = "Your turn on interview-work-item-requirements: g on the board goes there."
 
 
 def age(engine, kind, seconds):

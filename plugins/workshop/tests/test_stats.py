@@ -318,6 +318,19 @@ class PrepareBySize(unittest.TestCase):
             "M, drafted then talked: 1 tickets, $4.00 each, 0 with tasks BLOCKED",
         ])
 
+    def test_old_and_new_step_names_give_one_row_for_each_kind(self):
+        events = []
+        talks = (("requirements", "design"), ("grill-plan",), ("interview-work-item",), ("interview-work-item-requirements", "interview-work-item-design"))
+        drafts = (("draft-plan",), ("write-work-item",), ("write-work-item-requirements", "write-work-item-design"))
+        both = (("draft-plan", "grill-plan"), ("draft-plan", "interview-work-item"), ("write-work-item", "interview-work-item-requirements"), ("write-work-item-design", "interview-work-item-design"))
+        for key, steps in enumerate((*talks, *drafts, *both)):
+            events += [sized(str(key), "M"), *(spent(f"prep-{key}", step, usd=2.0 / len(steps)) for step in steps)]
+        self.assertEqual(self.block(events), [
+            "M: 4 tickets, $2.00 each, 0 with tasks BLOCKED",
+            "M, drafted: 3 tickets, $2.00 each, 0 with tasks BLOCKED",
+            "M, drafted then talked: 4 tickets, $2.00 each, 0 with tasks BLOCKED",
+        ])
+
     def test_staged_tickets_are_shown_apart_from_talked_ones(self):
         events = [sized("1", "L"), spent("prep-1", "requirements", usd=4.0), spent("prep-1", "design", usd=4.0), sized("2", "L"), spent("prep-2", "outline", usd=1.0), spent("prep-2", "explore-2", usd=2.0), spent("prep-2", "join", usd=3.0)]
         self.assertEqual(self.block(events), [

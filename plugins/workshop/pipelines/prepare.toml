@@ -1,3 +1,9 @@
 # One talk per stage: what's needed, how to build it, then whether it's queued and where. Each run
 # does the next stage the ticket hasn't reached, and the design talk asks about the queue too.
-steps = ["requirements", "design", "queue"]
+steps = ["interview-work-item-requirements", "interview-work-item-design", "queue"]
+
+[step.interview-work-item-requirements]
+model = "opus"
+
+[step.interview-work-item-design]
+model = "opus"
