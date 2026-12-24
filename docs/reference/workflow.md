@@ -34,7 +34,7 @@ A PR that clashes with its base gets no CI from GitHub. The `ci` step [fixes the
 
 Workshop also logs what an [automatic approval](cost-and-trust.md#shadow-verdict) would have decided at each gate and handover, which `workshop stats` sets beside what you did. You can switch on [auto-approve](cost-and-trust.md#auto-approve-eligibility) for an eligible source. Its `S-low` draft that passes then skips Self-review. Workshop marks it ready and sends you a notice. After delivery, a [scorer](cost-and-trust.md#scorers) you set up grades a sample of the work to show drift in `stats`, and nothing acts on that either.
 
-Delivery owns a ticket until your self-review lets it go with `prefix+shift+u`. `M` can merge it straight from there. From then the PR is managed on the Review tab, and Delivery keeps one line saying `in review`. A review ends in a merge, and the ticket moves to the Operate tab.
+Delivery owns a ticket until your self-review lets it go with `prefix+shift+u`. `M` can merge it straight from there. From then the PR is managed on the Review tab, and Delivery keeps one line saying `in review`. A review ends in a merge, and the ticket moves to the Operate tab. The [`Shipped` tab](../../plugins/workshop/workshop/features/shipped.md) keeps all delivered work by week.
 
 ## Reviewing a PR
 

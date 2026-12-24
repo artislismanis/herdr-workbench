@@ -240,9 +240,9 @@ class Keys(unittest.TestCase):
 
     def test_shift_tab_goes_back_and_wraps_round(self):
         self.board.press(curses.KEY_BTAB)
-        self.assertEqual(self.board.tab, 5)
+        self.assertEqual(self.board.tab, 6)
         self.board.press(curses.KEY_BTAB)
-        self.assertEqual(self.board.tab, 4)
+        self.assertEqual(self.board.tab, 5)
 
     def test_a_pr_opens_and_g_finds_its_run(self):
         self.store.save(run("1", pane="w1:p1", pr="u"))
