@@ -12,7 +12,7 @@ It compares those lines with the commit where the branch left its base. A fix on
 
 ## How it reads a line with no file
 
-A line with no file belongs to the last file given with a line. But a file named nearer in the same sentence wins. So after `a.py:3`, workshop reads these as lines of `a.py`:
+A line with no file belongs to the last file given with a line. If the same sentence names another file after that, it belongs to that one. So after `a.py:3`, workshop reads these as lines of `a.py`:
 
 - `:7`, or `line 7` in the text
 - A number in a list, as in `a.py:3, 7`
@@ -20,7 +20,7 @@ A line with no file belongs to the last file given with a line. But a file named
 
 Some numbers can be a count or a line of something else. These make the finding `unchecked`:
 
-- The end of a list with a word after it, as in `a.py:7, 2 callers`. In backticks, or after `lines`, each number is a line
+- The end of a list with a word after it, as in `a.py:7, 2 callers`. Each number in backticks or after `lines` is a line
 - `a.py:7 to 9`, with no colon before the `9`
 - `line 4 of` or `line 4 in` anything, even a file
 
