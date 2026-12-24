@@ -21,6 +21,26 @@ Each word is a size and a risk, from `S-low` to `L-high`. No word stands for eve
 - `workshop start` on a ticket that isn't queued. The lead can always start one that is in the queue or ran already.
 - `workshop prepare` on a ticket that needs no talk, as it goes straight to the queue.
 
+### Queueing on your click in the Lead chat
+
+Ask the Lead for any ticket. It opens a question box with the title, the size and the risk. The box also says what the ticket waits on and what it clashes with. Your click on `Queue <repo>/<key>` lets the Lead queue that ticket, whatever the list holds. Your typed words alone never do.
+
+- A click counts once, for 24 hours. It ends early if the title, size or risk changes.
+- It queues only the tickets the box names. A split ticket needs its own question or a place on the list.
+- It doesn't count for a merge or for changed hooks.
+- `Not now` queues nothing and takes back an unused click.
+- `workshop events` lists each such ticket as `queued_by_go`, with the question and your choice. They stay on this machine.
+
+### Settling a gate on your click
+
+In the Lead tab, `approve`, `reject`, `answer` and `decide` settle a gate only after your click. A CI or conflict fix that waits to push is a gate too. The command must send the option you picked, or the words you typed in the box. The box offers no merge. The board, your terminal and other sessions work without a click.
+
+### What proves the click
+
+One hook runs before the box opens. It checks the text against what workshop reads and notes the id of the call. It refuses a call that already holds `answers`. A second hook runs after your click and saves it only for a noted id.
+
+Both files sit in `agent-settings/goes/` in the state folder, where the Lead is refused writes. A box saves nothing while `askUserQuestionTimeout` is set, as Claude Code can then end the box by itself.
+
 ### Queueing from a talk or the board
 
 The `queue` list also limits the `QUEUE:` line of a talk, whoever moves the run on. The agent writes that line, and nothing proves you said yes. A ticket the list leaves out stays `designed`, and a notice says why. Press `Q` on its card on the Backlog tab to queue it. A folder of Markdown tickets has no `designed` stage, so `Q` does nothing there. Run `workshop queue <repo>/<key>` instead. The list doesn't limit `QUEUE: hold`, `QUEUE: out` or moving a queued ticket.
@@ -101,7 +121,7 @@ A merge or a start is yours where you press a key on the board. It is yours too 
 
 The same rule says whose `workshop retry` accepts [changed hooks](../../../../docs/reference/safety.md#safety). A retry that counts as from the lead accepts none, even after your yes. That takes in `! workshop retry` in a Claude session.
 
-Your own merge needs no table, unless workshop fixes a conflict in it first. A separate setting, `merge = "admin"` under `[repos.my-app]`, lets your own merges skip a missing review. It isn't part of the `without_me` table. The Lead tab can't go past the table, even on your word. Press `M` on the board for a merge. For a ticket, press `Q` once it is `designed`, or `p` before. You can also run the command in your own terminal.
+Your own merge needs no table, unless workshop fixes a conflict in it first. A separate setting, `merge = "admin"` under `[repos.my-app]`, lets your own merges skip a missing review. It isn't part of the `without_me` table. The Lead tab can't merge past the table, even on your word. Press `M` on the board, or run the command in your own terminal. For a ticket, [your click in the chat](#queueing-on-your-click-in-the-lead-chat) is enough.
 
 ### Limits of the guard
 
@@ -112,6 +132,8 @@ The settings of the Lead tab refuse the merge commands of `gh`. They refuse the 
 - It can write in the folder of a run, and so fake the report of a talk. A faked `QUEUE:` line queues only what the list holds.
 - A connector in `[lead] mcp` that writes to Jira can add the label there.
 - An agent you start outside workshop has none of these rules.
+- A script of the Lead can fake a click, as it runs as you. It can write the saved click or hide its session.
+- An agent you start outside workshop and a workstream lead can press keys in the pane of the Lead. The Lead itself is refused `herdr` commands that type into its own pane.
 
 The check on the words `gh` gets stops mistakes, not someone who goes round it. These get past it:
 
