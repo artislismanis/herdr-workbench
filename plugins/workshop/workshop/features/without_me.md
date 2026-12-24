@@ -123,6 +123,8 @@ The check on the words `gh` gets stops mistakes, not someone who goes round it. 
 
 The check on the text doesn't see a `!` command you type in the tab. The check on the words can refuse one.
 
+It also refuses some harmless commands, [as it ignores word order](#the-check-on-the-words-ignores-word-order). A title that is the label alone is one.
+
 ### A conflict fix cancels your `M` unless the table allows the merge
 
 This applies where `[lead] act` has `merge`. You press `M`, then workshop fixes a conflict in the PR. You haven't seen that code, so your `M` doesn't cover it. Workshop merges it only where `merge` in the table lists its size and risk. Otherwise it tells you, and you press `M` again on the new commit. That second press needs no table. With `fix` in `act` too, `M` on a conflict starts the fix where the table allows the merge.
