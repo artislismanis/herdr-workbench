@@ -5,6 +5,7 @@ import io
 import json
 import os
 import random
+import re
 import sys
 import tempfile
 import unittest
@@ -295,6 +296,33 @@ class Gates(Box):
             self.assertEqual((sent, "The person picked `Accept it`" in err), ([], True), err)
             self.assertEqual(self.settle(*way)[0], [("approve", "")], way)
             self.assertEqual(self.settle(*way)[0], [], way)
+
+    def test_each_refusal_at_a_gate_says_to_open_the_box(self):
+        """With no click, then with a click on something else than what is sent."""
+        ci, fix = {"steps": [{"id": "ci", "kind": "ci"}]}, {"step": 0, "pr": test_asks.PR, "fixing": True, "reason": "Push the fix?"}
+        stops = {
+            "a plan": ("1", 1, {}, {"step": 1, "reason": "Accept the plan?"}),
+            "two questions": ("1", 2, {}, {"step": 1, "reason": f"plan asks: {TWO}{TWO.replace('table?', 'name?')}"}),
+            "a CI fix": ("ci-9", 1, ci, fix),
+            "a conflict fix": ("conflict-9", 1, ci, fix | {"resolving": True}),
+        }
+        for what, (key, questions, pipeline, fields) in stops.items():
+            with mock.patch.dict(test_asks.PIPELINE, pipeline), mock.patch.object(question_guard.rules, "pr_tickets", return_value=("", {"7": ["risk-high"]}, "")), mock.patch("workshop.engine.Engine.outlet", return_value=self.source):
+                self.stop(key, status="waiting", **fields)
+                number = str(next(one["number"] for one in self.listed() if one["ref"] == f"r/{key}"))
+                ways = (("approve", key), ("reject", key, "no"), ("answer", key, "Accept it"), ("answer", key, "Push it"), *(("decide", number, said) for said in ("yes", "1", "2", "no", "approve the plan")))
+                for clicked in (False, True):
+                    if clicked:
+                        why = self.ask((f"r/{key}", [("Go", "")]))
+                        options = [(label, "") for label in dict.fromkeys(re.findall("^- `(.+?)`", why, re.M))]
+                        boxes = [(f"{n}. r/{key}\n{why}", options) for n in range(questions)]
+                        self.assertEqual(self.ask(*boxes), "")
+                        self.assertIn("is saved", self.answer({text: "change the name" for text, _ in boxes}))
+                    for way in ways:
+                        with self.subTest(what=what, clicked=clicked, way=way):
+                            sent, err = self.settle(*way)
+                            self.assertEqual((sent, f"pen a question box that names r/{key}" in err), ([], True), err)
+            self.store.path("r", key).unlink()
 
     def test_typed_words_go_through_as_typed(self):
         self.gate()

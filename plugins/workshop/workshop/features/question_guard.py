@@ -365,18 +365,27 @@ def using(engine: Engine, clicks: list[dict[str, Any]]) -> Iterator[None]:
         used.unlink(missing_ok=True)
 
 
+def to_the_box(ref: str) -> str:
+    """The way on from each refusal of a gate in the Lead tab."""
+    return f"Open a question box that names {ref} first in its text. Workshop then gives the lines and options it needs."
+
+
+def needs_click(engine: Engine, run: Run) -> bool:
+    return not engine.person and at_gate(run) and acting.in_lead_tab(engine.store.root)
+
+
 def settle(engine: Engine, cfg: dict[str, Any], run: Run, command: str, words: str, act: Callable[[Run], Run]) -> Run:
     """Settles a gate. From the Lead tab it takes a click on this very command and these words."""
-    if engine.person or not at_gate(run) or not acting.in_lead_tab(engine.store.root):
+    if not needs_click(engine, run):
         return act(run)
     ref = asks.name(run)
-    box = f"Open a question box that names {ref} first in its text. Workshop then gives the lines and options it needs."
+    box = to_the_box(ref)
     if not (click := saved(engine, "gate", ref)):
         raise ToolError(f"{ref} waits at a gate, and only a click of the person settles it. {box}")
     if not gate_facts(engine, cfg, run).items() <= click.items():
         raise ToolError(f"{ref} has changed since the person clicked, so that click doesn't count. {box}")
     if (command, hide(words.strip())) != (click["command"], click["words"]):
-        raise ToolError(f"The person picked `{click['said']}` for {ref}, and this command sends something else. Run `{line_of(click)}`.")
+        raise ToolError(f"The person picked `{click['said']}` for {ref}, and this command sends something else. Run `{line_of(click)}`. For any other answer they click again. {box}")
     with using(engine, [click]):
         return act(run)
 
