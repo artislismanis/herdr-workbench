@@ -129,7 +129,9 @@ The retry rules, [the lead agent](lead-agent.md) and the cards read the code fir
 - The lead agent leaves you `rounds` and `gate` stops, and `denied` questions. The one exception is in [The review cap](lead-agent.md#the-review-cap).
 - It also leaves you any stop that holds a phrase in `PERSON`, whatever its code.
 - The card of a review at a real round cap offers the rethink.
-- For a held run, the card goes by `code_before_hold`. With no code there, or with `unknown`, it goes by the text.
+- For a held run, the card goes by `code_before_hold`.
+
+`on-hold` and `unknown` say nothing of the stop itself. Where a run has no other code, its card goes by the text. The lead agent then reads a denied question and a round cap from the text too.
 
 A stop with the code `unknown` waits for you. The lead agent takes no look at it, and no retry rule clears it. An answer you give in the pane of its agent still sets it going. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.
 

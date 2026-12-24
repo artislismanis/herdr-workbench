@@ -4,16 +4,18 @@ import isolation  # noqa: F401
 import random
 import re
 import unittest
+from unittest import mock
 
 import test_engine_reviews
 import test_lead
 import test_note
-from fakes import Case
+from fakes import Case, stacked_on_a_conflict
 from test_stop_figures import WAITS, filled, parked
-from workshop import lead, learn, rules
+from workshop import lead, learn, rules, tick
 from workshop.engine_base import _at_cap, _sorts_findings
 from workshop.features import hold
 from workshop.reason_codes import BY_CODE, CODES, ON_HOLD, RETRIES, UNKNOWN
+from workshop.shell import ToolError
 from workshop.store import Run
 
 RETHINK, AGAIN = ("Rethink the approach", "rethink", ""), ("Run it again", "retry", "")
@@ -108,6 +110,7 @@ class Reviewed(unittest.TestCase):
         for code, kept in ((UNKNOWN, ""), (ON_HOLD, ""), (ON_HOLD, UNKNOWN)):
             with self.subTest(code=code, kept=kept):
                 self.assertEqual([self.first(self.at(step, text, code, kept=kept)) for step, text in (("security", cap), ("ci", moved), ("ai-review", call), ("ai-review", cap))], [RETHINK[0], "Go on from the PR's head", "Go with its recommendation", AGAIN[0]])
+                self.assertEqual([lead.at_cap(self.at("ai-review", text, code, kept=kept)) for text in (cap.replace("security", "ai-review"), cap, call)], [True, False, False])
                 self.assertIsNone(rules.match("Agent a has gone, so x.", code))
         self.assertEqual([self.first(self.at(step, text, "broken")) for step, text in (("security", cap), ("ci", moved), ("ai-review", call))], [AGAIN[0]] * 3)
 
@@ -157,16 +160,23 @@ class OneRetry(Case):
 
 
 class Noted(test_note.Noted):
-    def test_a_note_at_the_cap_leaves_the_rethink_to_the_text(self):
-        run = self.to_implement()
-        review = {"id": "security", "kind": "agent", "prompt": "security.md", "verdict": ["PASS", "CHANGES_NEEDED"]}
-        run.pipeline["steps"][run.step] = review
-        self.assertTrue(_sorts_findings(review))
-        self.engine._park(run, "security still says CHANGES_NEEDED after 2 rounds. See r.", "rounds")
-        run.reason, run.hold_reason, run.reason_code = f"{run.reason} The note at security was cut short.", "A note.", ON_HOLD
-        self.engine.save(run)
-        run = self.load()
-        self.assertEqual((run.reason_code, run.code_before_hold, self.engine.choices(run)[0]), (ON_HOLD, "", [RETHINK, AGAIN]))
+    def test_a_note_at_the_cap_leaves_the_rethink_and_a_high_risk_run_to_the_text(self):
+        for risk, ends in (("high", ("parked", "ai-review")), ("low", ("running", "restack"))):
+            with self.subTest(risk):
+                self.setUp()
+                self.build(self.to_implement(["tasks", "acceptance-tests", "implement", "ai-review"]))
+                run = self.load()
+                self.engine._park(run, "ai-review still says CHANGES_NEEDED after 2 rounds. See r.", "rounds")
+                self.engine.save(run)
+                with mock.patch("workshop.ticket_copy.live", side_effect=ToolError("no ticket")), self.assertRaises(ToolError):
+                    self.leave("--done-line", "1", test_note.NEW)
+                hold.hold(self.engine, ["hold", "off", "repo/DE-1"])
+                run = self.load()
+                self.assertEqual((self.at(), run.reason_code, run.code_before_hold, self.engine.choices(run)[0]), (("parked", "ai-review"), ON_HOLD, "", [RETHINK, AGAIN]))
+                self.engine.risk_for = mock.Mock(return_value=risk)
+                stacked_on_a_conflict(self, run)
+                tick.restack_all(self.engine)
+                self.assertEqual(self.at(), ends)
 
 
 if __name__ == "__main__":

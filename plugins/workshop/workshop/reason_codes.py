@@ -137,6 +137,18 @@ def stopped_as(run: Any, code: str) -> bool:
     return own_code(run) in (code, "")
 
 
+def refused(run: Any) -> bool:
+    """Whether a wait is on a denied command."""
+    code = own_code(run)
+    return code == "denied" if code else REFUSED in run.reason
+
+
+def at_round_cap(run: Any) -> bool:
+    """Whether the run's step stopped at its round cap."""
+    code = own_code(run)
+    return is_cap(run.reason, code) if code else bool(CAPPED.match(run.reason)) and run.reason.startswith(run.current["id"])
+
+
 def moved(run: Any) -> bool:
     return stopped_as(run, "changed") and MOVED in run.reason
 

@@ -12,7 +12,7 @@ from .engine import STOPS, Engine
 from .learn import add_decision
 from .pipeline import workflow_files, workflow_source
 from .engine_base import RETRY_AFTER
-from .reason_codes import PERSON, UNKNOWN, is_cap, own_code
+from .reason_codes import PERSON, UNKNOWN, at_round_cap, own_code, refused
 from .review import finding_blocks, findings
 from .shell import ToolError
 from .store import Run, write_json
@@ -123,7 +123,7 @@ Reply with only a JSON object, with an empty list where nothing qualifies:
 def question(run: Run) -> str:
     """Only an agent's own question. A gate, a stopped step, a spent budget or a merge offer is the person's."""
     step = run.current
-    if run.status != "waiting" or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or run.edit_digest or own_code(run) == "denied":
+    if run.status != "waiting" or run.offered or run.over_budget or step is None or step["kind"] != "agent" or step.get("interactive") or run.edit_digest or refused(run):
         return ""  # a refused command needs the person's hands, and a look can only say so
     if step["id"] == "tasks" and run.plan_clash.get("asked"):
         return ""  # the Lead has weighed it: features/plan_clash.md
@@ -145,7 +145,7 @@ def capped(engine: Engine, run: Run) -> str:
 
 def at_cap(run: Run) -> bool:
     step = run.current
-    return run.status == "parked" and step is not None and step["id"] == "ai-review" and is_cap(run.reason, run.reason_code)
+    return run.status == "parked" and step is not None and step["id"] == "ai-review" and at_round_cap(run)
 
 
 def yours(engine: Engine, run: Run) -> bool:

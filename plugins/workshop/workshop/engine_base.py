@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import WEAKENING, criteria
-from .reason_codes import CAPPED, CHANGED, MOVED, REFUSED, REVIEW_CALL, RULED, UNKNOWN, UNMERGED, WAITING, checked, is_cap, own_code  # noqa: F401  # imported from here elsewhere
+from .reason_codes import CHANGED, MOVED, REFUSED, REVIEW_CALL, RULED, UNKNOWN, UNMERGED, WAITING, at_round_cap, checked  # noqa: F401  # imported from here elsewhere
 from .review import section
 from .shell import ToolError
 from .store import LABELS, Run, Store, read_state
@@ -334,10 +334,7 @@ def _sorts_findings(step: dict[str, Any]) -> bool:
 
 def _at_cap(run: Any) -> bool:
     """Whether a review that sorts its findings stopped for want of rounds."""
-    step, code = run.current or {}, own_code(run)
-    if run.status != "parked" or not _sorts_findings(step):
-        return False
-    return is_cap(run.reason, code) if code else bool(CAPPED.match(run.reason)) and run.reason.startswith(step["id"])
+    return run.status == "parked" and _sorts_findings(run.current or {}) and at_round_cap(run)
 
 
 def _review_files(step: dict[str, Any]) -> tuple[str, str]:
