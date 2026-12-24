@@ -141,8 +141,9 @@ class Caught(unittest.TestCase):
         self.log("intervened", "3", when=at(3), what="retry", step="plan")
         self.log("retried", "3", when=at(3), note="try again")
         self.log("lead_retried", "4", when=at(4), step="plan", why="It never ran.")
+        self.log("rule_retried", "5", when=at(5), step="plan", rule="agent gone", reason="Agent r-5 has gone.", until=0.0)
         found = self.caught()
-        self.assertEqual([(one["ref"], one["by"], one["why"]) for one in found["retried"]], [("r/1", "lead agent", "The agent died."), ("r/2", "rule", "The usage limit has reset, so the step runs again."), ("r/3", "person or lead", "try again"), ("r/4", "lead agent", "It never ran.")])
+        self.assertEqual([(one["ref"], one["by"], one["why"]) for one in found["retried"]], [("r/1", "lead agent", "The agent died."), ("r/2", "rule", "The usage limit has reset, so the step runs again."), ("r/3", "person or lead", "try again"), ("r/4", "lead agent", "It never ran."), ("r/5", "rule", "Agent r-5 has gone.")])
         self.assertEqual(found["answered"], [])
 
     def test_each_answer_comes_once_with_how_it_was_given(self):
@@ -189,7 +190,8 @@ class Caught(unittest.TestCase):
         self.save("4")
         self.store.write("settled.json", {"r/4": 4e9})
         self.save("5", status="done", pr=PR, reason="")  # a draft to self-review
-        self.save("6", status="running", your_turn=True, reason="", stopped_at=datetime(2026, 11, 3, tzinfo=UTC).timestamp())
+        self.save("6", status="running", your_turn=True, reason="", turn_at=datetime(2026, 11, 3, tzinfo=UTC).timestamp(), stopped_at=datetime(2026, 11, 1, tzinfo=UTC).timestamp())  # an earlier stop
+        self.log("lead_left", "6", when=at(0, "01"), suggest="Drop it.")  # about that stop
         self.assertEqual(
             self.caught()["stuck"],
             [{"ref": "r/2", "at": "2026-11-01T08:00:00Z", "why": "Waits for r/1.", "suggest": ""}, {"ref": "r/1", "at": at(0, "01"), "why": "The plan step failed.", "suggest": "Drop it."}, {"ref": "r/6", "at": "2026-11-03T00:00:00Z", "why": "waits for you to talk at plan", "suggest": ""}],
@@ -219,6 +221,7 @@ class Caught(unittest.TestCase):
                 lead[:1],
                 [("lead_acted", {"act": "resume"}), ("retried", {"note": "reset"}), ("answered", {})],
                 [("intervened", {"what": "retry"}), ("retried", {"note": "again"}), ("answered", {})],
+                [("rule_retried", {"step": "plan", "rule": "agent gone", "reason": "gone"})],
             ],
             "answered": [
                 [("intervened", {"what": "retry"}), ("retried", {"note": "again"}), ("answered", {}), ("decided", {"ask": "?", "choice": "again", "via": "chat"})],

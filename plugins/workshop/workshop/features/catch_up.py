@@ -107,6 +107,8 @@ def retries_and_answers(events: list[dict[str, Any]]) -> tuple[list[dict[str, st
             answer(event, "ticket comment")
         elif kind == "lead_answered":
             answer(event, BY_LEAD, choice=str(event.get("rule") or ""))
+        elif kind == "rule_retried":  # its own entry, so it leaves an open act as it is
+            retried.append({"ref": ref, "at": event["at"], "by": BY_RULE, "why": str(event.get("reason") or "")})
         elif kind == "lead_retried":
             retry(event, BY_LEAD, str(event.get("why") or ""), awaited=True)
         elif kind == "lead_acted" and event.get("act") == "resume":
@@ -159,8 +161,9 @@ def stuck(engine: Engine, cfg: dict[str, Any], events: list[dict[str, Any]], run
             found.append({"ref": ref, "at": utc(run.held_since), "why": run.reason, "suggest": ""})
         elif heading(run) == "Needs you" and run.status != "done":  # a draft to self-review is delivered, not stuck
             why = run.reason or (f"waits for you to talk at {run.current['id'] if run.current else 'its step'}" if run.your_turn else "")
-            at = stops.get(ref) if run.status in ("parked", "waiting") else ""
-            found.append({"ref": ref, "at": at or utc(run.stopped_at), "why": why, "suggest": suggested.get(ref, "")})
+            stopped = run.status in ("parked", "waiting")  # a talk is no stop, so it has its own start and no suggestion
+            at = stops.get(ref) if stopped else ""
+            found.append({"ref": ref, "at": at or utc(run.turn_at if run.your_turn else run.stopped_at), "why": why, "suggest": suggested.get(ref, "") if stopped else ""})
     return sorted(found, key=lambda one: one["at"])
 
 

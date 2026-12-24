@@ -17,7 +17,7 @@ With no typed message to count from, it covers the last 24 hours. It says so.
 | Part | What is in it |
 |---|---|
 | Merged | Each merged PR |
-| Retried | Each retry, why, and who: `rule`, `lead agent` or `person or lead` |
+| Retried | Each retry, why, and who: `rule`, `lead agent` or `person or lead`. A retry rule that reruns red checks counts too |
 | Answered | Each answer, yours or from the lead agent, and how it came. Follow-up drafts make one line of counts |
 | Still stuck | Each run stopped for you or held on shared files, however old. It gives why and since when |
 
