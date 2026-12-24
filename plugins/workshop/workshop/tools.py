@@ -116,6 +116,32 @@ GH_GROUPED = tuple(
 )
 # Outside DENY, as an earlier agent's file is recognised by holding all of that. The Lead tab alone is spared them.
 ISSUE_WRITES = tuple(f"Bash(gh issue {verb} *)" for verb in ("create", "new", "edit"))
+GH_WRAPS = ("/*/", "env *", *(f"{shell} *" for shell in SHELLS))
+GH_WHOLE = tuple(f"Bash({wrap}gh *)" for wrap in GH_WRAPS)  # all of `gh` behind each, for a session with no `gh` write
+
+
+def gh_wrapped(rules: Iterable[str]) -> list[str]:
+    """Each deny rule on a plain `gh` command, behind each of GH_WRAPS. Outside DENY, as an earlier agent's file is recognised by holding all of that."""
+    plain = [rule[len("Bash("):-1] for rule in rules if rule.startswith("Bash(gh")]
+    # A shell's quote closes where the plain rule wants a space. With a * further in, a loose end would take in `--json mergeable`.
+    ends = [text[:-2] + "*" if text.endswith(" *") and text.count("*") == 1 else text for text in plain]
+    return [f"Bash({wrap}{text})" for text in ends for wrap in GH_WRAPS]
+
+
+def unlifted(rules: Iterable[str], phrases: Iterable[str]) -> list[str]:
+    """The rules that hold none of the phrases, less the wrapped forms of each `gh` rule that holds one."""
+    rules, phrases = list(rules), list(phrases)
+    lifted = [rule for rule in rules if any(phrase in rule for phrase in phrases)]
+    gone = {*lifted, *gh_wrapped(lifted)}
+    return [rule for rule in rules if rule not in gone]
+
+
+def uncovered(rules: list[str]) -> list[str]:
+    """The rules, less each on `gh` that one of GH_WHOLE in the list takes in, as auto mode refuses a long list: features/second_check.md."""
+    covered = tuple(rule.removesuffix("*)") for rule in GH_WHOLE if rule in rules)
+    return [rule for rule in rules if rule in GH_WHOLE or not rule.startswith(covered)]
+
+
 # Outside DENY too. A kill by name or pattern, or of process id 0 or a negative id, ends other runs on the machine. A kill of one positive id stays open. The Lead tab is spared them.
 # pkill and killall start the command, as the prepare rules do, so a grep or a commit message that names them still runs.
 KILLS = (
@@ -158,9 +184,9 @@ TICKET_PHRASES = ("gh issue close", "gh issue comment", "gh pr comment", "gh pr 
 TICKET_KEEPS = ("Bash(gh pr close*-d*)", "Bash(gh pr close*--delete-branch*)", "Bash(gh * comment *--delete-last*)", "Bash(gh * comment *--edit-last*)")  # flags that delete or rewrite, kept refused when `tickets` lifts the four
 # A merge by the Lead tab goes through `workshop merge`, which holds it to `without_me`. The last two words are how that command knows a person. features/without_me.md
 LEAD_MERGES = (
-    *(f"Bash({wrap}gh {form}{end})" for wrap in WORKSHOP_WRAPS for form in (f"{before}{noun}{between} merge" for noun in ("pr", "stack") for before in ("", "-* ") for between in ("", " -*")) for end in ("", " *")),
+    *(f"Bash({wrap}gh {form}{end})" for wrap in WORKSHOP_WRAPS for form in (f"{before}{noun}{between} merge" for noun in ("pr", "stack") for before in ("", "-* ") for between in ("", " -*")) for end in ("", " *", *(() if not wrap.startswith(("env ", *SHELLS)) else ("'*", '"*') if "*" in form else ("*",)))),
     *(f"Bash({wrap}gh api {form}*)" for wrap in WORKSHOP_WRAPS[1:] for form in ("*/merge", "graphql")),
-    "Bash(gh -* api *)", "Bash(*WORKSHOP_VIA*)", "Bash(*CLAUDECODE*)",
+    "Bash(gh -* api *)", *gh_wrapped(["Bash(gh -* api *)"]), "Bash(*WORKSHOP_VIA*)", "Bash(*CLAUDECODE*)",
 )
 HANDOVERS = "~/.local/state/lead-handover"  # beside the state folder, as each lead is refused edits inside it
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees", HANDOVERS)  # with its state folder, the places lead-chat.md names
@@ -815,12 +841,12 @@ SUITE_GH = "*workshop suite *gh *"
 
 
 def no_write_rules() -> list[str]:
-    """Every push, every `gh` write and all of `gh` behind a shell, env or `workshop suite`, on top of what each agent is refused: what a second check and a workstream lead get."""
+    """Every push, every `gh` write and all of `gh` behind a full path, a shell, env or `workshop suite`, on top of what each agent is refused: what a second check and a workstream lead get."""
     return [
         *(f"Bash(gh {noun} {verb}*)" for noun, verbs in GH_READ_ONLY.items() for verb in verbs),
         *_gh_rules(),
         "Bash(gh -* api *)",  # the `gh api` rules in DENY need `api` straight after `gh`
-        *(f"Bash({wrap} *gh *)" for wrap in ("env", *SHELLS)),  # whole, as auto mode refuses a long list: features/second_check.md
+        *GH_WHOLE,
         f"Bash({SUITE_GH})",
         *(f"Bash({start}push*)" for start in ("git ", "git -* ", GIT_PATH, *GIT_SHELLS, "env *git *")),
     ]
@@ -857,7 +883,9 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     pushes = _base_pushes((base, *(BASES if bases else ())))
-    deny = behind_suite(rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing, run_folder, lead)] if not any(phrase in rule for phrase in AGENT_ALLOW)) + token_file_rules() + ([] if servers else ["mcp__*"])
+    gh = [*DENY, *GH_GROUPED, *(ISSUE_WRITES if issues else ())]
+    rules = [*gh, *gh_wrapped(gh), *(KILLS if kills else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing, run_folder, lead)]
+    deny = behind_suite(uncovered(unlifted(rules, AGENT_ALLOW))) + token_file_rules() + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "hooks": hide_hooks(), "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
 
 
@@ -961,7 +989,7 @@ def with_launch(settings: dict[str, Any], launch: Launch | None) -> dict[str, An
     if launch is None:
         return settings
     extra = launch.settings
-    deny = [*settings.get("permissions", {}).get("deny", []), *extra.get("permissions", {}).get("deny", [])]
+    deny = uncovered([*settings.get("permissions", {}).get("deny", []), *extra.get("permissions", {}).get("deny", [])])
     return settings | {k: v for k, v in extra.items() if k not in ("env", "permissions")} | {"permissions": settings.get("permissions", {}) | {"deny": deny}, "env": settings.get("env", {}) | extra["env"]}
 
 
@@ -1421,7 +1449,7 @@ class Tools:
         settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing, lead=resume), token_env(self.lead_token), "lead")
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
-        settings["permissions"]["deny"] = behind_suite([*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())])
+        settings["permissions"]["deny"] = behind_suite([*unlifted((*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())), allow or []), *keep, *gh_wrapped(keep), *(APPLY_RULES if resume else ())])
         for event, groups in (LEAD_HOOK if resume else {}).items():
             settings["hooks"][event] = [*settings["hooks"].get(event, []), *groups]
         handover().parent.mkdir(parents=True, exist_ok=True)  # Claude Code gives no access to a folder that isn't there

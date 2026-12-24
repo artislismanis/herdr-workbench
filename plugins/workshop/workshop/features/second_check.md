@@ -18,7 +18,7 @@ It works in a checkout of its own, which goes when it ends. Where `read_only_tok
 A checker gets [the deny list of every agent](../../../../docs/reference/safety.md). Workshop also refuses a checker these:
 
 - Each `gh` write. Plain reads still run, such as `gh pr view`, `gh pr diff` and `gh api` on a path.
-- All of `gh` behind `env`, `sh -c`, `bash -c`, `bash -lc`, `zsh -c` or `workshop suite`, reads too.
+- All of `gh` behind `env`, `sh -c`, `bash -c`, `bash -lc`, `zsh -c`, `workshop suite` or a full path, reads too.
 - Every `git push`, with one of those in front, a full path or neither.
 - Writes to the folder of another check or independent review, as [Who can write the report](#who-can-write-the-report) says.
 
