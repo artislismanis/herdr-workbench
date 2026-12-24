@@ -257,6 +257,8 @@ def main(argv: list[str]) -> int:
         shutil.copy2(path, copy)
     for path, text in writes.items():
         tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.touch()
+        shutil.copymode(path, tmp)
         tmp.write_text(text, encoding="utf-8")
         os.replace(tmp, path)
     print(f"Rewrote {len(writes)} files. The old ones are in {backups}.")

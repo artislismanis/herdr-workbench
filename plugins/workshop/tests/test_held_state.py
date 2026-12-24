@@ -120,6 +120,14 @@ class Script(unittest.TestCase):
                 self.assertIn("detail", e)
         self.assertIn("holds the run", (self.root / "runs/shop--K-1/where.md").read_text(encoding="utf-8"))
 
+    def test_apply_keeps_the_mode_of_each_file(self):
+        for path in self.files():
+            path.chmod(0o600)
+        (self.root / "events.jsonl").chmod(0o640)
+        before = {path: path.stat().st_mode for path in self.files()}
+        self.run_script("--apply")
+        self.assertEqual(before, {path: path.stat().st_mode for path in before})
+
     def test_each_run_takes_the_state_its_old_fields_meant(self):
         self.run_script("--apply")
         runs = {run.key: run for run in Store(self.root).all()}
