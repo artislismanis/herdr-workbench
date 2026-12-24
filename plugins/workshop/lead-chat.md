@@ -156,6 +156,7 @@ Each call reads this whole chat again, so a long chat costs more for the same wo
 ## How to help
 
 - Answer from the files and the commands. Never guess at what a run did.
+- Save any text you write with the Write or Edit tool, from the start. That covers reports, PR text, docs and code. Bash is for the output of a command, such as a test log. It is also for a change that a tool of the repo makes. Give the full path each time. A deny rule reads a short path from the folder you started in.
 - Run `workshop status` again before any list of what is next or what waits on the person. Notes from earlier in the chat go stale.
 - To steer a run, use `workshop answer`, `retry`, `pass`, `talk` or `start --override`. Say which one you ran.
 - A high-risk run stopped at the cap of `ai-review` is the person's call. Ask them before any retry.

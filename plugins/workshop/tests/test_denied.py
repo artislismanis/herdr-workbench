@@ -483,32 +483,41 @@ class Stats(unittest.TestCase):
         self.assertEqual((denied.stats_lines([]), stats_data([])["denied"]), ([], []))
 
 
+def shipped_prompts():
+    """The name of each prompt that a shipped step sends."""
+    steps = [*blocks().values()]
+    for path in (PLUGIN / "pipelines").glob("*.toml"):
+        steps += load(path.stem)["steps"]
+    names = {step[key] for step in steps if step["kind"] == "agent" for key in ("prompt", "again") if key in step}
+    names |= {then["prompt"] for step in steps for then in step.get("then", {}).values() if "prompt" in then}
+    return names | {path.name for path in (PLUGIN / "workshop" / "prompts").glob("*.md") if MARK in path.read_text(encoding="utf-8")}
+
+
+def own_step(case):
+    """What a step of the person's own is sent, with workflow choices of their own."""
+    mine = case.root / "mine"
+    (mine / "prompts").mkdir(parents=True)
+    (mine / "prompts" / "security.md").write_text("Check for secrets.\n")
+    (mine / "workflow.md").write_text("Use our other way.\n")
+    step = {"prompt": "security.md", "fresh": True, "read_only": True, "verdict": ["PASS"]}
+    pipeline = expand({"steps": ["security"], "step": {"security": step}}, "ticket", lend=("security",))
+    with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(mine / "prompts")}):
+        case.engine.start("repo", "DE-1", case.root, "main", pipeline, case.source)
+    return case.tools.prompts[-1][1]
+
+
 class Told(Case):
     def assert_rule(self, text, where):
         for words in (RULE, SKIP, STOP, FIRST, NO_VALUES, SLIP, HOOK, AGAIN, NAMED):
             self.assertIn(words, text, where)
 
     def test_every_shipped_steps_prompt_has_the_rule(self):
-        steps = [*blocks().values()]
-        for path in (PLUGIN / "pipelines").glob("*.toml"):
-            steps += load(path.stem)["steps"]
-        names = {step[key] for step in steps if step["kind"] == "agent" for key in ("prompt", "again") if key in step}
-        names |= {then["prompt"] for step in steps for then in step.get("then", {}).values() if "prompt" in then}
-        names |= {path.name for path in (PLUGIN / "workshop" / "prompts").glob("*.md") if MARK in path.read_text(encoding="utf-8")}
-        for name in names:
+        for name in shipped_prompts():
             self.assertTrue(shipped(name), name)
             self.assert_rule(prompt_text(name), name)
 
     def test_a_step_of_your_own_has_the_rule_and_your_workflow_choices_after_it(self):
-        mine = self.root / "mine"
-        (mine / "prompts").mkdir(parents=True)
-        (mine / "prompts" / "security.md").write_text("Check for secrets.\n")
-        (mine / "workflow.md").write_text("Use our other way.\n")
-        step = {"prompt": "security.md", "fresh": True, "read_only": True, "verdict": ["PASS"]}
-        pipeline = expand({"steps": ["security"], "step": {"security": step}}, "ticket", lend=("security",))
-        with mock.patch.dict(os.environ, {"WORKSHOP_PROMPTS": str(mine / "prompts")}):
-            self.engine.start("repo", "DE-1", self.root, "main", pipeline, self.source)
-        sent = self.tools.prompts[-1][1]
+        sent = own_step(self)
         self.assert_rule(sent, "own step")
         self.assertLess(sent.index(RULE), sent.index("Use our other way."))
 
