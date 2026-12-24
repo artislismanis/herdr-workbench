@@ -17,7 +17,7 @@ from .checkouts import mark_merged
 from .engine import STOPS, Engine, ci_state
 from .engine_base import CANCELLED, CI_MINUTES, CI_SETTLE, DROPPED, FAILED_CHECKS, LANDED, LANDING, MERGE_HEADS, MERGE_ROUNDS, MERGES, MERGING, READY_POLL, UPDATES, UPDATES_CHECKED, UPDATES_POLL, end_go, listed_prs, merge_heads, unfinished
 from .launch import acts_of, begin_fix_conflict, repo_of, unlocked
-from .shell import Offline, ToolError
+from .shell import Offline, ToolError, passes
 from .store import Run, read_state
 from .tools import owner_repo, sets_checks
 from .without_me import allowed, alone, merge_check, merge_refusal, not_ready, review_hold, skips_review
@@ -555,11 +555,11 @@ def ready_checks(engine: Engine, repo: str, url: str, head: str, before: list[di
 
 
 def required_by(engine: Engine, repo: str, url: str, branch: str) -> set[str] | None:
-    """The checks the branch requires, or None where they can't be read. A fault that passes, offline or a 5xx, raises Offline, so a saved merge is tried again."""
+    """The checks the branch requires, or None where they can't be read. A fault that passes raises Offline, so a saved merge is tried again."""
     try:
         return set(engine.tools.required_checks(url, branch))
     except STOPS as failed:
-        if isinstance(failed, Offline) or isinstance(failed, ToolError) and re.search(r"HTTP 5\d\d", str(failed)):
+        if passes(failed):
             raise Offline(str(failed)) from failed
         engine.store.note(repo, key_of(engine, url), "check_failed", reason=f"reading the checks {branch} requires for {url}: {failed}")
         return None

@@ -67,6 +67,16 @@ class Counting(unittest.TestCase):
         self.assertEqual([e["reason"] for e in self.store.history() if e["type"] == "check_failed"], ["c1 couldn't be read, so it counts toward no key: bad object c1"])
 
 
+    def test_a_fault_that_passes_stops_before_anything_is_saved(self):
+        self.reverted("11", 1, "c1")
+        self.reverted("12", 2, "c2")
+        for said in ("HTTP 403: You have exceeded a secondary rate limit.", "read tcp: connection reset by peer"):
+            self.read.side_effect = [ToolError("bad object c1"), ToolError(f"gh pr view failed: {said}")]
+            with self.assertRaisesRegex(ToolError, "gh pr view failed"):
+                self.gather()
+        self.assertEqual([e for e in self.store.history() if e["type"] == "check_failed"], [])
+
+
 class Proposing(unittest.TestCase):
     setUp, start, agent_writes, swept, logged, refused = Learning.setUp, Learning.start, Learning.agent_writes, Learning.swept, Learning.logged, Learning.refused
 

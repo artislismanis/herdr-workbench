@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 from . import leaks
 from .pipeline import prompt_dirs, prompt_source, workflow_files
 from .review import finding_blocks, findings, load_notes, verdicts
-from .shell import Offline, ToolError
+from .shell import ToolError, passes
 from .store import Run, Store, stamp
 
 DECISIONS = "## Standing decisions"
@@ -317,9 +317,9 @@ def _escape(event: dict[str, Any], by: str, read: Callable[[str, str], tuple[str
     reason, files, failed = "", [], ""
     try:
         reason, files = read(event["type"], by)
-    except Offline:  # or the sweep ends as swept, and these never count as new again
-        raise
     except (ToolError, OSError, ValueError, KeyError) as error:
+        if passes(error):  # or the sweep ends as swept, and these never count as new again
+            raise
         failed = f"{by} couldn't be read, so it counts toward no key: {error}"
     told = failed or f"Reason given: {reason or 'none'}\n\nFiles it changed: {', '.join(files) or 'none'}"
     return Round(event["type"].replace("_", " "), stamp(event["at"]), f"{event['pr']} was {what}.\n\n{told}", True), files, failed
@@ -376,13 +376,12 @@ def _same(key: str, other: str, corrections: dict[str, Any]) -> bool:
     return (one <= two or one >= two) and abs(len(one) - len(two)) < 2
 
 
-def held(key: str, corrections: dict[str, Any], records: dict[str, Any], index: dict[str, Any]) -> str:
-    """Why a key can't be proposed now, by its own record or one for the same guard, or nothing."""
-    alike = [key, *(other for other in corrections if _same(key, other, corrections))]
-    return next((why for other in alike if (why := _held(corrections[key], records.get(other), index))), "")
+def covered(key: str, corrections: dict[str, Any], records: dict[str, Any]) -> list[str]:
+    """The keys one question is about, the asked one first. Stored as it's asked, as their PRs grow apart later."""
+    return [key, *(other for other in corrections if other != key and _same(key, other, corrections) and not _answered(corrections[other], records.get(other)))]
 
 
-def _held(correction: dict[str, Any], record: dict[str, Any] | None, index: dict[str, Any]) -> str:
+def _answered(correction: dict[str, Any], record: dict[str, Any] | None) -> str:
     """Why this record holds a correction back, or nothing."""
     state = record["state"] if record else ""
     if state == "proposed":
@@ -394,8 +393,15 @@ def _held(correction: dict[str, Any], record: dict[str, Any] | None, index: dict
     if state in ("rejected", "released") and sum(at > stamp(record["at"]) for at in correction["prs"].values()) < 2:
         why = "you rejected it" if state == "rejected" else f"its ticket {record.get('ticket')} was closed or dropped"
         return f"{why}, and it hasn't come back on two PRs since"
+    return ""
+
+
+def held(key: str, corrections: dict[str, Any], records: dict[str, Any], index: dict[str, Any]) -> str:
+    """Why a key can't be proposed now, or nothing."""
+    if why := _answered(corrections[key], records.get(key)):
+        return why
     # Or one set of old rounds would be proposed every sweep for 90 days.
-    return "" if any(index[key]["new"] for key in correction["runs"]) else "nothing behind it is new since the last sweep"
+    return "" if any(index[run]["new"] for run in corrections[key]["runs"]) else "nothing behind it is new since the last sweep"
 
 
 def _corrected(seen: dict[str, dict[str, float]], index: dict[str, Any], records: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -474,10 +480,12 @@ def _entry(one: Round, copies: Path, clean: Callable[[str, bool], str]) -> str:
 def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable[[str, bool], str]], read: Callable[[Path, str, str], tuple[str, list[str]]]) -> None:
     """Writes this repo's failed rounds of the last 90 days into the sweep's folder: each report whole, an index of those since the last sweep, one of the rest, and the PR each run counts as."""
     files = store.files(run)
-    if (files / COPIES).exists():  # from a gather before a restart, whose window was another
-        shutil.rmtree(files / COPIES)
     history = store.history()
     floor = now - WINDOW
+    # All read before anything is saved, so a fault that passes leaves the next sweep the same work.
+    escapes = [(event, by, *_escape(event, by, lambda kind, by: read(Path(run.repo_path), kind, by))) for event, by in _escaped(history, run.repo, floor)]
+    if (files / COPIES).exists():  # from a gather before a restart, whose window was another
+        shutil.rmtree(files / COPIES)
     since = max(_since(history, run), floor)
     runs = {found.key: found for found in store.all() if found.repo == run.repo}
     new, earlier, index, seen = {}, {}, {}, {}
@@ -496,11 +504,10 @@ def gather(store: Store, run: Run, now: float, cleaner: Callable[[Run], Callable
             if some := [_entry(one, files / COPIES / key, clean) for one in rounds if (one.at >= since) is wanted]:
                 into[key] = [f"## Run {key}, counts as PR {pr}", *some]
     counted: set[str] = set()  # one fix that follows several PRs is one fault
-    for event, by in _escaped(history, run.repo, floor):
+    for event, by, one, changed, failed in escapes:
         key, pr = event["key"], event["pr"]
         # A restarted ticket has two PRs, and each escape counts under its own.
         name = key if index.get(key, {}).get("pr", pr) == pr else f"{key}-pr-{pr.rsplit('/', 1)[-1]}"
-        one, changed, failed = _escape(event, by, lambda kind, by: read(Path(run.repo_path), kind, by))
         if failed:
             store.event(run, "check_failed", reason=failed)
         entry = index.setdefault(name, {"pr": pr, "new": False})
@@ -532,6 +539,20 @@ def _saved(store: Store, run: Run) -> tuple[dict[str, Any], dict[str, Any]]:
 def _keyed(found: dict[str, Any]) -> bool:
     """A new guard is proposed by its correction's key. A rule's deletion adds none."""
     return found["action"] == "create" and not found.get("removes")
+
+
+def asked_with(store: Store, run: Run, key: str) -> list[str]:
+    """The keys stored with the question about this one, as this sweep logged them."""
+    records = ledger(store.history(), run.repo)
+    ours = {name: one.get("asked", name) for name, one in records.items() if one["key"] == run.key}
+    return [key, *(name for name, asked in ours.items() if name != key and asked == ours.get(key, key))]
+
+
+def question(store: Store, run: Run, key: str) -> list[str]:
+    """The keys a question about to be asked covers, leaving out what this sweep has already logged."""
+    corrections, history = _saved(store, run)[1], store.history()
+    ours = {name for name, one in ledger(history, run.repo).items() if one["key"] == run.key}
+    return [] if key in ours else [name for name in covered(key, corrections, ledger(history, run.repo, run.key)) if name not in ours]
 
 
 def correction(store: Store, run: Run, found: dict[str, Any]) -> dict[str, Any] | None:
@@ -566,7 +587,7 @@ def _in_place(run: Run, rule: str) -> bool:
     return any(rule in text for text in [*texts, held, *joined])
 
 
-def _why_no_guard(found: dict[str, Any], corrections: dict[str, Any], records: dict[str, Any], index: dict[str, Any], taken: set[str]) -> str:
+def _why_no_guard(found: dict[str, Any], corrections: dict[str, Any], records: dict[str, Any], index: dict[str, Any], taken: dict[str, list[str]]) -> str:
     key = str(found.get("key", ""))
     if key not in corrections:
         return "it names no correction from the rounds"
@@ -575,7 +596,7 @@ def _why_no_guard(found: dict[str, Any], corrections: dict[str, Any], records: d
     if key in taken:
         return "another proposal here has the same key"
     # Two PRs that share several files have a key for each, and one cause needs one guard.
-    if any(_same(key, one, corrections) for one in taken):
+    if any(key in keys for keys in taken.values()):
         return "another proposal here is for the same PRs"
     if missing := [name for name in ("guard", "test", "check") if not found.get(name)]:
         return f"it has no {', '.join(missing)}"
@@ -615,11 +636,12 @@ def unbacked(proposals: list[dict[str, Any]], store: Store, run: Run, now: float
     records = ledger(history, run.repo, run.key)
     logged = any(e["repo"] == run.repo and stamp(e["at"]) <= now - WINDOW for e in history)
     why: dict[int, str] = {}
-    taken: set[str] = set()
+    taken: dict[str, list[str]] = {}
     for place, found in enumerate(proposals):
         reason = _why_no_guard(found, corrections, records, index, taken) if _keyed(found) else _why_not(found, index, run, logged)
         if reason:
             why[place] = reason
         elif _keyed(found):
-            taken.add(str(found["key"]))
+            key = str(found["key"])
+            taken[key] = covered(key, corrections, records)
     return why
