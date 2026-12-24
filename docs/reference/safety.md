@@ -185,7 +185,8 @@ The limits:
 - The repo's `qa` command, and git hooks in workshop's own commits, still run with your login, so code an agent writes isn't covered there.
 - A fine-grained token covers one owner, so `doctor` fails, by name, for repos under another owner.
 - Agents already running keep the login they started with until they're restarted.
-- Taking a key out changes running agents at their next `gh` or `git` call. Without `agent_token_file`, a builder can use your login. Without `read_only_token_file`, a read-only step gets the agent token, which can write. With neither key, the call fails.
+- Take a key out, and a running agent that started with it fails at its next `gh` or `git` call. Put the key back, or start the agent again.
+- Three kinds of session can go on working with a key out. A read-only step on the agent token gets the read-only one, if that is set. A session after a `/clear` gets the agent token, which can write, where `read_only_token_file` is gone. A builder that resumes after a herdr restart can use your login. That takes a later builder in its worktree, started without `agent_token_file`.
 - Agents at work keep their token when you add `read_only_token_file`. Two get the read-only token instead: a session after a `/clear`, and one of workshop's single calls.
 - A command the agent in self-review runs through `workshop ci` gets that step's token, so one that needs write access to contents fails with the read-only token.
 - A talk opened in your main checkout gets the read-only token by flag alone, and workshop writes nothing to those settings. After a herdr restart it holds your own login.
@@ -211,7 +212,7 @@ These limits hold:
 - An agent can ask for its token, as with `gh auth token` or `git credential fill`. The hook hides what these print, but not what goes to a file.
 - While one `gh` call runs, its process holds the token, so `ps` can show it.
 - A relative path after a `cd`, or a path in a variable, gets past the rules on the token files. [The hook](#tokens-in-what-a-tool-prints) then hides what the command prints.
-- Hooks of the repo and MCP servers don't get the `gh` from workshop. Their `gh` calls fail. A `GITHUB_TOKEN` you export yourself still reaches them, but not the shell of the agent.
+- Hooks of the repo and MCP servers don't get the `gh` from workshop. Their `gh` calls fail. Workshop sets `GITHUB_TOKEN` to a blank value for them, in place of one you export.
 - Workshop sets `GIT_CONFIG_COUNT` for these agents, so git settings you pass that way don't reach them.
 
 ### Tokens in what a tool prints

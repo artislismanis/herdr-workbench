@@ -227,6 +227,29 @@ class Starts(Case):
         self.config.write_text(f'[github]\nread_only_token_file = "{self.token_file(READ)}"\n', encoding="utf-8")
         self.assertEqual(self.said(started, f"gh x; {FILL}"), [READ] * 2)
 
+    def test_a_reader_that_resumes_on_settings_with_no_token_never_gets_your_login(self):
+        broken = "[github"
+        for build, config in (("", broken), ("", ""), (BUILD, broken), (BUILD, "")):
+            self.use(build, READ if not build else "")
+            reader = self.start("reader")
+            self.use("", READ)
+            shared = self.start("builder")[0][1]  # a builder on your login leaves nothing about a token here
+            self.assertFalse(ours(shared.get("env", {})))
+            self.config.write_text(config, encoding="utf-8")
+            with self.subTest(build=build, config=config):
+                self.assertEqual(self.shell(([shared], reader[1], {}), f"gh x; {FILL}").stdout, "")
+
+    def test_a_reader_that_resumes_on_settings_with_no_token_gets_its_own(self):
+        self.use("", READ)
+        reader, builder = self.start("reader"), self.start("builder")
+        self.assertEqual(self.said(([builder[0][1]], reader[1], {}), f"gh x; {FILL}"), [READ] * 2)
+
+    def test_a_builder_on_your_login_keeps_it_when_a_key_is_added(self):
+        self.use("", READ)
+        builder, reader = self.start("builder"), self.start("reader")
+        self.use(BUILD, READ)
+        self.assertEqual(self.said(([reader[0][1]], builder[1], {}), f"gh x; {FILL}"), [YOURS] * 2)
+
     def test_what_a_single_call_leaves_running_keeps_its_token(self):
         for writes, token in ((True, BUILD), (False, READ)):
             with reading() as (called, found):
@@ -267,6 +290,13 @@ class Yours(Case):
         yours = {"GH_TOKEN": YOURS, "GITHUB_TOKEN": YOURS}
         for kind, token in KINDS.items():
             self.assertEqual(self.said(self.start(kind), f'gh x; {FILL}; echo "${{GITHUB_TOKEN-unset}}"', yours=yours), [token, token, "unset"], kind)
+
+    def test_no_variable_of_yours_reaches_a_hook_or_an_mcp_server(self):
+        yours = {"GH_TOKEN": YOURS, "GITHUB_TOKEN": YOURS}
+        for kind in KINDS:
+            for settings in self.start(kind)[0]:  # Claude Code gives both the environment of the settings, and none of the shell lines
+                seen = subprocess.run(["sh", "-c", 'echo "$GH_TOKEN,$GITHUB_TOKEN"'], env=self.base | yours | settings["env"], capture_output=True, text=True).stdout
+                self.assertEqual(seen, f"{MADE_UP},\n", kind)
 
     def test_a_call_that_misses_the_stand_in_finds_no_login(self):
         started = self.start("builder")

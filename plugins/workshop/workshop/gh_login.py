@@ -31,10 +31,10 @@ def git_asks(helper: str) -> dict[str, str]:
 
 
 def agent_env() -> dict[str, str]:
-    """What an agent with a token starts with. It holds no secret, and a call that misses the stand-in finds no login."""
+    """What an agent with a token starts with. It holds no secret, and a call that misses the stand-in finds no login. The blank one keeps yours from its hooks and MCP servers."""
     empty = Path(os.path.abspath(state_root())) / NO_LOGIN
     empty.mkdir(parents=True, exist_ok=True)
-    return {"GH_TOKEN": MADE_UP, "GH_CONFIG_DIR": str(empty)} | git_asks(f"!{shlex.quote(str(BIN / 'gh'))} auth git-credential")
+    return {"GH_TOKEN": MADE_UP, "GITHUB_TOKEN": "", "GH_CONFIG_DIR": str(empty)} | git_asks(f"!{shlex.quote(str(BIN / 'gh'))} auth git-credential")
 
 
 def ours(env: Mapping[str, str]) -> bool:
@@ -55,7 +55,7 @@ def past(path: str) -> str:
 def shell_lines(folder: Path, agent: bool) -> str:
     """Lines the shell of a session runs before each command: they put the stand-in in this folder first on PATH, and for an agent with a token set what it starts with."""
     first = shlex.quote(str(folder))
-    exports = " ".join(f"{key}={shlex.quote(value)}" for key, value in agent_env().items()) if agent else ""
+    exports = " ".join(f"{key}={shlex.quote(value)}" for key, value in agent_env().items() if key != "GITHUB_TOKEN") if agent else ""
     return (f"unset GITHUB_TOKEN\nexport {exports}\n" if agent else "") + f'case "$PATH" in {first}:*) ;; *) export PATH={first}:"$PATH";; esac\n'
 
 
@@ -92,17 +92,17 @@ def read_token(cfg: Mapping[str, Any], key: str) -> str:
 
 
 def token_of(session: str) -> str:
-    """The token of a session, by the record of its kind that workshop wrote, or "" for a builder where only the read-only key is set, as that one uses your login. "read-build" is a reader that started with the token of a builder, as no other was set. One with no record gets the token that can do least."""
+    """The token of a session, by the record of its kind that workshop wrote, or "" for "login", a builder that started on your login as only the read-only key was set. "read-build" is a reader that started with the token of a builder, as no other was set. Where the key a session started with is gone, it gets no token with more rights. One with no record gets the token that can do least."""
     record = session_records(state_root()) / session
     kind = record.read_text(encoding="utf-8").strip() if session and record.is_file() else ""
     build, read, lead = FILE_KEYS
+    if kind == "login":
+        return ""
     cfg = config()
-    for key in {"lead": (lead,), "build": (build,), "read-build": (build, read)}.get(kind, (read, build)):
+    for key in {"lead": (lead,), "build": (build,), "read": (read,), "read-build": (build, read)}.get(kind, (read, build)):
         if token := read_token(cfg, key):
             return token
-    if kind == "build" and read_token(cfg, read):
-        return ""
-    raise ValueError("the config names no token file for this agent")
+    raise ValueError("the config names no token file for this agent, or not the one it started with")
 
 
 def callers_token() -> str:

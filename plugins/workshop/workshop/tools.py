@@ -1125,6 +1125,8 @@ class Tools:
         env = launch.settings.get("env", {}) if launch else {}
         own = {key: env[key] for key in livecheck.OWN if key in env} if livecheck.OUTER_CONFIG in env else {}
         kind = self.kind(read_only) or (("read-build" if read_only else "build") if self.agent_token and role else "")
+        if kind == "build" and not self.agent_token:
+            kind = "login"
         if not kind and not own and not role:
             return []
         session = str(uuid.uuid4())

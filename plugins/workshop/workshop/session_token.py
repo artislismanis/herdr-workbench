@@ -15,7 +15,7 @@ from .tools import LOCAL_SETTINGS, refuses_acting
 
 
 def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str], lead: bool = False) -> None:
-    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. `build` and `read` say which token files are set. A resume has no flags and can lack those settings, so a recorded agent whose kind has a file gets them here. Any other session, such as yours, is left as it is."""
+    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. A resume has no flags and can lack those settings, so a recorded agent gets them here. A reader gets them with its key gone or the config broken too, so its calls fail and never use your login. A builder gets them where `build` says its token file is set. `read` decides nothing. Any other session, such as yours, is left as it is."""
     given = json.loads(stdin or "{}")
     session = str(given.get("session_id", ""))
     if not re.fullmatch(ID, session):
@@ -27,7 +27,7 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
         return
     lines = ""
     kind = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
-    if gh_login.ours(environ) or {"read": read, "build": build}.get(kind):
+    if gh_login.ours(environ) or kind in ("read", "read-build") or kind == "build" and build:
         lines += gh_login.shell_lines(gh_login.BIN, True)
     if (extra := record.with_name(f"{session}.env")).is_file():
         lines += f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}\n"
