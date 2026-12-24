@@ -208,7 +208,7 @@ No agent holds a token in its environment or its settings, so `env` has none to 
 - Where the token file is missing, empty, unreadable or holds two words, the call fails. The error has the path and no part of the content.
 - A call that misses this `gh`, such as `/usr/bin/gh`, gets the made-up value. `GH_CONFIG_DIR` is an empty folder, so a tool that looks there finds no login of yours.
 - A `Read` of a token file is refused. So is a `Bash` command that names it in full, from `~` or from `$HOME`.
-- A broken file never moves an agent to your login. The hook puts this `gh` on `PATH` for an agent whose record it can't read. It does so before it reads the other variables of that agent.
+- A broken file never moves an agent to your login. The hook puts this `gh` on `PATH` for an agent whose record it can't read. It does so before it records a new session or reads the other variables of that agent.
 
 These limits hold:
 

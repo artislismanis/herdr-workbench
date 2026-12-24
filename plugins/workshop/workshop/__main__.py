@@ -365,7 +365,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
     if command == "session-token":
         try:
             build = config().get("github", {}).get(gh_login.FILE_KEYS[0], "")
-        except (OSError, ValueError, AttributeError, RecursionError) as failed:
+        except Exception as failed:
             print(f"workshop session-token: {failed}", file=sys.stderr)
             build = ""  # the hook still has to run, as every other record needs no config
         return session_token.main(state_root(), build, "")

@@ -326,6 +326,36 @@ class Starts(Case):
             with self.subTest(record=name):
                 self.assertEqual(self.shell(started, f"gh x; {FILL}").stdout.split(), wanted)
 
+    def test_no_type_of_error_on_a_read_by_the_hook_gives_an_agent_your_login(self):
+        class Odd(Exception):
+            """A type that no code can name."""
+
+        read = Path.read_text
+        files, old, seen = self.before_the_update("", READ)
+        resumed, record = self.on_settings_of_your_login("builder", BUILD, READ)
+        extra = record.with_name(f"{record.name}.env")
+        extra.write_text(json.dumps({"MINE": "1"}), encoding="utf-8")
+        for name, started, broken, wanted in (
+            ("the record", resumed, record, BUILD),
+            ("the .env file", resumed, extra, BUILD),
+            ("the config", resumed, self.config, BUILD),
+            ("the settings of an old builder", (files[1:], old, seen), record.parents[1] / f"{old}.json", READ),
+        ):
+            if name.startswith("the settings"):
+                self.use("", READ)
+
+            def fails(path, *args, broken=broken, **options):
+                if path == broken:
+                    raise Odd
+                return read(path, *args, **options)
+
+            with self.subTest(broken=name), mock.patch.object(Path, "read_text", fails):
+                self.assertEqual(self.said(started, f"gh x; {FILL}"), [wanted] * 2)
+
+    def test_a_session_whose_record_cant_be_made_still_goes_to_the_gh_from_workshop(self):
+        with mock.patch("workshop.gh_login.record_new", side_effect=OSError("no space left")):
+            self.assertEqual(self.said(self.start("builder"), f"gh x; {FILL}"), [BUILD] * 2)
+
     def test_a_reader_that_resumes_on_settings_with_no_token_gets_its_own(self):
         self.use("", READ)
         reader, builder = self.start("reader"), self.start("builder")
