@@ -83,7 +83,8 @@ def _look(engine: Engine, run: Run, named: list[str]) -> tuple[str, list[str], s
 
 
 def log(engine: Engine, run: Run, step: dict[str, Any], new: list[dict[str, Any]]) -> None:
-    engine.store.event(run, "blamed", step=step["id"], **{lines: [d["id"] for d in new if d["lines"] == lines] for lines in (OLD, TOUCHED, UNCHECKED)})
+    old, touched, unchecked = ([d["id"] for d in new if d["lines"] == lines] for lines in (OLD, TOUCHED, UNCHECKED))
+    engine.store.event(run, "blamed", step=step["id"], old=old, touched=touched, unchecked=unchecked)
     for reason in dict.fromkeys(d["failed"] for d in new if d["failed"]):
         engine.store.event(run, "check_failed", reason=f"pre-existing finding: {reason}")
 
