@@ -137,6 +137,10 @@ As its chat opens, the Lead runs `workshop catch-up`. It tells you [what happene
 
 It asks one at a time, with three options. It acts on your answer before the next.
 
+Set `[lead] remote_control = true` to reach the Lead from your phone. The setting is `false` by default. If the Lead tab is open, close it and open it again.
+
+A restart can make a new session, so open the newest `Lead` on your phone. Remote Control stays off for workstream leads and the agents of a run.
+
 The Lead keeps [a wait](../../plugins/workshop/workshop/features/lead_wait.md) running in the background, which uses no model. The wait ends once something needs the Lead, and the Lead acts on what it prints. Every hour the Lead reviews its own work. Once its chat holds over 300,000 tokens, it writes a handover file and starts a fresh chat from that. `workshop lead --fresh` refuses for 30 minutes after you last wrote in the Lead chat. It also refuses while a question from `workshop ask` is open, or where it can't tell. To restart anyway, ask the Lead to add `--now`.
 
 While a run is live, a hook refuses the Lead tab [a question dialog](../../plugins/workshop/workshop/features/question_guard.md). An open dialog would stop the Lead until you answer. The Lead puts the decision on the list of `workshop needs-you` instead. One box still opens: the one for a ticket to queue or a gate to settle. Ask for either in the chat, and [your click](../../plugins/workshop/workshop/features/without_me.md#queueing-on-your-click-in-the-lead-chat) in that box is the go. Set `[lead] block_questions = false` to let other boxes open too. A change to it works at once. A tab keeps the hooks it opened with, so reopen it after an update.

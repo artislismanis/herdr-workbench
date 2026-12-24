@@ -267,6 +267,8 @@ def bad_lead(cfg: dict[str, Any]) -> str:
         return f"lead.act must be a list of words from {', '.join(ACTS)}"
     if not isinstance(lead.get("block_questions", True), bool):
         return "lead.block_questions must be true or false"
+    if not isinstance(lead.get("remote_control", False), bool):
+        return "lead.remote_control must be true or false"
     return ""
 
 def acts_of(cfg: dict[str, Any]) -> frozenset[str]:

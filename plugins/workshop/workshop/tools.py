@@ -1393,8 +1393,8 @@ class Tools:
             run("herdr", "tab", "focus", tab)
         run("herdr", "pane", "run", pane, f"exec {Path.home()}/.local/bin/workshop board")
 
-    def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None, name: str = LEAD_TAB, tickets: str = "", fresh: bool = False) -> None:
-        """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it. `fresh` opens a new chat from the handover and closes the old tab. A `tickets` tag lets it close and comment, and starts its comments with that tag."""
+    def open_lead(self, home: Path, servers: list[str] | None = None, allow: list[str] | None = None, name: str = LEAD_TAB, tickets: str = "", fresh: bool = False, remote_control: bool = False) -> None:
+        """A Claude session to talk things through with, in a tab beside the board. A second press goes back to it. `fresh` opens a new chat from the handover and closes the old tab. A `tickets` tag lets it close and comment, and starts its comments with that tag. `remote_control` lets the person reach it from a phone."""
         if fresh and not handed_over(home):
             raise ToolError(f"Write {handover()} first, as the fresh chat starts from it.")
         self.open_board()
@@ -1403,7 +1403,7 @@ class Tools:
         if old and not fresh:
             run("herdr", "tab", "focus", old[0])
             return
-        self._lead_tab(space, home, lead_brief(tickets), servers, [*(allow or []), *(TICKET_PHRASES if tickets else ())], LEAD_TAB, name, resume=True, issues=False, prepare=False, keep=TICKET_KEEPS if tickets else ())
+        self._lead_tab(space, home, lead_brief(tickets), servers, [*(allow or []), *(TICKET_PHRASES if tickets else ())], LEAD_TAB, name, resume=True, issues=False, prepare=False, keep=TICKET_KEEPS if tickets else (), remote_control=remote_control)
         for tab in old:
             run("herdr", "tab", "close", tab)  # last, as the Lead runs this in the tab it closes
 
@@ -1413,7 +1413,7 @@ class Tools:
         space = next(s["workspace_id"] for s in run_json("herdr", "workspace", "list")["result"]["workspaces"] if s.get("label") == BOARD)
         return self._lead_tab(space, home, brief, servers, None, label, label, resume=False, changes_nothing=True)
 
-    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True, changes_nothing: bool = False, keep: tuple[str, ...] = ()) -> str:
+    def _lead_tab(self, space: str, home: Path, brief: str, servers: list[str] | None, allow: list[str] | None, label: str, name: str, resume: bool, issues: bool = True, prepare: bool = True, changes_nothing: bool = False, keep: tuple[str, ...] = (), remote_control: bool = False) -> str:
         home.mkdir(parents=True, exist_ok=True)
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
@@ -1438,7 +1438,7 @@ class Tools:
         handed = handed_over(home) if resume else ""
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
         pane = made["result"]["root_pane"]["pane_id"]
-        run("herdr", "pane", "run", pane, f"claude --settings {flag} --name {shlex.quote(name)}" + (f" {shlex.quote(HANDED_ON.format(handover()))}" if handed else " --continue" if talked else ""))
+        run("herdr", "pane", "run", pane, f"claude --settings {flag} --name {shlex.quote(name)}" + (f" --remote-control {shlex.quote(label)}" if remote_control else "") + (f" {shlex.quote(HANDED_ON.format(handover()))}" if handed else " --continue" if talked else ""))
         if handed:
             (home / HANDOVER_READ).write_text(handed, encoding="utf-8")
         return pane
