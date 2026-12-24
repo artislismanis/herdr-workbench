@@ -6,6 +6,7 @@ import os
 import sys
 import unittest
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,8 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from test_focus import NOW, PR, World  # noqa: E402
 
 from workshop import transcripts, updates, workstreams  # noqa: E402
-from workshop.features import focus, lead_wait  # noqa: E402
+from workshop.features import asks, focus, lead_wait  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.tools import HANDED_ON, handover  # noqa: E402
 
 WORKSTREAM = "r--1"
 
@@ -323,7 +325,7 @@ class Size(Wait):
                 self.assertEqual(lines[0], "r/1 is held")
                 self.assertEqual(len(lines), 1 + told)
                 if told:
-                    for wanted in ("150,001", ".local/state/lead-handover/lead.md", "`workshop lead --fresh`"):
+                    for wanted in ("300,001", ".local/state/lead-handover/lead.md", "`workshop lead --fresh`"):
                         self.assertIn(wanted, lines[1])
 
     def test_with_no_chat_id_the_last_chat_written_to_counts(self):
@@ -333,7 +335,7 @@ class Size(Wait):
         self.chat(home, 900_000, name="older")
         os.utime(transcripts.transcripts(home) / "older.jsonl", (1, 1))
         del os.environ["CLAUDE_CODE_SESSION_ID"]
-        self.assertIn("This chat holds 150,001 tokens", self.wait())
+        self.assertIn("This chat holds 300,001 tokens", self.wait())
 
     def test_a_chat_that_cannot_be_read_is_told(self):
         self.fake = [("held", "r/1 is held", False)]
@@ -349,6 +351,95 @@ class Size(Wait):
         self.assertIn(f"lead-handover/{WORKSTREAM}.md", said)
         self.assertIn("ask the person to close this tab", said)
         self.assertNotIn("--fresh", said)
+
+
+class Holds(Wait):
+    """The line on a fresh chat waits while the person talks, or a question of the Lead is open."""
+
+    chat = Size.chat
+
+    def setUp(self):
+        super().setUp()
+        self.home = self.store.root / "lead"
+        self.chat(self.home, lead_wait.FULL + 1)
+
+    def wrote(self, minutes_ago, text="Hold on", home=None):
+        """A message the person typed, with no reply to it."""
+        line = {"type": "user", "timestamp": self.stamp(minutes_ago), "origin": {"kind": "human"}, "message": {"content": text}}
+        self.add(home or self.home, line)
+
+    def queued(self, operation, minutes_ago, text="Hold on"):
+        self.add(self.home, {"type": "queue-operation", "operation": operation, "timestamp": self.stamp(minutes_ago)} | ({} if operation == "dequeue" else {"content": text}))
+
+    def stamp(self, minutes_ago):
+        return datetime.fromtimestamp(self.now - minutes_ago * 60, UTC).isoformat()
+
+    def add(self, home, line):
+        with (transcripts.transcripts(home) / "mine.jsonl").open("a", encoding="utf-8") as chat:
+            chat.write(json.dumps(line) + "\n")
+
+    def told(self, *argv):
+        self.store.write("wait-lead.json", {})
+        self.store.write(f"wait-{WORKSTREAM}.json", {})
+        self.fake = [("held", "r/1 is held", False)]
+        return "\n".join(self.wait(*argv).splitlines()[1:])
+
+    def ask(self):
+        card = self.root / "card.md"
+        card.write_text("Ask: Ship it?\nWhy now: It is ready.\nOption 1: Ship. It lands, with some risk.\nOption 2: Wait. It is safe, and late.\nRecommendation: 1, the tests pass.\nHolds up: r/1\n", encoding="utf-8")
+        return asks.add(self.engine, str(card)).split()[-1].rstrip(".")
+
+    def test_a_message_holds_the_line_for_30_minutes(self):
+        self.wrote(29)
+        self.assertEqual(self.told(), "")
+        self.now += 2 * 60
+        self.assertIn("This chat holds 300,001 tokens", self.told())
+
+    def test_the_line_workshop_types_itself_does_not_hold_it(self):
+        self.wrote(1, HANDED_ON.format(handover()))
+        self.assertIn("This chat holds", self.told())
+
+    def test_a_message_typed_mid_turn_holds_it_until_it_is_taken_in(self):
+        self.queued("enqueue", 1)
+        self.assertEqual(self.told(), "")
+        self.queued("remove", 1)
+        self.assertIn("This chat holds", self.told())
+
+    def test_a_task_notice_or_a_taken_up_message_in_the_queue_does_not_hold_it(self):
+        self.queued("enqueue", 1, "<task-notification>done</task-notification>")
+        self.queued("enqueue", 1)
+        self.queued("dequeue", 1)
+        self.queued("dequeue", 1)
+        self.assertIn("This chat holds", self.told())
+
+    def test_a_queued_line_with_no_text_does_not_hold_it(self):
+        self.queued("enqueue", 1, "")
+        self.assertIn("This chat holds", self.told())
+
+    def test_an_open_question_holds_the_line_until_it_is_dropped(self):
+        number = self.ask()
+        self.assertEqual(self.told(), "")
+        asks.drop(self.engine, number)
+        self.assertIn("This chat holds", self.told())
+
+    def test_a_workstream_lead_is_held_by_its_own_chat_and_by_a_question(self):
+        workstreams.split(self.store, "r", [("1", "")], "The design.")
+        own = self.store.root / "lead" / WORKSTREAM
+        self.chat(own, lead_wait.FULL + 1)
+        self.wrote(1)  # in the Lead chat, not its own
+        self.assertIn("This chat holds", self.told("r/1"))
+        self.wrote(1, home=own)
+        self.assertEqual(self.told("r/1"), "")
+        self.chat(own, lead_wait.FULL + 1)
+        number = self.ask()
+        self.assertEqual(self.told("r/1"), "")
+        asks.drop(self.engine, number)
+        self.assertIn("This chat holds", self.told("r/1"))
+
+    def test_questions_that_cannot_be_read_are_told(self):
+        self.store.path("r", "1").parent.mkdir(parents=True, exist_ok=True)
+        (self.store.root / asks.STATE).write_text("{", encoding="utf-8")
+        self.assertIn("Can't tell whether this chat can restart", self.told())
 
 
 if __name__ == "__main__":
