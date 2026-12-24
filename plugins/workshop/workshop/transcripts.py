@@ -312,7 +312,13 @@ def _typed(entry: dict[str, Any]) -> str:
 
 
 def _queued(entry: dict[str, Any], held: list[tuple[str, float]]) -> None:
-    """Keeps `held` as the messages typed during a turn that Claude Code has yet to take in. A queue line has no origin, and a task's notice starts with `<`."""
+    """Keeps `held` as the messages typed during a turn that Claude Code has yet to take in. A queue line has no origin, and a task's notice starts with `<`.
+
+    A `user` line with the same text also drops a queued one. Some get no end, so `dequeue` can miss.
+    """
+    if entry.get("type") == "user" and not entry.get("isSidechain"):
+        taken = plain(fields(entry.get("message")).get("content")).strip()
+        held[:] = [one for one in held if one[0] != taken]
     if entry.get("type") != "queue-operation":
         return
     said = plain(entry.get("content")).strip()
@@ -344,7 +350,8 @@ def spoke_at(folder: Path, ignored: str, replied: bool = True) -> float:
     for path in paths:
         waiting, held = 0.0, []
         try:
-            for entry in entries(path, ('"human"', '"end_turn"', '"queue-operation"')):
+            marks = ('"human"', '"end_turn"', '"queue-operation"') + (() if replied else ('"user"',))
+            for entry in entries(path, marks):
                 _queued(entry, held)
                 if entry.get("type") == "assistant" and not entry.get("isSidechain") and fields(entry.get("message")).get("stop_reason") == "end_turn":
                     found, waiting = max(found, waiting), 0.0
@@ -355,7 +362,7 @@ def spoke_at(folder: Path, ignored: str, replied: bool = True) -> float:
                 raise
             print(f"workshop: {path} can't be read, so it's left out: {failed}", file=sys.stderr)
         if not replied:
-            found = max([found, waiting, *(at for said, at in held if said != ignored and not said.startswith("<"))])
+            found = max([found, waiting, *(at for said, at in held if said and said != ignored and not said.startswith("<"))])
     return found
 
 

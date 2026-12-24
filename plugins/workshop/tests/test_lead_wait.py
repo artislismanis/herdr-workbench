@@ -412,6 +412,10 @@ class Holds(Wait):
         self.queued("dequeue", 1)
         self.assertIn("This chat holds", self.told())
 
+    def test_a_queued_line_with_no_text_does_not_hold_it(self):
+        self.queued("enqueue", 1, "")
+        self.assertIn("This chat holds", self.told())
+
     def test_an_open_question_holds_the_line_until_it_is_dropped(self):
         number = self.ask()
         self.assertEqual(self.told(), "")
