@@ -1014,6 +1014,8 @@ class Steps:
         guidance.got(run, step, text)
         run.phase, run.started_at = "prompted", self.clock()
         self.store.event(run, "step", step=step["id"], state="running", usage=self.throttle.snapshot())
+        for name, module in features.having("prompted").items():
+            self._feature_hook(run, name, "prompted", partial(module.prompted, self, run, step))
 
     def _clear_for_writer(self, run: Run) -> None:
         files = self.store.files(run)

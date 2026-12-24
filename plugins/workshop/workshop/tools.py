@@ -260,6 +260,31 @@ def _key(read: str, *args: Any) -> tuple[str, ...]:
     return (read, *map(repr, args))
 
 
+def claude_reply(out: str, err: str, model: str) -> dict[str, Any]:
+    """What `claude -p --output-format json` said, with what it used. A call that failed raises."""
+    try:
+        found = json.loads(out)
+    except ValueError as bad:
+        raise ToolError(f"claude failed: {err.strip() or bad}") from bad
+    if found.get("is_error"):
+        said = str(found.get("result", ""))
+        limit = LIMIT_HIT.search(said)
+        if limit and (resets := reset_time(limit, time.time())) is not None and within(resets, time.time(), LENGTHS[HIT[limit["limit"]]]):
+            raise UsageLimit(f"claude failed: {said}", resets)
+        raise ToolError(f"claude failed: {said}")
+    usage = found["usage"]
+    return {
+        "result": found["result"],
+        "model": next(iter(found.get("modelUsage", {})), model),
+        "models": list(found.get("modelUsage", {})),
+        "turns": found.get("num_turns", 1),
+        "tokens_in": sum(usage.get(f, 0) for f in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
+        "tokens_out": usage.get("output_tokens", 0),
+        "minutes": round(found.get("duration_ms", 0) / 60000, 1),
+        "usd": found.get("total_cost_usd"),
+    }
+
+
 class CommitRefused(ToolError):
     """The repo's own commit checks said no. Their output says why."""
 
@@ -1139,7 +1164,24 @@ class Tools:
         run("git", "fetch", "--no-tags", "origin", tracking_refspec(base), *([tracking_refspec(branch)] if missing else []), cwd=repo)
         if path.exists():
             self.remove_checkout(repo, path)
+        self.add_checkout(repo, path, commit)
+
+    def add_checkout(self, repo: Path, path: Path, commit: str) -> None:
         run("git", "worktree", "add", "--detach", str(path), commit, cwd=repo)
+
+    def commit_tree(self, work: Path, tree: str, parent: str) -> str:
+        """A commit of this tree that no branch holds, so it can be checked out."""
+        return run("git", "commit-tree", tree, "-p", parent, "-m", "workshop: the change as a reviewer reads it", cwd=work).strip()
+
+    def start_reviewer(self, folder: Path, work: Path, model: str, effort: str, base: str, servers: list[str], launch: Launch, limit: float, closed: list[Path]) -> int:
+        """A reviewer with no pane, in a checkout of its own. It reads folder/prompt.md and answers in folder/answer.json, then writes its exit code to folder/exit. It can't read or edit what's `closed`."""
+        flag = folder / "settings.json"  # outside the checkout
+        settings = with_launch(agent_settings(work, servers, base, run_folder=RunFolder(folder)), launch)
+        settings["permissions"]["deny"] += [f"Edit(/{flag})", *(f"{tool}(/{path}/**)" for tool in ("Read", "Edit") for path in closed)]
+        write_private(flag, json.dumps(with_guard(with_session_hook(with_token(settings, self.env_for(True)), True), flag)))
+        argv = ["timeout", str(math.ceil(limit)), "claude", "-p", "--model", model, *(["--effort", effort] if effort else []), "--permission-mode", permission_mode(), "--output-format", "json", "--no-session-persistence", "--settings", str(flag), "--add-dir", str(folder / "in"), *launch.args]
+        command = f"{shlex.join(argv)} < {shlex.quote(str(folder / 'prompt.md'))} > {shlex.quote(str(folder / 'answer.json'))}"
+        return self.start_command(command, work, folder / "log", folder / "exit", env=self.env_for(True))
 
     def remove_checkout(self, repo: Path, path: Path) -> None:
         run("git", "worktree", "remove", "--force", str(path), cwd=repo)
@@ -2333,27 +2375,7 @@ class Tools:
                 flag.unlink(missing_ok=True)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
-        try:
-            found = json.loads(done.stdout)
-        except ValueError as bad:
-            raise ToolError(f"claude failed: {done.stderr.strip() or bad}") from bad
-        if found.get("is_error"):
-            said = str(found.get("result", ""))
-            limit = LIMIT_HIT.search(said)
-            if limit and (resets := reset_time(limit, time.time())) is not None and within(resets, time.time(), LENGTHS[HIT[limit["limit"]]]):
-                raise UsageLimit(f"claude failed: {said}", resets)
-            raise ToolError(f"claude failed: {said}")
-        usage = found["usage"]
-        return {
-            "result": found["result"],
-            "model": next(iter(found.get("modelUsage", {})), model),
-            "models": list(found.get("modelUsage", {})),
-            "turns": found.get("num_turns", 1),
-            "tokens_in": sum(usage.get(f, 0) for f in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")),
-            "tokens_out": usage.get("output_tokens", 0),
-            "minutes": round(found.get("duration_ms", 0) / 60000, 1),
-            "usd": found.get("total_cost_usd"),
-        }
+        return claude_reply(done.stdout, done.stderr, model)
 
     def start_command(self, command: str | list[str], work: Path, output: Path, finished: Path, then: str = "", limit: float = 0, stack_dump: int = 0, env: dict[str, str] | None = None, line: Path | None = None) -> int:
         """Runs a repo's own command in the background, because it can outlast a tick. The exit code lands in finished, then the then command runs, which also runs once the command is past its limit in seconds. With line, it waits for the machine's line for full test suites, and that file gets the time it was taken."""

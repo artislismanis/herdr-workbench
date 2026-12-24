@@ -12,6 +12,8 @@
 #   rounds    (unset keeps the pipeline's own limits) how many times qa, proof, ai-review or a failing CI can send the work back to implement
 #   max_usd   the delivery run's budget, used only where the repo sets no max_usd
 #   independent_review  true gives each drafted PR one fresh reviewer that reads the ticket and the diff alone, default false
+#   reviewers  how many read the change at ai-review's first round, 1 to 3, default 1. Nothing acts on what the extra ones find
+#   reviewer_models  a model for each reviewer after the first. features/panel.md
 
 [S-low]
 prepare = "none"
@@ -36,6 +38,8 @@ max_usd = 12
 independent_review = true
 step.implement = { model = "opus", effort = "medium" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
+reviewers = 3
+reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }
 
 [M-low]
@@ -59,6 +63,8 @@ independent_review = true
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "medium" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
+reviewers = 3
+reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }
 
 [L-low]
@@ -85,4 +91,6 @@ independent_review = true
 step.tasks = { effort = "xhigh" }
 step.implement = { model = "opus", effort = "high" }
 step.ai-review = { model = "opus", rubric = "high-risk" }
+reviewers = 3
+reviewer_models = ["sonnet", "sonnet"]
 step.security = { rubric = "high-risk" }

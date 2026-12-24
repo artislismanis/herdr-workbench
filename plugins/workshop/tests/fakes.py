@@ -385,6 +385,18 @@ class FakeTools:
         self.removed.append(work)
         work.rmdir()
 
+    def commit_tree(self, work, tree, parent):
+        return f"commit of {tree} on {parent}"
+
+    def add_checkout(self, repo, path, commit):
+        self.checkouts = [*getattr(self, "checkouts", []), (path, commit)]
+        path.mkdir(parents=True)
+
+    def start_reviewer(self, folder, work, model, effort, base, servers, launch, limit, closed):
+        """A test ends one by writing its answer and exit code into the folder."""
+        self.reviewers = [*getattr(self, "reviewers", []), {"folder": folder, "work": work, "model": model, "effort": effort, "launch": launch, "limit": limit, "closed": closed}]
+        return 5000 + len(self.reviewers)
+
     def since_checked(self, work, base, last):
         return "tree1" if self.contains(work, last) else ""
 
