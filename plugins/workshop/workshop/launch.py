@@ -20,7 +20,7 @@ from .engine import STOPS, SWEEPS, Engine, Park
 from .engine_base import has_priority, holding, sharing, size_named, waits_reason, note_left_out
 from .keep import WATCH_DAYS
 from .pipeline import RISKS, PipelineError, config, config_path, load, state_root, whole
-from .profiles import RISK, analysis, cell_for, cell_of, check, choose, floor_in, preparing, raise_to, where_of
+from .profiles import RISK, analysis, can_prepare, cell_for, cell_of, check, choose, floor_in, preparing, raise_to, stand_in, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CheckSource, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
 from .store import SIZING, Run, Store
@@ -559,7 +559,7 @@ def take_suggestion(engine: Engine, ticket: str) -> tuple[str, str]:
     return found[-1]["size"], found[-1].get("risk", "")  # one saved before risk was rated has none
 
 def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = "", risk: str = "") -> Run | None:
-    """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. A ticket needs both where `needs_labels` is on. Elsewhere no size is L and no risk is low."""
+    """A new ticket gets as much preparing as the profile cell of its size and risk says: two talks, one, or none, which goes straight to the queue with no run. A `small` pipeline with nothing before `queue` is none. A ticket needs both where `needs_labels` is on. Elsewhere no size is L and no risk is low."""
     name, key = find_ticket(engine, cfg, ticket, create=bool(size and risk))
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
@@ -576,7 +576,7 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
     if needs_labels(repo, key) and (why := source.lacks(prep, size, risk)):
         raise Park(f"{key} {why}" + (" Give it a size and a risk, such as --small --low-risk." if new else ""))
     chosen, by, rated, rated_by = "", "", "", ""
-    talks = repo.get("prepare_pipeline", "prepare")  # past new, whatever its size
+    talks = stand_in(repo, "large", path, name)  # past new, whatever its size
     if new:
         # All before any label changes, so a refusal writes nothing.
         if being_prepared(engine, name, key):
@@ -587,8 +587,12 @@ def begin_prepare(engine: Engine, cfg: dict[str, Any], ticket: str, size: str = 
         chosen, by = size or held or "L", "you" if size else "label" if held else "default"
         held = "" if risk else source.risk(prep)
         rated, rated_by = risk or held or RISK, "you" if risk else "label" if held else "default"
-        talks = preparing(repo, chosen, rated)
+        talks = preparing(repo, chosen, rated, path, name)
     pipeline = None if talks == "none" else load(talks, path, name)  # before the label, as a broken file stops here
+    if pipeline:
+        can_prepare(talks, pipeline, path, name)
+    if new and talks == "small" and pipeline["steps"][0]["id"] == "queue":
+        pipeline = None
     if pipeline is None:
         from .without_me import queue_refusal  # it imports this file
 
@@ -708,7 +712,7 @@ def overlap_held(engine: Engine, cfg: dict[str, Any], name: str, key: str, below
     if first(key):
         return ""
     hit = next((hit for hit in found if first(hit.run.key)), found[0])
-    return waits_reason(hit.run.key, hit.path, hit.built, until, first(hit.run.key))
+    return waits_reason(hit, until, first(hit.run.key))
 
 
 def never_holds(cfg: dict[str, Any], name: str) -> list[str]:

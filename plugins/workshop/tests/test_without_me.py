@@ -523,7 +523,8 @@ class LeadTab(unittest.TestCase):
         files, _ = opened(lambda tools, home: tools.open_lead(home))
         for settings in files:
             self.assertEqual(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"], "workshop acting-guard lead || exit 2")
-            self.assertEqual([settings["hooks"].get(event) for event in hide_hooks()], list(hide_hooks().values()))
+            for event, [hides] in hide_hooks().items():
+                self.assertIn(hides, settings["hooks"][event])
         config = Path(self.enterContext(tempfile.TemporaryDirectory())) / "config.toml"
         call = json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh issue edit 5 --add-label go"}})
         for text, said, code in (('[repos.a]\nlabel = "go"\n', call, 2), ("[repos.a]\n", call, 0), ("not toml", call, 2), ("[repos.a]\n", "not json", 2)):

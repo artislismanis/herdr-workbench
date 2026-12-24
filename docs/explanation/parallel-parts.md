@@ -18,7 +18,7 @@ The aim is throughput: build a large ticket's independent, file-disjoint parts a
 
 ## What workshop does today
 
-- **Splitting.** A talk that asks about the queue and signs off a design also asks for the split, one PR per ticket, as `PR: <title> | <size> | alone` lines (`estimating` and `part` in `plugins/workshop/workshop/engine_base.py`). That covers the design talk and `join` for L, and `grill-plan` and `draft-plan` for M, not the queue step. `_split` in `engine_planning.py` files one ticket for each part after the first, blocked by the nearest earlier part that isn't `alone`, or else by part 1.
+- **Splitting.** A talk that asks about the queue and signs off a design also asks for the split, one PR per ticket, as `PR: <title> | <size> | alone` lines (`estimating` and `part` in `plugins/workshop/workshop/engine_base.py`). That covers `interview-work-item-design` and `join` for L, and `interview-work-item` and `write-work-item` for M, not the queue step. `_split` in `engine_planning.py` files one ticket for each part after the first, blocked by the nearest earlier part that isn't `alone`, or else by part 1.
 - **Parallel start.** An `alone` part has no blocker, so it starts at once in its own worktree, beside the rest.
 - **Stacking.** With `stack = true`, a part with exactly one open blocker starts on top of that blocker's PR (`stack_on` in `launch.py`), up to `STACK_DEPTH = 5` layers. Restack keeps it on top, and `M` refuses a layer until the one below has merged, so a stack lands layer by layer.
 - **Concurrency.** `max_active` (default 2) and the throttle's `hold_new` cap how many runs go at once (`no_room` in `launch.py`).

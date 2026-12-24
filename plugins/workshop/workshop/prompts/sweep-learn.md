@@ -6,7 +6,7 @@ Pick the cheapest guard that enforces it, the first of these that can:
 
 - `lint`: a lint rule,
 - `test`: a test,
-- `qa`: a command in the repo's `qa`,
+- `qa`: a command in the repo's `qa`. For a value copied by hand in two files, such as a route or a header name, that is `workshop pairs`, with a pair in `.workshop/pairs.toml`,
 - `standard`: a rule in the repo's standards file, `.workshop/standards.md`, with a check,
 - `prompt`: only where nothing deterministic fits, a line in the repo's `AGENTS.md`, or in its `CLAUDE.md` where only that one holds rules (what every agent building here should know; never add one to a file that only imports another), its `REVIEW.md` (for its reviewers), the verify skill, `.claude/skills/verify/SKILL.md` (how to start and exercise the app), or a prompt in `.workshop/prompts/` (when a workshop step's method is what misses it).
 

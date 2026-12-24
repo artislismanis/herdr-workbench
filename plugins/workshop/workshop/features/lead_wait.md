@@ -44,12 +44,21 @@ The record also holds how far the wait has read and when it last looked. The nex
 
 A failed read gives a line that starts `Can't tell`, under the same rule. The wait reads the config again at each look. After an install of workshop it starts again on the new code, which wakes nobody.
 
-### A fresh chat past 150,000 tokens
+### A fresh chat past 300,000 tokens
 
 Past that size, the wait adds a line on it to what it prints. The size is the input of the last turn. The lead then writes a handover file and starts a fresh chat from it.
 
 - The Lead writes `~/.local/state/lead-handover/lead.md` and runs `workshop lead --fresh`. That opens a new Lead tab and tells the new chat to read the file. It then closes the old tab. Nobody has to be there.
 - A workstream lead writes `<workstream>.md` in the same folder. It asks the person to close its tab and open it again. Each open is a fresh session.
+
+The wait leaves out the line on a fresh chat in two cases:
+
+- The person wrote in the chat of that lead in the last 30 minutes. A message with no reply yet counts. What workshop types into a fresh chat does not.
+- A question from [`workshop ask`](asks.md) is open. This applies to every lead.
+
+Where workshop can't read the chats or the questions, the wait says it can't tell.
+
+`workshop lead --fresh` refuses in the same cases and says why. It also refuses where it can't tell. A person who wants a restart anyway asks for `workshop lead --fresh --now`. Nothing but the brief stops the Lead adding `--now`.
 
 A handover is unused until a chat starts from it. `workshop lead --fresh` stops where there is no unused one. With the tab closed, `L` on the board starts from an unused one too. Without one, it picks up the last talk.
 

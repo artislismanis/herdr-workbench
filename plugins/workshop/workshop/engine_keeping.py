@@ -115,10 +115,11 @@ class Keeping:
                 self.save(review)
                 continue
             self._end_wait(review)
-            review.status, review.landed, review.reason, review.phase = "done", "dropped", "", ""
+            review.reason, review.phase = "", ""
             self._end_github_wait(review)
             review.blocked_at, review.queued_at, review.queued_prompt, review.wake_at = 0.0, 0.0, "", 0.0
-            self.store.event(review, "dropped", reason="Another run is changing the PR. The review starts again after it.")
+            why = "Another run is changing the PR. The review starts again after it."
+            self.store.event(review, "dropped", reason=why, **review.conclude("dropped", why))
             self.save(review)
             self._release(review)
             for owner in [delivery] if delivery else [r for r in self.store.all() if r.repo == repo and r.reviewed_by == review.key]:

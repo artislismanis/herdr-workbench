@@ -5,11 +5,12 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .pipeline import EFFORTS, RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, raw, validate
+from .pipeline import EFFORTS, RISKS, SHIPPED, SIZES, PipelineError, blocks, expand, pipeline_source, raw, validate
 
 CELLS = tuple(f"{size}-{risk}" for size in SIZES for risk in RISKS)
 FILE = SHIPPED.parent / "profiles.toml"
 ANALYSIS = SHIPPED.parent / "profiles-analysis.toml"  # by size alone, as a report changes no code
+OLDER = {"medium": ("prepare-medium", "medium_pipeline"), "large": ("prepare", "prepare_pipeline")}  # the older name of each, and the repo's key that replaces it
 CELL_KEYS = {"prepare", "pipeline", "steps", "drop", "insert", "step", "rounds", "max_usd", "independent_review", "ladder", "reviewers", "reviewer_models"}
 UNSIZED = "M"  # a ticket with no size, which gets today's pipeline
 RISK = "low"  # a ticket never rated
@@ -123,7 +124,10 @@ def build(name: str, cell: dict[str, Any], path: Path | None = None, repo: str =
     """The cell's pipeline: the one it starts from, with its steps and settings, and its round cap on every way back to implement."""
     check(name, cell)
     if cell.get("prepare", "none") != "none":
-        raw(cell["prepare"], path, repo)  # a name no pipeline has fails here
+        try:
+            raw(cell["prepare"], path, repo)  # a name no pipeline has fails here
+        except PipelineError as bad:
+            raise PipelineError(f"{where_of(name)}: {bad}") from bad
     base = raw(cell.get("pipeline", "ticket"), path, repo)
     steps = list(cell["steps"]) if "steps" in cell else [i for i in base["steps"] if not isinstance(i, str) or i not in cell.get("drop", [])]
     for new, after in cell.get("insert", {}).items():
@@ -186,12 +190,27 @@ def analysis(size: str, path: Path | None = None, repo_name: str = "") -> tuple[
     return f"analysis-{size}", cell, build(f"analysis-{size}", cell | {"pipeline": "analysis"}, path, repo_name)
 
 
-def preparing(repo: dict[str, Any], size: str, risk: str) -> str:
-    """The pipeline that prepares a new ticket, or none. It's what the cell's prepare names, with the repo's medium_pipeline or prepare_pipeline standing in for workshop's two. A replaced cell that doesn't set prepare takes the shipped cell's own. A repo with its own pipeline skips the table, so size alone decides."""
+def stand_in(repo: dict[str, Any], name: str, path: Path | None = None, repo_name: str = "") -> str:
+    """The pipeline that runs for medium or large, under either name: the one the repo's key names, or else your own file under the older name, where you have none under the new one. Any other name is itself."""
+    for new, (old, key) in OLDER.items():
+        if name in (new, old) and key in repo:
+            return repo[key]
+        if name == new and pipeline_source(new, path, repo_name) == "workshop" and pipeline_source(old, path, repo_name) != "workshop":
+            return old
+    return name
+
+
+def preparing(repo: dict[str, Any], size: str, risk: str, path: Path | None = None, repo_name: str = "") -> str:
+    """The pipeline that prepares a new ticket, or none. It's what the cell's prepare names, as stand_in changes it. A replaced cell that doesn't set prepare takes the shipped cell's own. A repo with its own pipeline skips the table, so size alone decides."""
     name = shipped()[cell_for(size)]["prepare"]
     if "pipeline" not in repo:
         cell_name, cell, _ = cell_of(repo, size, risk)
         check(cell_name, cell)
         name = cell.get("prepare", shipped()[cell_name]["prepare"])
-    stand_in = {"prepare-medium": "medium_pipeline", "prepare": "prepare_pipeline"}.get(name)
-    return repo.get(stand_in, name) if stand_in else name
+    return stand_in(repo, name, path, repo_name)
+
+
+def can_prepare(name: str, pipeline: dict[str, Any], path: Path | None = None, repo_name: str = "") -> None:
+    """Refuses your own small, medium or large that doesn't end in `queue`. It's a delivery pipeline that happens to have the name, and its build agent would start on a ticket you only meant to prepare."""
+    if name in ("small", *OLDER) and pipeline["steps"][-1]["id"] != "queue":
+        raise PipelineError(f"{name}.toml from {pipeline_source(name, path, repo_name)} can't prepare a ticket, as its last step isn't queue. Workshop prepares tickets with the pipelines small, medium and large. Rename your file and each setting that names it, or make queue its last step.")

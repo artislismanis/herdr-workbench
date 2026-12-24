@@ -3,6 +3,7 @@
 import curses
 import json
 import locale
+import os
 import re
 import sys
 import textwrap
@@ -10,18 +11,20 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import hidden, stopcards, ticket_copy
+from . import followups, hidden, stopcards, ticket_copy
 from .backlog import SNAPSHOT
-from .boardlog import Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, latest_name, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardlog import OWN, Record, stopped_at
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Landing, Line, Row, Span, Standing, Work, ago, backlog, log_figures, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, latest_name, lead_story, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .engine_base import BASES, MERGING, PR_BODY, no_rule
+from .engine_base import BASES, CANCELLED, DROPPED, LANDED, LANDING, MERGING, PR_BODY, VERDICTS, no_rule
+from .merging import saved_landing
 from .pipeline import RISKS
 from .where import WHERE
 from .review import read_agent_file
@@ -82,6 +85,7 @@ CHOOSE_REPO = "choose-repo"  # stays on the board: its answer leads to the next 
 CHOOSE_SIZE = "choose-size"  # so does this one, as the risk is asked next
 SNOOZE_NOW = "snooze"  # kept on the board: it only writes a file
 CHOOSE_STEP = "choose-step"  # and this one, asked after your change at a gate, which it then sends
+DECIDE = "decide"  # answers a question from the Lead, by its number
 CHOOSE_BACK = "choose-back"  # which step the card of steps picked, sent as `retry --to`
 RENEWED = ("re-review", "new commits")
 LINK_KEYS = {"report": (18, "^R"), "diff": (4, "^D"), "run": (7, "^G")}  # control codes, as a letter or digit would type into your answer
@@ -103,6 +107,12 @@ def shortened(words: str) -> str:
 
 
 
+def picks(lines: list[Line]) -> list[tuple[str, str]]:
+    """What can be selected, down a column and then on to the next, so Backlog cards go in the order they're read."""
+    found = sorted((x, y, ref) for y, line in enumerate(lines) for x, ref in refs(line))
+    return list(dict.fromkeys(ref for _, _, ref in found))
+
+
 def you_typed(words: tuple[str, ...]) -> str:
     return f"You typed: {' / '.join(words)}" if words else ""
 
@@ -121,13 +131,20 @@ class Board:
         self.engine, self.store, self.cfg, self.clock = engine, engine.store, cfg, clock
         self.framed: dict[int, list[Line]] | None = None  # the lines for each width, kept only while a frame draws
         self.stood: Standing | None = None  # the standing for the same frame
+        self.decisions: list[Any] = []  # the numbered list of `workshop needs-you`, built where a state file changed
+        self.events: list[dict[str, Any]] = []
+        self.logged = 0  # the events the last reload had
         self.log = Log(self.store.root / "events.jsonl")
         self.meter = Meter()
         self.caught = 0.0
-        self.hold = Hold()
+        self.hold, self.landing = Hold(), Landing()
         self.shown = False  # the list under Done lately, or under Snoozed on Now
         self.snoozing: tuple[str, str] | None = None  # the row a snooze card is for
-        self.shipped: tuple[Any, ...] = ()  # what features/shipped.py worked out from the log
+        self.news = 0  # counts the reads that found more in the log than the board's own events
+        self.worked: dict[str, tuple[tuple[Any, ...], Any]] = {}  # what `from_log` keeps, each with what it was worked out from
+        self.chosen: tuple[list[Line] | None, list[tuple[str, str]]] = (None, [])  # the last list asked about, and its choices
+        self.put_off = False  # a notification waits for the open card to close
+        self.titles: dict[tuple[str, str], tuple[tuple[int, int, int], str]] = {}  # by run, with its brief as it was read
         self.tab, self.offset = NOW, 0
         self.picked: tuple[str, str] | None = None
         self.open: tuple[str, str] | None = None
@@ -170,36 +187,74 @@ class Board:
         self.focused: float | None = None  # when the notification the board last opened on was sent
         self.record = Record(self.store, clock)
         self.record.begin()
+        from .features import board_timing  # here, as `workshop update` loads no feature file
+
+        self.timing = board_timing.Timing(self.store, clock)
         self.reload()
         self.looked = self.piles()  # what each tab held when you last looked, so what's arrived since gets a dot
 
     def stamp(self) -> tuple[int, ...]:
-        paths = (self.store.root / "runs", self.store.root / "events.jsonl", self.store.root / SNAPSHOT, self.store.root / SKIPPED, self.store.root / FOCUS, self.store.root / APPROVALS, self.store.root / MERGING, self.store.root / SETTLED, self.store.root / SNOOZED, self.store.root / BASES)
+        paths = (self.store.root / name for name in ("runs", "events.jsonl", SNAPSHOT, SKIPPED, FOCUS, APPROVALS, MERGING, SETTLED, SNOOZED, BASES, DROPPED, CANCELLED, LANDING, LANDED, VERDICTS, "asks.json", followups.STATE))
         return tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in paths)
 
-    def reload(self) -> None:
-        if (stamp := self.stamp()) != self.seen:
-            runs_moved = not self.seen or stamp[0] != self.seen[0]  # saving a run renames a file in its folder, so a log that only grew leaves the runs as they were
-            self.seen = stamp
-            waiting = self.picked and self.picked in self.your_pile()
-            self.runs, self.events = self.store.all() if runs_moved else self.runs, self.log.read()
-            self.last = moved_at(self.events)
-            self.snapshot, self.skipped = self.store.read(SNAPSHOT), self.store.read(SKIPPED)
-            self.approvals = self.store.read(APPROVALS)
-            self.merging = self.store.read(MERGING)
-            self.bases = self.store.read(BASES)
-            self.hold = settle.load(self.store)
-            if waiting and self.picked not in self.your_pile():  # dealt with, so the next one is ready
-                self.picked, self.viewing, self.side, self.earlier = None, "", 0, False
-            self.focus()
-            pile = self.your_pile()
-            for run in self.runs:
-                if (run.repo, run.key) in pile and self.run_actions(run).get(ANSWER):
-                    self.record.shown(run, self.events_of(run))
+    def reload(self) -> bool:
+        """Whether a file had changed."""
+        if (stamp := self.stamp()) == self.seen:
+            return False
+        events = self.log.read()
+        if not self.put_off and not self.moves_the_list(stamp, events):
+            self.seen, self.logged = stamp, len(events)
+            return True
+        runs_moved = not self.seen or stamp[0] != self.seen[0]  # saving a run renames a file in its folder, so a log that only grew leaves the runs as they were
+        self.news += self.logged_more(events)
+        self.seen = stamp
+        waiting = self.picked and self.picked in self.your_pile()
+        self.runs, self.events = self.store.all() if runs_moved else self.runs, events
+        self.last = moved_at(self.events)
+        self.snapshot, self.skipped = self.store.read(SNAPSHOT), self.store.read(SKIPPED)
+        self.approvals = self.store.read(APPROVALS)
+        self.merging = self.store.read(MERGING)
+        self.bases = self.store.read(BASES)
+        self.hold, self.landing = settle.load(self.store), saved_landing(self.store, self.cfg)
+        self.decide_numbers()
+        self.logged = len(self.events)
+        if waiting and self.picked not in self.your_pile():  # dealt with, so the next one is ready
+            self.picked, self.viewing, self.side, self.earlier = None, "", 0, False
+        self.focus()
+        pile = self.your_pile()
+        for run in self.runs:
+            if (run.repo, run.key) in pile and self.run_actions(run).get(ANSWER):
+                self.record.shown(run, self.events_of(run))
+        return True
+
+    def moves_the_list(self, stamp: tuple[int, ...], events: list[dict[str, Any]]) -> bool:
+        """Not where only the log grew, by what the board logs of itself, as a tab switch does. It's judged by the lines read, as another writer may add at the same time."""
+        return not self.seen or self.logged_more(events) or (stamp[0], *stamp[2:]) != (self.seen[0], *self.seen[2:])
+
+    def logged_more(self, events: list[dict[str, Any]]) -> bool:
+        """Whether the log has more than the board's own events since the last reload. A shorter or replaced log is read into a new list."""
+        return events is not self.events or any(e["type"] not in OWN for e in events[self.logged :])
+
+    def from_log(self, name: str, make: Callable[[], Any], *also: Any) -> Any:
+        """What `make` works out from the log, kept until the log, the clock hour or `also` changes. The local hour too, as some zones are half an hour off."""
+        now = self.clock()
+        state = (self.news, now // 3600, datetime.fromtimestamp(now).hour, *also)
+        if name not in self.worked or self.worked[name][0] != state:
+            self.worked[name] = (state, make())
+        return self.worked[name][1]
+
+    def decide_numbers(self) -> None:
+        """From the runs and events the board holds. Its own write of a new number is no change to read again."""
+        from .features import asks  # here, as `workshop update` loads no feature file
+
+        found, unchanged = self.standing(), self.stamp() == self.seen
+        self.decisions = asks.listing(self.engine, self.cfg, (found, self.runs, self.events))
+        self.seen = self.stamp() if unchanged else self.seen
 
     def focus(self) -> None:
         """Opens on what the last notification was about, once, while it still waits on you. A card half answered stays put."""
         found = self.store.read(FOCUS)
+        self.put_off = bool(found and found.get("at") != self.focused and self.asking)
         if not found or found.get("at") == self.focused or self.asking:
             return
         run, pile = run_for(self.runs, tuple(found["ref"])), self.your_pile()
@@ -215,7 +270,7 @@ class Board:
         """What waits on you, settled and put aside, as of now. A settle it finds is kept, so it stays settled when the PR leaves the snapshot."""
         if self.stood and self.framed is not None:
             return self.stood
-        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS, last=self.last, bases=self.bases, admin=self.admin)
+        found = Standing(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable, self.events, self.clock(), self.hold, self.cfg.get("done_hours", DONE_HOURS), OPERATE_HOURS, last=self.last, bases=self.bases, admin=self.admin, landing=self.landing).take(self.decisions)
         if found.fresh or found.lapsed or found.woke:
             unchanged = self.stamp() == self.seen
             found.keep(self.store)
@@ -237,9 +292,17 @@ class Board:
         return [{w.ref for w in found if TABS[tab] in ("Now", w.tab)} for tab in range(len(TABS))]
 
     def title(self, run: Run) -> str:
-        brief = self.store.files(run) / "brief.md"
-        first = brief.read_text(encoding="utf-8").partition("\n")[0] if brief.exists() else ""
-        return first.removeprefix("# ").removeprefix(f"{run.key}: ")
+        """Read again only where the brief has changed, as a list asks for each row's on every draw."""
+        brief = self.store.folder(run) / "brief.md"
+        try:
+            info = os.stat(brief)
+        except FileNotFoundError:
+            return ""
+        mark = (info.st_mtime_ns, info.st_size, info.st_ino)
+        if (kept := self.titles.get((run.repo, run.key))) is None or kept[0] != mark:
+            first = brief.read_text(encoding="utf-8").partition("\n")[0]
+            kept = self.titles[run.repo, run.key] = (mark, first.removeprefix("# ").removeprefix(f"{run.key}: "))
+        return kept[1]
 
     def brief(self, run: Run) -> str:
         path = self.store.files(run) / "brief.md"
@@ -294,6 +357,8 @@ class Board:
     def detail(self, ref: tuple[str, str] | None, width: int) -> list[Line]:
         if (item := self.ticket(ref)) and ref:
             return ticket_view(ref[1], item, self.skipped, width)
+        if row := self.lead_row(ref):
+            return lead_story(row.asked, width)
         if ref and ref[0] == "#shipped":
             from .features import shipped  # here, as `workshop update` loads no feature file
 
@@ -343,7 +408,7 @@ class Board:
 
     def schedule(self) -> list[dict[str, Any]]:
         seen = self.store.read(SWEEPS)
-        return [{"repo": name, "sweep": sweep, "cadence": cadence, "every": SWEEP_EVERY.get(cadence, 0), "last": seen.get(f"{name}/{sweep}", {}).get("last", 0), "going": any(r.repo == name and r.sweeping == sweep and not r.landed for r in self.runs)} for name, repo in self.cfg["repos"].items() for sweep, cadence in repo.get("sweeps", {}).items()]
+        return [{"repo": name, "sweep": sweep, "cadence": cadence, "every": SWEEP_EVERY.get(cadence, 0), "last": seen.get(f"{name}/{sweep}", {}).get("last", 0), "going": any(r.repo == name and r.sweeping == sweep and not r.outcome for r in self.runs)} for name, repo in self.cfg["repos"].items() for sweep, cadence in repo.get("sweeps", {}).items()]
 
     def pr_items(self) -> list[dict[str, Any]]:
         return pr_rows(self.runs, self.snapshot.get("prs", {}).get("items", []), self.engine.reviewable)
@@ -407,9 +472,11 @@ class Board:
 
     def listing(self, width: int) -> list[Line]:
         if self.tab == USAGE:
-            return usage_view(samples(self.store.root), self.events, self.meter.read(), self.clock(), width, self.engine.throttle.pace())
+            now = self.clock()
+            kept = self.from_log("usage", lambda: log_figures(self.events, now, width), width)
+            return usage_view(samples(self.store.root), self.events, self.meter.read(), now, width, self.engine.throttle.pace(), kept)
         if self.tab == BACKLOG:
-            return backlog(self.snapshot, self.skipped, self.store.exists, width, self.engine.queue_place, self.filter, {f"{r.repo}/{r.key.removeprefix('prep-')}": r for r in self.runs if r.preparing and not r.landed}, self.standing().asking)
+            return backlog(self.snapshot, self.skipped, self.store.exists, width, self.engine.queue_place, self.filter, {f"{r.repo}/{r.key.removeprefix('prep-')}": r for r in self.runs if r.preparing and not r.outcome}, self.standing().asking)
         if self.tab == SHIPPED:
             from .features import shipped  # here, as `workshop update` loads no feature file
 
@@ -418,7 +485,7 @@ class Board:
         expanded = self.shown or bool(self.filter)
         if self.tab == NOW:
             lines = now_view(self.runs, self.pr_items(), self.linked, self.title, self.queued(), self.events, now, width, self.ci, work, standing, expanded)
-            return [*self.repo_chips(), *(only(lines, self.filter) if self.filter else lines)]
+            return [*self.repo_chips(standing), *(only(lines, self.filter, self.filter in self.cfg["repos"]) if self.filter else lines)]
         elif self.tab == DELIVERY:
             lines = deliveries(self.runs, self.events, self.title, width, now, self.ci, work, self.cfg.get("done_hours", DONE_HOURS), standing, expanded)
         elif self.tab == OPERATE:
@@ -430,7 +497,7 @@ class Board:
     def begin_snooze(self, row: Any) -> None:
         self.snoozing = row.ref
         options = (("For an hour", SNOOZE_NOW, "hour"), ("Until your next working day", SNOOZE_NOW, "day"), ("Until it changes", SNOOZE_NOW, "change"))
-        self.begin_note(Ask("/".join(row.ref), f"Put {row.word} aside until when?", (), options, "", SNOOZE_NOW))
+        self.begin_note(Ask(f"Decision {row.asked.number}" if row.ref[0] == "#ask" else "/".join(row.ref), f"Put {row.word} aside until when?", (), options, "", SNOOZE_NOW))
 
     def snooze(self, ref: tuple[str, str] | None, how: str) -> None:
         """Puts an ask aside, or wakes it. It's kept in a file of its own, so another pane's board sees it too."""
@@ -449,9 +516,10 @@ class Board:
         self.reload()
 
     def choices(self, lines: list[Line]) -> list[tuple[str, str]]:
-        """Down a column, then on to the next, so Backlog cards go in the order they're read."""
-        found = sorted((x, y, ref) for y, line in enumerate(lines) for x, ref in refs(line))
-        return list(dict.fromkeys(ref for _, _, ref in found))
+        """Worked out once for each list, as a draw asks again for each key in the footer."""
+        if self.chosen[0] is not lines:
+            self.chosen = (lines, picks(lines))
+        return self.chosen[1]
 
     def selected(self, lines: list[Line]) -> tuple[str, str] | None:
         choices = self.choices(lines)
@@ -510,6 +578,9 @@ class Board:
             return True
         lines = self.lines(width)
         self.message, self.failed = "", False
+        if key == ANSWER and (row := self.lead_row(self.open or self.selected(lines))):
+            self.begin_note(self.lead_ask(row))
+            return True
         if (run := self.target(lines)) and key in self.run_actions(run):
             if key == ANSWER:
                 self.begin_series(run)
@@ -783,6 +854,17 @@ class Board:
             return {}
         return {ANSWER: "a answer", DROP: "d drop"}
 
+    def lead_row(self, ref: tuple[str, str] | None) -> Row | None:
+        return self.standing().row_of(ref) if ref and ref[0] == "#ask" else None
+
+    def lead_ask(self, row: Row) -> Ask:
+        """A question from the Lead as a stop's card, the recommended option first. `decide` takes the number of a row, or your words."""
+        one = row.asked
+        options = sorted(one.options, key=lambda option: option[0] != one.picked)
+        rows = tuple((f"{text} (recommended)" if n == one.picked else text, DECIDE, str(n)) for n, text, _, _ in options)
+        context = (*(f"Why now: {line}" for line in one.why_now), *([f"Recommendation: {one.why}"] if one.why else []))
+        return Ask(str(one.number), one.ask, context, rows, "Your answer", DECIDE, counted=True, recommended=one.picked is not None, numbers=tuple(n for n, *_ in options), stop=(one.ident,))
+
     def drop_ask(self, run: Run) -> Ask:
         return Ask(named(run), f"Drop {run.key}?", (), (("Drop it", "drop", ""),), "Drop it, and say why", "drop", stop=self.stop_of(run))
 
@@ -811,6 +893,10 @@ class Board:
 
     def stop_now(self, key: str) -> tuple[str, ...]:
         """The stop the run is at on disk, or empty where it takes no answer. It leaves the board's own lists alone, as a command's thread asks too."""
+        if key.isdecimal():  # a run's key has its repo
+            from .features import asks  # here, as `workshop update` loads no feature file
+
+            return tuple(filter(None, (asks.question(self.store, key),)))
         repo, _, bare = key.rpartition("/")
         try:
             run = self.store.load(repo, bare) if self.store.exists(repo, bare) else None
@@ -846,7 +932,8 @@ class Board:
         """Stays until a key, as a failure does, so your words can be copied."""
         if words := tuple(dict.fromkeys(filter(None, (*self.printed.get(key, ()), *wrote)))):
             self.printed[key] = words
-        self.say(" ".join(filter(None, (f"{key} has moved on, so that answer wasn't sent.", you_typed(words)))))
+        gone = f"Decision {key} is gone" if key.isdecimal() else f"{key} has moved on"
+        self.say(" ".join(filter(None, (f"{gone}, so that answer wasn't sent.", you_typed(words)))))
         self.failed = True
 
     def drop_refused(self, key: str) -> None:
@@ -904,7 +991,7 @@ class Board:
                 self.hold_enter()
             elif not self.failed:
                 self.say(f"{run.key}: {run.label}")
-                if waiting := next((r for r in self.runs if self.run_actions(r).get(ANSWER)), None):
+                if waiting := next((r for r in self.runs if self.run_actions(r).get(ANSWER) and not r.hold_reason), None):
                     self.picked = (waiting.repo, waiting.key)
 
     def step_ask(self, run: Run, note: str) -> Ask | None:
@@ -1109,14 +1196,19 @@ class Board:
     def next_stop(self, asking: Ask, by: int) -> None:
         """The card of the next stopped run, in the order of Needs you. The selected row follows."""
         rows = self.standing().on(None if self.tab == NOW else TABS[self.tab])["Needs you"]
-        stops = [(row.ref, run) for row in rows if (run := self.run_of(row.ref)) and ANSWER in self.run_actions(run)]
-        here = next((n for n, (_, run) in enumerate(stops) if named(run) == asking.key), None)
+        stops = [(row, run, named(run) if run else str(row.asked.number)) for row in rows if ANSWER in self.run_actions(run := self.run_of(row.ref)) or row.ref[0] == "#ask"]
+        here = next((n for n, (_, _, key) in enumerate(stops) if key == asking.key), None)
         if here is None or len(stops) < 2:
             return
-        ref, run = stops[(here + by) % len(stops)]
+        row, run, _ = stops[(here + by) % len(stops)]
+        ref = row.ref
         self.put_down(asking)
         self.picked, self.open, self.viewing, self.offset, self.side, self.earlier, self.filter = ref, ref if self.open else None, "", 0, 0, False, ""
-        self.begin_series(run)
+        if run:
+            self.begin_series(run)
+        else:
+            self.series = False
+            self.begin_note(self.lead_ask(row))
 
     def follow_link(self, asking: Ask, kind: str) -> None:
         """Opens what lies behind a card, which stays. It counts for the card's run, whichever row is selected."""
@@ -1301,9 +1393,9 @@ class Board:
         limited = Meter(self.engine.store.root).read().get("hold", {}).get("latest", 0)
         return Line([*usage_line(self.engine.throttle.pace(), self.meter.read()), Span(f"  {age}", "dim"), Span(f"   GitHub's hourly limit holds the runs, until {clock_time(limited)} at the latest" if limited else "", "yellow"), Span(f"   couldn't update {', '.join(failed)}" if failed else "", "yellow"), Span(f"   held: {held}" if held else "", "yellow"), Span("   herdr isn't answering, so runs wait as they are" if self.engine.store.read(HERDR).get("reason") else "", "yellow"), Span(f"   workshop is {behind} behind: workshop update, or u" if (behind := len(self.engine.store.read(UPDATE).get("missing", []))) else "", "yellow"), Span("   workshop updated: quit and reopen the board to run it" if self.reopen else "", "yellow")])
 
-    def repo_chips(self) -> list[Line]:
+    def repo_chips(self, standing: Standing | None = None) -> list[Line]:
         """Where your pile is, once it spans repos. A click narrows the list to one, and again to undo."""
-        repos = Counter(found.repo for found in self.waiting())
+        repos = Counter(found.repo for found in (standing or self.standing()).waiting() if found.repo)
         if len(repos) < 2:
             return []
         chips = [part for repo, count in repos.most_common() for part in (Span(f" {repo} {count} ", "tab-on" if self.filter == repo else "tab", f"filter:{repo}"), Span(" "))]
@@ -1318,7 +1410,7 @@ class Board:
         lines = self.lines(width)
         moves = [("esc back", ESCAPE)] if self.open else [("tab switch", TAB_KEY), *[("enter run now" if (self.selected(lines) or ("",))[0] == "#sweep" else "enter open", 10)] * bool(self.choices(lines))]
         run = self.target(lines)
-        stopped = moves[:1] * bool(self.open) + [(label, key) for key, label in self.run_actions(run).items()]
+        stopped = moves[:1] * bool(self.open) + [(label, key) for key, label in self.run_actions(run).items()] + [("a answer", ANSWER)] * bool(self.lead_row(self.open or self.selected(lines)))
         offers = [("a ai review", AI_REVIEW), (f"A ai review, {self.other_mode()}", AI_REVIEW_OTHER)] if self.unreviewed(lines) else []
         offers = [("a ai reply", AI_REVIEW)] if self.answerable(lines) else offers
         offers = [("a re-review", AI_REVIEW)] if self.askable(lines) else offers
@@ -1345,7 +1437,7 @@ class Board:
         asking, room = self.asking, max(width - 4, 20)
         typing = self.choice == len(asking.options)
         keep = asking.command == "keep"
-        head = [rule(cell(asking.key or "Answer", width - 6).rstrip(), width), *wrapped(asking.question, width - 1, "bold")]
+        head = [rule(cell(f"Decision {asking.key}" if asking.key.isdecimal() else asking.key or "Answer", width - 6).rstrip(), width), *wrapped(asking.question, width - 1, "bold")]
         ranked = [(1, head[0]), *((1 if i else 0, line) for i, line in enumerate(head[1:]))]  # the higher a row's rank, the sooner it goes
         for line in asking.context:
             if not line.startswith(ANSWERS):
@@ -1438,6 +1530,18 @@ class Board:
             self.copy_selection(start, (x, y))
         return True
 
+    def took(self, kind: str, started: float) -> None:
+        """Counts for the tab you're on now, so a switch counts for the one you land on."""
+        self.timing.took(TABS[self.tab], kind, time.perf_counter() - started)
+
+    def timed_mouse(self, x: int, y: int, state: int, width: int) -> bool:
+        acts = state & (curses.BUTTON4_PRESSED | curses.BUTTON5_PRESSED | curses.BUTTON1_PRESSED) or (self.grab and state & curses.BUTTON1_RELEASED)
+        started = time.perf_counter()
+        stays = self.mouse(x, y, state, width)
+        if acts and not self.grab:  # a press that waits for its release, or a drag, has done nothing to time yet
+            self.took("keys", started)
+        return stays
+
     def drain(self, screen: Keys, width: int) -> None:
         """A drag sends an event per cell and a wheel one per notch, and a redraw for each falls behind the hand, so all that's waiting is one redraw. A press waits a moment for its release, so a click draws once."""
         screen.timeout(RELEASE_WAIT if self.grab and not self.reach else 0)
@@ -1450,7 +1554,7 @@ class Board:
             if state & curses.REPORT_MOUSE_POSITION and self.grab:
                 self.reach = (x, y)
             else:
-                self.mouse(x, y, state, width)
+                self.timed_mouse(x, y, state, width)
         if key not in (curses.ERR, curses.KEY_MOUSE):
             curses.ungetch(key)
         screen.timeout(1000)
@@ -1594,10 +1698,17 @@ class Board:
         sys.stdout.flush()
         screen.timeout(1000)
         while True:
-            self.reload()
+            started = time.perf_counter()
+            if self.reload():  # the idle look each second would hide the slow reads
+                self.took("reads", started)
             self.carry_on()
             screen.timeout(100 if (self.follow or self.sizing or self.checks or self.refused) and not self.asking else 1000)  # the next question shouldn't wait for the redraw
+            started = time.perf_counter()
             self.draw(screen, styles)
+            self.took("draws", started)
+            if failed := self.timing.hourly(len(self.runs), len(self.events)):
+                self.say(failed)
+                self.failed = True
             key, width = screen.getch(), self.size(screen)[1]
             if key == ESCAPE:
                 key = self.paste(screen)
@@ -1606,11 +1717,14 @@ class Board:
                     _, x, y, _, state = curses.getmouse()
                 except curses.error:
                     continue  # an event curses couldn't read, such as one past the edge
-                if not self.mouse(x, y, state, width - 1):
+                if not self.timed_mouse(x, y, state, width - 1):
                     return
                 self.drain(screen, width - 1)
-            elif not self.press(key, width - 1):
-                return
+            elif key not in (curses.ERR, curses.KEY_RESIZE):
+                started = time.perf_counter()
+                if not self.press(key, width - 1):
+                    return
+                self.took("keys", started)
 
 
 # A command to copy: in backticks, or with a `/` in its target: docs/reference/board.md
