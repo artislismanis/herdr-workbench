@@ -10,7 +10,16 @@ The list holds these:
 - A question from the Lead
 - A red base, someone else's PR to review, and a PR of yours to fix, respond to or take out of draft
 
-The ones that most runs wait on come first. A run waits on another through a file hold or from above it in a stack. A snoozed one comes last, and so does one that [merges by itself](land.md#where-the-board-lists-it) or is on [hold](hold.md).
+The ones that hold up the most tickets come first. A snoozed one comes last, and so does one that [merges by itself](land.md#where-the-board-lists-it) or is on [hold](hold.md). A tie goes by the type of row, then age. `--json` lists the tickets under `holds`, each as `<repo>/<key>`.
+
+A decision holds up these:
+
+- Its own ticket
+- Each run that waits on it, by a file hold or a stack
+- Each later part of its split design that has no run yet
+- For a question from the Lead, the tickets it names and those that wait on them
+
+A ticket whose PR has merged or closed does not count. Nor does one whose run workshop dropped because someone closed the ticket. A drafted follow-up ticket holds up nothing.
 
 A number stays while its decision waits. A new stop gets a new number, and so does a push to a PR that is ready to merge. Numbers run to 999, then start at 1 again.
 
@@ -41,8 +50,8 @@ Some choices wait for your own key. Once you have tried `decide`, the entry name
 
 ## A question from the Lead
 
-`workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line. The list counts those names to order the entry. While the question is open, the tick makes no [look, retry or resume](hold.md#an-open-question-holds-too) there. `workshop ask drop <number>` takes one back. On the board, the question is [a row on Now](../../../../docs/reference/board.md#questions-from-the-lead).
+`workshop ask <file>` adds one. The file holds the lines of a [decision card](../prompts/decision.md), plus `Holds up:`. Name what waits as `<repo>/<key>` on that line. The count of tickets it holds up starts from those names. While the question is open, the tick makes no [look, retry or resume](hold.md#an-open-question-holds-too) there. `workshop ask drop <number>` takes one back. On the board, the question is [a row on Now](../../../../docs/reference/board.md#questions-from-the-lead).
 
 ## The record
 
-An answer by command or by a key on the board logs a `decided` event: see `workshop events`. An answer in a ticket comment or in the pane of an agent clears the entry and logs nothing.
+An answer by command or by a key on the board logs a `decided` event: see `workshop events`. Its `place` is the spot of the decision on the list, from 1. An answer in a ticket comment or in the pane of an agent clears the entry and logs nothing.
