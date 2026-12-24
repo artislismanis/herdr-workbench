@@ -33,7 +33,7 @@ class LeadQuestions(World):
         board = self.board()
         self.assertEqual(self.questions(board), [])
         number = self.ask()
-        self.now += HOUR
+        self.now += HOUR + 60  # the question is stamped by the real clock, which can be a second ahead
         self.assertRegex(self.questions(board)[0].text, rf"^ {number} .*\bask\b +Lead +Which table holds widgets\? .* 1h")
         self.assertEqual((self.count(board, "Now"), self.questions(board, DELIVERY)), (1, []))
         self.assertEqual(self.cli("decide", number, "1")[0], 0)
