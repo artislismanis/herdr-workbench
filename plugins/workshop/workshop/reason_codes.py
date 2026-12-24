@@ -76,6 +76,7 @@ KINDS = (
     ("rejected", r"Rejected at "),
     ("your note", r"You stopped it at \S+ with a note|Done line \d+ is saved, but"),
     ("nothing to do", r"The agents changed nothing|\S+ has no new commits|This run works on a PR that exists|\S+ hasn't stopped"),
+    ("other", r"The branch couldn't move onto the PR below it\."),
 )
 # The codes that give a group by themselves, each with the groups its text can still pick. Any other code leaves it to the text.
 BY_CODE: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -85,7 +86,7 @@ BY_CODE: dict[str, tuple[str, tuple[str, ...]]] = {
     "denied": ("question", ()),
     "rule": ("safety", ()),
     "rounds": ("round cap", ("watch", "step failed")),
-    "conflict": ("conflict", ("stack", "commit refused")),
+    "conflict": ("conflict", ("stack", "commit refused", "other")),
     "question": ("question", ("setup", "blocked", "CI")),
 }
 RAW_ERROR = r"\S+( \S+){0,2} +failed: "  # `<step> failed: <error>`, whose code is that of the error
@@ -102,9 +103,9 @@ NOT_A_CAP = r"watch:|\S+'s fixes failed twice|\S+ still says \S+ after \d+ tries
 
 def kind_of(reason: str, code: object = "") -> str:
     """The group of a stop in the figures."""
-    said = next((kind for kind, words in KINDS if re.match(words, reason)), "other")
+    said = next((kind for kind, words in KINDS if re.match(words, reason)), None)
     if not listed(code) or code not in BY_CODE or re.match(RAW_ERROR, reason):
-        return said
+        return said or "other"
     group, finer = BY_CODE[code]
     return said if said in finer else group
 
