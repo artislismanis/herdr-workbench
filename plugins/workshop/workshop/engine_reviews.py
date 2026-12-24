@@ -8,7 +8,7 @@ from . import app_evidence, autoapprove, causes, hidden, shadow
 from .engine_base import MERGE_HEADS, MERGES, MERGING, PR_BODY, Park, SECOND_CHECK, SECOND_VERDICTS, STOPS, _review_files, _risk_line, commit_key, hidden_notes, last_verdict, second_verdicts, verdict_key
 from .engine_landing import unpushed_line
 from .pipeline import approvals_source, is_security as _is_security
-from .review import as_notes, check_verdict, finding_blocks, findings, load_notes, load_replies, place, review_report, risk_view, section, verdicts
+from .review import as_notes, check_verdict, finding_blocks, findings, load_notes, load_replies, place, read_agent_file, review_report, risk_view, section, verdicts
 from .store import Run
 from .tools import LOCAL_SETTINGS, sets_checks
 
@@ -441,8 +441,8 @@ class Reviews:
         run.left_unpushed = 0
         from .features import protected_edit  # here, as `workshop update` loads no feature file
 
-        if (body := self.store.files(run) / PR_BODY).exists():
-            self.tools.edit_pr_body(work, run.pr, protected_edit.with_files(self, run, body.read_text(encoding="utf-8")))
+        if (text := read_agent_file(body := self.store.files(run) / PR_BODY)) is not None:
+            self.tools.edit_pr_body(work, run.pr, protected_edit.with_files(self, run, text))
             self.store.event(run, "pr_body_updated")
             self._keep_earlier(body)  # sent once, so a retry or a later round doesn't send it again
         else:

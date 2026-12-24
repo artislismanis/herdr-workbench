@@ -197,7 +197,7 @@ class Round(NamedTuple):
 
 def _rounds(folder: Path, run: Run, events: list[dict[str, Any]]) -> Iterator[Round]:
     """A run's rounds worth learning from."""
-    reports = {path: _read(path) for path in sorted(folder.glob("*.md")) if not path.name.startswith("prompt-")}
+    reports = {path: _read(path) for path in sorted(folder.glob("*.md")) if not path.name.startswith("prompt-") and "pr-body" not in path.name}
     said: Counter[str] = Counter()
     for path, text in sorted(reports.items(), key=lambda one: one[0].stat().st_mtime):  # oldest first, and by name brief-10 would come before brief-2
         found = verdicts(text)

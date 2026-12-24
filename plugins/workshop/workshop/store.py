@@ -11,6 +11,7 @@ from typing import Any, Callable, Iterator
 
 from .events import check
 from .pipeline import moves_branch, read_together
+from .review import read_agent_file
 
 ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
@@ -269,10 +270,10 @@ class Run:
         from .engine_base import PR_BODY  # here, as engine_base imports this module
 
         try:
-            replies = json.loads((Path(self.folder) / "replies.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):  # the last for JSON nested too deep
+            replies = read_agent_file(Path(self.folder) / "replies.json")
+            return replies is None or json.loads(replies) != [] or read_agent_file(Path(self.folder) / PR_BODY) is not None
+        except Exception:  # whatever stops the read, as one run must not stop the board or the tick
             return True
-        return replies != [] or (Path(self.folder) / PR_BODY).exists()
 
     @property
     def ends_on_merge(self) -> bool:

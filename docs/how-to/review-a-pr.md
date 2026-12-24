@@ -34,6 +34,8 @@ A reply run can end with nothing to send. It then needs no go from you, holds no
 
 Workshop records whether a run ended with a reply or new PR description. If so, the run waits for your go. Emptying `replies.json` or deleting `pr-body.md` later changes nothing.
 
+Workshop opens `replies.json` and `pr-body.md` only if each is a plain file of 1 MB at most. A link, a pipe or a bigger file holds the merge and the next reply. Delete it, then ask the agent to write it again.
+
 Before a merge, workshop also checks the checkout of each unsent reply run on the PR. A commit or edit there holds the merge, even with nothing else to send.
 
 ## Fixing CI on your PR

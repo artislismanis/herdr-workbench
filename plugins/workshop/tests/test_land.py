@@ -6,17 +6,23 @@ import io
 import json
 import os
 import random
+import signal
 import sys
 import unittest
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine_base import BASES, CANCELLED, CI_MINUTES, DROPPED, LANDING, LANDING_HELD, MERGE_HEADS, MERGES, MERGING  # noqa: E402
+from workshop.board import Board  # noqa: E402
 from workshop.features.status import show_status  # noqa: E402
 from workshop.features import asks, land  # noqa: E402
+from workshop.finishing import finish_reply  # noqa: E402
+from workshop.learn import _rounds  # noqa: E402
+from workshop.review import AGENT_FILE_LIMIT, load_replies, needs_you  # noqa: E402
 from workshop.merging import cancel, finish_merges, give_up, hold, merge, merge_listed  # noqa: E402
 from workshop.shell import Offline, ToolError, Unchanged  # noqa: E402
 from workshop.tools import HeadMoved  # noqa: E402
@@ -162,6 +168,35 @@ class Lands(Case):
                 if why == "a PR description":
                     (self.engine.store.files(run) / "pr-body.md").write_text("New words")
                 self.assertEqual((self.tick(), self.status()), ([], ["unlanded repo/DE-1 reply-9 isn't finished with it"]))
+
+    def test_a_reply_file_that_is_no_small_regular_file_holds_its_own_pr_only(self):
+        signal.alarm(60)  # a read of the pipe never returns, so this ends a run that tries one
+        self.addCleanup(signal.alarm, 0)
+        for why, make in (
+            ("a link into a locked folder", lambda path: path.symlink_to(self.root / "locked" / "x")),
+            ("a link to a name that is too long", lambda path: path.symlink_to("x" * 300)),
+            ("a named pipe", os.mkfifo),
+            ("a file over the limit", lambda path: path.write_text("[]".ljust(AGENT_FILE_LIMIT + 1))),
+        ):
+            for name in ("replies.json", "pr-body.md"):
+                for pr, merged in ((URL, []), (TOP, [(URL, "a1")])):
+                    with self.subTest(why, name=name, pr=pr):
+                        self.setUp()
+                        (self.root / "locked").mkdir(mode=0)
+                        self.addCleanup((self.root / "locked").chmod, 0o700)
+                        run = self.reply(pr=pr)
+                        path = self.engine.store.files(run) / name
+                        path.unlink(missing_ok=True)
+                        make(path)
+                        self.assertEqual(self.tick(), merged)
+                        replies = path.with_name("replies.json")
+                        self.assertEqual((load_replies(replies), needs_you(replies)), ([], []))
+                        board = SimpleNamespace(store=self.engine.store, viewing=str(path))
+                        self.assertIn(str(path), Board.reports(board, run))
+                        self.assertTrue(Board.viewed(board, 80))
+                        list(_rounds(path.parent, run, []))
+                        with contextlib.redirect_stdout(io.StringIO()), mock.patch("workshop.finishing.pick", side_effect=AssertionError):
+                            self.assertEqual(finish_reply(self.engine, run, str(self.root), self.root), 1)
 
     def test_the_hold_rules_hold_for_any_run(self):
         def before(run):
