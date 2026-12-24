@@ -68,7 +68,7 @@ class Frame(NamedTuple):
 
 
 def commands(text: str, closed: bool = False) -> Iterator[str]:
-    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out. With `closed`, it raises where a quote, bracket or heredoc never ends, and where Bash can read the text in another way: diff_rules.md, "What it can't do"."""
+    """Each command in the text, and each one inside brackets or a substitution. A quoted `;` or line break ends none. Comments and the bodies of heredocs are left out. With `closed`, it raises where a quote, bracket or heredoc never ends, and where Bash can read the text in another way: diff_rules.md, "Commands it can't read"."""
     kept, size, at = [], 0, 0
     spans, bodies, frames = [], [], [Frame()]
     while found := (STRICT if closed else LOOSE)[frames[-1].quoted].search(text, at):

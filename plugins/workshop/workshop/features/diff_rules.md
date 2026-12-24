@@ -49,25 +49,24 @@ Workshop compares the worktree at the start of the step with the worktree at its
 
 The commands come from the transcripts of the step and its subagents. A denied command never counts.
 
-Where a repo has a command rule, a step with no transcript stops the run. A command that workshop can't take apart does too, whatever it runs. One with a quote or a heredoc left open is such a command.
-
-Bash can read some text in two ways, so workshop stops at these as well:
-
-- A sum or an index that holds more than names, digits, spaces, brackets and signs. `$(( $(date +%s) - 5 ))` is one.
-- A `case` inside round brackets, such as `$(case ...)`.
-- A heredoc with an odd end word, or one that can end in two places.
-- Backticks with a quote, a `\`, a `#` or a `<` in them.
-- Rare forms, such as `${ ls; }` or a `#` right after a `)`.
-
-A stop on a command comes once, so a retry or a pass goes on.
-
 Workshop reads the rules from the base branch, at the foot of a stack. A branch can't relax its own rules. The run stops where git can't read them or a file doesn't load.
+
+## Commands it can't read
+
+Where a repo has a command rule, a step with no transcript stops the run. A command that workshop can't take apart does too, whatever it runs. An open quote, bracket or heredoc is one cause. Workshop also stops where it can't be sure how Bash reads a command:
+
+- A sum or an index with more than names, numbers, brackets and arithmetic signs. `$(( $(date +%s) - 5 ))` stops, and so does `$(( ${n} + 1 ))`.
+- A `case` inside round brackets, such as `$(case ...)`.
+- A heredoc whose end word has more than letters, digits, `_` or `-`. A line in its body that starts with the end word stops the run too.
+- Backticks with a quote, a `\`, a `#` or a `<` in them.
+- Other unusual text, such as `${ ls; }` or a `#` right after a `)`.
+
+Workshop stops only once for such a command. Retry or pass, and the run goes on.
 
 ## What it can't do
 
 - It looks once the step has ended. A push from inside the step has gone out by then. Use the [deny list](../../../../docs/reference/safety.md#what-an-agent-is-kept-from) to stop a command before it runs.
-- It takes commands apart as Bash does, as well as it can. Bash has more forms than any list. One that only zsh has can get past, such as `repeat 2 git push`.
+- It can miss rare forms of Bash. It can miss those of zsh too, such as `repeat 2 git push`.
 - Text that a command runs gets past a rule. That goes for a script, the body of a heredoc and the quotes of `bash -c`, `eval`, `trap` or `[[ -v ... ]]`.
-- A command with a redirect or `sudo -u <name>` in front gets past too, as in `>out.txt git push`.
-- Another wording needs a rule of its own. `git -C`, `'git' push`, `\git push`, `$cmd push` and `{git,push}` are some.
+- A rule matches the words as written, from the start of a command. `git -C`, `'git' push`, `\git push`, `$cmd push`, `{git,push}`, `sudo -u me git push` and `>out.txt git push` each need their own.
 - The first rule you add while a step runs starts with the next step. Where rules were on already, a new one applies to the running step.
