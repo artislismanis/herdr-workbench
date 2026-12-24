@@ -236,6 +236,10 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # tools = ["mcp__claude_ai_Slite__create-note"]   # allowed with no prompt, beside what your settings allow. Leave out any that delete
 # model = "claude-sonnet-5-5"
 # max_usd = 1
+# [[publishers]]
+# name = "artifact"
+# lead = true                     # the Lead tab publishes the page of the report, on your go. The run waits until the
+#                                 # Lead gives the link with `workshop published`. workshop/features/published.md
 
 # ── Scorers ──────────────────────────────────────────────────────────────────────────────────────
 # Grades a sample of real deliveries against a rubric, and shows the scores in workshop stats.

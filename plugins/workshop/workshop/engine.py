@@ -1,7 +1,6 @@
 """Moves runs through their pipelines. It holds no state between calls: every decision
 reads the run's file and an outside fact, so any process can take over from any point."""
 
-import json
 import sys
 import time
 from collections.abc import Callable
@@ -13,7 +12,7 @@ from typing import Any
 from . import causes, features, hidden, ticket_copy, where, workstreams
 from .cost import summary, total
 from .engine_base import AFTER_BRANCH, AFTER_MERGE, AFTER_MERGE_STEP, AGENT_NAME, APPROVALS, BUDGET_NOTICE, CHANGED, CI_LIVE, CI_MINUTES, CI_NONE, CI_SETTLE, COMMITS, COPILOT_MINUTES, CUT_OFF, ENVIRONMENTS, FAILED_CHECKS, FIX_PR, LIVE_CHECK_STEP, MANUAL, MAY_PUSH, NO_COMMITS, NO_PUSH, NO_STEPS, OTHERS, PASSED_CHECKS, PROD_CHECK, PROMPT_MINUTES, PROPOSAL_FIELDS, PUSHES, QUEUE, QUIET_MINUTES, RED_CI, STALL_MINUTES, REFUSED, RESTACKS, RESTACK_STEP, RETRY_AFTER, REVIEW_CALL, SETTINGS, STEP_TIMEOUT, SWEEPS, SWEEP_EVERY, TEMPLATES, WAITING, WATCH, _agreed_as, _effort_and_ttl, _risk_line, _same_json, _sorts_findings, check_lines, ci_state, commit_rules, hooks_of, part, refused_note, unfinished  # noqa: F401  # imported from here elsewhere
-from .engine_base import PREFIX, PR_TEXT, Park, STOPS, PLACES, TICKET_CLOSED, outside_plan, pr_text, spoken, template_headings
+from .engine_base import PREFIX, PR_TEXT, Park, STOPS, TICKET_CLOSED, outside_plan, pr_text, spoken, template_headings
 from .engine_finding_tests import FindingTests, RECORD as FINDING_TESTS, REPORT as FINDING_TESTS_REPORT
 from .engine_interventions import Interventions
 from .engine_keeping import Keeping
@@ -29,7 +28,7 @@ from .engine_together import Together
 from .engine_writes import Writes
 from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
-from .publishers import LINKS, publish
+from .publishers import PAGE, add_link, for_lead, links_of, name_of, publish, unposted
 from .review import decisions, proposed_places
 from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
@@ -550,7 +549,9 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             self._tidy(run)
             return
         if run.analysing:
-            self._post_report(run)
+            if not self._post_report(run):
+                self.save(run)
+                return
             run.status, run.landed = "done", "done"
             self.store.event(run, "finished", pr="", pipeline="analysis")
             self.save(run)
@@ -606,14 +607,18 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._wait(run, f"The report needs your go: {report}" + (f"\nTicket: {ticket}" if ticket else ""))
         run.reason += f"\n\n{short_summary(text)}\n\nWhere it goes:\n{places}\n\nApprove posts it there. To post it elsewhere, answer `places:` then the places, split by `;`. Any other answer sends it back to write-up."
 
-    def _post_report(self, run: Run) -> None:
-        """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done."""
+    def _post_report(self, run: Run) -> bool:
+        """An analysis run's report on its ticket: the summary as a comment, the whole report attached on Jira and folded under it elsewhere. Then the ticket is done. False where it waits for the Lead to publish first."""
         report = self.store.files(run) / "report.md"
         if not report.exists():
             raise Park(f"{report} is missing, so there is nothing to post. Retry the last step to write it.")
         text = for_readers(self._scrub(run, report.read_text(encoding="utf-8")))
         summary = short_summary(text)
         links, missed = self._publish(run, text)
+        if left := for_lead(unposted(self.store.files(run)), self.publishers):
+            page, command = self.store.files(run) / PAGE / "index.html", f'workshop published {run.repo}/{run.key} {name_of(left[0])} "<link>"'
+            self._wait(run, f"Publish `{left[0]}` from the Lead tab?\nOn your go, the Lead publishes {page} and the files beside it as a private artifact.\nIt then runs `{command}`, and the run goes on. If you drop the run, the ticket never gets the report.")
+            return False
         posted = "".join(f"\n- {found['place']}: {found['link']}" for found in links) + "".join(f"\n- {place}: not posted, as no publisher is called {place.partition(':')[0].strip()}" for place in missed)
         summary += f"\n\nPosted to:{posted}" if posted else ""
         source, ticket = owner(self.source_for(run), run.key)
@@ -629,29 +634,28 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self._post(run, body)
         self._move(run, "done")
         self.source_for(run).finish(run.key)
+        return True
 
     def _publish(self, run: Run, text: str) -> tuple[list[dict[str, str]], list[str]]:
-        """Each place you confirmed, through the publisher it names, as `<publisher>: <where>`. links.json keeps what went, so a retry posts only the rest."""
+        """Each place you confirmed, through the publisher it names, as `<publisher>: <where>`. links.json keeps what went, so a retry posts only the rest. A place for the Lead is left for it."""
         files = self.store.files(run)
         report = files / "published.md"  # the report as readers get it
         report.write_text(text, encoding="utf-8")
-        kept = files / LINKS
-        links = json.loads(kept.read_text(encoding="utf-8")) if kept.exists() else []
-        places = (files / PLACES).read_text(encoding="utf-8").splitlines() if (files / PLACES).exists() else []
         missed = []
-        for place in [p for p in places if p.strip() and p not in [found["place"] for found in links]]:
-            name, _, where = place.partition(":")
-            if (publisher := self.publishers.get(name.strip())) is None:
+        for place in unposted(files):
+            name, where = name_of(place), place.partition(":")[2]
+            if (publisher := self.publishers.get(name)) is None:
                 missed.append(place)
+                continue
+            if "lead" in publisher:
                 continue
             try:
                 link = publish(self.tools, publisher, report, where.strip(), lambda reply: self.store.event(run, "spent", step="publish", **{k: v for k, v in reply.items() if k != "result"}), {"repo": run.repo, "ticket": run.key, "step": "publish"})
             except STOPS as failed:
                 raise Park(f"Publishing to {place} failed: {failed}. Retry tries it again, and what went out stays out.") from failed
-            links.append({"place": place, "publisher": name.strip(), "link": link})
-            kept.write_text(json.dumps(links, indent=2), encoding="utf-8")
-            self.store.event(run, "published", place=place, publisher=name.strip(), link=link)
-        return links, missed
+            add_link(files, place, link)
+            self.store.event(run, "published", place=place, publisher=name, link=link)
+        return links_of(files), missed
 
     def _wait_for_github(self, run: Run, limit: Limited) -> None:
         """The run stays `running` in its phase, and holds its slot."""
