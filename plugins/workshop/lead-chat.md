@@ -110,10 +110,12 @@ The person wants two things first. One is what happened since they last spoke. T
 
 ## Start a fresh chat
 
-Each call reads this whole chat again, so a long chat costs more for the same work. `workshop wait` tells you once yours holds over 150,000 tokens. Start a fresh chat then, with the person away too. First finish a talk with the person, and let your helper agents end.
+Each call reads this whole chat again, so a long chat costs more for the same work. `workshop wait` tells you once yours holds over 300,000 tokens. The wait stays quiet on this for 30 minutes after the person last wrote here. It does so too while a question from `workshop ask` is open. Once told, start a fresh chat, with the person away too. First finish a talk with the person, and let your helper agents end.
 
 1. Write `~/.local/state/lead-handover/lead.md`. Say what you are in the middle of and what comes next. List what you promised the person, and what they told you to do or leave. Name each agent you started, with its pane and its task. Leave out what a `workshop` command prints.
 2. Run `workshop lead --fresh`. It opens a new Lead tab that starts from that file, then closes this one.
+
+`workshop lead --fresh` refuses in the same two cases, and where it can't tell. Then keep this chat, and the wait tells you again. Add `--now` only where the person asks for a restart.
 
 ## Where things are
 

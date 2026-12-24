@@ -23,7 +23,7 @@ BULLET = re.compile(rf"^[-*] +(F\d+) +{WHERE} +(blocking|note|needs you|pre-exis
 SHAPED = re.compile(r"^[\s>#*_`+\[(|-]*(?:\d+[.)][\s*_`\[]*)?F\d+\b[^A-Za-z0-9]*(?:\([^()]*:\d+[^()]*\)[^A-Za-z0-9]*)?(?:blocking|note|needs you|pre-existing)\b[*_` ]*(?:[:|)\]–—-]|$)", re.IGNORECASE)
 # How a re-review says what became of a finding it closed.
 ADDRESSED = re.compile(rf"^[-*] +(F\d+) +(?:{WHERE} +)?(fixed|withdrawn|disputed|accepted): *(.*)$", re.IGNORECASE)
-KIND = re.compile(rf"^(\W*F\d+ +(?:{WHERE} +)?)blocking", re.IGNORECASE)  # up to the kind, on the first line of a blocking finding
+KIND = re.compile(rf"^(\W*F\d+ +(?:{WHERE} +)?)(?:blocking|pre-existing)", re.IGNORECASE)  # up to the kind, and the kind, on the first line of a finding
 TRIED = re.compile(r"^[-*\s]*\**Tried:\**\s*(.+)$")
 TRACED = re.compile(r"^[-*+\s]*[*_`]*Traced to[*_`]*:(.*)$", re.IGNORECASE)
 SMALL_FIX = re.compile(r"^[-*\s]*[*`]*Small fix:[*`]*\s*yes[*`.\s]*$", re.IGNORECASE)
@@ -200,14 +200,24 @@ def drop_findings(text: str, dropped: list[dict[str, str]]) -> str:
 
 
 def as_notes(text: str, why: dict[str, str]) -> str:
-    """The report with these blocking findings a `note`, by id, each saying why below its heading. Applying it again changes nothing."""
+    return as_kind(text, why, "blocking", "note")
+
+
+def as_kind(text: str, why: dict[str, str], was: str, kind: str) -> str:
+    """The report with these findings of one kind given another, by id, each saying why below its heading. Applying it again changes nothing."""
     lines = text.splitlines()
     for finding, start, end in reversed(_spans(text)):
-        if finding["kind"] == "blocking" and (said := why.get(finding["id"])):
-            lines[start] = KIND.sub(lambda mark: f"{mark[1]}note", lines[start])
+        if finding["kind"] == was and (said := why.get(finding["id"])):
+            lines[start] = KIND.sub(lambda mark: f"{mark[1]}{kind}", lines[start])
             if said not in lines[start:end]:
                 lines[start + 1 : start + 1] = ["", said]
     return "\n".join(lines) + "\n"
+
+
+def with_verdict(text: str, verdict: str) -> str:
+    """The report with this word on its last VERDICT line."""
+    *_, last = VERDICT.finditer(text)
+    return f"{text[: last.start(1)]}{verdict}{text[last.end(1) :]}"
 
 
 def _into_section(text: str, title: str, added: list[str], before: str = "") -> str:

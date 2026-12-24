@@ -21,7 +21,7 @@ The prompts ask for the value alone. Workshop also takes it with other words, as
 
 ### A finding that shows no reason becomes a note
 
-Workshop turns a `blocking` finding into a `note`, unless it has all three lines or is one of the four. On the three lines it checks that there are words, and never judges what they say. A `needs you` or `pre-existing` finding keeps its kind.
+Workshop turns a `blocking` finding into a `note`, unless it has all three lines or is one of the four. On the three lines it checks that there are words, and never judges what they say. A `needs you` or `pre-existing` finding keeps its kind here. So does one that became `blocking` in [the check of `pre-existing` findings](pre_existing.md).
 
 - The finding keeps its id, summary and body. In the heading, `blocking` becomes `note`. A line below says what it lacks.
 - The PR text has it under `## Known gaps`. A note about security is only counted there.

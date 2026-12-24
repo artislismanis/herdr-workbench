@@ -472,12 +472,14 @@ class Reviews:
                 break
         if run.replying and run.left_unpushed:
             said = [f"- When it ended: {unpushed_line(run.left_unpushed, run.branch)} {run.push_waits} prefix+shift+u pushes what's left with the replies.", *said]
-        from .features.big_diff import flag  # here, as feature files are imported late
+        from .features import pre_existing  # here, as feature files are imported late
+        from .features.big_diff import flag
 
         said = [*said, *(f"- {line}" for line in [flag(run)] if line)]
         said = [*said, *self._security_handover(run)]
         said = [*said, *(f"- {line}" for lines in run.left_red.values() for line in lines)]
         events = self.store.events(run) if events is None else events
+        said = [*said, *(f"- {line}" for line in pre_existing.handover(self, run, events))]
         # From what workshop saw, as an agent's report can leave it out.
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
             said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
