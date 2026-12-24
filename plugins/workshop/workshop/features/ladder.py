@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from ..cost import RATES, breakdown, total
+from ..cost import RATES, breakdown, by_step, total
 from ..engine_base import CAPPED
 from ..events import ID, NAME, NUMBER, Event, Field
 from ..pipeline import EFFORT, EFFORTS
@@ -55,7 +55,7 @@ def stops(engine: Any, run: Run, step: dict[str, Any]) -> bool:
     if not (by := entry.get("due")):
         return False
     events = engine.store.events(run)
-    of_step = sum(e.get("usd") or 0 for e in events if e["type"] == "spent" and e["step"] == step["id"])
+    of_step = by_step(events).get(step["id"], 0.0)
     entry["dearest"] = max(entry.get("dearest", 0.0), of_step - entry.get("counted", 0.0))
     entry["counted"] = of_step
     model, effort, rung = _next(run, step)
