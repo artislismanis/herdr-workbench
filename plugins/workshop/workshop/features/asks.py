@@ -472,7 +472,7 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
     if one is None:
         raise gone(number)
     try:
-        return decide_one(engine, cfg, one, choice.strip())
+        return decide_one(engine, cfg, number, one, choice.strip())
     except ToolError as failed:
         from . import question_guard  # here, as that file loads this one
 
@@ -481,7 +481,7 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
         raise
 
 
-def decide_one(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> int:
+def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, choice: str) -> int:
     choice = choice.lower() if choice.lower() in ("yes", "talk") else choice
     choice = "talk" if plain(choice) in forms(TALK_ROW) | {"talk it through"} else choice
     if not choice:
@@ -499,7 +499,7 @@ def decide_one(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> 
         return 0
     if choice == "talk":
         if not one.run or one.kind == "draft":
-            raise ToolError(f"Decision {one.number} has no run to open a talk for.")
+            raise ToolError(f"Decision {number} has no run to open a talk for.")
         return engine.dispatch("talk", one.ref)
     if one.kind == "merge" and not one.head:
         raise ToolError(f"The list has no commit to merge for {one.url}. Check the PR, then run `workshop merge {one.url} <commit>` with the commit you checked.")
@@ -512,8 +512,8 @@ def decide_one(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> 
     if found is None:
         if not one.cards:
             ways = f"`workshop drop {one.ref}`" if one.kind == "gate" else f"`workshop retry {one.ref}` or `workshop drop {one.ref}`"  # a gate takes no retry
-            unread = f"Decision {one.number}'s card can't be read. Run {ways}."
-            raise refuse(one, unread if one.run and not one.options else f"Decision {one.number} takes one of its options.")
+            unread = f"Decision {number}'s card can't be read. Run {ways}."
+            raise refuse(one, unread if one.run and not one.options else f"Decision {number} takes one of its options.")
         return send(engine, cfg, one, one.cards[0].command, choice, choice)
     _, text, command, words = found
     if one.kind == "merge":
