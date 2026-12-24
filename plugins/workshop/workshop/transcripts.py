@@ -4,6 +4,7 @@ import contextlib
 import json
 import os
 import re
+import sys
 from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
@@ -288,15 +289,42 @@ def touched(folder: Path, since: float, until: float, spots: list[str], codes: s
     return got_through, turned_away
 
 
-def entries(path: Path) -> Iterator[dict[str, Any]]:
-    """Each line of a transcript that holds a JSON object. The last one may be half written."""
+def entries(path: Path, holding: tuple[str, ...] = ()) -> Iterator[dict[str, Any]]:
+    """Each line of a transcript that holds a JSON object. The last one may be half written. With `holding`, only a line with one of those is parsed, as a long chat takes seconds to parse whole."""
     for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):  # splitlines() also breaks on U+2028 and the like, which JSON leaves unescaped
+        if holding and not any(mark in line for mark in holding):
+            continue
         try:
             entry = json.loads(line)
         except ValueError:
             continue
         if isinstance(entry, dict):
             yield entry
+
+
+def _typed(entry: dict[str, Any]) -> str:
+    """The text of a message a person typed, or nothing. One typed while a turn runs is an attachment."""
+    queued = entry.get("type") == "attachment"
+    said = fields(entry.get("attachment") if queued else entry)
+    if not (queued or entry.get("type") == "user") or entry.get("isSidechain") or fields(said.get("origin")).get("kind") != "human":
+        return ""
+    return plain(said.get("prompt") if queued else fields(said.get("message")).get("content")).strip()
+
+
+def spoke_at(folder: Path, ignored: str) -> float:
+    """When a person last typed a message in these sessions that has a finished reply, or 0. `ignored` is a line that is typed for them."""
+    found = 0.0
+    for path in sorted(folder.glob("*.jsonl")):
+        waiting = 0.0
+        try:
+            for entry in entries(path, ('"human"', '"end_turn"')):
+                if entry.get("type") == "assistant" and not entry.get("isSidechain") and fields(entry.get("message")).get("stop_reason") == "end_turn":
+                    found, waiting = max(found, waiting), 0.0
+                elif (text := _typed(entry)) and text != ignored and (at := when(entry)) is not None:
+                    waiting = max(waiting, at)
+        except OSError as failed:
+            print(f"workshop: {path} can't be read, so it's left out: {failed}", file=sys.stderr)
+    return found
 
 
 def fields(value: object) -> dict[str, Any]:
