@@ -1576,7 +1576,7 @@ class Steps:
         blocks_of = finding_blocks(text)
         reasons = self._ask_checker(run, step, new, blocks_of)
         run.loops[asked] = 1  # only now, so a tick killed during the call checks again
-        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]], "files": ledger.named(blocks_of[f["id"]]), "text": blocks_of[f["id"]]} for f in new if f["id"] in reasons]
+        gone = [{"id": f["id"], "summary": f["summary"], "reason": reasons[f["id"]], "files": ledger.named(blocks_of[f["id"]]), "cause": f.get("cause", ledger.UNKNOWN), "text": blocks_of[f["id"]]} for f in new if f["id"] in reasons]
         self.store.event(run, "checked", step=step["id"], kept=[f["id"] for f in new if f["id"] not in reasons], dropped=[d["id"] for d in gone])
         return gone
 
@@ -1656,6 +1656,8 @@ class Steps:
         ledger.save(self.store.files(run) / ledger.FILE, known)  # first, so a tick killed here loses an event and never logs it twice
         for entry in due:
             why = {"reason": spoken(theirs) if entry["reason"] == theirs else entry["reason"]} if entry["reason"] else {}
+            if entry["kind"] == "blocking":
+                why["cause"] = entry.get("cause", ledger.UNKNOWN)
             self.store.event(run, "finding", step=entry["step"], id=entry["id"], kind=entry["kind"], outcome=entry["outcome"], round=entry["round"], model=entry["model"], **why)
 
     def _ask_checker(self, run: Run, step: dict[str, Any], new: list[dict[str, str]], blocks_of: dict[str, str]) -> dict[str, str]:

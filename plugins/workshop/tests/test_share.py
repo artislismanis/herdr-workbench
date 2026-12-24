@@ -412,7 +412,7 @@ class Output(unittest.TestCase):
 
     def test_the_output_keys_are_the_allowlist_and_the_doc_lists_the_same(self):
         log = [*LOG, ev("claimed", 5, key="a", override=False, restart=False), ev("shadow", 5, key="a", step="handover", verdict="passes", source="ticket", head="h"), ev("merged", 6, key="a", head="h"), ev("sized", 3, key="prep-9", size="M", by="you", suggested=""), ev("signed_off", 3, 1, key="prep-9", step="design", section="Design"),
-               finding(5, "F1", "note", "fixed", ""), ev("scored", 6, key="1", scorer="s", target="run", label="good", score=1.0, passed=True, step_model="", week="2026-W50"),
+               finding(5, "F1", "note", "fixed", ""), finding(5, "F2", "blocking", "fixed", "") | {"cause": "plan"}, ev("scored", 6, key="1", scorer="s", target="run", label="good", score=1.0, passed=True, step_model="", week="2026-W50"),
                ev("step", 6, key="a", step="qa", state="running", arm="main", model="", share=30),
                ev("claimed", 6, key="v", override=False, restart=False, version="0123456789ab"), ev("step", 6, key="v", step="qa", state="done", verdict="PASS")]
         found = build(log, "", "2026-12-20", "c" * 40, "2.1.5")
@@ -424,7 +424,7 @@ class Output(unittest.TestCase):
 
     def test_every_text_value_is_from_a_fixed_list_or_a_number_day_or_version(self):
         found = build([*every_event(), *LOG], "", "2026-12-20", "d" * 40, "2.1.5")
-        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {*causes.CAUSES, *causes.CAUSE_SOURCES} | {"main", "trial", "other", "unset", "you", "drafted", "talked", "staged", "not recorded", "S", "M", "L"}
+        fixed = share.STEPS | share.WHAT | share.SOURCES | share.CELLS | share.MODELS | share.STOP_KINDS | share.KINDS | {*causes.CAUSES, *causes.CAUSE_SOURCES, *causes.FINDING_CAUSES, causes.UNKNOWN} | {"main", "trial", "other", "unset", "you", "drafted", "talked", "staged", "not recorded", "S", "M", "L"}
         for text in texts(found):
             self.assertTrue(text in fixed or re.fullmatch(r"(?:repo|scorer)-\d+|\d{4}-W\d{2}|\d{4}-\d{2}-\d{2}|[0-9a-f]{12}|[0-9a-f]{40}|\d+\.\d+\.\d+", text), text)
 

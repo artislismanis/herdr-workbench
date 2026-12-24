@@ -418,7 +418,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])
             elif step["id"] == "ai-review":
-                self.store.event(run, "send_back_cause", source="ai-review", causes=causes.from_kinds(self.store.files(run) / FINDINGS, "ai-review"))
+                self.store.event(run, "send_back_cause", source="ai-review", causes=causes.from_findings(self.store.files(run) / FINDINGS, "ai-review"))
             run.rounds += 1
             run.reworking = [step["id"], rule["goto"], str(run.loops.get(step["id"], 0))]
         # Sent back, the step is told who sent it and where its findings are, unless the rule names its own prompt.
