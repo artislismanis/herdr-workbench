@@ -12,7 +12,7 @@ Each merge goes through [the rules for a merge without you](without_me.md). The 
 - No independent review of that commit says `CHANGES_NEEDED`.
 - Any independent review the run asks for has given a verdict.
 - The PR has no open thread.
-- Every other run on the PR has finished, with nothing unsent or unpushed.
+- Every other run on the PR has finished, with nothing unsent or unpushed. See [when a reply run has nothing to send](../../../../docs/how-to/review-a-pr.md#answering-comments-on-your-pr).
 - No open gate, stop or question from the Lead names the ticket or the PR. These are in the [list of decisions](asks.md). A ticket key that is a bare number counts only as `#3` or `<repo>/3`. A plain `3` holds nothing. A drafted follow-up ticket holds nothing.
 
 The tick checks all of this before the PR leaves draft. It checks all of it again right before the merge. An open offer to merge after a clean independent review holds nothing. Nor does the offer to review the draft yourself.

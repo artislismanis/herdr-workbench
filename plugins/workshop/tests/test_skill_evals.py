@@ -199,16 +199,16 @@ check_minutes = 10
         workflow = (REPO / ".github/workflows/skill-evals.yml").read_text(encoding="utf-8")
         setting = 'echo "TMPDIR=$RUNNER_TEMP/eval" >> "$GITHUB_ENV"'
         self.assertIn(setting, workflow)
-        self.assertLess(workflow.index(setting), workflow.index("claude plugin eval claude/"))
+        self.assertLess(workflow.index(setting), workflow.index("claude plugin eval "))
 
     def test_each_case_runs_three_times_and_its_mean_decides(self):
         workflow = (REPO / ".github/workflows/skill-evals.yml").read_text(encoding="utf-8")
-        calls = workflow.split("claude plugin eval claude/")[1:]
-        self.assertEqual(len(calls), 2)
-        for one in calls:
-            command = one.split("--output-dir")[0]
-            self.assertIn("--runs 3 ", command)
-            self.assertIn("--threshold 0.8 ", command)
+        [command] = workflow.split("claude plugin eval ")[1:]
+        command = command.split("--output-dir")[0]
+        for flag in ("--runs 3 ", "--ablation none ", "--threshold 0.8 ", '--max-cost-usd "$MAX_COST_USD" '):
+            self.assertIn(flag, command)
+        caps = dict(re.findall(r"- skill: (\S+)\n +max_cost_usd: (\d+)", workflow))
+        self.assertEqual(caps, {"workshop-config": "5", "operate-workshop": "2"})
 
     def test_the_bash_grader_passes_only_a_read_only_call_that_worked(self):
         clean = "config\nrepos"
@@ -395,6 +395,110 @@ sun = [8, 23]
             subprocess.run(["bash", CASES / "fresh-github-uv-repo/place-files.sh"], cwd=cwd, check=True, capture_output=True)
             for name in ("steps.toml", "config.example.toml", "README.md", "pipelines/prepare.toml"):
                 self.assertTrue((Path(cwd) / "plugin" / name).is_file(), name)
+
+KEY_SCRIPT = REPO / ".github/skill-evals-key.sh"
+CONFIG, WORKFLOW = "plugins/workshop/config.example.toml", ".github/workflows/skill-evals.yml"
+SKILLS = ("workshop-config", "operate-workshop")
+
+
+class SkillEvalInputs(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name)
+        self.git("init", "-q")
+        for path in (*(f"claude/skills/{skill}/SKILL.md" for skill in SKILLS), CONFIG, WORKFLOW, "README.md"):
+            self.write(path, "one")
+        self.commit()
+
+    def git(self, *args: str):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", *args],
+                       cwd=self.repo, check=True, capture_output=True)
+
+    def write(self, path: str, text: str):
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text(text, encoding="utf-8")
+
+    def commit(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "c")
+
+    def script(self, *args: str) -> str:
+        return subprocess.run(["bash", KEY_SCRIPT, *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def keys(self, version: str = "1.0.0") -> list[str]:
+        return [self.script("key", skill, version) for skill in SKILLS]
+
+    def assert_changes(self, path: str, config: bool, operate: bool):
+        before = self.keys()
+        self.write(path, f"two {path}")
+        self.commit()
+        self.assertEqual([old != new for old, new in zip(before, self.keys())], [config, operate], path)
+        self.assertEqual([self.script("touched", skill) for skill in SKILLS], [str(config).lower(), str(operate).lower()], path)
+
+    def test_the_same_inputs_give_the_same_key_twice(self):
+        self.assertEqual(self.keys(), self.keys())
+
+    def test_each_input_changes_the_key_and_the_start_of_the_skills_that_read_it(self):
+        self.assert_changes("claude/skills/workshop-config/SKILL.md", True, False)
+        self.assert_changes("claude/skills/workshop-config/evals/new/prompt.md", True, False)
+        self.assert_changes("claude/skills/operate-workshop/SKILL.md", False, True)
+        self.assert_changes("claude/skills/operate-workshop/evals/new/prompt.md", False, True)
+        self.assert_changes(CONFIG, True, False)
+        self.assert_changes(WORKFLOW, True, True)
+        self.assert_changes("README.md", False, False)
+
+    def test_a_file_moved_out_of_a_skill_starts_its_trials(self):
+        self.git("mv", "claude/skills/operate-workshop/SKILL.md", "moved.md")
+        self.commit()
+        self.assertEqual([self.script("touched", skill) for skill in SKILLS], ["false", "true"])
+
+    def test_another_claude_code_version_changes_both_keys(self):
+        for old, new in zip(self.keys("1.0.0"), self.keys("1.0.1")):
+            self.assertNotEqual(old, new)
+
+    def test_an_unknown_skill_is_refused(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.script("key", "other", "1.0.0")
+
+
+class SkillEvalWorkflow(unittest.TestCase):
+    def setUp(self):
+        self.workflow = (REPO / WORKFLOW).read_text(encoding="utf-8")
+        steps = re.split(r"\n      (?=- |# )", self.workflow.split("    steps:\n")[1])
+        self.steps = [step for step in steps if not step.startswith("#")]
+
+    def step(self, marker: str) -> str:
+        [found] = [step for step in self.steps if marker in step]
+        return found
+
+    def condition(self, marker: str) -> str:
+        return re.search(r"^ +(?:- )?if: (.*)$", self.step(marker), re.M).group(1)
+
+    def test_neither_skill_waits_for_the_other(self):
+        self.assertIn("fail-fast: false", self.workflow)
+        self.assertNotIn("needs:", self.workflow)
+        self.assertNotIn("max-parallel", self.workflow)
+
+    def test_a_stored_pass_installs_nothing_and_runs_no_trials(self):
+        self.assertIn("lookup-only: true", self.step("actions/cache/restore@"))
+        self.assertIn("key: ${{ steps.inputs.outputs.key }}", self.step("actions/cache/restore@"))
+        self.assertEqual(self.condition("npm install"), "steps.inputs.outputs.start == 'true' && steps.pass.outputs.cache-hit != 'true'")
+        self.assertEqual(self.condition("claude plugin eval "), "steps.install.outcome == 'success'")
+        self.assertEqual(self.condition("Reused the stored pass"), "steps.pass.outputs.cache-hit == 'true'")
+
+    def test_only_trials_that_ran_and_passed_are_stored(self):
+        # success() is false after a failure or a cancel, and a skipped step's outcome isn't success
+        for marker in ("Mark the pass", "actions/cache/save@"):
+            self.assertEqual(self.condition(marker), "success() && steps.evals.outcome == 'success'")
+        self.assertIn("id: evals", self.step("claude plugin eval "))
+        self.assertNotIn("continue-on-error", self.workflow)
+        # without a credential nothing sets `start`, so no trials run
+        self.assertEqual(self.condition("id: inputs"), "env.HAS_CREDENTIAL == 'true'")
+
+    def test_a_run_by_hand_ignores_a_stored_pass(self):
+        self.assertEqual(self.condition("actions/cache/restore@"),
+                         "github.event_name != 'workflow_dispatch' && steps.inputs.outputs.start == 'true'")
 
 
 if __name__ == "__main__":

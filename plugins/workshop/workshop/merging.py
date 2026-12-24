@@ -369,6 +369,16 @@ def hold_green(engine: Engine, seen: dict[str, list[dict[str, str]]], why: str) 
             engine.holds.setdefault(layer, why)
 
 
+def worked_since(engine: Engine, run: Run) -> bool:
+    """Whether a reply run you haven't sent has a commit or edit in its checkout that never left."""
+    if not run.replying or run.replied or not run.worktree or not (work := Path(run.worktree)).is_dir():
+        return False
+    try:
+        return bool(engine.tools.changes(work) or engine.tools.unpushed(work, run.branch))
+    except STOPS:  # not known, which must not read as none
+        return True
+
+
 def local_hold(engine: Engine, cfg: dict[str, Any], url: str) -> tuple[str, str]:
     """The first conditions of hold(), which call nothing."""
     if not landing_on(cfg):
@@ -406,6 +416,8 @@ def hold(engine: Engine, cfg: dict[str, Any], url: str, head: str, reviewed: str
         unsent = other.left_unpushed or other.on_a_pr and other.with_you
         if not other.landed and (other.status != "done" or unsent) and not offers(engine, other, url, reviewed):
             return "held", f"{other.key} isn't finished with it"
+        if not other.landed and worked_since(engine, other):
+            return "held", f"{other.key} has a commit or edit in its checkout that isn't on the PR"
     if why := open_decision(engine, cfg, run, url, reviewed):
         return "held", why
     why, cells = merge_check(engine, cfg, name, url)

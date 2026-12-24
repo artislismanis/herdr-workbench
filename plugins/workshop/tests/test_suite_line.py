@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import suite, tools as workshop_tools, usage  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.store import Store  # noqa: E402
-from workshop.tools import Tools, agent_settings, launch_profile  # noqa: E402
+from workshop.tools import Tools, agent_settings, launch_profile, protected_edits  # noqa: E402
 from board_fakes import event  # noqa: E402
 from test_board_keys import Screen  # noqa: E402
 from test_board_scale import fake_engine, lines_of  # noqa: E402
@@ -215,7 +215,7 @@ class Line(unittest.TestCase):
     def test_a_deny_rule_of_a_step_holds_behind_the_wrapper(self):
         step = {"deny": ["Bash(aws s3 rm:*)", "mcp__x__write"]}
         deny = launch_profile(step, self.tmp, skills=True).settings["permissions"]["deny"]
-        self.assertEqual(deny, [*step["deny"], "Bash(*workshop suite *aws s3 rm*)"])
+        self.assertEqual(deny, [*protected_edits(self.tmp), *step["deny"], "Bash(*workshop suite *aws s3 rm*)"])
 
     def repo_with_lint(self):
         repo, tools = self.tmp / "repo", self.tmp / "tools"

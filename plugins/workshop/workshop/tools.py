@@ -164,6 +164,7 @@ LEAD_MERGES = (
 HANDOVERS = "~/.local/state/lead-handover"  # beside the state folder, as each lead is refused edits inside it
 LEAD_READS = ("~/.config/workshop", "~/.herdr/worktrees", HANDOVERS)  # with its state folder, the places lead-chat.md names
 HANDOVER_READ = "handover.read"  # in the Lead's folder: the time of the handover its last fresh chat began from
+HANDED_ON = "Read {} first, then carry on from it."  # typed into a fresh chat, so catch-up never takes it for the person's
 
 MERGE_POLLS, MERGE_POLL_SECONDS = 20, 3  # a stack's merge runs in the background
 SHADOWS = "which git reads in place of the branch on origin"  # in each such stop, so lead.py and learn.py know it
@@ -897,7 +898,7 @@ class Launch(NamedTuple):
     grant: tuple[str, ...] = ()  # acting commands its step lets the agent run
 
     def handed_over(self) -> "Launch":
-        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code and no memory switch, and its telemetry counts as self-review."""
+        """What a delivered worktree keeps. A person's own session there inherits its local settings, so no deny on editing the code or a protected file and no memory switch, and its telemetry counts as self-review."""
         kept = {k: v for k, v in self.settings.items() if k not in ("permissions", "autoMemoryEnabled")}
         if tags := kept.get("env", {}).get(OTEL_TAGS):
             kept["env"] = kept["env"] | {OTEL_TAGS: re.sub(r"(^|,)step=[^,]*$", r"\1step=self-review", tags)}
@@ -922,14 +923,13 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
     args = [*([] if step.get("mcp") else ["--strict-mcp-config"]), *([f"--tools={','.join(tools)}"] if tools else []), *([] if skills else ["--disable-slash-commands"])]
     settings: dict[str, Any] = {"autoMemoryEnabled": False, "promptSuggestionEnabled": False, "env": {"CLAUDE_CODE_SUBAGENT_MODEL": step.get("subagent_model", SUBAGENT_MODEL)}}
     # Edit rules cover every tool that writes a file, so Write still reaches the run's folder and not the checkout.
-    deny = [worktree_edit(work)] if step.get("read_only") and tools and "Edit" not in tools else []
+    deny = protected_edits(work) + ([worktree_edit(work)] if step.get("read_only") and tools and "Edit" not in tools else [])
     deny += hidden.deny_rules(hidden_tests) if hidden_tests else []
     deny += step.get("deny", [])  # a connector's write tools, which a read-only step gets with the rest of the connector
     # A rule matches the command's text, so each Bash one needs a second form for the command behind `workshop suite`.
     suites = [f"*workshop suite *{rule[5:-1].removesuffix(':*').removesuffix('*')}*" for rule in step.get("deny", []) if rule.startswith("Bash(")]
     deny += [f"Bash({form})" for form in suites if not (step.get("no_writes") and _glob(SUITE_GH, form))]
-    if deny:
-        settings["permissions"] = {"deny": deny}
+    settings["permissions"] = {"deny": deny}
     if mark:
         settings["env"][system.MARK] = mark
     settings["env"] |= env or {}
@@ -940,6 +940,11 @@ def launch_profile(step: dict[str, Any], work: Path, *, skills: bool, hidden_tes
 
 def worktree_edit(work: Path) -> str:
     return f"Edit(/{work}/**)"
+
+
+def protected_edits(work: Path) -> list[str]:
+    """Keeps a run's agents off the files that can widen their rights, at any depth: features/protected_edit.md has the way to ask."""
+    return [f"Edit(/{work}/**/.mcp.json)", f"Edit(/{work}/**/.claude/**)"]
 
 
 def with_launch(settings: dict[str, Any], launch: Launch | None) -> dict[str, Any]:
@@ -964,7 +969,7 @@ def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in TOKEN_KEYS} | (env or {})
 SESSION_HOOK = "workshop session-token"
 GUARD_HOOK = transcripts.GUARD_HOOK
-LEAD_HOOK = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "workshop acting-guard lead || exit 2"}]}, {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "workshop question-guard || exit 1", "timeout": 15}]}]}  # one fails shut and one open: features/question_guard.md
+LEAD_HOOK = {"SessionStart": [{"hooks": [{"type": "command", "command": "workshop label-check"}]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "workshop acting-guard lead || exit 2"}]}, {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "workshop question-guard || exit 1", "timeout": 15}]}]}  # one fails shut and one open: features/question_guard.md
 HIDE_TIMEOUT = 30  # seconds, far over what a large output takes, as one that times out goes through unhidden
 
 
@@ -1026,8 +1031,8 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     kept = rules.get("deny", [])
     if servers and set(DENY) <= set(kept):  # an earlier agent's file, so its block on every server is workshop's
         kept = [rule for rule in kept if rule != "mcp__*"]
-    # An earlier read-only step's, which would lock a builder out of the code, and another's on hidden tests, which would lock out their writer.
-    kept = [rule for rule in kept if rule != worktree_edit(work) and not hidden.is_rule(rule)]
+    # An earlier read-only step's, which would lock a builder out of the code, another's on hidden tests, which would lock out their writer, and any agent's on protected files, which would outlast a handover.
+    kept = [rule for rule in kept if rule not in (worktree_edit(work), *protected_edits(work)) and not hidden.is_rule(rule)]
     # The acting rules ride in the launch flags alone: deny rules from the flags and this file add up, so a talk session in the worktree would be refused them.
     acting = set(behind_suite(acting_rules()))
     # And what an earlier agent in this checkout was refused of a check that this one, as its checker, is not.
@@ -1421,7 +1426,7 @@ class Tools:
         handed = handed_over(home) if resume else ""
         # Typed, not herdr agent start, which fails while the first open waits for you to trust the folder.
         pane = made["result"]["root_pane"]["pane_id"]
-        run("herdr", "pane", "run", pane, f"claude --settings {flag} --name {shlex.quote(name)}" + (f" {shlex.quote(f'Read {handover()} first, then carry on from it.')}" if handed else " --continue" if talked else ""))
+        run("herdr", "pane", "run", pane, f"claude --settings {flag} --name {shlex.quote(name)}" + (f" {shlex.quote(HANDED_ON.format(handover()))}" if handed else " --continue" if talked else ""))
         if handed:
             (home / HANDOVER_READ).write_text(handed, encoding="utf-8")
         return pane
