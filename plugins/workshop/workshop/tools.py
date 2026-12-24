@@ -61,10 +61,11 @@ SAID = """
   comments(last: 30) { nodes { databaseId body author { login __typename } } }
   reviewThreads(first: 100) { nodes { isResolved path line comments(first: 20) { nodes { databaseId body author { login __typename } } } } }"""
 CONVERSATION = f"query($owner: String!, $repo: String!, $number: Int!) {{ viewer {{ login }} repository(owner: $owner, name: $repo) {{ pullRequest(number: $number) {{{SAID} }} }} }}"
-# One watched PR in the batched read: its health, its conversation and whose approval stands.
-WATCHED = f"""fragment watched on PullRequest {{
-  state isDraft mergeable headRefOid
-  commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{ __typename ... on CheckRun {{ name status conclusion detailsUrl }} ... on StatusContext {{ context state targetUrl }} }} }} }} }} }} }}{SAID}
+# A PR's health, for a query of many PRs. `_rollup` and `_health` read it.
+HEALTH = """state isDraft mergeable headRefOid
+  commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt } ... on StatusContext { context state targetUrl createdAt } } } } } } }"""
+# One watched PR in the batched read: its conversation and whose approval stands. HEALTH goes beside it where a PR needs that.
+WATCHED = f"""fragment watched on PullRequest {{{SAID}
   author {{ login }}
   approvals: {APPROVAL_REVIEWS} }}"""
 PR_CONTEXT = """query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
@@ -235,6 +236,20 @@ def owner_repo(url: str) -> str:
 
 def _health(pr: dict[str, Any]) -> dict[str, Any]:
     return {"state": pr["state"], "draft": pr["isDraft"], "mergeable": pr.get("mergeable") or "UNKNOWN", "head": pr["headRefOid"], "checks": _checks(pr)}
+
+
+def _rollup(pr: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """The checks in a PR that HEALTH read. None where they run past one page, so `gh pr view` has to read them all."""
+    commits = pr["commits"]["nodes"]
+    rollup = commits[-1]["commit"]["statusCheckRollup"] if commits else None
+    if not rollup:
+        return []
+    return None if rollup["contexts"]["pageInfo"]["hasNextPage"] else rollup["contexts"]["nodes"]
+
+
+def _finished(checks: list[dict[str, Any]]) -> float:
+    """When the last of the checks finished, or 0 where GitHub gives no time."""
+    return max((stamp(at) for c in checks if (at := c.get("completedAt") or c.get("startedAt") or c.get("createdAt"))), default=0.0)
 
 
 def _approved(pr: dict[str, Any]) -> list[str]:
@@ -1065,8 +1080,8 @@ class Tools:
         """How many calls this process has made to GitHub for PR health, conversations and approvals, by owner/repo."""
         return self.__dict__.setdefault("counted", Counter())
 
-    def read_watched(self, urls: Sequence[str], approvals: Collection[str]) -> dict[str, str]:
-        """Warms the watch's reads with one query per repo, and says why each repo that failed did. A PR it misses is read on its own."""
+    def read_watched(self, urls: Sequence[str], approvals: Collection[str], healths: Collection[str]) -> dict[str, str]:
+        """Warms the conversation of each PR with one query per repo, and the approvals and health of those named. Says why each repo that failed did. A PR it misses is read on its own."""
         repos: dict[str, list[str]] = {}
         for url in dict.fromkeys(urls):
             if re.search(r"[^/]+/[^/]+/pull/[0-9]+/?$", url):
@@ -1074,14 +1089,14 @@ class Tools:
         failed = {}
         for name, group in repos.items():
             owner, repo = name.split("/")
-            aliases = " ".join(f"p{n}: pullRequest(number: {int(url.rstrip('/').rsplit('/', 1)[-1])}) {{ ...watched }}" for n, url in enumerate(group))
+            aliases = " ".join(f"p{n}: pullRequest(number: {int(url.rstrip('/').rsplit('/', 1)[-1])}) {{ {HEALTH if url in healths else ''} ...watched }}" for n, url in enumerate(group))
             query = f"query($owner: String!, $repo: String!) {{ viewer {{ login }} repository(owner: $owner, name: $repo) {{ {aliases} }} }}\n{WATCHED}"
             self.reads[name] += 1
             try:
                 data = run_json("gh", "api", "graphql", "-f", f"owner={owner}", "-f", f"repo={repo}", "-f", f"query={query}")["data"]
                 seeds = [
                     seed for n, url in enumerate(group) if (pr := data["repository"].get(f"p{n}"))
-                    for seed in self._seeds(url, pr, data["viewer"]["login"], url in approvals)
+                    for seed in self._seeds(url, pr, data["viewer"]["login"], url in approvals, url in healths)
                 ]
             except (ToolError, OSError, KeyError, TypeError, ValueError) as refused:  # a reply of the wrong shape mustn't stop the tick
                 failed[name] = str(refused)
@@ -1090,13 +1105,10 @@ class Tools:
                 self._seed(found, read, url)
         return failed
 
-    def _seeds(self, url: str, pr: dict[str, Any], viewer: str, approvals: bool) -> list[tuple[Any, str, str]]:
+    def _seeds(self, url: str, pr: dict[str, Any], viewer: str, approvals: bool, health: bool) -> list[tuple[Any, str, str]]:
         found = []
-        commits = pr["commits"]["nodes"]
-        rollup = commits[-1]["commit"]["statusCheckRollup"] if commits else None
-        contexts = rollup["contexts"] if rollup else {"nodes": [], "pageInfo": {"hasNextPage": False}}
-        if not contexts["pageInfo"]["hasNextPage"]:  # more checks than one page holds are left to gh, which reads them all
-            found.append((_health(pr | {"statusCheckRollup": contexts["nodes"]}), "health", url))
+        if health and (checks := _rollup(pr)) is not None:
+            found.append((_health(pr | {"statusCheckRollup": checks}), "health", url))
         found.append(({part: pr[part] for part in ("reviews", "comments", "reviewThreads")} | {"viewer": viewer}, "conversation", url))
         if approvals:
             found.append((_approved({"author": pr["author"], "reviews": pr["approvals"]}), "approvers", url))
@@ -1648,8 +1660,7 @@ class Tools:
 
     def checks_done(self, url: str) -> float:
         """When the last of the PR's checks finished, or 0 where GitHub gives no time."""
-        found = run_json("gh", "pr", "view", url, "--json", "statusCheckRollup")["statusCheckRollup"] or []
-        return max((stamp(at) for c in found if (at := c.get("completedAt") or c.get("startedAt"))), default=0.0)
+        return _finished(run_json("gh", "pr", "view", url, "--json", "statusCheckRollup")["statusCheckRollup"] or [])
 
     def commit_checks(self, repo: str, sha: str, *, stored: bool = False) -> list[dict[str, str]]:
         """A commit's checks, check runs and commit statuses alike, without its failed Dependabot update jobs. `stored` is for a caller that only shows them, as in `etags.read`."""

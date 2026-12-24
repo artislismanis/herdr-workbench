@@ -17,6 +17,7 @@ from ..boardview import change_of
 from ..engine import Engine
 from ..engine_base import STOPS, _sorts_findings, ci_state, delivers
 from ..launch import being_prepared, prepare_source, running
+from ..open_prs import FOCUS_AGE, shared
 from ..pipeline import whole
 from ..review import findings
 from ..settle import SETTLED, SNOOZED, asleep
@@ -85,7 +86,6 @@ class Look:
         self.engine, self.cfg, self.pool, self.now = engine, cfg, pool, engine.clock()
         self.limits = DEFAULTS | cfg.get("focus", {})
         self.cap = cfg.get("max_active", 2)
-        self._health: dict[str, Future] = {}
 
     def past(self, since: float, limit: str) -> int:
         """The whole minutes since then, once over the limit, else 0."""
@@ -164,13 +164,18 @@ class Look:
                 found.setdefault(item["url"], name)
         return found
 
+    @cached_property
+    def healths(self) -> dict[str, Future]:
+        """The health of each PR once it is read: one shared read for them all, and one of its own for each PR that lacks."""
+        if not self.prs:
+            return {}
+        saved = self.pool.submit(shared, self.engine.store.root, self.cfg, self.engine.clock, FOCUS_AGE)  # first in the pool, as the rest wait for it
+        return {url: self.pool.submit(lambda url: saved.result().get(url) or self.engine.tools.health(url), url) for url in self.prs}
+
     def open_prs(self) -> Iterator[tuple[str, str, dict[str, Any]]]:
-        """Each open PR's URL, repo and health, read side by side."""
-        for url in self.prs:
-            if url not in self._health:
-                self._health[url] = self.pool.submit(self.engine.tools.health, url)
+        """Each open PR's URL, repo and health."""
         for url, name in self.prs.items():
-            if (health := self._health[url].result())["state"] == "OPEN":
+            if (health := self.healths[url].result())["state"] == "OPEN":
                 yield url, name, health
 
     def on(self, url: str) -> list[Run]:
@@ -357,7 +362,7 @@ def early(look: Look) -> Iterator[str]:
 def ready(look: Look) -> Iterator[str]:
     for url, name, health in look.open_prs():
         at = look.passed(url, name, health["head"])
-        if at and health["mergeable"] != "CONFLICTING" and not look.checking(url) and ci_state(health["checks"]) == "passed" and look.past(max(at, look.engine.tools.checks_done(url)), "ready"):
+        if at and health["mergeable"] != "CONFLICTING" and not look.checking(url) and ci_state(health["checks"]) == "passed" and look.past(max(at, health["checks_done"] if "checks_done" in health else look.engine.tools.checks_done(url)), "ready"):
             yield f"{url} is checked and green but not merged: `workshop merge {url} {health['head']}`"
 
 
@@ -452,9 +457,9 @@ def report(engine: Engine, cfg: dict[str, Any]) -> dict[str, Any]:
     # A pool of its own for PR reads, as checks waiting on them would fill a shared one.
     with ThreadPoolExecutor(8) as reads, ThreadPoolExecutor(len(CHECKS)) as checks:
         look = Look(engine, cfg, reads)
-        for shared in ("runs", "going", "events", "snapshot", "slugs"):  # once, not once in each thread that asks first
+        for source in ("runs", "going", "events", "snapshot", "slugs", "healths"):  # once, not once in each thread that asks first
             with suppress(*BROKEN):  # each check that asks for it reads again, and says it can't tell
-                getattr(look, shared)
+                getattr(look, source)
         lines: list[dict[str, Any]] = []
         unread: dict[str, dict[str, Any]] = {}  # one line for each failure, however many checks it cost
         for (check, cannot), (found, why) in zip(CHECKS, checks.map(lambda pair: one(look, pair[0]), CHECKS)):

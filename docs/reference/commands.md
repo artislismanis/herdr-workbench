@@ -54,7 +54,7 @@ Without `json=True`, `--json` stays where you typed it, like any other word.
 
 `workshop follow-up`: Files a Jira ticket for work left out of a run: the first line of the file is the title, the rest the body. Lines under the title can set `parent: <key>` or `parent: none`, `size:` (a choice of `[jira] estimate`, else `S`, `M` or `L`), `risk:` (`low`, `medium` or `high`) and extra `labels:`. Where the repo has [`needs_labels`](tickets.md) on, it needs both a size and a risk. With no `parent:` line, it lands under the same parent as the ticket of the run. It is linked to that ticket and is not queued. Any agent you talk to runs it when you ask for a follow-up, as agents never see the Jira token.
 
-`workshop refresh`: Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new.
+`workshop refresh`: Reads ticket comments on stopped runs, and saves the backlog and PR snapshot, without starting anything new. It also asks GitHub for a new [shared read of the open PRs](../../plugins/workshop/workshop/features/github_limit.md#one-read-of-the-open-prs-serves-focus-and-the-tick).
 
 `workshop sweep`: Runs a sweep now: see [Maintain](../how-to/run-on-a-schedule.md#maintain).
 
