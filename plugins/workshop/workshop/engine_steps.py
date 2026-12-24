@@ -1330,7 +1330,7 @@ class Steps:
             run.seen_by[step["id"]] = run.reviewed
         self._note_plan(run, step)
         self._say_unverified(run, step)
-        self._say_standards_changed(run, step)
+        self._say_rules_changed(run, step)
         self._say_weakened(run, step)
         rule = step.get("then", {}).get(verdict)
         if run.paired(step):

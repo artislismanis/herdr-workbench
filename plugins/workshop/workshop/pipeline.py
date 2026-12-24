@@ -46,6 +46,7 @@ STEPS = SHIPPED.parent / "steps.toml"  # workshop's steps, which pipelines list 
 MARK = "<!-- workshop -->"  # above it, how to do the step, which a repo or you can replace; below, how it reports back
 STANDARDS = SHIPPED.parent / "standards.md"  # the rules a repo without its own is judged by. Not in prompts/, where each .md is a step's prompt
 REPO_STANDARDS = ".workshop/standards.md"  # a repo's own, only ever read from the base branch, so a change can't relax the rules it's judged by
+REPO_PAIRS = ".workshop/pairs.toml"  # read from the worktree, as a change that renames a file has to fix its pair: features/pairs.md
 
 
 LENT = ("security",)  # workshop's steps where a table that sets a prompt is a step of the repo's own
