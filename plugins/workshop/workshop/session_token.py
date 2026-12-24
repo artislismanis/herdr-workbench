@@ -13,9 +13,11 @@ from .livecheck import OUTER_STATE
 from .pipeline import ID
 from .tools import LOCAL_SETTINGS, refuses_acting
 
+SETTINGS_LEAD = 5  # seconds. An older version wrote the record well within this of the settings
+
 
 def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str]) -> None:
-    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. A resume has no flags and can lack those settings, so a recorded agent gets them here, with its key gone or the config broken too. Its calls then fail and never use your login. NEW_SESSION in the settings is what a session with no record is recorded as: "lead", "read-build", or "read" where they give no other. Any other session, such as yours, is left as it is. With a read-only key set, an older version recorded every builder as "build", one on your login too. The argument `build` is `agent_token_file` in the config. Where it is empty, such a session keeps what its settings give it. `read` decides nothing."""
+    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. A resume has no flags and can lack those settings, so a recorded agent gets them here, with its key gone or the config broken too. Its calls then fail and never use your login. NEW_SESSION in the settings is what a session with no record is recorded as: "lead", "read-build", or "read" where they give no other. Any other session, such as yours, is left as it is. With a read-only key set, an older version recorded every builder as "build", one on your login too. The argument `build` is `agent_token_file` in the config. Where it is empty, such a session keeps what its settings give it only if it began on your login. `read` decides nothing."""
     given = json.loads(stdin or "{}")
     session = str(given.get("session_id", ""))
     if not re.fullmatch(ID, session):
@@ -28,13 +30,23 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
         return
     lines = ""
     recorded = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
-    if gh_login.ours(environ) or recorded in ("read", "read-build", "builder") or (recorded == "build" and build):
+    if gh_login.ours(environ) or recorded in ("read", "read-build", "builder") or (recorded == "build" and (build or not began_on_your_login(record))):
         lines += gh_login.shell_lines(gh_login.BIN, True)
     if (extra := record.with_name(f"{session}.env")).is_file():
         lines += f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}\n"
     if lines:
         with open(target, "a", encoding="utf-8") as out:
             out.write(lines)
+
+
+def began_on_your_login(record: Path) -> bool:
+    """Whether the builder with this "build" record started on your login. An older version wrote the settings of an agent just before its record, with any token in them. Where those settings are gone or can't be read, the answer is no, so its calls never use your login. The settings of a single call never held its token, so they show nothing."""
+    try:
+        written = record.stat().st_mtime
+        near = {at: settings for settings in record.parents[1].glob("*.json") if not settings.name.startswith("one-off-") and 0 <= written - (at := settings.stat().st_mtime) <= SETTINGS_LEAD}
+        return bool(near) and not set(gh_login.TOKEN_KEYS) & set(json.loads(near[max(near)].read_text(encoding="utf-8")).get("env", {}))
+    except (OSError, ValueError):
+        return False
 
 
 def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:

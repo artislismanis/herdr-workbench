@@ -157,6 +157,7 @@ class Resume(unittest.TestCase):
 
     def test_a_builder_with_no_token_of_its_own_gets_nothing_added(self):
         self.start("", READ, "builder-1", "login")
+        (self.root / "agent-settings" / "a.json").write_text("{}")  # what the start of builder-2 left, with no token in it
         self.start("", READ, "builder-2", "build")
         self.start("", READ, "lead-1", "read")
         for builder in ("builder-1", "builder-2"):

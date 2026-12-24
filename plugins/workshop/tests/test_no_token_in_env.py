@@ -22,7 +22,7 @@ from test_lead_token import MADE, SPACES  # noqa: E402
 from test_one_off_settings import reading  # noqa: E402
 from test_read_token import repo  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
-from workshop.gh_login import BIN, MADE_UP, ours, token_of  # noqa: E402
+from workshop.gh_login import BIN, MADE_UP, ours, token_env, token_of  # noqa: E402
 from workshop.tools import Launch, Tools, agent_settings, reviewer_settings  # noqa: E402
 
 BUILD, READ, LEAD, YOURS = "build-token", "read-token", "lead-token", "your-login"
@@ -206,7 +206,9 @@ class Starts(Case):
         """A builder with these keys, under the record an older version wrote. It said "build" for each of them, the ones on your login too."""
         self.use(*keys)
         files, session, seen = self.start("builder")
-        (self.home / "state" / "workshop" / "agent-settings" / "sessions" / session).write_text("build", encoding="utf-8")
+        records = self.home / "state" / "workshop" / "agent-settings" / "sessions"
+        (records.parent / f"{session}.json").write_text(json.dumps({"env": token_env(self.tools.agent_token)}), encoding="utf-8")  # it held the token itself
+        (records / session).write_text("build", encoding="utf-8")
         return files, session, seen
 
     def test_a_builder_from_before_the_update_keeps_your_login(self):
@@ -225,6 +227,38 @@ class Starts(Case):
             self.assertEqual(self.said(([settings], session, seen), f"gh x; {FILL}"), [READ] * 2)
         self.use()
         self.assertEqual(self.shell((files[1:], session, seen), f"gh x; {FILL}").stdout, "")
+
+    def test_a_builder_from_before_the_update_on_the_settings_of_a_later_login_never_gets_yours(self):
+        for keys, config, wanted in ((("", READ), None, [READ] * 2), (("", ""), None, []), (("", READ), "[github", [])):
+            _, session, seen = self.before_the_update(BUILD, READ)
+            self.use(*keys)
+            later = self.start("builder")[0][1]
+            self.assertFalse(ours(later.get("env", {})))
+            if config:
+                self.config.write_text(config, encoding="utf-8")
+            with self.subTest(keys=keys, config=config):
+                self.assertEqual(self.shell(([later], session, seen), f"gh x; {FILL}").stdout.split(), wanted)
+
+    def test_only_the_settings_a_builder_started_with_show_it_was_on_your_login(self):
+        """Each case changes what lies beside the record of a builder that was on your login."""
+        def held(settings, text, at):
+            settings.write_text(text, encoding="utf-8")
+            os.utime(settings, (at, at))
+
+        for name, change in {
+            "gone": lambda settings, at: settings.unlink(),
+            "of an earlier start": lambda settings, at: held(settings, "{}", at - 60),
+            "of a later start": lambda settings, at: held(settings, "{}", at + 60),
+            "cut short": lambda settings, at: held(settings, '{"env"', at),
+            "of a single call": lambda settings, at: settings.rename(settings.with_name("one-off-1.json")),
+        }.items():
+            files, session, seen = self.before_the_update("", READ)
+            settings = self.home / "state" / "workshop" / "agent-settings" / f"{session}.json"
+            change(settings, (settings.parent / "sessions" / session).stat().st_mtime)
+            with self.subTest(settings=name):
+                self.assertEqual(self.said((files[1:], session, seen), f"gh x; {FILL}"), [READ] * 2)
+            for left in settings.parent.glob("*.json"):
+                left.unlink()
 
     def test_a_builder_whose_keys_are_gone_fails_the_call(self):
         started = self.start("builder")
