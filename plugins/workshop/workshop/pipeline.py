@@ -47,6 +47,7 @@ STEPS = SHIPPED.parent / "steps.toml"  # workshop's steps, which pipelines list 
 MARK = "<!-- workshop -->"  # above it, how to do the step, which a repo or you can replace; below, how it reports back
 STANDARDS = SHIPPED.parent / "standards.md"  # the rules a repo without its own is judged by. Not in prompts/, where each .md is a step's prompt
 REPO_STANDARDS = ".workshop/standards.md"  # a repo's own, only ever read from the base branch, so a change can't relax the rules it's judged by
+REPO_PAIRS = ".workshop/pairs.toml"  # read from the worktree, as a change that renames a file has to fix its pair: features/pairs.md
 
 
 LENT = ("security",)  # workshop's steps where a table that sets a prompt is a step of the repo's own
@@ -110,6 +111,11 @@ def config_folders() -> list[Path]:
 def _repos() -> Path:
     """Where your settings for each repo live."""
     return Path(os.environ.get("WORKSHOP_REPOS", "~/.config/workshop/repos")).expanduser()
+
+
+def own_pairs(repo: str) -> Path:
+    """Your map of hand-copied values for a repo, named as its main checkout is: features/pairs.md."""
+    return _repos() / repo / "pairs.toml"
 
 
 def folders(kind: str, path: Path | None = None, repo: str = "") -> list[tuple[str, Path]]:

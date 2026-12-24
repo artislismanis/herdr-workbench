@@ -448,12 +448,12 @@ class Lands(Checks):
         self.assertEqual(self.held("two"), ("held", "its second check is of another commit"))
         path = self.engine.store.files(self.run_()) / "second-check.md"
         path.write_text("nothing to see\n", encoding="utf-8")
-        self.assertEqual(self.held()[1], "its second-check.md can't be read")
+        self.assertEqual(self.held()[1], f"its second-check.md can't be read. {YOURS}")
 
     def test_a_file_workshop_did_not_write_lands_nothing(self):
         self.delivery()
         (self.engine.store.files(self.run_()) / "second-check.md").write_text("Verdict: safe\nCommit: one\n", encoding="utf-8")
-        self.assertEqual(self.held()[1], "its second-check.md isn't what workshop recorded")
+        self.assertEqual(self.held()[1], f"its second-check.md isn't what workshop recorded. {YOURS}")
 
     def test_a_merge_with_no_person_stops_at_a_not_safe(self):
         self.checked(NOT_SAFE)

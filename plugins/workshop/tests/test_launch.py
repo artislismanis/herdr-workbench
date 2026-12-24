@@ -1030,7 +1030,7 @@ class BeginByProfile(unittest.TestCase):
     def test_a_run_saved_before_profiles_still_loads_with_no_cell_budget(self):
         saved = json.loads(json.dumps(asdict(cli.Run(repo="r", key="1", repo_path="/x", base="main", pipeline={"steps": []}))))
         del saved["cell_usd"]
-        self.assertEqual(run_from(json.dumps(saved)).cell_usd, 0.0)
+        self.assertEqual(run_from(json.dumps(saved), Path("run.json")).cell_usd, 0.0)
 
 
 if __name__ == "__main__":

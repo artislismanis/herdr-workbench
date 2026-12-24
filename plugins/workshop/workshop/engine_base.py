@@ -102,6 +102,7 @@ def end_go(store: Any, url: str, why: str) -> dict[str, Any] | None:
 CANCELLED = "cancelled.json"  # by PR URL: why the tick holds a PR whose merge you cancelled, until a new go. features/land.md
 LANDING = "landing.json"  # by PR URL, each the tick set out to merge: the head it tried, empty to try again, and its marks. features/land.md
 LANDING_HELD = "landing-held.json"  # by PR URL: why the last tick held it, which `workshop status` says
+VERDICTS = "landing-verdicts.json"  # when the last tick ended, and by PR URL what `merging.hold` made of it, as its kind and why. The board sorts finished drafts by it
 LANDED = "landed.json"  # by PR URL: the head workshop merged it at, as the PR snapshot lags behind
 
 
@@ -552,8 +553,21 @@ def awaits_files(run: Run) -> bool:
     return run.files_due and run.step > run.index_of("tasks")
 
 
+def unwritten(run: Run) -> bool:
+    """Whether its plan is still to come: it has a tasks step, and that hasn't ended."""
+    return any(s["id"] == "tasks" for s in run.pipeline["steps"]) and not planned(run)
+
+
 def files_of(store: Store, run: Run) -> list[str]:
-    return [bare(entry) for entry in workstreams.talked(store, run.repo, run.key)] or run.files_planned
+    """The list of its plan, once no gate on that plan is ahead, else the one of its design talk. Either stands in where the other is empty."""
+    talked = [bare(entry) for entry in workstreams.talked(store, run.repo, run.key)]
+    stands = planned(run) and not any(s.get("kind") == "gate" and s.get("report") == "tasks" for s in run.pipeline["steps"][run.step :])
+    return run.files_planned if run.files_planned and stands else talked or run.files_planned
+
+
+def stack_of(store: Store, run: Run, others: list[Run]) -> set[str]:
+    """The keys of a run and of those above and below it in its stack."""
+    return {run.key, *(layer.key for layer in store.stacked_on(run)), *(r.key for r in others if run.key in {layer.key for layer in store.stacked_on(r)})}
 
 
 def _last_read(known: dict[str, Any], run: Run) -> list[Any]:
@@ -613,6 +627,7 @@ class Hit(NamedTuple):
     path: str
     built: bool
     left_out: str  # "" where it holds, else `listed`, `new` or `stopped`
+    unwritten: bool = False  # its plan is still to come, so the path is from an older list
 
 
 def note_left_out(found: list[dict[str, str]], hits: list[Hit]) -> None:
@@ -636,13 +651,16 @@ def sharing(store: Store, tools: Any, runs: list[Run], ours: list[str], skip: se
         for path, free in all_shared(ours, theirs).items():
             why = "listed" if never_held(path, never) else "new" if free else "stopped" if stopped else ""
             if why or not held:
-                yield Hit(run, path, built, why)
+                yield Hit(run, path, built, why, not built and unwritten(run))
             held = held or not why
 
 
-def waits_reason(key: str, path: str, built: bool, until: str, first: bool) -> str:
+def waits_reason(hit: Hit, until: str, first: bool) -> str:
     """`first` is for a run waited for that has the `priority` label."""
-    return f"Waits for {key}, which {f'has the `{PRIORITY}` label and ' if first else ''}{'has changed' if built else 'plans to change'} `{path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
+    which = f"Waits for {hit.run.key}, which {f'has the `{PRIORITY}` label and ' if first else ''}"
+    if hit.unwritten:
+        return f"{which}has no written plan yet. An older list of its files names `{hit.path}`. This looks again each tick, and goes on once the plan leaves that out."
+    return f"{which}{'has changed' if hit.built else 'plans to change'} `{hit.path}` too, until its PR {'opens' if until == 'pr' else 'merges'}."
 
 
 def has_priority(store: Store, source_for: Callable[[], Any], repo: str, key: str, now: float) -> bool:

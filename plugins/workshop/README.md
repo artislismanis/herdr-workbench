@@ -33,7 +33,9 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Board](../../docs/reference/board.md) | Board |
 | [The lead agent](../../docs/reference/lead-agent.md) | The lead agent · What it keeps, and what it proposes · Reconcile on merge · Talk to the lead |
 | [The lines that make a finding block](workshop/features/blocking_lines.md) | The three lines and the four faults that always block · What workshop turns into a note |
+| [The check of pre-existing findings](workshop/features/pre_existing.md) | Which lines `git blame` checks · Three answers: old, touched or unchecked |
 | [Odd cases and causes](workshop/features/odd_cases.md) | The list the planner reads · What caused a finding · Compare before and after |
+| [When two plans clash](workshop/features/plan_clash.md) | The plans it compares · Who picks the rule · A new pair of rules is a new clash · What counts as high · The log |
 | [The reviewer panel](workshop/features/panel.md) | `reviewers` and `reviewer_models` |
 | [What focus says](workshop/features/focus.md) | `workshop focus` and the `[focus]` settings |
 | [The wait of a lead](workshop/features/lead_wait.md) | `workshop wait` · What wakes a lead · A fresh chat |
@@ -41,6 +43,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Diff rules](workshop/features/diff_rules.md) | Add a rule · Gate and refuse · What counts |
 | [The decision log](workshop/features/audit.md) | What gets an entry · Who gave the answer · `workshop audit verify` |
 | [Lead cost](workshop/features/lead_cost.md) | Lead cost per merged ticket |
+| [Pairs of hand-copied values](workshop/features/pairs.md) | `workshop pairs` and its map, `.workshop/pairs.toml` or `pairs.toml` in your config folder |
 | [What happened since you last spoke](workshop/features/catch_up.md) | `workshop catch-up` and its JSON |
 | [The `Shipped` tab](workshop/features/shipped.md) | What gets a line · Fields on a line · The digest |
 | [Effort ladder](workshop/features/ladder.md) | The model and effort a build or CI fix climbs to |

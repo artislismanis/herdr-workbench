@@ -35,7 +35,7 @@ HEADER = 400  # wide enough that every tab keeps its name
 TICKET = load("ticket")
 STEPS = len(TICKET["steps"])
 RELEASE = {"id": "release", "stage": "Deploy", "kind": "gate", "report": "release", "go": "They're done", "change": "Say what went wrong"}
-ASKS = ("fix", "decide", "check", "merge", "respond", "review")  # the order under Needs you
+ASKS = ("fix", "decide", "ask", "check", "merge", "respond", "review")  # the order under Needs you
 YOURS = ("fix", "decide", "drafted", "your turn")  # sidebar words that colour rules match
 TABBED = {"Backlog": BACKLOG, "Delivery": DELIVERY, "Review": REVIEW, "Operate": OPERATE}
 ALL_DAY = {day: [0, 24] for day in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}
@@ -43,6 +43,10 @@ HOUR = 3600
 AN_HOUR = r"\b(an|one|1) ?h(ou)?r\b"  # the three snooze choices, as their labels say them
 NEXT_DAY = r"working day|tomorrow|morning|next day|start of"
 CHANGES = r"chang"
+
+
+def joined_note(board):
+    return "\n".join(line.text for line in board.note(WIDTH))
 
 
 def url(number):
@@ -59,6 +63,7 @@ class World(unittest.TestCase):
 
     hours = ALL_DAY
     extra = ""  # more top-level config lines
+    repo_extra = ""  # more lines of the repo's own config
 
     def setUp(self):
         tmp = Path(tempfile.mkdtemp())
@@ -81,7 +86,7 @@ class World(unittest.TestCase):
         self.write_snapshot()
 
     def configure(self, **settings):
-        lines = ["done_hours = 24", *(f"{name} = {value}" for name, value in settings.items()), self.extra, "[repos.r]", f"path = '{self.tmp}'", "[throttle.hours]", *(f"{day} = [{span[0]}, {span[1]}]" for day, span in self.hours.items())]
+        lines = ["done_hours = 24", *(f"{name} = {value}" for name, value in settings.items()), self.extra, "[repos.r]", f"path = '{self.tmp}'", self.repo_extra, "[throttle.hours]", *(f"{day} = [{span[0]}, {span[1]}]" for day, span in self.hours.items())]
         self.config.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.cfg = tomllib.loads(self.config.read_text(encoding="utf-8"))
 
@@ -153,7 +158,8 @@ class World(unittest.TestCase):
         """What the board sends to the command line. A refresh would go to GitHub, which this machine has no part of."""
         if args and args[0] == "refresh":
             return ""
-        code, out = self.cli(*args)
+        with mock.patch.dict(os.environ, {"WORKSHOP_VIA": "board"}):
+            code, out = self.cli(*args)
         if code:
             raise AssertionError(f"workshop {' '.join(args)} exited {code}: {out}")
         return out

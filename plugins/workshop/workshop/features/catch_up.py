@@ -57,7 +57,7 @@ def runs_of(engine: Engine) -> list[Run]:
     found = []
     for path in sorted((engine.store.root / "runs").glob("*.json")):
         try:
-            found.append(run_from(path.read_text(encoding="utf-8")))
+            found.append(run_from(path.read_text(encoding="utf-8"), path))
         except (OSError, ValueError, TypeError, AttributeError) as failed:
             print(f"workshop: {path.name} can't be read, so it's left out: {failed}", file=sys.stderr)
     return found

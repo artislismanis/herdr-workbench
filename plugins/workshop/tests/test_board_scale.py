@@ -14,6 +14,7 @@ from workshop.engine import Engine  # noqa: E402,F401
 from workshop.board import TAB_KEY, Board  # noqa: E402
 from workshop import board as board_module, usage  # noqa: E402
 from workshop.boardview import Standing, moved_at  # noqa: E402
+from workshop.features import asks  # noqa: E402
 from workshop.store import Log, Store  # noqa: E402
 from board_fakes import event, run  # noqa: E402
 from test_board_keys import Screen  # noqa: E402
@@ -159,6 +160,23 @@ class Drawing(unittest.TestCase):
             self.draw()
             self.assertEqual(standing.call_count, 1)
             self.assertEqual(build.call_count, 1)
+
+    def test_the_numbered_list_is_built_only_where_a_state_file_changed(self):
+        self.store.save(run("9999", "waiting", reason="Which?"))
+        for saved in self.store.all():  # a draw makes the folder a run lacks, which reads as a changed run
+            self.store.files(saved)
+        with mock.patch("workshop.features.asks.listing", wraps=asks.listing) as listing:
+            self.board.reload()
+            self.assertEqual(listing.call_count, 1)
+            for _ in range(3):  # its own write of the new number is no change
+                self.board.press(TAB_KEY)
+                self.board.reload()
+                self.draw()
+            self.assertEqual(listing.call_count, 1)
+            self.grow()
+            self.board.reload()
+            self.assertEqual(listing.call_count, 2)
+        self.assertEqual(len(self.store.read(asks.STATE)["rows"]), 1)
 
     def test_the_panel_in_a_frame_reuses_the_list_and_the_standing(self):
         self.board.framed = {}

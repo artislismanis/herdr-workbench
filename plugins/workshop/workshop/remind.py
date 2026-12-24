@@ -45,7 +45,7 @@ def notice(store: Store, standing: Standing, now: float, notify: Callable[[str, 
     # Every run that hasn't landed keeps its mark, snoozed or running too, so none gets a second notice.
     kept = {key: seen[key] for run in store.all() if not run.landed and (key := f"{run.repo}/{run.key}") in seen}
     rows, due = {}, []
-    for row, run in ((row, run) for row in standing.asks() for run in row.people):
+    for row, run in ((row, run) for row in standing.asks() for run in row.asking):
         if not (wait := wait_of(run, stops)):
             continue
         mark, began = wait
