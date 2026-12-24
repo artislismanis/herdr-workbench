@@ -227,7 +227,7 @@ class Compare(unittest.TestCase):
         events = [ev("claimed", key, at), ev("profiled", key, at, cell=cell), ev("step", key, at, step="tasks", state="done")]
         if listed:
             events.append(ev("odd_cases", key, at, cases=4))
-        events.append(ev("step", key, at, step="ai-review", state="done"))
+        events += [ev("step", key, at, step="ai-review", state=state) for state in ("running", "done")]
         events += [found() | {"key": key, "id": f"F{n}"} for n in range(faults)]
         events += [found(outcome="dropped") | {"key": key, "id": "F90"}, found(round=2) | {"key": key, "id": "F91"}]
         return events + ([ev("finished", key, at)] if finished else [])

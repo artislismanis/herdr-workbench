@@ -44,7 +44,7 @@ It counts the `blocking` findings of the first `ai-review` round, without the dr
 python3 - ~/.local/state/workshop/events.jsonl <<'EOF'
 import json, sys
 
-runs, since = {}, ""
+runs, sent, since = {}, {}, ""
 for e in map(json.loads, open(sys.argv[1], encoding="utf-8")):
     name, kind = (e["repo"], e["key"]), e["type"]
     if kind == "claimed":
@@ -54,11 +54,14 @@ for e in map(json.loads, open(sys.argv[1], encoding="utf-8")):
         run["cell"] = e["cell"]
     elif kind == "odd_cases":
         run["listed"], since = True, since or e["at"]
+    elif kind == "step" and e["state"] == "running" and e["step"] == "ai-review":
+        sent[name] = sent.get(name, 0) + 1
     elif kind == "step" and e["state"] == "done" and e["step"] == "tasks":
         run.setdefault("planned", e["at"])
     elif kind == "step" and e["state"] == "done" and e["step"] == "ai-review":
         run["reviewed"], run["arm"] = True, e.get("arm", "")
-    elif kind == "finding" and e["step"] == "ai-review" and e["kind"] == "blocking" and e["round"] == 1 and e["outcome"] != "dropped":
+        run.setdefault("round", sent.get(name))
+    elif kind == "finding" and e["step"] == "ai-review" and e["kind"] == "blocking" and e["round"] == run.get("round", sent.get(name)) and e["outcome"] != "dropped":
         run["faults"] = run.get("faults", 0) + 1
     elif kind == "finished":
         run["finished"] = True
