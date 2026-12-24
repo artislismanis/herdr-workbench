@@ -104,9 +104,10 @@ def python_edits(text, tables, odd):
     edits, taken = [], bytearray(len(text))
     opened = []  # each open bracket, `def` for that of its parameters, and each `lambda` up to its `:`
     for at, token in enumerate(tokens):
-        if token.string in ("(", "[", "{", "lambda"):
-            opened.append("def" if at > 1 and tokens[at - 2].string == "def" else token.string)
-        elif token.string in (")", "]", "}") and opened or token.string == ":" and opened[-1:] == ["lambda"]:
+        mark = token.string if token.type in (tokenize.OP, tokenize.NAME) else ""
+        if mark in ("(", "[", "{", "lambda"):
+            opened.append("def" if at > 1 and tokens[at - 2].string == "def" else mark)
+        elif mark in (")", "]", "}") and opened or mark == ":" and opened[-1:] == ["lambda"]:
             opened.pop()
         if token.type not in (tokenize.NAME, tokenize.STRING):
             continue

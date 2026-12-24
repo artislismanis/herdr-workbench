@@ -33,6 +33,8 @@
 "putting-a-ticket-first" = "putting-a-work-item-first"
 "a-ticket-that-keeps-failing" = "a-work-item-that-keeps-failing"
 "which-parts-of-a-ticket-a-step-prepares" = "which-parts-of-a-work-item-a-step-prepares"
+"a-floor-for-one-ticket" = "a-floor-for-one-work-item"
+"work-handed-to-another-ticket" = "work-handed-to-another-work-item"
 "drafted follow-up ticket" = "follow-up work item"
 "drafted follow-up tickets" = "follow-up work items"
 "a drafted follow-up ticket" = "a follow-up work item"

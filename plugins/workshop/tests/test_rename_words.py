@@ -109,6 +109,15 @@ class Swaps(Repo):
         self.assertEqual([line for line in out.splitlines() if line.startswith("left")],
                          [f"left as it is: a.py:{n}: `status` in an unpacking or a `lambda`, so edit it by hand" for n in (1, 2, 3)])
 
+    def test_a_bracket_in_the_text_of_an_f_string_opens_and_closes_nothing(self):
+        table = self.table('[kwargs]\nstatus = { to = "state", values = ["done"] }\n')
+        kept = 'x = f"({n}"\na, status = "done", 1\n'
+        call = 'h(f"{n})", status="done")\n'
+        root = self.repo({"a.py": kept, "b.py": call})
+        out = self.run_script(root, table)[1]
+        self.assertEqual(self.read(root), {"a.py": kept, "b.py": call.replace("status", "state")})
+        self.assertIn("left as it is: a.py:2: `status` in an unpacking", out)
+
     def test_a_second_apply_changes_nothing(self):
         root = self.repo(BEFORE)
         self.run_script(root)
@@ -231,7 +240,9 @@ class Tables(Repo):
                          ("A lead agent", "An Operator"),
                          ("an `implement` run", "a `build` run"),
                          ("Your self-review", "Your review"), ("self-reviews", "your-reviews"),
-                         ("your self-reviews", "your reviews"), ("workstream leads", "Leads")):
+                         ("your self-reviews", "your reviews"), ("workstream leads", "Leads"),
+                         ("(#a-floor-for-one-ticket)", "(#a-floor-for-one-work-item)"),
+                         ("(tickets.md#work-handed-to-another-ticket)", "(tickets.md#work-handed-to-another-work-item)")):
             self.assertEqual(rename_words.swap(old, False, tables), new)
 
     def test_the_five_real_tables_pass(self):
