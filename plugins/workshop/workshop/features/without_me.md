@@ -48,7 +48,7 @@ The check on the text refuses those four uses too, where it can read them. It re
 
 ### The check on the text starts stricter
 
-Until the `gh` of workshop is found, the check also refuses a label it can't read. It refuses a variable in a create or edit, outside the title and body. That counts even for the number.
+At first it also refuses a label it can't read. It refuses a variable in a create or edit, outside the title and body. That counts even for the number.
 
 When a session starts, a hook writes lines for the shell. The shell runs them before each command. They put the `gh` of workshop first on `PATH` and record that it worked.
 
