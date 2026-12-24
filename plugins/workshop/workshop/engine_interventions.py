@@ -1,5 +1,6 @@
 """What a person does to a stopped run: answer, retry, pass, drop, approve, send to a step or talk, and what each stop offers them."""
 
+import copy
 import re
 from functools import partial
 from pathlib import Path
@@ -17,6 +18,8 @@ from .reason_codes import code_of, leaked, moved, stopped_as
 from .review import proposed_places, verdicts
 from .shell import Unanswered, limited_by
 from .store import Run, run_fields
+
+PASSABLE = ("agent", "command", "proof")  # the kinds of step a pass by hand can take
 
 
 def _on_files(run: Run) -> bool:
@@ -111,9 +114,9 @@ class Interventions:
         finally:
             self.comment = False
 
-    def _log_answer(self, run: Run, what: str) -> None:
+    def _log_answer(self, run: Run, what: str, step: str = "") -> None:
         """Puts the answer in the decision log before anything acts on it. Raises where the log can't be written, so the run stays where it is."""
-        self.store.decided(run.worktree, run.repo, run.key, what, step=run.current["id"] if run.current else "", by=self.answered_by())
+        self.store.decided(run.worktree, run.repo, run.key, what, step=step or (run.current["id"] if run.current else ""), by=self.answered_by())
 
     def log_go(self, url: str) -> None:
         """Puts your go on a merge by its link in the decision log, before it merges."""
@@ -134,7 +137,7 @@ class Interventions:
         kind = run.current["kind"] if run.current else ""
         if word == "retry" and kind in ("gate", "ci") and run.status == "waiting":
             raise KeyError(f"{run.key} is at a gate: use workshop approve or send-to")
-        if word == "pass" and kind not in ("agent", "command", "proof") and not (timed and _on_files(run)) and not self._watching_stopped(run):
+        if word == "pass" and kind not in PASSABLE and not (timed and _on_files(run)) and not self._watching_stopped(run):
             raise KeyError(f"{run.key} has no stopped step to pass")
 
     def _lose_go(self, run: Run, why: str) -> None:
@@ -272,13 +275,49 @@ class Interventions:
         run.status, run.phase = "parked", ""
         return self.resume(run)
 
-    def accept(self, run: Run, note: str = "", to: int = 0) -> Run:
-        """A person takes the stopped step as good enough, even failing tests. Gates have their own approve. With `to`, the place of a later step, the run goes on from there."""
+    def _may_pass(self, run: Run, step: dict[str, Any], quiet: bool = False) -> None:
+        """Raises where a pass by hand can't take what the step left."""
+        if step["kind"] == "agent":
+            run.rules_hit = dict.fromkeys(run.rules_hit, True)  # the pass takes what you were told of, and nothing new
+            self._check_secrets(run, step, told=run.reason)  # passing a step that stopped partway ends it too
+            self._check_rules(run, step, passing=True, quiet=quiet)
+
+    def _pass_step(self, run: Run, step: dict[str, Any], note: str) -> None:
+        """All that a pass by hand records for one step, whether the run stopped there or was sent on past it."""
+        if step["kind"] == "proof" or step["id"] == "qa" and (run.on_a_pr or run.base_tip) and not run.reviewing:  # by step, or a later one's pass would wave these
+            run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
+        if step["id"] == hidden.STEP:
+            self._writer_done(run, "")  # or the set `proof` runs stays unfinished, and the next rewrite deletes it
+        if step["kind"] == "proof":
+            again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
+            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": note} for red in run.hidden_red]
+            run.hidden_red = []
+            try:
+                self._take_out_hidden(run)
+            except STOPS as failed:
+                self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
+        for name, module in features.having("step_passed").items():
+            self._feature_hook(run, name, "step_passed", partial(module.step_passed, self, run, step))
+        self.store.event(run, "passed", step=step["id"], note=spoken(note))
+        run.ended(step["id"], "passed by hand")
+        if _sorts_findings(step):
+            try:
+                self._record_findings(run, step, "waved", note or "passed by hand", theirs=note)
+                if not (run.paired(step) and _is_security(step)):
+                    self._forget_tests(run)
+            except STOPS as failed:  # the numbers never stop a pass
+                self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
+        if not moves_branch(step):
+            run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again in `accept`
+
+    def accept(self, run: Run, note: str = "", to: int = 0, past: list[dict[str, Any]] | None = None) -> Run:
+        """A person takes the stopped step as good enough, even failing tests. Gates have their own approve. With `to`, the place of a later step, the run goes on from there, and each step in `past` is passed as well."""
         self._check(run, "pass")
         if run.check_of:
             return self._check_again(run, "pass")
         step = run.current
         assert step is not None  # _check made sure of it
+        taken = [step, *(past or [])]
         self._log_answer(run, "passed")
         self._intervened(run, "pass", said=note or "pass")
         if _on_files(run):  # the pass ends the wait on shared files, not the step after it
@@ -295,57 +334,46 @@ class Interventions:
         if run.over_budget and not to:
             return self._carry_on(run, step, note)
         self._rearm(run)
-        self._note_plan(run, step)  # a tasks step passed by hand says it too
-        if run.diagnosis.get(step["id"]) == "asked":
-            run.diagnosis.pop(step["id"])  # the round it was asked in is passed, so nothing waits on it
-        if step["kind"] == "agent":
-            try:
-                run.rules_hit = dict.fromkeys(run.rules_hit, True)  # the pass takes what you were told of, and nothing new
-                self._check_secrets(run, step, told=run.reason)  # passing a step that stopped partway ends it too
-                self._check_rules(run, step, passing=True)
-            except (Park, *STOPS) as stop:
-                self._park(run, str(stop), code_of(stop))
-                self.save(run)
-                return run
-        if step["kind"] == "proof" or step["id"] == "qa" and (run.on_a_pr or run.base_tip) and not run.reviewing:  # by step, or a later one's pass would wave these
-            run.waved_tests, run.flagged_tests = run.waved_tests + run.flagged_tests, []
-        if step["id"] == hidden.STEP:
-            self._writer_done(run, "")  # or the set `proof` runs stays unfinished, and the next rewrite deletes it
-        if step["kind"] == "proof":
-            again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
-            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": note} for red in run.hidden_red]
-            run.hidden_red = []
-            try:
-                self._take_out_hidden(run)
-            except STOPS as failed:
-                self.store.event(run, "check_failed", reason=f"hidden tests: {failed}")
-        for name, module in features.having("step_passed").items():
-            self._feature_hook(run, name, "step_passed", partial(module.step_passed, self, run, step))
-        left, past = "", run.pipeline["steps"][run.step + 1 : to]
+        for one in taken:
+            self._note_plan(run, one)  # a tasks step passed by hand says it too
+            if run.diagnosis.get(one["id"]) == "asked":
+                run.diagnosis.pop(one["id"])  # the round it was asked in is passed, so nothing waits on it
+        try:
+            for one in taken:
+                self._may_pass(run, one)
+        except (Park, *STOPS) as stop:
+            self._park(run, str(stop), code_of(stop))
+            self.save(run)
+            return run
+        for one in taken[1:]:  # only now, as a stop above passes none of them
+            self._log_answer(run, "passed", one["id"])
+        left = ""
         if to:
             open_ = [one["id"] for one in self._held_blocking(run, step["id"])]
-            left = f"Sent on to {run.pipeline['steps'][to]['id']}, leaving out {', '.join(one['id'] for one in past) or 'no step'}. " + (f"Still open: {', '.join(open_)}. " if open_ else "")
+            left = f"Sent on to {run.pipeline['steps'][to]['id']}, leaving out {', '.join(one['id'] for one in run.pipeline['steps'][run.step + 1 : to]) or 'no step'}. " + (f"Still open: {', '.join(open_)}. " if open_ else "")
         self._post(run, f"Passed {step['id']} by hand. {left}{spoken(note)}".strip())
-        self.store.event(run, "passed", step=step["id"], note=spoken(note))
-        run.ended(step["id"], "passed by hand")
-        if _sorts_findings(step):
-            try:
-                self._record_findings(run, step, "waved", note or "passed by hand", theirs=note)
-                if not (run.paired(step) and _is_security(step)):
-                    self._forget_tests(run)
-            except STOPS as failed:  # the numbers never stop a pass
-                self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
-        if not moves_branch(step):
-            run.reads.pop(step["id"], None)  # a hand pass ends what it held. A paired one is recorded again below
+        for one in taken:
+            self._pass_step(run, one, note)
         self._keep_guidance(run, note)
         self._let_go(run)
         run.status, run.reason, run.blocked_at, run.cut_step, run.wake_at, run.ci_owed = "running", "", 0.0, "", 0.0, False
         if step["id"] != "restack":  # its saved prompt is for the step after it
             run.next_prompt = ""
+        if paired := [one["id"] for one in taken if run.paired(one)]:
+            try:
+                tree = self.tools.snapshot(Path(run.worktree))
+                for name in paired:
+                    run.reads[name] = [tree, "PASS"]  # not `seen_by`, as a hand pass read nothing
+                    self._check_passed(run, name)  # or its failed fixes hold back the next one
+                if not to:
+                    self._route_reviews(run)  # the other's findings still go back, so the next step isn't always next
+            except (Park, *STOPS) as stop:
+                self._park(run, str(stop), code_of(stop))
+                self.save(run)
+                return run
         if to:
-            for one in past:
-                if not moves_branch(one):
-                    run.reads.pop(one["id"], None)
+            if run.paired(run.pipeline["steps"][to]):
+                run.reads.pop(run.pipeline["steps"][to]["id"], None)  # it reads afresh, so an older verdict holds nothing
             run.sent_to(to)
             run.step, run.phase = to, ""
             self.store.event(run, "sent_to", step=run.current["id"], by=self.answered_by(), sender=step["id"], verdict="PASSED")
@@ -355,17 +383,7 @@ class Interventions:
             self._sign_off(run, step)
             run.phase = ""
             self._step_done(run, step, report, verdict)
-        elif run.paired(step):  # the other's findings still go back, so the next step isn't always next
-            try:
-                tree = self.tools.snapshot(Path(run.worktree))
-                run.reads[step["id"]] = [tree, "PASS"]  # not `seen_by`, as a hand pass read nothing
-                self._check_passed(run, step["id"])  # or its failed fixes hold back the next one
-                self._route_reviews(run)
-            except (Park, *STOPS) as stop:
-                self._park(run, str(stop), code_of(stop))
-                self.save(run)
-                return run
-        else:
+        elif not paired:
             if step["id"] == OUTLINE and self._agreed(run, step):  # its sub-topics still need their steps
                 try:
                     self._add_topics(run)
@@ -570,7 +588,7 @@ class Interventions:
         return list(dict.fromkeys(s["id"] for s in run.pipeline["steps"][:end] if s["kind"] != "gate" and s["id"] != "restack"))
 
     def ahead(self, run: Run) -> list[str]:
-        """The later steps `send-to` can move this stopped run to: up to its next gate, and with no PR up to the step that opens one."""
+        """The later steps `send-to` can move this stopped run to: up to its next gate, or the first step that a pass by hand can't take."""
         found: list[str] = []
         if at_gate(run) or run.status not in ("parked", "waiting") or _on_files(run) or (run.current or {}).get("kind", "gate") == "gate" or run.merged_by or run.deployed:
             return found
@@ -578,9 +596,28 @@ class Interventions:
             if step["kind"] == "gate" or step["kind"] in ("ci", "copilot") and not run.pr:
                 break
             found += [step["id"]] * (step["id"] != "restack")
-            if step["kind"] == "draft_pr" and not run.pr:
+            if step["kind"] not in PASSABLE:
                 break
         return found
+
+    def _past(self, run: Run, to: int) -> list[dict[str, Any]]:
+        """The steps a send on to this place passes, besides the one it leaves: each review before that one which would read again, then the steps between. Raises where one can't be passed, and changes nothing."""
+        name, steps, work, step = f"{run.repo}/{run.key}", run.pipeline["steps"], Path(run.worktree), run.current
+        before = [] if moves_branch(steps[to]) else [one for one in steps[: run.step] if one["id"] in run.reads and not moves_branch(one)]
+        if before:
+            now, fork = self.tools.snapshot(work), self.tools.fork_point(work, run.base)
+            before = [one for one in before if self._read_state(run, one, now, fork) != "current"]
+        past, look = [*before, *steps[run.step + 1 : to]], copy.deepcopy(run)
+        for one in [step, *past]:
+            if self._talk_agreed(run, one) or one["id"] == OUTLINE and self._agreed(run, one):
+                raise KeyError(f"{name} can't skip ahead from {one['id']}, as what was agreed there says what comes next. `workshop pass {name}` takes it, once the run is there")
+            try:
+                self._may_pass(look, one, quiet=True)
+            except (Park, *STOPS) as stop:
+                if one is step:  # `accept` stops the run again, as a pass does
+                    break
+                raise KeyError(f"{name} can't go past {one['id']}, so nothing was done. {stop}") from stop
+        return past
 
     def _no_way(self, run: Run, to: str, valid: list[str]) -> str:
         """Why `send-to` can't move the run to this step."""
@@ -589,8 +626,11 @@ class Interventions:
         if to in ids and steps[ids.index(to)]["kind"] != "gate" and not (run.merged_by or run.deployed):
             if gate := next((step["id"] for step in steps[: ids.index(to)] if step["kind"] == "gate" or step is run.current and at_gate(run)), ""):
                 return f"{name} can't go past {gate}, which nobody has answered. `workshop approve {name}` answers it, once the run is there."
-            if not run.pr:
+            before = steps[: ids.index(to)]
+            if not run.pr and (steps[ids.index(to)]["kind"] in ("ci", "copilot") or any(step["kind"] == "draft_pr" for step in before)):
                 return f"{name} has no PR, which {to} needs."
+            if stuck := next((step["id"] for step in before if step["kind"] not in PASSABLE and step is not run.current), ""):
+                return f"{name} can't go past {stuck}, which no pass by hand can take."
         return f"{name} can't be sent to {to}. Choose from: {', '.join(valid) or 'none'}. The step comes first, then the note."
 
     def send_to(self, run: Run, to: str, note: str = "", accept_hooks: bool = False) -> Run:
@@ -615,9 +655,11 @@ class Interventions:
         if leaked(run):
             raise KeyError(f"{name} has a secret in its commits, so it can't be sent on. Take it out, then `workshop retry {name}`")
         self._check(run, "pass")
+        at = next(at for at, step in enumerate(run.pipeline["steps"]) if at > run.step and step["id"] == to)
+        past = self._past(run, at)
         if accept_hooks and run.hooks_pending:
             self._accept_hooks(run)
-        return self.accept(run, note, next(at for at, step in enumerate(run.pipeline["steps"]) if at > run.step and step["id"] == to))
+        return self.accept(run, note, at, past)
 
     def reject(self, run: Run, note: str, to: str = "") -> Run:
         if run.current and run.current.get("rules"):
@@ -664,7 +706,7 @@ class Interventions:
             self._log_answer(run, "rejected")
         by = gate["id"] if gate else run.current["id"] if stopped and run.current else "self-review"
         fixing = stopped and what == "retry" and to == fix_step(run)
-        found = fixing and self._report(run, run.current).exists()  # its findings go along, as after its own verdict
+        found = [one["id"] for one in (run.current, *self._held_reviews(run, by)) if self._report(run, one).exists()] if fixing else []  # the reviews whose findings go along, as after their own verdicts
         if stopped:
             read = ticket_copy.live(self.source_for(run), run.key)  # before anything changes, so a ticket that can't be read leaves the run as it was
             if afresh:
@@ -725,9 +767,9 @@ class Interventions:
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
         run.sent_back, run.heed_note, run.hidden_red, run.note = "", bool(note) or not afresh, [], {}
         if found:
-            run.sent_back, run.senders = by, [by, *(one["id"] for one in self._held_reviews(run, by))]
+            run.sent_back, run.senders = found[0], found
             run.next_prompt = run.current["then"]["CHANGES_NEEDED"].get("prompt") or "fix.md"
-            for one in run.senders[moves_branch(run.current) :]:  # a clash fix's own review keeps the record of the pipeline's
+            for one in {by, *found} - ({by} if moves_branch(run.current) else set()):  # a clash fix's own review keeps the record of the pipeline's
                 run.reads.pop(one, None)
         if afresh:
             if run.command_pid:

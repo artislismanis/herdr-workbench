@@ -10,7 +10,7 @@ from workshop.autoapprove import eligibility
 from workshop.board import Board
 from workshop.card import spell
 from workshop.engine_base import Park
-from workshop.features import design_note, focus, ladder, trial
+from workshop.features import design_note, diff_rules, focus, ladder, trial
 from workshop.pipeline import blocks, load
 from workshop.shell import ToolError
 from workshop.sources import Comment
@@ -50,6 +50,10 @@ class Sends(Case):
     def sent(self):
         return [tuple(e[name] for name in ("step", "by", "sender", "verdict")) for e in self.engine.store.history() if e["type"] == "sent_to"]
 
+    def decided(self):
+        """The steps the decision log has as passed by hand."""
+        return [e["step"] for e in map(json.loads, (self.root / "state" / "audit.jsonl").read_text(encoding="utf-8").splitlines()) if e["type"] == "passed"]
+
     def all_of_it(self):
         files = {str(path): path.read_bytes() for path in (self.root / "state").rglob("*") if path.is_file() and path.suffix != ".lock"}
         return files, list(self.source.reports), list(self.tools.started), len(self.tools.prompts)
@@ -83,6 +87,7 @@ class Sends(Case):
         self.tools.secrets = [".env"]
         self.run_main("send-to", "repo/DE-1", "ai-review", **TERMINAL)
         self.assertEqual((self.now_at(), self.sent()), (("parked", "implement"), []))
+        self.assertEqual(self.decided(), ["implement"])
         before = self.all_of_it()
         for step in ("qa", "ai-review"):
             code, _, err = self.run_main("send-to", "repo/DE-1", step, **TERMINAL)
@@ -93,6 +98,26 @@ class Sends(Case):
             self.run_main("send-to", "repo/DE-1", "ai-review", **TERMINAL)
         self.assertEqual((self.now_at(), self.sent()), (("parked", "implement"), []))
 
+    def test_a_step_between_gets_the_guards_and_the_event_of_a_pass(self):
+        self.at("qa")
+        self.run_main("send-to", "repo/DE-1", "pr-text", "Go on", **TERMINAL)
+        self.assertEqual([e["step"] for e in self.engine.store.history() if e["type"] == "passed"], ["qa", "proof", "ai-review"])
+        self.assertEqual(self.decided(), ["qa", "proof", "ai-review"])
+        rule = diff_rules.Rule("No push by an agent", "refuse", (), ("git push *",))
+        for why, fields in (
+            ("can't go past ai-review, so nothing was done. ai-review committed", {"unchecked": "base"}),
+            ("can't go past ai-review, so nothing was done. ai-review went against", {"rules_from": ["t", 0.0, "implement"]}),
+        ):
+            with self.subTest(why=why):
+                self.setUp()
+                self.at("qa", **fields)
+                self.tools.secrets, self.tools.commands_run = [".env"], lambda work, since, until: {"call": "git push origin main"}
+                before = self.all_of_it()
+                with mock.patch.object(diff_rules, "_load", lambda engine, run: [rule]):
+                    code, _, err = self.run_main("send-to", "repo/DE-1", "open-pr", "Go on", **TERMINAL)
+                self.assertEqual((code, self.all_of_it()), (1, before), err)
+                self.assertIn(why, err)
+
     def test_a_refused_send_says_why_and_changes_nothing(self):
         send, usual = ("send-to", "repo/DE-1"), "Choose from: "
         table = (
@@ -101,6 +126,7 @@ class Sends(Case):
             (("approve", "waiting", "gated"), {}, (*send, "tasks"), "Say what to change"),
             (("implement", "parked", "gated"), {}, (*send, "approve", "No"), usual + "tasks, qa"),
             (("ai-review",), {}, (*send, "ci"), "has no PR, which ci needs"),
+            (("qa",), {"pr": "https://github.com/o/r/pull/9"}, (*send, "ci"), "can't go past open-pr"),
             (("qa",), {}, (*send, "restack"), usual),
             (("qa",), {}, (*send, "nope", "No"), usual + "tasks, implement, proof, ai-review, pr-text, open-pr"),
             (("qa",), {}, (*send, "Try it again", "tasks"), "The step comes first"),

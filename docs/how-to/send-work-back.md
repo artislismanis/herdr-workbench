@@ -27,7 +27,17 @@ The new tests replace the old ones in `hidden-tests/` in the run folder. Finishe
 
 ## Sending a stopped run on
 
-`send-to` also takes a later step, such as `ai-review` from a stop at `qa`. The step it leaves counts as passed by hand, with the same checks as `workshop pass`. A secret in its commits is refused, and a broken diff rule stops the run again. The steps between don't run, and the comment on the ticket lists them. A run can't go past a gate nobody has answered. With no PR yet, it can't go to a step that needs one.
+`send-to` also takes a later step, such as `ai-review` from a stop at `qa`. The steps between don't run, and the comment on the ticket lists them.
+
+The step the run leaves and each step between count as passed by hand. Each gets the same checks as `workshop pass`. An earlier review counts too, where its findings haven't gone back or its `PASS` is on old files.
+
+Where a check fails at the step the run leaves, the run stops there again. Workshop refuses the whole send and changes nothing in these cases:
+
+- The run stopped for a secret in its commits.
+- A check fails at a step between, for a secret or a diff rule.
+- A step between is a gate, `open-pr`, `ci` or `copilot`.
+- The step you name needs a PR, and the run has none.
+- The run leaves or skips a talk or an outline you agreed. Use `workshop pass` there, as your answer sets the next step.
 
 ## Answering a stopped review
 

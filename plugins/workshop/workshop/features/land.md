@@ -70,7 +70,7 @@ These are left to the Lead, also without a notice:
 - A PR with release steps.
 - A PR whose list of files can't be read in full.
 - A PR that conflicts.
-- A PR whose `ai-review` you passed by hand.
+- A PR whose `ai-review` you passed by hand, or went past with [`send-to`](../../../../docs/how-to/send-work-back.md#sending-a-stopped-run-on).
 - A PR someone else pushed to, with no review of that commit.
 - A PR you marked ready yourself.
 - A PR that was put back to draft, even where workshop did it after your self-review.
