@@ -16,14 +16,15 @@ from typing import Any, Protocol
 from . import hidden, stopcards, ticket_copy
 from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, latest_name, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .engine_base import BASES, MERGING, no_rule
+from .engine_base import BASES, MERGING, PR_BODY, no_rule
 from .pipeline import RISKS
 from .where import WHERE
+from .review import read_agent_file
 from .prs import FAILING
 from . import settle
 from .settle import SETTLED, SNOOZED, Hold
@@ -246,7 +247,7 @@ class Board:
 
     def reports(self, run: Run) -> tuple[str, ...]:
         found = [p for p in self.store.files(run).iterdir() if p.suffix in (".md", ".json") and not p.name.startswith("prompt-") and p.name not in (WHERE, ticket_copy.FILE)]
-        return tuple(str(p) for p in sorted(found, key=lambda p: p.stat().st_mtime, reverse=True))
+        return tuple(str(p) for p in sorted(found, key=lambda p: p.lstat().st_mtime, reverse=True))
 
     def panelled(self, width: int) -> bool:
         return width >= PANEL_WIDTH and self.tab in (NOW, DELIVERY, REVIEW, OPERATE) and not self.open
@@ -255,10 +256,13 @@ class Board:
         return width * LIST_SHARE // 100
 
     def viewed(self, width: int) -> list[Line]:
+        path = Path(self.viewing)
         try:
-            return document(self.viewing, Path(self.viewing).read_text(encoding="utf-8", errors="replace"), width)
-        except OSError as failed:
-            return document(self.viewing, str(failed), width)
+            guarded = latest_name(path.name) in ("replies.json", PR_BODY)
+            text = read_agent_file(path) or "" if guarded else path.read_text(encoding="utf-8", errors="replace")
+        except (OSError, ValueError) as failed:
+            text = str(failed)
+        return document(self.viewing, text, width)
 
     def stop_report(self, run: Run) -> tuple[str, str]:
         return stopcards.stop_report(self.engine, run)

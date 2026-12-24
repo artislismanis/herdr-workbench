@@ -11,6 +11,7 @@ from typing import Any, Callable, Iterator
 
 from .events import check
 from .pipeline import moves_branch, read_together
+from .review import read_agent_file
 
 ACTIVE = ("running", "parked")
 SNAPSHOT = "board.json"  # what was last seen on the backlog and PRs
@@ -125,6 +126,7 @@ class Run:
     fixing: bool = False  # your PR's failing CI, which it fixes and watches until it passes
     began_level: bool = False  # a reply's checkout was clean and at GitHub's head when it began, so its fixes may go out early
     push_waits: str = ""  # why a reply's fixes weren't pushed when it ended
+    left_drafts: bool = False  # a reply run ended with an answer or PR text for your go, held here as an agent can write in the run folder
     left_unpushed: int = 0  # commits a reply or conflict run ended with that weren't on origin, or -1 where git couldn't count them
     kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
@@ -221,6 +223,7 @@ class Run:
     hidden_entries: list[dict[str, Any]] = field(default_factory=list)  # the hidden tests' manifest as the proof began, so a change between its runs can't swap one
     hidden_laid: list[str] = field(default_factory=list)  # every file a proof has copied a hidden test to, so it never writes over anyone else's
     hidden_notes: list[str] = field(default_factory=list)  # what about the hidden tests you're told under Needs you
+    folder: str = field(default="", compare=False)  # where its files are, which the store sets on each load and save
     flagged_tests: list[str] = field(default_factory=list)  # the last proof's weakened test lines, as `path: line`
     waved_tests: list[str] = field(default_factory=list)  # those you passed, so a later proof lets them by
     hidden_red: list[dict[str, str]] = field(default_factory=list)  # the done lines, not passed yet, whose hidden test failed in the last proof
@@ -236,7 +239,7 @@ class Run:
         """A finished run is still with people until its PR lands."""
         if self.deployed == "prod" and self.landed == "merged":
             return "in prod"
-        finished = "replied" if self.replied else "drafted" if self.with_you else "posted" if self.on_a_pr else "in review"
+        finished = "replied" if self.replied else "drafted" if self.with_you else "done" if self.replying else "posted" if self.on_a_pr else "in review"
         return self.landed or self.deployed or (finished if self.status == "done" else "your turn" if self.your_turn else NAMES[self.status])
 
     @property
@@ -250,8 +253,30 @@ class Run:
         if self.status != "done" or self.landed:
             return False
         if self.on_a_pr:
-            return not self.replied and not (self.posted and self.posted == self.reviewed)
+            return not self.replied and not (self.posted and self.posted == self.reviewed) and not self._nothing_to_send()
         return bool(self.pr) and not self.opened and not self.deployed
+
+    @property
+    def owes_replies(self) -> bool:
+        """A reply still being made, or waiting on your go."""
+        return self.replying and not self.replied and (self.status != "done" or self.with_you)
+
+    def _nothing_to_send(self) -> bool:
+        """Whether a finished reply run has nothing for your go to settle."""
+        if not self.replying or self.review_findings or self.left_drafts or self.left_unpushed or self.push_waits or not self.folder:
+            return False
+        return not self.holds_drafts
+
+    @property
+    def holds_drafts(self) -> bool:
+        """Whether its folder holds an answer or PR text, or can't say."""
+        from .engine_base import PR_BODY  # here, as engine_base imports this module
+
+        try:
+            replies = read_agent_file(Path(self.folder) / "replies.json")
+            return replies is None or json.loads(replies) != [] or read_agent_file(Path(self.folder) / PR_BODY) is not None
+        except Exception:  # whatever stops the read, as one run must not stop the board or the tick
+            return True
 
     @property
     def ends_on_merge(self) -> bool:
@@ -473,6 +498,7 @@ class Store:
         return self.path(repo, key).exists()
 
     def save(self, run: Run) -> None:
+        run.folder = str(self.path(run.repo, run.key).with_suffix(""))
         write_json(self.path(run.repo, run.key), asdict(run))
         if (run.landed or run.merged_by) and (known := self.read(LABELS)).pop(f"{run.repo}/{run.key}", None):
             self.write(LABELS, known)
@@ -486,10 +512,15 @@ class Store:
 
 
     def load(self, repo: str, key: str) -> Run:
-        return run_from(self.path(repo, key).read_text(encoding="utf-8"))
+        return self._run(self.path(repo, key))
 
     def all(self) -> list[Run]:
-        return [run_from(p.read_text(encoding="utf-8")) for p in sorted((self.root / "runs").glob("*.json"))]
+        return [self._run(p) for p in sorted((self.root / "runs").glob("*.json"))]
+
+    def _run(self, path: Path) -> Run:
+        run = run_from(path.read_text(encoding="utf-8"))
+        run.folder = str(path.with_suffix(""))
+        return run
 
     def stacked_on(self, run: Run) -> Iterator[Run]:
         """The runs below a stacked one, the nearest first, as far as their run files go."""

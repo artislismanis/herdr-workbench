@@ -99,8 +99,8 @@ class Keeping:
         return bool(run.pr) and any(r.pr == run.pr and (r.repo, r.key) != (run.repo, run.key) and not r.landed and r.status != "done" and not r.offered for r in self.store.all())
 
     def writer_on(self, run: Run) -> bool:
-        """Whether a fix or a reply holds the checkout of this run's PR. Finished replies hold it until you send them, as the send commits."""
-        return any(r.repo == run.repo and r.pr == run.pr and r.key != run.key and not r.landed and (r.replying and not r.replied or r.fixing and r.status != "done") for r in self.store.all())
+        """Whether a fix or a reply holds the checkout of this run's PR. Finished replies with something to send hold it until you do, as the send commits."""
+        return any(r.repo == run.repo and r.pr == run.pr and r.key != run.key and not r.landed and (r.owes_replies or r.fixing and r.status != "done") for r in self.store.all())
 
     def _end_review(self, repo: str, pr: str, delivery: Run | None = None) -> None:
         """A run about to write ends the independent review in its checkout, and the tick starts it again on the head the writer leaves. One that changed a file stops for you instead."""
