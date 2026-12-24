@@ -42,6 +42,8 @@ That `gh` reads the words after the shell fills in each variable. It refuses:
 - `gh label edit` and `gh label clone`, as a new name can turn another label into this one.
 - A write through `gh api` that mentions a label.
 
+To tell a flag from the value of a flag, it keeps a list in `label_check.py`. Add each new `gh` flag that takes a value to that list. A missing one lets a value such as `-t` pass for a flag.
+
 Each other call goes to your own `gh` as it is. `workshop` steps past this check, so `workshop queue` still adds the label.
 
 The check on the text refuses those four uses too, where it can read them. It reads the text alone, so it can refuse a harmless command. One such command lists tickets by that label and says `edit`.

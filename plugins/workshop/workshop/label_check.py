@@ -18,6 +18,11 @@ STAND_INS = Path(__file__).resolve().parents[1] / "lead-bin"
 REFUSED = "Refused: queue a ticket with `workshop queue <repo>/<key>`, which holds it to the settings of the repo."
 API_WRITES = re.compile(r"\bapi\b.*(?:\s-[a-z]*[fx]|--(?:raw-)?field|--input|--method|graphql)", re.S)
 VALUED = "abBFHmpRrTt"  # the short flags of a create or an edit that take a value, `-l` aside
+# The long ones, `--label` and `--add-label` aside: features/without_me.md.
+VALUED_LONG = frozenset(
+    "--add-assignee --add-blocked-by --add-blocking --add-project --add-reviewer --add-sub-issue --assignee --attach --base --blocked-by --blocking --body --body-file --head --milestone "
+    "--parent --project --recover --remove-assignee --remove-blocked-by --remove-blocking --remove-label --remove-project --remove-reviewer --remove-sub-issue --repo --reviewer --template --title --type".split()
+)
 
 
 def labels_in(cfg: Mapping[str, Any]) -> set[str]:
@@ -29,7 +34,7 @@ def _command(words: list[str]) -> tuple[str, str]:
     found: list[str] = []
     rest = iter(words)
     for word in rest:
-        if not word.startswith("-"):
+        if word and not word.startswith("-"):
             found.append(word)
         elif "=" not in word and (word.startswith("--") or len(word) == 2):
             next(rest, None)
@@ -38,22 +43,22 @@ def _command(words: list[str]) -> tuple[str, str]:
 
 
 def _added(words: list[str]) -> Iterator[str]:
-    """Each value of a `--label` or `--add-label` flag, in any of its forms. A title or a body is no flag, whatever it holds."""
+    """Each value of a `--label` or `--add-label` flag, in any of its forms. The value of another flag is no flag, whatever it holds."""
     rest = iter(words)
     for word in rest:
         flag, equals, value = word.partition("=")
         if flag in ("--label", "--add-label"):
             yield value if equals else next(rest, "")
-        elif word in ("--title", "--body"):
+        elif word in VALUED_LONG:
             next(rest, None)
         elif word.startswith("-") and not word.startswith("--"):
             for at, letter in enumerate(word[1:], 2):
                 if letter == "l":
                     yield word[at:].removeprefix("=") if word[at:] else next(rest, "")
                     break
-                if letter in VALUED:
-                    if letter in "tb" and not word[at:]:
-                        next(rest, None)
+                if letter in VALUED and not word[at:]:
+                    next(rest, None)
+                if letter in VALUED or letter == "=":  # `-w=t` is one flag and its value
                     break
 
 
