@@ -146,6 +146,17 @@ class Delivery(Noted):
         run = self.leave("--stop", "--no-done-line")
         self.assertEqual((run.status, run.reason, run.hold_reason, run.unread_note), ("parked", "It broke.", "", True))
 
+    def test_a_line_the_lead_changes_on_a_stopped_run_never_reads_as_a_stop_of_yours(self):
+        run = self.to_implement()
+        self.engine._park(run, "It broke.")
+        self.engine.save(run)
+        note.note(self.engine, ["note", "DE-1", SAID, "--done-line", "1", NEW], note.LEAD)
+        run = self.load()
+        self.assertTrue(run.reason.startswith("It broke.\n\nThe Lead changed its plan at implement with a note."), run.reason)
+        self.assertEqual((run.status, run.hold_reason), ("parked", note.LEAD_HOLD))
+        self.assertNotIn("You stopped it", run.reason)
+        self.assertFalse(self.engine.store.events(run)[-1].get("yours"))
+
 
 class Stop(Noted):
     def stays(self, step, way):

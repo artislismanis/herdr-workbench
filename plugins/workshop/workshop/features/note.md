@@ -8,9 +8,13 @@
 - The next `ai-review` and `security` prompts hold each note given to the run. A review that passed before the builder read the note runs again.
 - The reviews can pass with a note still unread. The run then goes back to the builder, which uses up no round.
 
-Where a note and the findings of a review differ, the builder follows the note. The text goes to the agents and to `answers.md` in the run folder. It never goes on the ticket or in `events.jsonl`.
+Where your note and the findings of a review differ, the builder follows yours. The text goes to the agents and to `answers.md` in the run folder. It never goes on the ticket or in `events.jsonl`.
 
 `workshop status` marks a run whose note still waits for a builder. In `--json` the mark is `unread_note`. Both the note and the mark stay when you run `workshop start --restart`.
+
+## The Lead leaves notes too
+
+The Lead is the [lead agent](../../../../docs/reference/lead-agent.md). It leaves a note for a run that loses [a clash of two plans](plan_clash.md). Each prompt with that note says no person decided it, and so does `answers.md`. The builder follows it, but it rules out no review finding. Its `note_left` event has `by` as `lead`.
 
 ## `--stop` ends the step
 
