@@ -353,8 +353,10 @@ class Size(Wait):
         self.assertNotIn("--fresh", said)
 
 
-class Holds(Size):
+class Holds(Wait):
     """The line on a fresh chat waits while the person talks, or a question of the Lead is open."""
+
+    chat = Size.chat
 
     def setUp(self):
         super().setUp()
