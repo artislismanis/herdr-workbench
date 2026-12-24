@@ -16,6 +16,7 @@ from . import adr, app_evidence, covering, features, findings as ledger, hidden,
 from .card import parse, shaped
 from .engine_base import AGENT_NAME, CHANGED, CHECK_LINE, CHECK_MODEL, CHECK_ROOM, CHECK_TIMEOUT, CHECK_TOOLS, CUT_OFF, FIX_PR, FULL_SUITE, HELD_CHECK, LIVE_CHECK_STEP, MERGE_HEADS, NAMED_TESTS, ON_BOARD, OTHERS, Outlet, OUTLINE, PACKED, PR_BODY, Park, RED_CI, REPLAN, RETHINK, RETHINK_OPEN, RETRY_AFTER, SKILL_LINE, SOFT_MINUTES, STEP_TIMEOUT, STOPS, TALKS, WAITING, WRAP_UP, _effort_and_ttl, _review_files, _sorts_findings, awaits_files, bare, commit_rules, own_tests, counted, delivers, has_priority, holding, listed, listed_prs, pack_note, refused_note, spoken, scrubbed, sharing, step_prompt, waits_reason, files_of, planned, note_left_out
 from .pipeline import PipelineError, is_security as _is_security, blocks, contract, contract_text, high_risk, keeps_skills, moves_branch, prompt_text, prose_skill, shipped, standards, write_standards
+from .publishers import PAGE
 from .proof import bug_flag, form_problems
 from .review import addressed, as_notes, drop_findings, finding_blocks, findings, review_report, verdicts, with_needs_you
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, TRUST, Limited, ToolError, Unanswered, on_screen
@@ -510,8 +511,11 @@ class Steps:
         return True
 
     def _report_hash(self, run: Run) -> str:
-        report = self.store.files(run) / "report.md"
-        return ":" + hashlib.sha256(report.read_bytes()).hexdigest() if report.exists() else ""
+        files = self.store.files(run)
+        report = files / "report.md"
+        page = [path for path in sorted((files / PAGE).rglob("*")) if path.is_file()]
+        marks = [f"{path.relative_to(files)}={hashlib.sha256(path.read_bytes()).hexdigest()}" for path in page]
+        return "".join(f":{mark}" for mark in [hashlib.sha256(report.read_bytes()).hexdigest(), *marks]) if report.exists() else ""
 
     def _waits_for_limit(self, run: Run, step: dict[str, Any], agent: str) -> bool:
         """A step a usage limit cut off waits for the reset, then its agent is told to carry on, once. It keeps what it has read, and any findings it was sent back with."""
@@ -914,6 +918,8 @@ class Steps:
                 self._replace_agent(run, agent, step)
             elif hidden.in_pipeline(run.pipeline):
                 self._keep_lead(run, handover=False)  # their writer's launch left the local settings without the rule a resume needs
+            else:
+                self._lock_protected(run, True)  # a handover took it out, and a rework is with the same agent
         if step.get("again"):
             self._keep_disputed(run, step)
         if step.get("prompt") == "ai-review.md":  # the first round too, unlike the disputes
@@ -976,7 +982,7 @@ class Steps:
         if "{rubric}" in asked:
             fills["{rubric}"] = str(self._rubric(run))
         if "{publishers}" in asked:
-            fills["{publishers}"] = ", ".join(f"`{name}`" for name in self.publishers) or "none, so list none"
+            fills["{publishers}"] = ", ".join(f"`{name}`" + " (needs a page)" * ("lead" in publisher) for name, publisher in self.publishers.items()) or "none, so list none"
         if "{topic" in asked:
             fills |= self._topic_fills(run, step)
         if "{own-tests}" in asked:  # after the others, so a mark in a command stays as written
@@ -1750,16 +1756,19 @@ class Steps:
     def _brief_lead(self, run: Run) -> None:
         """The run's own agent answers your self-review, on the model of the first step it ran."""
         lead, status = self._lead_step(run), self.tools.agent_status(run.agent)
-        if gone := status == "gone" or run.agent_kind != self.tools.kind(bool(lead.get("read_only"))):  # a live agent with another kind's token starts again
-            self._restore_settings(run)
-            if status == "gone":
-                self._start_agent(run, run.agent, run.pane, lead, handover=True)
+        try:
+            if gone := status == "gone" or run.agent_kind != self.tools.kind(bool(lead.get("read_only"))):  # a live agent with another kind's token starts again
+                self._restore_settings(run)
+                if status == "gone":
+                    self._start_agent(run, run.agent, run.pane, lead, handover=True)
+                else:
+                    self._guard_pane(run, run.pane)
+                    self._replace_agent(run, run.agent, lead, handover=True)
+                self.tools.point_review(Path(run.worktree), run.pane)
             else:
-                self._guard_pane(run, run.pane)
-                self._replace_agent(run, run.agent, lead, handover=True)
-            self.tools.point_review(Path(run.worktree), run.pane)
-        else:
-            self._keep_lead(run)
+                self._keep_lead(run)
+        finally:  # a failed start has written its settings too, and a fix can still be at work here
+            self._lock_protected(run, False)
         told = len(list(self.store.files(run).glob("prompt-self-review-*.md")))
         sent = self.store.files(run) / f"prompt-self-review-{told + 1}.md"
         text = prompt_text("self-review.md", Path(run.repo_path), run.repo).replace("{run}", str(self.store.files(run))).replace("{pr}", run.pr).replace("{key}", f"{run.repo}/{run.key}")

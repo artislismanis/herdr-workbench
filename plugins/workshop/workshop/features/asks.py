@@ -30,7 +30,7 @@ from . import Command
 STATE, LOCK = "asks.json", "asks.lock"
 TOP = 999
 SELF_REVIEW_KEY, MERGE_KEY, ANSWER_KEY = "prefix+shift+u", "M", "a"
-RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop", "merge-listed", APPLY_EDIT)
+RUN_ANSWERS = ("approve", "reject", "answer", "retry", "rethink", "pass", "drop", "merge-listed", "published", APPLY_EDIT)
 ANSWERING = (*RUN_ANSWERS, "merge", "follow-ups", "finish")  # every command besides `decide` that can answer a listed decision
 NAMED = re.compile(r"[\w.-]+/[\w.:-]+")
 HOLDS = re.compile(r"^[-*\s]*\**Holds up:[ \t*]*([^\s*].*)$", re.MULTILINE)

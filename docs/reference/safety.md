@@ -19,7 +19,7 @@ status: draft
 - It lists under `Changes checks` every file the branch changes that sets tests, linting, type checks, coverage, commit hooks or CI, as a change there can make a proof pass by weakening it. That covers test runner config such as `pytest.ini`, `conftest.py`, `jest.config.*`, `vitest.workspace.*`, `playwright.config.*`, `cypress.config.*`, `karma.conf.*` and `.mocharc*`, coverage config such as `.coveragerc`, `.nycrc*`, `.c8rc*` and `codecov.yml`, lint and type check config such as `ruff.toml`, `eslint.config.*`, `biome.json*`, `pyrightconfig.json`, `.pylintrc` and `.golangci.toml`, `.pre-commit-config.yaml`, and CI files such as `.github/workflows/`, `.travis.yml` and `bitbucket-pipelines.yml`. A `pyproject.toml` or `setup.cfg` counts only where a section that sets a check changes, such as `[tool.pytest.ini_options]` or `[flake8]`, or where it won't parse, so a dependency bump doesn't. The shadow verdict never approves one, and workshop never merges without your go. A CI or conflict fix that changes those files waits for you, even on a draft.
 - Hooks run outside the deny list, so before an agent starts, workshop reads `.claude/settings.json` in the checkout, on disk even where git ignores it, and in `HEAD`. Hooks that don't match the ones where the branch left its base, on the base now, in your main checkout, or on the PR of a run started from one, stop the run. Restore the file and retry, or retry as it is to accept those hooks. Only a retry by you accepts them, on the board or in your own terminal. A retry from a Claude session [doesn't count as yours](../../plugins/workshop/workshop/features/without_me.md#how-workshop-knows-a-command-is-yours). A ticket comment, `workshop resume` and the lead agent don't accept them either. The stop gives a short hash of each set of hooks, and where it is. The hash is the first 32 characters of the SHA-256 of the hooks alone. Your retry accepts the hooks with a hash in the last stop, and no others. Read that stop before you retry. Hooks that differ from those stop the run again. That stop says they changed. So does each later stop, until a retry accepts them or finds the file restored. Until a retry does either, a talk beside the run opens in your main checkout.
 - What that check misses: plugins and skills can bring hooks too, `statusLine` and `apiKeyHelper` run commands as well, and an agent already running reloads hooks by itself, so your answer to it and a request for its brief go ahead unchecked. A review runs with the hooks of the PR it reviews.
-- To change `.mcp.json` or a file in a `.claude` folder, an agent writes a diff. Then it stops. Only you can apply it, with a yes in a terminal that prints the diff: see [Changing a protected file](../../plugins/workshop/workshop/features/protected_edit.md). Run agents and the Lead tab are refused the command. `[lead] allow` doesn't lift that. A yes also accepts the hooks in that diff. It accepts none where other hooks would already stop the run.
+- To change `.mcp.json` or a file in a `.claude` folder, an agent writes a diff. Then it stops. Only you can apply it, with a yes in a terminal that prints the diff: see [Changing a protected file](../../plugins/workshop/workshop/features/protected_edit.md). Run agents and the Lead tab are refused the command. `[lead] allow` doesn't lift that. A yes also accepts the hooks in that diff. It accepts none where other hooks would already stop the run. A [lock on these files](#the-lock-on-protected-files) stops a run agent editing them itself.
 - Git reads `origin/main` as a local tag or branch first. Workshop stops where the clone has such a tag or branch. It checks the names of the base, the foot of a stack and the branch of the PR. It checks before a step, restart, review, push or merge. It reads the clone alone and deletes nothing. For a tag, delete it on GitHub first, or a fetch brings it back. Then delete it in the clone and run `workshop retry`. A handed over stacked run is not stopped. You are told, and its branch moves once the name is gone. A local branch can be renamed. A refused merge needs a new go. A running `qa` or preflight command finishes first. A tag made and deleted during one step is not seen.
 
 ## What an agent is kept from
@@ -38,6 +38,7 @@ status: draft
 | Changing what workshop decides from | writes to workshop's config folder, to its state folder except the run folders under `runs/`, to the `ticket.json` in a run folder, and to `~/.local/state/workshop-suite`. The Bash part is best-effort |
 | Writing the verdict of a check | writes to the run folder of a second check or an independent review, by all but its own agent. The Bash part is best-effort |
 | Lifting this list | edits to Claude's settings files |
+| Widening its own rights | edits by the file tools of a run agent to any `.mcp.json` and any file in a `.claude` folder, at any depth in the worktree |
 
 Some rules refuse a command after `uv run` or `uvx`, such as `uv run pkill`. They refuse it after [`workshop suite`](commands.md#this-machine) too. There they match any text with `workshop suite`, then `uv`, then the denied words. A grep or a commit message that quotes one is refused.
 
@@ -59,6 +60,17 @@ In a run with the `acceptance-tests` step, every other step's agent is also refu
 
 Older sets of hidden tests sit inside `hidden-tests/`, so the same rules cover them. The `Read` and `Edit` rules also cover a `hidden-tests-<n>/` folder beside it. A writer that starts after a build is told to read a copy of the code from before it. It tries its tests in that copy, `before-build/`. The copy is inside `hidden-tests/`, so the same rules cover it. Nothing stops it reading the build in the worktree or in git history.
 
+### The lock on protected files
+
+A protected file is any `.mcp.json` or any file in a `.claude` folder. It can give an agent more rights, so the file tools of a run agent can't edit it. The rule is in the launch flags of the agent. It is in `.claude/settings.local.json` of the worktree too, so it holds for an agent that herdr resumes.
+
+The local settings bind a session of your own in that worktree too, and a talk there. That lasts while any run works or waits in it. After that, workshop takes the rule out of the local settings. It does so when it hands the work over. It does the same when a fix, a reply or a review ends, and when you drop a run.
+
+- The flags of an open agent keep the rule after the run ends.
+- `[agents] allow` doesn't lift it.
+- The launch flags of the Lead tab, workstream leads, talks and one-off calls lack it.
+- A script gets past it. After such a write, only changed hooks in `.claude/settings.json` stop the run.
+
 ### Spaces between words
 
 A deny rule is text, with one space between its words. Claude Code matches it to each command in a call. It looks inside brackets and past words before a command, such as `FOO=1` or `sudo`. It reads most other spacing as one space, but its docs don't promise that.
@@ -74,7 +86,9 @@ These get past the hook:
 
 ### Checks where the act happens
 
-Two checks don't read the text of a shell command. So `env git` or a script meets the same check as the plain form.
+These checks don't read the text of a shell command. So `env git` or a script meets the same check as the plain form.
+
+The Lead tab also checks the words `gh` gets. So a variable can't hide [the delivery label](../../plugins/workshop/workshop/features/without_me.md#the-guard-on-the-delivery-label). [Limits of the guard](../../plugins/workshop/workshop/features/without_me.md#limits-of-the-guard) lists what gets past.
 
 `workshop` looks at what started it. It reads each parent process for a Claude Code session. It reads `CLAUDE_CODE_SESSION_ID` too. It refuses a run agent each command that acts for you. A step or `[agents] allow` can lift one. The message names the command and the session.
 

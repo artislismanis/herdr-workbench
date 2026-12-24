@@ -18,11 +18,11 @@ from workshop import features, tools  # noqa: E402
 from workshop.__main__ import COMMANDS  # noqa: E402
 from workshop.doctor import unguarded  # noqa: E402
 from workshop.pipeline import ACTING, PipelineError, expand, validate  # noqa: E402
-from workshop.tools import agent_settings, keep_on_resume, launch_profile  # noqa: E402
+from workshop.tools import agent_settings, keep_on_resume, launch_profile, protected_edits  # noqa: E402
 
 SKILL = Path(__file__).resolve().parents[3] / "claude" / "skills" / "operate-workshop" / "SKILL.md"
 # Commands that read, or that workshop's timer and the board run, or that only open something. None acts for the person.
-NOT_ACTING = {"tick", "advance", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "refresh", "board", "open-board", "session-token", "acting-guard", "reset-auto", "help", "events"}
+NOT_ACTING = {"tick", "advance", "needs-you", "explain", "pr-context", "ci", "follow-up", "size", "sample", "answers", "list", "doctor", "refresh", "board", "open-board", "session-token", "label-check", "acting-guard", "reset-auto", "help", "events"}
 WORDINGS = (("", ""), ("uv run ", ""), ("uvx ", ""), ("pipx run ", ""), ("env X=1 ", ""), ("PYTHONPATH=. python3 -m ", ""), ("./bin/", ""), ("/usr/local/bin/", ""), ("sh -c '", "'"), ('bash -c "', '"'), ("cd /w && ", ""))
 EXAMPLE = {"cause": "r/5 flaky", "finish": "", "schedule": "", "update": "", "decisions": "go 1", "digest": "no 2", "reconcile": "apply 3", "workstream": "on r/5", "follow-ups": "file 1", "focus": "--top r/5", "lead": "--fresh"}
 
@@ -39,7 +39,7 @@ class Skill(unittest.TestCase):
     def test_every_command_the_skill_says_acts_is_refused_but_follow_up(self):
         line = next(l for l in SKILL.read_text().splitlines() if l.startswith("Acts for the person"))
         named = set(re.findall(r"`([a-z-]+)`", line.split(":", 1)[1]))
-        self.assertEqual(named - {"follow-up", "reset-auto", "queue", "apply-edit", "decide", "ask", "hold", "note"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups", "focus", "lead", "wait"})  # follow-ups, focus --top, lead --fresh and wait are the lead's, and the skill is not changed here
+        self.assertEqual(named - {"follow-up", "reset-auto", "queue", "apply-edit", "decide", "ask", "hold", "note", "published"}, set(ACTING) - {"cause", "decisions", "digest", "reconcile", "workstream", "talk", "follow-ups", "focus", "lead", "wait"})  # follow-ups, focus --top, lead --fresh and wait are the lead's, and the skill is not changed here
         for name in named - {"follow-up"}:
             self.assertTrue(refused(deny(), "Bash", typed(name)), name)
 
@@ -155,7 +155,7 @@ class Grant(unittest.TestCase):
     def test_doctor_finds_no_gap_for_an_agent_that_holds_one(self):
         work = Path(tempfile.mkdtemp())
         launch = launch_profile(self.STEP, work, skills=False)
-        held = {"permissions": {"deny": agent_settings(work, base="main", grant=launch.grant)["permissions"]["deny"]}, "autoMemoryEnabled": False}
+        held = {"permissions": {"deny": [*agent_settings(work, base="main", grant=launch.grant)["permissions"]["deny"], *protected_edits(work)]}, "autoMemoryEnabled": False}
         with mock.patch("workshop.doctor.Tools") as fake, mock.patch("workshop.doctor.token_gap", return_value=""):
             fake().launched_settings.return_value = held
             fake().local_settings.return_value = json.dumps(held)

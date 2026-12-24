@@ -12,7 +12,9 @@ class SiblingKey(unittest.TestCase):
     def again(self, answer):
         self.reverts("21", "22")
         answer(self.swept(self.guard("a.py")))
-        self.reverts("21", "22", "23")
+        old = self.tools.escapes
+        self.reverts("23")  # only the new one: an old revert noted again counts as come back
+        self.tools.escapes |= old
         self.engine.store.note("r", "sweep-learn-2", "swept")
         run = self.engine.start("r", "sweep-learn-3", self.root, "main", self.pipeline, self.source, sweeping="learn")
         return self.agent_writes(run, [self.guard("b.py")])
