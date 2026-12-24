@@ -11,7 +11,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from workshop import transcripts  # noqa: E402
 from workshop.pipeline import blocks  # noqa: E402
-from workshop.tools import Tools, agent_settings, keep_on_resume, launch_profile, protected_edits, token_env  # noqa: E402
+from workshop.gh_login import agent_env  # noqa: E402
+from workshop.tools import Tools, agent_settings, keep_on_resume, launch_profile, protected_edits  # noqa: E402
 
 WORK = Path("/w/t")
 DENY = f"Edit(/{WORK}/**)"
@@ -145,7 +146,7 @@ class Started(unittest.TestCase):
         self.assertIn("--strict-mcp-config", argv)
         for settings in (flag, local):
             self.assertEqual(settings["autoMemoryEnabled"], False)
-            self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", **token_env("tok")})
+            self.assertEqual(settings["env"], {"CLAUDE_CODE_SUBAGENT_MODEL": "sonnet", **agent_env()})
             self.assertIn(f"Edit(/{work}/**)", settings["permissions"]["deny"])
 
     def test_the_step_mark_is_for_the_started_agent_and_never_kept(self):

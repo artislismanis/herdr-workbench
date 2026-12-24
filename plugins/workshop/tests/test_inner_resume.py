@@ -9,8 +9,10 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from test_read_token import BUILD, READ  # noqa: E402
+from fakes import tokens  # noqa: E402
+from test_read_token import BUILD, READ, SENT  # noqa: E402
 from workshop import session_token  # noqa: E402
+from workshop.gh_login import token_of  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
 
@@ -25,7 +27,9 @@ class InnerResume(unittest.TestCase):
         args = called.call_args.args
         target = Path(tempfile.mkdtemp()) / "env"
         session_token.session_token(outer / "workshop", BUILD, READ, json.dumps({"session_id": args[args.index("--session-id") + 1]}), {"CLAUDE_ENV_FILE": str(target)})
-        self.assertIn(f"GH_TOKEN={BUILD}", target.read_text() if target.exists() else "")
+        self.assertIn(SENT["GH_CONFIG_DIR"], target.read_text() if target.exists() else "")
+        with mock.patch.dict(os.environ, check | {"WORKSHOP_CONFIG": tokens(BUILD, READ)}):
+            self.assertEqual(token_of(args[args.index("--session-id") + 1]), BUILD)
 
 
 if __name__ == "__main__":

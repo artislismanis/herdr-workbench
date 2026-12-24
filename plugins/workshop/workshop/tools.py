@@ -26,7 +26,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import quote
 
-from . import cost, etags, features, hidden, leaks, livecheck, pack, prs, pushes, scanners, spacing, system, transcripts, workstreams
+from . import cost, etags, features, gh_login, hidden, leaks, livecheck, pack, prs, pushes, scanners, spacing, system, transcripts, workstreams
+from .gh_login import TOKEN_KEYS, token_env
 from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .spacing import glob as _glob
@@ -126,6 +127,7 @@ HUNG = 128 + signal.SIGRTMAX  # the exit code a shell gives a suite that worksho
 HOLD = "import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import hold; sys.exit(hold(sys.argv[1:]))"
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
 RESET_RULE = "Bash(*{} reset-auto*)"
+TOKEN_FILES: list[Path] = []  # every token file in the config, which no agent or Lead tab reads
 BASES: list[str] = []  # the base branch of every repo in the config, which no agent or Lead tab pushes to
 # What can come before and after a base in a push. A bare * would take in `feature/main` and `main-fix`.
 BASE_STARTS = (" ", '"', "'", ":", "+", "refs/heads/")
@@ -438,7 +440,7 @@ def _strays(work: Path, tree: str, paths: list[str]) -> list[tuple[str, str]]:
 
 
 def _session_records() -> Path:
-    return Path(os.environ.get(livecheck.OUTER_STATE) or state_root()) / "agent-settings" / "sessions"  # a resume runs the hook on the outer state
+    return gh_login.session_records(state_root())
 
 
 def marked(entries: list[str]) -> list[str]:
@@ -854,8 +856,13 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
     ]
     # A deny can't be lifted by a settings file an agent edits, so it covers every step that names no server. The allowlist stops servers connecting, and lists from all settings add up.
     pushes = _base_pushes((base, *(BASES if bases else ())))
-    deny = behind_suite(rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing, run_folder, lead)] if not any(phrase in rule for phrase in AGENT_ALLOW)) + ([] if servers else ["mcp__*"])
+    deny = behind_suite(rule for rule in [*DENY, *GH_GROUPED, *(KILLS if kills else ()), *(ISSUE_WRITES if issues else ()), *pushes, *edits, *resets, *(acting_rules(grant) if acting else ()), *(read_only_rules() if changes_nothing else ()), *own_folder_rules(work, changes_nothing, run_folder, lead)] if not any(phrase in rule for phrase in AGENT_ALLOW)) + token_file_rules() + ([] if servers else ["mcp__*"])
     return {"permissions": {"deny": deny}, "hooks": hide_hooks(), "allowedMcpServers": [{"serverUrl" if "://" in s else "serverName": s} for s in servers or []]}
+
+
+def token_file_rules() -> list[str]:
+    """Few and broad, as auto mode limits the size of the rules. A path in another spelling gets past: docs/reference/safety.md."""
+    return [rule for path in dict.fromkeys(TOKEN_FILES) for rule in (f"Read(/{path})", *(f"Bash(*{spelled}*)" for spelled in _spellings(path)))]
 
 
 def hide_hooks() -> dict[str, Any]:
@@ -955,17 +962,11 @@ def with_launch(settings: dict[str, Any], launch: Launch | None) -> dict[str, An
     return settings | {k: v for k, v in extra.items() if k not in ("env", "permissions")} | {"permissions": settings.get("permissions", {}) | {"deny": deny}, "env": settings.get("env", {}) | extra["env"]}
 
 
-def token_env(token: str) -> dict[str, str]:
-    """What gives a process the agent token in place of your gh login, or nothing without one. Both names, so a script that reads the other one gets it too."""
-    return {"GH_TOKEN": token, "GITHUB_TOKEN": token} if token else {}
-
-
-TOKEN_KEYS = ("GH_TOKEN", "GITHUB_TOKEN")
-
-
 def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment of this process, less any GitHub token, with env laid over it. A Lead's token is for its own commands, so an agent or a repo command that sets none gets none."""
-    return {k: v for k, v in os.environ.items() if k not in TOKEN_KEYS} | (env or {})
+    """The environment of this process, less any GitHub token and what has an agent use its own, with env laid over it. A Lead's token is for its own commands, so an agent or a repo command that sets none gets none."""
+    return gh_login.without(os.environ) | (env or {})
+
+
 SESSION_HOOK = "workshop session-token"
 GUARD_HOOK = transcripts.GUARD_HOOK
 LEAD_HOOK = {"SessionStart": [{"hooks": [{"type": "command", "command": "workshop label-check"}]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "workshop acting-guard lead || exit 2"}]}, {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "workshop question-guard || exit 1", "timeout": 15}]}]}  # one fails shut and one open: features/question_guard.md
@@ -997,9 +998,13 @@ def token_vars(agent: str, read: str, read_only: bool) -> dict[str, str]:
     return token_env(read if read and read_only else agent)
 
 
-def with_token(settings: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
-    """Claude settings whose env carries these token variables, beside any env already there."""
-    return settings | {"env": settings.get("env", {}) | env} if env else settings
+def with_token(settings: dict[str, Any], env: dict[str, str], hook: str = SESSION_HOOK) -> dict[str, Any]:
+    """Claude settings for an agent meant to act with these token variables, or as they were with none. They hold no token: `gh` and `git` read it from its file at each call, and the hook puts that `gh` first on PATH."""
+    if not env:
+        return settings
+    kept = {k: v for k, v in settings.get("env", {}).items() if k not in TOKEN_KEYS}
+    hooks = settings.get("hooks", {})
+    return settings | {"env": kept | gh_login.agent_env(), "hooks": hooks | {"SessionStart": [*hooks.get("SessionStart", []), {"hooks": [{"type": "command", "command": hook}]}]}}
 
 
 def settings_file(path: Path, settings: dict[str, Any]) -> str:
@@ -1019,9 +1024,9 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     Written from what was there before any agent, so nothing an agent added carries on. Returns what it wrote.
     """
     path = work / LOCAL_SETTINGS
-    # An exclude does nothing for a file the repo tracks, so a fix's git add -A would commit the token.
+    # An exclude does nothing for a file the repo tracks, so a fix's git add -A would commit what sends gh to the agent's token.
     if env is not None and (path.parent.is_symlink() or subprocess.run(["git", "ls-files", "--error-unmatch", LOCAL_SETTINGS], cwd=work, capture_output=True).returncode == 0):
-        raise ToolError(f"{path} is tracked by the repo, or sits behind a link, so the agent token would be committed with it. Take it out of git, then retry.")
+        raise ToolError(f"{path} is tracked by the repo, or sits behind a link, so the settings of the agent would be committed. Take it out of git, then retry.")
     found = json.loads(before) if before else {}
     found |= {k: v for k, v in (("model", model), ("effortLevel", effort), ("advisorModel", advisor), ("promptCacheTtl", ttl)) if v}
     rules = found.setdefault("permissions", {})
@@ -1043,7 +1048,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
     found = with_session_hook(with_token(with_launch(found, launch), env or {}), hook)
     found.get("env", {}).pop(system.MARK, None)  # for the agent as started only: here it would reach the worktree's other agents
     written = json.dumps(found, indent=2) + "\n"
-    # Before the write, so the token is never in a file git would pick up.
+    # Before the write, so the settings of an agent are never in a file git would pick up.
     if subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
         # Fixes are committed with git add -A, so the file must never ride along.
         exclude = Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=work).strip()) / "info" / "exclude"
@@ -1052,7 +1057,7 @@ def keep_on_resume(work: Path, model: str, advisor: str, before: str | None = No
             out.write("/.claude/settings.local.json\n")
         # A .gitignore that lets the file back in beats the exclude.
         if env is not None and subprocess.run(["git", "check-ignore", "-q", str(path)], cwd=work).returncode != 0:
-            raise ToolError(f"git doesn't ignore {path}, so the agent token could be committed. Look for a ! rule in the repo's .gitignore, then retry.")
+            raise ToolError(f"git doesn't ignore {path}, so the settings of the agent could be committed. Look for a ! rule in the repo's .gitignore, then retry.")
     Tools().restore_settings(work, written)
     return written
 
@@ -1133,7 +1138,7 @@ class Tools:
         return ["--session-id", session]
 
     def kind(self, read_only: bool) -> str:
-        """Which token a start holds: "read" or "build", or "" where there's no read-only key, so a run that never had one never has to start again."""
+        """Which token a start uses: "read" or "build", or "" where there's no read-only key, so a run that never had one never has to start again."""
         return ("read" if read_only else "build") if self.read_token else ""
 
     def redacted(self, text: str) -> str:
@@ -1240,7 +1245,7 @@ class Tools:
         write_private(flag, json.dumps(with_guard(with_session_hook(with_token(settings, self.env_for(True)), True), flag)))
         argv = ["timeout", "--foreground", str(math.ceil(limit)), "claude", "-p", "--model", model, *(["--effort", effort] if effort else []), "--permission-mode", permission_mode(), "--output-format", "json", "--no-session-persistence", "--settings", str(flag), "--add-dir", str(folder / "in"), *launch.args, *self.record_session(True, launch, role="run")]
         command = f"{shlex.join(argv)} < {shlex.quote(str(folder / 'prompt.md'))} > {shlex.quote(str(folder / 'answer.json'))}"
-        return self.start_command(command, work, folder / "log", folder / "exit", env=self.env_for(True))
+        return self.start_command(command, work, folder / "log", folder / "exit")
 
     def remove_checkout(self, repo: Path, path: Path) -> None:
         run("git", "worktree", "remove", "--force", str(path), cwd=repo)
@@ -1403,7 +1408,7 @@ class Tools:
         # Files, not flags, as herdr brings an agent back with a bare claude --resume.
         (home / "CLAUDE.md").write_text(brief, encoding="utf-8")
         (home / ".claude").mkdir(exist_ok=True)
-        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing, lead=resume), token_env(self.lead_token))
+        settings = with_token(agent_settings(home, servers, issues=issues, prepare=prepare, acting=False, changes_nothing=changes_nothing, kills=changes_nothing, lead=resume), token_env(self.lead_token), f"{SESSION_HOOK} lead")
         settings["env"] = settings.get("env", {}) | {OTEL_TAGS: otel_tags({"role": "lead"})}
         # Each phrase lifts every deny rule that holds it, so `gh pr merge` lifts the merge however it's typed.
         settings["permissions"]["deny"] = behind_suite([*(rule for rule in (*settings["permissions"]["deny"], *(LEAD_MERGES if resume else ())) if not any(phrase in rule for phrase in allow or [])), *keep, *(APPLY_RULES if resume else ())])
@@ -1415,10 +1420,7 @@ class Tools:
         if not resume:  # lead/ holds the Lead tab's own brief, which Claude Code would load from above this folder and which says to act without asking
             local["claudeMdExcludes"] = [str(home.parent / name) for name in ("CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md")]
         text = json.dumps(local, indent=2) + "\n"
-        if self.lead_token:
-            write_private(home / LOCAL_SETTINGS, text)  # a resume reads it, so it holds the Lead token
-        else:
-            (home / LOCAL_SETTINGS).write_text(text, encoding="utf-8")
+        write_private(home / LOCAL_SETTINGS, text)
         flag = settings_file(home / LEAD_FLAG, settings)
         made = run_json("herdr", "tab", "create", "--workspace", space, "--cwd", str(home), "--label", label, "--focus")
         talked = resume and any((Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(home))).glob("*.jsonl"))
@@ -2080,17 +2082,18 @@ class Tools:
     def keep_settings(self, work: Path, model: str = "", advisor: str = "", before: str | None = None, servers: list[str] | None = None, base: str = "", effort: str = "", ttl: str = "", launch: Launch | None = None, read_only: bool = False, run_folder: RunFolder | None = None) -> str:
         """What an agent in this checkout resumes with, written without starting one."""
         pushes.guard_pushes(work, (base, *BASES))  # before every start and resume, so a run already under way gets it too
-        # With both keys the file holds the read-only token for every agent, and the hook gives a builder its own on a resume. A resume of a reading agent gets its token from the hook, so a builder's start no longer takes it.
+        # With both keys the file is the same for every agent, as the record of a session says which token it gets.
         env = self.env_for(True) if self.agent_token and self.read_token else self.env_for(read_only) if self.agent_token or self.read_token else None
         return keep_on_resume(work, model, advisor, self._unleashed(before), servers, base, effort, ttl, env, launch, True, run_folder=run_folder)  # the hook always: it holds the acting guard
 
     def _unleashed(self, before: str | None) -> str | None:
-        """What the local settings held, less any token of workshop's. One a person put there stays."""
+        """What the local settings held, less any token of workshop's and what has an agent use one. A token a person put there stays."""
         if not before:
             return before
         found = json.loads(before)
         mine = {self.agent_token, self.read_token} - {""}
-        env = {k: v for k, v in found.get("env", {}).items() if not (k in TOKEN_KEYS and v in mine)}
+        env = found.get("env", {})
+        env = {k: v for k, v in (gh_login.without(env) if gh_login.ours(env) else env).items() if not (k in TOKEN_KEYS and v in mine)}
         return json.dumps(found | {"env": env} if "env" in found else found)
 
     def local_settings(self, work: Path) -> str | None:
@@ -2111,6 +2114,16 @@ class Tools:
                 given = argv[argv.index("--settings") + 1]
                 return json.loads(given if given.startswith("{") else Path(given).read_text(encoding="utf-8"))
         return {}
+
+    def launched_session(self, pane: str) -> tuple[str, str]:
+        """The session id the agent in this pane was given, or "", and the environment its process started with."""
+        found = run_json("herdr", "pane", "process-info", "--pane", pane)["result"]["process_info"]["foreground_processes"]
+        for process in found:
+            argv, environ = (Path(f"/proc/{process['pid']}/{name}").read_text(encoding="utf-8", errors="replace") for name in ("cmdline", "environ"))
+            words = argv.split("\0")
+            if "--settings" in words[:-1]:
+                return words[words.index("--session-id") + 1] if "--session-id" in words[:-1] else "", environ
+        return "", ""
 
     def offered_tools(self, work: Path, since: float) -> list[str] | None:
         """The deferred and MCP tool names an agent's session in this checkout was told about, or None without a session to read."""
@@ -2431,11 +2444,10 @@ class Tools:
         settings = agent_settings(bases=False)  # less the rules on bases: docs/reference/safety.md
         if any(t.startswith("mcp__") for t in tools):
             settings = {"permissions": {"deny": [rule for rule in settings["permissions"]["deny"] if rule != "mcp__*"]}, "hooks": settings["hooks"]}
-        # Through the environment, so no file holds the token.
-        env = token_env(self.agent_token) if writes else self.env_for(True)  # a publisher writes, so it keeps the builder's
-        env = clean_env(env)
         if tags:  # in the settings, as the env block of your own settings beats the process environment
             settings = settings | {"env": {OTEL_TAGS: otel_tags(tags)}}
+        settings = with_token(settings, token_env(self.agent_token) if writes else self.env_for(True))  # a publisher writes, so it keeps the builder's
+        session = self.record_session(not writes)
         # Never started in a checkout, whose own settings, hooks and CLAUDE.md would load: one is only a folder to read.
         reach = [*(["--add-dir", *map(str, add_dirs)] if add_dirs else []), *(["--setting-sources", "user"] if user_settings_only else [])]
         cap = ["--max-budget-usd", str(max_usd)] if max_usd else []
@@ -2447,9 +2459,11 @@ class Tools:
             flag.parent.mkdir(parents=True, exist_ok=True)
             try:
                 write_private(flag, json.dumps(with_guard(settings, flag)))
-                done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", str(flag), *reach, *only, *cap, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=env)
+                done = subprocess.run(["claude", "-p", "--model", model, "--output-format", "json", "--no-session-persistence", "--settings", str(flag), *reach, *only, *cap, *session, *(["--allowedTools", *tools] if tools else ["--tools", ""])], cwd=Path.home(), input=prompt, capture_output=True, text=True, timeout=timeout, env=clean_env())
             finally:
                 flag.unlink(missing_ok=True)
+                for name in session[1:]:
+                    (_session_records() / name).unlink(missing_ok=True)
         except (OSError, subprocess.TimeoutExpired) as failed:
             raise ToolError(f"claude failed: {failed}") from failed
         return claude_reply(done.stdout, done.stderr, model)
@@ -2464,11 +2478,12 @@ class Tools:
         output.write_bytes(b"")
         # Appending, so what a stopped command prints while it cleans up lands after workshop's own lines, not over them.
         with output.open("ab") as log:
-            # The Lead token is dropped for the repo command alone: then is workshop, which keeps the login of its shell.
-            run_it = 'env $4 "$5" -P -c "$6" "$7" "$8" sh -c "$1"' if line else 'env $4 sh -c "$1"'
+            # What has a Lead use its token is dropped for the repo command alone: then is workshop, which keeps the login of its shell.
+            path = f"PATH={shlex.quote(gh_login.past(env['PATH']))} " if gh_login.ours(env) and "PATH" in env else ""
+            run_it = f'env $4 {path}"$5" -P -c "$6" "$7" "$8" sh -c "$1"' if line else f'env $4 {path}sh -c "$1"'
             wrapper = f'{run_it}; echo $? > "$2"; sh -c "$3" >/dev/null 2>&1'
             held = [sys.executable, HOLD, str(Path(__file__).resolve().parents[1]), str(line)] if line else []
-            drop = " ".join(f"-u {k}" for k in TOKEN_KEYS if k not in extra)
+            drop = " ".join(f"-u {k}" for k in (*TOKEN_KEYS, *sorted(env.keys() - gh_login.without(env).keys() - {*TOKEN_KEYS})) if k not in extra)
             pid = subprocess.Popen(["sh", "-c", wrapper, "sh", script(command), str(finished), then, drop, *held], cwd=work, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True, env=env).pid
         if limit and then:
             # A second past the limit, so the check has passed when it wakes. In its own session, as stopping the command would otherwise stop the wake part-way.

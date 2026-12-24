@@ -19,7 +19,8 @@ from cli_patch import cli_patch  # noqa: E402
 from workshop import launch  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
 from workshop.doctor import _repo, LEAD_UNCHECKED, Result, doctor, lead_login, lead_token_checks, token_file  # noqa: E402
-from workshop.tools import BOARD, Tools, token_env  # noqa: E402
+from workshop.gh_login import agent_env  # noqa: E402
+from workshop.tools import BOARD, Tools  # noqa: E402
 
 LEAD = "lead-token-for-tests"
 SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": BOARD}]}}
@@ -53,41 +54,22 @@ class Tabs(unittest.TestCase):
         flag = Path(shlex.split(called.call_args.args[4])[2])
         return lead / ".claude" / "settings.local.json", flag, called.call_args.args[4]
 
-    def test_the_lead_and_a_workstream_lead_hold_the_token_in_both_settings_files(self):
+    def test_the_lead_and_a_workstream_lead_are_sent_to_the_stand_in_by_both_settings_files(self):
         for workstream in (False, True):
             local, flag, _ = self.open(Tools(lead_token=LEAD), workstream)
             for path in (local, flag):
-                self.assertEqual({k: v for k, v in json.loads(path.read_text())["env"].items() if k in token_env(LEAD)}, token_env(LEAD), (workstream, path.name))
+                self.assertEqual({k: v for k, v in json.loads(path.read_text())["env"].items() if k in agent_env()}, agent_env(), (workstream, path.name))
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600, (workstream, path.name))
 
     def test_without_the_key_the_launch_and_settings_are_what_they_were(self):
         local, flag, typed = self.open(Tools("agent-token-for-tests", "read-token-for-tests"))
         for path in (local, flag):
-            self.assertFalse(set(token_env(LEAD)) & set(json.loads(path.read_text()).get("env", {})))
+            self.assertFalse(set(agent_env()) & set(json.loads(path.read_text()).get("env", {})))
         self.assertEqual(typed, f"claude --settings {shlex.quote(str(flag))} --name Lead")
 
     def test_the_token_is_never_in_the_command_typed_into_the_pane(self):
         self.assertNotIn(LEAD, self.open(Tools(lead_token=LEAD))[2])
         self.assertEqual(Tools(lead_token=LEAD).redacted(f"saw {LEAD}"), "saw <token>")
-
-
-class Commands(unittest.TestCase):
-    """A workshop command run from the Lead keeps the token in its environment, and each gh call it makes carries it."""
-
-    def test_a_merge_a_mark_ready_and_a_branch_update_use_the_token_of_the_shell(self):
-        folder = Path(tempfile.mkdtemp())
-        seen = folder / "seen"
-        gh = folder / "gh"
-        gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$GH_TOKEN" >> {seen}\nif [ "$2" = view ]; then echo \'{{"squashMergeAllowed": true, "mergeCommitAllowed": false, "rebaseMergeAllowed": false}}\'; fi\n')
-        gh.chmod(0o755)
-        url = "https://github.com/o/r/pull/1"
-        with mock.patch.dict(os.environ, {"PATH": f"{folder}:{os.environ['PATH']}", "GH_TOKEN": LEAD}):
-            tools = Tools(lead_token=LEAD)
-            tools.merge(url, True, "abc")
-            tools.mark_ready(None, url)
-            tools.update_branch(url, "abc")
-        self.assertEqual(set(seen.read_text().split()), {LEAD})
-        self.assertGreaterEqual(len(seen.read_text().split()), 4)
 
 
 class Doctor(unittest.TestCase):
@@ -96,10 +78,9 @@ class Doctor(unittest.TestCase):
         path.write_text(LEAD)
         path.chmod(0o644)
         self.assertIn("warning: others can read", token_file(path, "Lead token file").note)
-        with mock.patch.dict(os.environ, {"GH_TOKEN": LEAD}):
-            self.assertIn("warning:", lead_login(LEAD).note)
-        with mock.patch.dict(os.environ, {"GH_TOKEN": "other"}):
-            self.assertEqual(lead_login(LEAD).note, "")
+        for env, token, warns in ((agent_env(), LEAD, True), (agent_env(), "other", False), ({}, LEAD, False)):
+            with mock.patch.dict(os.environ, env), mock.patch("workshop.gh_login.callers_token", return_value=token):
+                self.assertEqual("warning:" in lead_login(LEAD).note, warns)
 
     def test_the_checks_only_read_and_dry_run(self):
         sent = []

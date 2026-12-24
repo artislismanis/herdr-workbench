@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import acting, answers, autoapprove, causes, events, features, followups, label_check, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, tools, updates, workstream_lead
+from . import acting, answers, autoapprove, causes, events, features, followups, gh_login, label_check, lead, outcomes, reconcile, risk, session_token, shell, sizing, spacing, tools, updates, workstream_lead
 from .backlog import SNAPSHOT, github_repo, poll
 from .board import show
 from .boardview import DONE_HOURS, Standing, Work, heading, red_advice, red_merges
@@ -305,7 +305,8 @@ NAMES_A_RUN = {"start", "resume", "pr", "rerequest", "merge", "merge-listed", "m
 
 
 def main(argv: list[str]) -> int:
-    os.environ["PATH"] = label_check.past(os.environ.get("PATH", os.defpath))  # workshop labels tickets itself: features/without_me.md
+    path = gh_login.past(os.environ.get("PATH", os.defpath))  # workshop labels tickets itself: features/without_me.md
+    os.environ["PATH"] = f"{gh_login.BIN}{os.pathsep}{path}" if gh_login.ours(os.environ) else path  # run by an agent, it acts with the token of that agent
     if refused := acting.refusal(argv):  # here alone: what a command runs inside itself was checked with it
         print(refused, file=sys.stderr)
         return 2
@@ -363,11 +364,11 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         return 0  # with no proof, the guard on the text stays whole
     if command == "session-token":
         try:
-            cfg = config()
-            token, read = agent_token(cfg), read_only_token(cfg)
+            github = config().get("github", {})
+            token, read = (str(github.get(key, "")) for key in gh_login.FILE_KEYS[:2])  # where it is, not what it holds, as a file that can't be read must fail the call
         except (OSError, ValueError, AttributeError):
             token = read = ""  # the record of a run agent is written even where the config is broken, as the guard needs it
-        return session_token.main(state_root(), token, read)
+        return session_token.main(state_root(), token, read, argv[1:] == ["lead"])
     scans = command != "update"  # docs/reference/commands.md
     try:
         added = features.gather("COMMANDS", COMMANDS, "__main__.py") if scans else {}
@@ -460,6 +461,7 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         take_turn(root, lambda: (still(), work()), what=what)
 
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
+    tools.TOKEN_FILES[:] = [Path(cfg["github"][key]).expanduser() for key in gh_login.FILE_KEYS if key in cfg.get("github", {})]
     tools.BASES[:] = [repo.get("base", "main") for repo in cfg.get("repos", {}).values()]
     engine = Engine(
         Tools(token, read, lead_held),

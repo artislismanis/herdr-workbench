@@ -18,6 +18,7 @@ from workshop import cost, hidden, profiles  # noqa: E402
 from workshop.features import panel  # noqa: E402
 from workshop.pipeline import PipelineError  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.gh_login import MADE_UP  # noqa: E402
 from workshop.tools import TOKEN_KEYS, Launch, Tools, reviewer_settings  # noqa: E402
 from fakes import Case, to_draft  # noqa: E402
 
@@ -366,7 +367,8 @@ class Real(unittest.TestCase):
         given = json.loads(reviewer_settings(work.parent).read_text(encoding="utf-8"))["env"]
         ran = dict(line.split("=", 1) for line in (work.parent / "env").read_text(encoding="utf-8").splitlines() if "=" in line)
         for env in (given, ran):
-            self.assertEqual({env.get(key) for key in TOKEN_KEYS}, {"read-token"})
+            self.assertFalse({"build-token", "read-token", "lead-token"} & set(env.values()))
+        self.assertEqual((given["GH_TOKEN"], [key for key in TOKEN_KEYS if key in ran]), (MADE_UP, []))
 
     def test_an_extra_reviewer_checkout_has_the_push_hook(self):
         work = self.reviewer(Tools(), "true")

@@ -1,4 +1,4 @@
-"""The SessionStart hook that gives a resumed agent the token of its own kind."""
+"""The SessionStart hook that has the `gh` and `git` of an agent use the token of its own kind."""
 
 import json
 import os
@@ -8,31 +8,32 @@ import sys
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from . import spacing
+from . import gh_login, spacing
 from .livecheck import OUTER_STATE
 from .pipeline import ID
-from .tools import LOCAL_SETTINGS, TOKEN_KEYS, refuses_acting
+from .tools import LOCAL_SETTINGS, refuses_acting
 
 
-def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str]) -> None:
-    """Workshop records the kind of each agent it starts by session id. A resume has no flags, so the hook finds the record and gives the token of that kind. A session with no record, such as yours, is left as it is, and the environment is never asked."""
+def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[str, str], lead: bool = False) -> None:
+    """Sends the `gh` and `git` of a session's shell to the stand-in, which finds the token of its kind at each call. `build` and `read` say which token files are set. A resume has no flags and can lack those settings, so a recorded agent whose kind has a file gets them here. Any other session, such as yours, is left as it is."""
     given = json.loads(stdin or "{}")
     session = str(given.get("session_id", ""))
     if not re.fullmatch(ID, session):
         return
+    if lead:
+        gh_login.record_lead(session)
     record = root / "agent-settings" / "sessions" / session
     if not (target := environ.get("CLAUDE_ENV_FILE")):
         return
-    lines = []
+    lines = ""
     kind = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
-    if kind in ("read", "build") and (token := read if kind == "read" else build):  # a builder with no token of its own holds what the local settings give it, as it did before
-        lines.append(f"export {' '.join(f'{key}={shlex.quote(token)}' for key in TOKEN_KEYS)}")
+    if gh_login.ours(environ) or {"read": read, "build": build}.get(kind):
+        lines += gh_login.shell_lines(gh_login.BIN, True)
     if (extra := record.with_name(f"{session}.env")).is_file():
-        lines.append(f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}")
+        lines += f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}\n"
     if lines:
-        with os.fdopen(os.open(target, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600), "a", encoding="utf-8") as out:
-            os.fchmod(out.fileno(), 0o600)  # a file made earlier at 0644 keeps its mode
-            out.write("\n".join(lines) + "\n")
+        with open(target, "a", encoding="utf-8") as out:
+            out.write(lines)
 
 
 def acting_guard(root: Path, stdin: str, environ: dict[str, str]) -> str:
@@ -79,9 +80,9 @@ def guard_main(root: Path) -> int:
     return spacing.answer(judge)
 
 
-def main(root: Path, build: str, read: str) -> int:
+def main(root: Path, build: str, read: str, lead: bool = False) -> int:
     try:
-        session_token(root, build, read, sys.stdin.read(), dict(os.environ))
+        session_token(root, build, read, sys.stdin.read(), dict(os.environ), lead)
     except (OSError, ValueError) as failed:
         print(f"workshop session-token: {failed}", file=sys.stderr)
-    return 0  # a hook that fails leaves the agent on the token in the local settings, which can't write
+    return 0  # a hook that fails leaves the made-up token of the settings, which gets no answer from GitHub

@@ -6,18 +6,17 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from . import tools, transcripts
-from .launch import config
-from .livecheck import OUTER_STATE
-from .pipeline import state_root
-from .session_token import ID, held
-from .store import Store
+from .pipeline import ID, OUTER_STATE, config, state_root
 
 
 def refusal(argv: list[str]) -> str:
     """Why this command isn't run, or nothing. It is refused where a Claude session that started it is a run agent whose step doesn't grant it."""
-    if not argv or argv[0] in ("acting-guard", "session-token", "label-check") or not (sessions := _sessions()):  # hooks, run at each call, which load no feature file
+    if not argv or argv[0] in ("acting-guard", "session-token", "label-check") or not (found := sessions()):  # hooks, run at each call, which load no feature file
         return ""
+    from . import tools  # these here, as agent-bin/gh imports this module at each call
+    from .session_token import held
+    from .store import Store
+
     forms = [argv, [word for word in argv if word != "--json"]]  # some commands drop it before they act, and others take it as a word
 
     def acts(grant: Iterable[str] = ()) -> bool:
@@ -36,7 +35,7 @@ def refusal(argv: list[str]) -> str:
         trees = [run.worktree for state in states for run in Store(state).all() if run.worktree and not run.landed]  # a blank one would resolve to the current folder
         return any(Path(cwd).resolve().is_relative_to(Path(tree).resolve()) for tree in trees)
 
-    for session, cwd in sessions:
+    for session, cwd in found:
         try:
             why = held(session, states, [cwd or os.getcwd()], acts, in_run)  # where the session sits, as a `cd` of one command moves no session
         except (OSError, ValueError, AttributeError, TypeError, RuntimeError) as failed:
@@ -46,7 +45,7 @@ def refusal(argv: list[str]) -> str:
     return ""
 
 
-def _sessions() -> list[tuple[str, str]]:
+def sessions() -> list[tuple[str, str]]:
     """The id and folder of each Claude session this process runs under: every parent Claude Code holds a session file for, and the one the environment names. Either alone can be shaken off."""
     usual = Path.home() / ".claude" / "sessions"  # looked in too, so a CLAUDE_CONFIG_DIR set on the command hides no parent
     mine = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "sessions" if os.environ.get("CLAUDE_CONFIG_DIR") else usual
@@ -65,6 +64,8 @@ def _sessions() -> list[tuple[str, str]]:
                 if record.get("procStart") in (None, started):  # else the file of an earlier process with this pid
                     found.append((_id(record.get("sessionId")), str(record.get("cwd") or "")))
     if (session := _id(os.environ.get("CLAUDE_CODE_SESSION_ID"))) and session not in (one for one, _ in found):
+        from . import transcripts
+
         records = ((path.stem, _session_file(path)) for folder in dict.fromkeys([mine, usual]) for path in folder.glob("*.json"))
         live = [str(r.get("cwd") or "") for pid, r in records if r and r.get("sessionId") == session and r.get("procStart") and pid.isdigit() and r["procStart"] == transcripts.started(int(pid))]
         found += [(session, cwd) for cwd in live or [""]]  # a dead session's file says nothing of where this one sits

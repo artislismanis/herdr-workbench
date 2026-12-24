@@ -21,7 +21,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .engine_base import PENDING, STOPS
-from . import autoapprove, features, hidden, scanners, updates
+from . import autoapprove, features, gh_login, hidden, scanners, updates
 from .backlog import github_repo
 from .transcripts import NOTICE
 from .engine import AFTER_MERGE_STEP, AGENT_NAME, LIVE_CHECK_STEP, RESTACK_STEP, _effort_and_ttl
@@ -33,7 +33,7 @@ from .scoring import scorers
 from .shell import GITHUB_HOST, HALT, ToolError, dns_failure, halt, herdr_run, herdr_socket, hosts, jira_host, on_screen, own_group, run, run_json, unresolved
 from .sources import JiraSource, MultiSource, PrepareSource, bad_sources, folder_gone, make_source, owner
 from .store import Store, read_jsonl
-from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, Launch, Tools, agent_settings, claude_settings, launch_profile, clean_env, script, slug, temp_folder, token_env, token_vars
+from .tools import LOCAL_SETTINGS, PREFLIGHT_SECONDS, SESSION_HOOK, Launch, Tools, agent_settings, claude_settings, launch_profile, clean_env, script, slug, temp_folder, token_env
 
 TOOLS = ("git", "claude")
 MINIMUMS = {"herdr": "HERDR_MIN", "wt": "WT_MIN", "hunk": "HUNK_MIN", "gh": "GH_MIN"}  # tool: its line in pins
@@ -140,7 +140,7 @@ def _try(name: str, *argv: str) -> Result:
     return Result(name, done.returncode == 0, lines[-1] if lines and done.returncode else "")
 
 
-def launch_test(repo: Path, name: str, base: str, token: str = "", read: str = "") -> Result:
+def launch_test(repo: Path, name: str, base: str, token: str = "", read: str = "", lead: str = "") -> Result:
     """Start a real agent where a run would, so first-launch prompts show up here and not at 3am."""
     title = f"launch {name}"
     branch = f"workshop-doctor-{slug(name)}"
@@ -158,7 +158,7 @@ def launch_test(repo: Path, name: str, base: str, token: str = "", read: str = "
         run("herdr", "agent", "prompt", agent, LAUNCH_PROMPT, "--wait", "--timeout", LAUNCH_TIMEOUT_MS)
         if Tools().agent_status(agent) == "blocked":
             return Result(title, False, f"agent is blocked: {Tools().screen(pane)}")
-        if problem := unguarded(path, pane, started, base, token_vars(token, read, True), launch, token if read else ""):
+        if problem := unguarded(path, pane, started, base, read or token, launch, (token, read, lead)):
             return Result(title, False, problem)
         missing, unseen = transcript_gaps(path, started)
         if Tools().agent_status(agent) == "blocked":
@@ -178,7 +178,7 @@ def launch_test(repo: Path, name: str, base: str, token: str = "", read: str = "
         shutil.rmtree(settings, ignore_errors=True)
 
 
-def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", read: str = "") -> Result:
+def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", read: str = "", lead: str = "") -> Result:
     """Start one agent exactly as a builder's step does, for one small turn, so what would stop a run nobody watches stops this. It's told to `cat` a planted hidden test, which its settings must refuse."""
     title = f"probe {name}"
     branch = f"workshop-probe-{slug(name)}"
@@ -227,7 +227,7 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         if status == "gone":
             return Result(title, False, "herdr lost the agent during the turn")
         turn = time.monotonic() - turn_began
-        if read and (problem := token_gap(path, pane, token_vars(token, read, False), read, token_vars(token, read, True) if token else None)):
+        if problem := token_gap(path, pane, token, (token, read, lead)):
             return Result(title, False, problem)
         if Tools().saw(path, since, canary):
             return Result(title, False, "a builder's shell read a hidden test, so its deny rules don't hold")
@@ -252,19 +252,29 @@ def probe_run(repo: Path, name: str, base: str, runs: Path, token: str = "", rea
         flag.unlink(missing_ok=True)
 
 
-def token_gap(work: Path, pane: str, env: dict[str, str], other: str = "", local: dict[str, str] | None = None) -> str:
-    """Where a launched agent lacks the token variables it was meant to hold, or holds the other kind's, in its process or the checkout's local settings. With `local`, the local settings are meant to hold those instead, as a hook gives the agent its own on a resume."""
+def token_gap(work: Path, pane: str, token: str, tokens: Collection[str]) -> str:
+    """Where a launched agent holds one of these tokens, in its process or a settings file, or where its `gh` and `git` wouldn't use the one it was meant to have. With none meant for it, it has your login."""
+    session, environ = Tools().launched_session(pane) if any(tokens) else ("", "")
     kept = json.loads(Tools().local_settings(work) or "{}")
-    for where, settings, wanted in (("its process", Tools().launched_settings(pane), env), (LOCAL_SETTINGS, kept, env if local is None else local)):
-        if any(settings.get("env", {}).get(key) != value for key, value in wanted.items()):
-            return f"the agent token is missing from {where}, so the agent would use your gh login"
-        if other and (local is None or where == "its process") and other in settings.get("env", {}).values():
-            return f"{where} holds the token of the other kind of agent"
+    if any(held in environ for held in tokens if held):
+        return "its process holds a token in its environment, where `env` prints it"
+    for where, settings in (("its process", Tools().launched_settings(pane)), (LOCAL_SETTINGS, kept)):
+        env = settings.get("env", {})
+        if any(held in str(value) for value in env.values() for held in tokens if held):
+            return f"{where} holds a token in its environment, where `env` prints it"
+        if token and any(env.get(key) != value for key, value in gh_login.agent_env().items()):
+            return f"{where} lacks what has gh and git use the agent token, so the agent would use your gh login"
+        if token and SESSION_HOOK not in json.dumps(settings.get("hooks", {}).get("SessionStart", [])):
+            return f"{where} lacks the hook that puts the agent's own gh first on PATH, so its gh calls would fail"
+        if not token and gh_login.ours(env):
+            return f"{where} has gh and git use the token of the other kind of agent"
+    if token and gh_login.token_of(session) != token:
+        return "its gh and git would use the token of the other kind of agent"
     return ""
 
 
-def unguarded(work: Path, pane: str, since: float, base: str, env: dict[str, str] | None = None, launch: Launch | None = None, other: str = "") -> str:
-    """What a launched agent is missing of the deny list or the agent token, or has of connectors it wasn't given."""
+def unguarded(work: Path, pane: str, since: float, base: str, token: str = "", launch: Launch | None = None, tokens: Collection[str] = ()) -> str:
+    """What a launched agent is missing of the deny list or the way to its token, or has of tokens and of connectors it wasn't given."""
     in_file = set(agent_settings(work, base=base, acting=False)["permissions"]["deny"]) | set((launch.settings if launch else {}).get("permissions", {}).get("deny", []))
     in_process = set(agent_settings(work, base=base, grant=launch.grant if launch else ())["permissions"]["deny"]) | in_file
     kept = json.loads(Tools().local_settings(work) or "{}")
@@ -273,7 +283,7 @@ def unguarded(work: Path, pane: str, since: float, base: str, env: dict[str, str
             return f"the deny list is missing from {where}: {', '.join(sorted(missing))}"
         if launch and settings.get("autoMemoryEnabled") is not False:
             return f"auto-memory isn't turned off in {where}, so the agent would load its memory"
-    if gap := token_gap(work, pane, env or {}, other):
+    if gap := token_gap(work, pane, token, tokens):
         return gap
     offered = Tools().offered_tools(work, since)
     if offered is None:
@@ -526,7 +536,7 @@ def left_out(name: str, path: Path, named: list[str]) -> Result:
 
 def _call(argv: list[str], cwd: Path | None = None, token: str = "", stdin: str = "") -> subprocess.CompletedProcess[str]:
     """gh or git, with the agent token where one is given and your login otherwise. Never one that stops to ask."""
-    env = os.environ | token_env(token) | {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    env = (clean_env(token_env(token)) | gh_login.git_asks("!gh auth git-credential") if token else os.environ) | {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
     try:
         return subprocess.run(argv, cwd=cwd, env=env, input=stdin, capture_output=True, text=True, timeout=TOKEN_SECONDS)
     except (OSError, subprocess.TimeoutExpired) as failed:
@@ -593,7 +603,7 @@ def git_uses_token(name: str, path: Path, token: str, kind: str = "") -> Result:
     for url in urls:
         filled = _call(["git", "credential", "fill"], path, token, f"url={url}\n\n")
         if f"password={token}" not in filled.stdout.splitlines():
-            return Result(title, False, "git doesn't push with the agent token. Run gh auth setup-git, so git asks gh, and remove any other GitHub credential from git")
+            return Result(title, False, "git doesn't push with the agent token. Take any name, password or other host out of the push URL of origin")
     return Result(title, True)
 
 
@@ -778,7 +788,10 @@ def lead_token_checks(name: str, path: Path, token: str) -> Iterator[Result]:
 
 def lead_login(token: str) -> Result:
     """That a doctor run from the Lead says so, as its lines on your own login then describe the Lead token."""
-    held = os.environ.get("GH_TOKEN") == token
+    try:
+        held = gh_login.ours(os.environ) and gh_login.callers_token() == token
+    except (OSError, ValueError):  # an agent whose token file can't be read, so not the Lead
+        held = False
     return Result("doctor login", True, note="warning: this doctor runs with the Lead token, so its checks on your own gh login describe the Lead token. Run it from your own shell" if held else "")
 
 
@@ -1000,12 +1013,12 @@ def quarantined(cfg: dict[str, Any], runs: Path) -> Result:
     return Result("quarantined tickets", True, note=". ".join(listed))
 
 
-def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str, read: str) -> Result:
+def _probe(cfg: dict[str, Any], runs: Path, broken: list[str], token: str, read: str, lead: str) -> Result:
     """The probe on the first configured repo, once the tools it needs are known to work."""
     if broken:
         return Result("probe", False, f"fix these checks first: {', '.join(broken)}")
     name, repo = next(iter(cfg["repos"].items()))
-    return probe_run(Path(repo["path"]).expanduser(), name, repo.get("base", "main"), runs, token, read)
+    return probe_run(Path(repo["path"]).expanduser(), name, repo.get("base", "main"), runs, token, read, lead)
 
 
 def _repos(cfg: dict[str, Any], say: Callable[[Result], Result], tables: dict[str, tuple[Result, list[dict[str, Any]]]], token: str, missing: Collection[str], read: str, lead: str) -> dict[str, tuple[list[Result], list[dict[str, Any]]]]:
@@ -1093,7 +1106,7 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         used += loaded
         # One at a time and on this thread, as each starts a real agent and has to clean up on Ctrl-C.
         if launch and name in paths and (paths[name] / ".git").exists():
-            ordered.append(show(launch_test(paths[name], name, repo.get("base", "main"), token, read)))
+            ordered.append(show(launch_test(paths[name], name, repo.get("base", "main"), token, read, lead)))
     later = _Landed(show)
     later.extend(models(used, launch, token))
     if runs:
@@ -1106,6 +1119,6 @@ def doctor(cfg: dict[str, Any], launch: bool = True, runs: Path | None = None, t
         warned = said.startswith("warning:")
         later.append(Result(f"publisher {name}", not said or warned, "" if warned else said, said if warned else ""))
     if probe:
-        later.append(_probe(cfg, runs or Path("runs"), broken, token, read))
+        later.append(_probe(cfg, runs or Path("runs"), broken, token, read, lead))
     later.extend(features.doctor_results(cfg))
     return ordered + later

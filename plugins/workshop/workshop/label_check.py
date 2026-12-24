@@ -2,16 +2,14 @@
 
 import csv
 import json
-import os
 import re
 import shlex
-import shutil
-import signal
 import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from . import gh_login
 from .pipeline import ID, config, state_root
 
 STAND_INS = Path(__file__).resolve().parents[1] / "lead-bin"
@@ -55,11 +53,6 @@ def refused(words: list[str], labels: set[str] | None) -> bool:
     return any(name.strip().lower() in labels for value in values for row in csv.reader(value.splitlines()) for name in row)  # gh reads a list as CSV
 
 
-def past(path: str) -> str:
-    """PATH without the stand-ins, those of another copy of workshop too."""
-    return os.pathsep.join(folder for folder in path.split(os.pathsep) if Path(folder).name != STAND_INS.name)
-
-
 def stand_in(words: list[str]) -> int:
     """Refuses the call, or becomes the real `gh`."""
     unread = ""
@@ -70,13 +63,7 @@ def stand_in(words: list[str]) -> int:
     if refused(words, labels):
         print(REFUSED + unread, file=sys.stderr)
         return 1
-    path = past(os.environ.get("PATH", os.defpath))
-    if not (gh := shutil.which("gh", path=path)):
-        print("gh: command not found", file=sys.stderr)
-        return 127
-    for ignored in (signal.SIGPIPE, signal.SIGXFSZ):  # Python ignores both, and `gh` would inherit that
-        signal.signal(ignored, signal.SIG_DFL)
-    os.execve(gh, ["gh", *words], os.environ | {"PATH": path})
+    return gh_login.become_gh(words, agent=False)
 
 
 def _proof(session: str) -> Path:
@@ -89,14 +76,16 @@ def proven(session: str) -> bool:
 
 
 def set_up(stdin: str, environ: Mapping[str, str]) -> None:
-    """The SessionStart hook of the Lead tab. The shell runs its lines before each command. They leave the proof only where `gh` is the stand-in."""
+    """The SessionStart hook of the Lead tab. The shell runs its lines before each command. They leave the proof only where `gh` is the stand-in. With a Lead token it also records the session as a lead's."""
     session = str(json.loads(stdin or "{}").get("session_id", ""))
     if not re.fullmatch(ID, session):
         return
     proof = _proof(session)
     proof.parent.mkdir(parents=True, exist_ok=True)
     proof.unlink(missing_ok=True)  # a resume may drop the lines, so an old proof must not count
+    if agent := gh_login.ours(environ):
+        gh_login.record_lead(session)
     if target := environ.get("CLAUDE_ENV_FILE"):
-        folder, gh, mark = (shlex.quote(str(path)) for path in (STAND_INS, STAND_INS / "gh", proof))
+        gh, mark = (shlex.quote(str(path)) for path in (STAND_INS / "gh", proof))
         with open(target, "a", encoding="utf-8") as out:
-            out.write(f'export PATH={folder}:"$PATH"\nif [ "$(command -v gh)" = {gh} ]; then : >| {mark}; fi\n')
+            out.write(f'{gh_login.shell_lines(STAND_INS, agent)}if [ "$(command -v gh)" = {gh} ]; then : >| {mark}; fi\n')

@@ -25,6 +25,18 @@ from workshop.store import Run, Store  # noqa: E402
 from workshop.tools import Conflict, Shadowed, Tools  # noqa: E402
 
 
+def tokens(build="", read="", lead="", text=""):
+    """A config that names a file for each token given, and its path."""
+    folder = Path(tempfile.mkdtemp())
+    lines = [text, "[github]"]
+    for key, token in (("agent_token_file", build), ("read_only_token_file", read), ("lead_token_file", lead)):
+        if token:
+            (folder / key).write_text(f"{token}\n", encoding="utf-8")
+            lines.append(f'{key} = "{folder / key}"')
+    (folder / "config.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return str(folder / "config.toml")
+
+
 class FakeSource:
     def __init__(self):
         self.claimed, self.reports, self.finished, self.moves, self.said = [], [], [], [], []
