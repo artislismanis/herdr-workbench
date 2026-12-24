@@ -188,9 +188,11 @@ class Resume(unittest.TestCase):
     def test_with_no_read_only_key_a_start_records_nothing(self):
         self.assertEqual(Tools(BUILD).record_session(False), [])
 
-    def test_a_record_of_any_other_text_gives_no_token(self):
+    def test_a_record_of_any_other_text_gives_the_token_that_can_do_least(self):
         self.start(BUILD, READ, "odd-1", "admin")
-        self.assertEqual(self.resume(BUILD, READ, "odd-1"), "")
+        self.assertEqual(self.resume(BUILD, READ, "odd-1"), shell_lines(BIN, True))
+        with mock.patch.dict(os.environ, {"WORKSHOP_CONFIG": tokens(BUILD, READ), OUTER_STATE: str(self.root)}):
+            self.assertEqual(token_of("odd-1"), READ)
 
     def test_a_broken_hook_exits_clean_so_the_agent_keeps_the_token_in_the_file(self):
         with mock.patch("sys.stdin", io.StringIO("not json")):

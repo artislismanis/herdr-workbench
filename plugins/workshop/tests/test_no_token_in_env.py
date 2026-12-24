@@ -34,6 +34,7 @@ login="${GH_TOKEN:-${GITHUB_TOKEN:-$(cat "${GH_CONFIG_DIR:-$HOME/.config/gh}/hos
 if [ "$1 $2" = "auth git-credential" ]; then cat >/dev/null; printf 'username=x\\npassword=%s\\n' "$login"; else echo "$login"; fi
 """
 FILL = "printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill | sed -n s/^password=//p"
+DEEP = "[" * 200_000 + "]" * 200_000  # Python raises RecursionError on it, in JSON and in TOML
 KINDS = {"builder": BUILD, "reader": READ, "reviewer": READ, "talk": READ, "call": READ, "publisher": BUILD, "lead": LEAD, "workstream": LEAD}
 
 
@@ -252,6 +253,7 @@ class Starts(Case):
             "cut short": lambda settings, at: held(settings, '{"env"', at),
             "of a single call": lambda settings, at: settings.rename(settings.with_name("one-off-1.json")),
             **{f"of the wrong shape: {text}": lambda settings, at, text=text: held(settings, text, at) for text in ("[]", "null", '{"env": null}', '{"env": []}', '{"env": "x"}')},
+            "nested too deep": lambda settings, at: held(settings, DEEP, at),
         }.items():
             files, session, seen = self.before_the_update("", READ)
             settings = self.home / "state" / "workshop" / "agent-settings" / f"{session}.json"
@@ -289,15 +291,40 @@ class Starts(Case):
 
     def test_a_reader_that_resumes_on_settings_with_no_token_never_gets_your_login(self):
         broken = "[github"
-        for build, config in (("", broken), ("", ""), (BUILD, broken), (BUILD, "")):
+        for build, config in (("", broken), ("", ""), (BUILD, broken), (BUILD, ""), (BUILD, f"a = {DEEP}")):
             self.use(build, READ if not build else "")
             reader = self.start("reader")
             self.use("", READ)
             shared = self.start("builder")[0][1]  # a builder on your login leaves nothing about a token here
             self.assertFalse(ours(shared.get("env", {})))
             self.config.write_text(config, encoding="utf-8")
-            with self.subTest(build=build, config=config):
+            with self.subTest(build=build, config=config[:20]):
                 self.assertEqual(self.shell(([shared], reader[1], {}), f"gh x; {FILL}").stdout, "")
+
+    def on_settings_of_your_login(self, kind, *keys):
+        """An agent that started with these keys and resumes on the settings a builder on your login left, with both keys in the config."""
+        self.use(*keys)
+        session = self.start(kind)[1]
+        self.use("", READ)
+        shared = self.start("builder")[0][1]
+        self.assertFalse(ours(shared.get("env", {})))
+        self.use(BUILD, READ)
+        return ([shared], session, {}), self.home / "state" / "workshop" / "agent-settings" / "sessions" / session
+
+    def test_a_broken_env_file_of_a_session_never_gives_it_your_login(self):
+        for kind, keys, wanted in (("reader", (BUILD, READ), READ), ("reader", (BUILD, ""), BUILD), ("builder", (BUILD, READ), BUILD)):
+            started, record = self.on_settings_of_your_login(kind, *keys)
+            for text in ('{"WORKSHOP', "[]", '{"WORKSHOP_CONFIG": 1}', DEEP):
+                record.with_name(f"{record.name}.env").write_text(text, encoding="utf-8")
+                with self.subTest(kind=kind, keys=keys, text=text[:30]):
+                    self.assertEqual(self.said(started, f"gh x; {FILL}"), [wanted] * 2)
+
+    def test_a_damaged_record_never_gives_your_login(self):
+        for name, data, wanted in (("empty", b"", [READ] * 2), ("cut short", b"buil", [READ] * 2), ("not text", b"\xff\xfe", [])):
+            started, record = self.on_settings_of_your_login("builder", BUILD, READ)
+            record.write_bytes(data)
+            with self.subTest(record=name):
+                self.assertEqual(self.shell(started, f"gh x; {FILL}").stdout.split(), wanted)
 
     def test_a_reader_that_resumes_on_settings_with_no_token_gets_its_own(self):
         self.use("", READ)

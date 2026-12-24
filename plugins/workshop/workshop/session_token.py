@@ -28,15 +28,26 @@ def session_token(root: Path, build: str, read: str, stdin: str, environ: dict[s
     record = root / "agent-settings" / "sessions" / session
     if not (target := environ.get("CLAUDE_ENV_FILE")):
         return
-    lines = ""
-    recorded = record.read_text(encoding="utf-8").strip() if record.is_file() else ""
-    if gh_login.ours(environ) or recorded in ("read", "read-build", "builder") or (recorded == "build" and (build or not began_on_your_login(record))):
-        lines += gh_login.shell_lines(gh_login.BIN, True)
+    if gh_login.ours(environ) or not keeps_its_settings(record, build):
+        append(target, gh_login.shell_lines(gh_login.BIN, True))  # docs/reference/safety.md: before the read below, which a broken file can stop
     if (extra := record.with_name(f"{session}.env")).is_file():
-        lines += f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}\n"
-    if lines:
-        with open(target, "a", encoding="utf-8") as out:
-            out.write(lines)
+        append(target, f"export {' '.join(f'{key}={shlex.quote(value)}' for key, value in json.loads(extra.read_text(encoding='utf-8')).items())}\n")
+
+
+def append(target: str, lines: str) -> None:
+    with open(target, "a", encoding="utf-8") as out:
+        out.write(lines)
+
+
+def keeps_its_settings(record: Path, build: str) -> bool:
+    """Whether this session is left with what its settings give it. That takes no record at all, as for yours, or one that says so in full. An empty, odd or unreadable record is one of an agent, so its calls never use your login."""
+    try:
+        kind = record.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return kind in ("login", "lead") or (kind == "build" and not build and began_on_your_login(record))
 
 
 def began_on_your_login(record: Path) -> bool:
@@ -45,7 +56,7 @@ def began_on_your_login(record: Path) -> bool:
         written = record.stat().st_mtime
         near = {at: settings for settings in record.parents[1].glob("*.json") if not settings.name.startswith("one-off-") and 0 <= written - (at := settings.stat().st_mtime) <= SETTINGS_LEAD}
         return bool(near) and {*gh_login.TOKEN_KEYS}.isdisjoint({**json.loads(near[max(near)].read_text(encoding="utf-8")).get("env", {})})
-    except (OSError, ValueError, AttributeError, TypeError):
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
         return False
 
 
@@ -96,6 +107,6 @@ def guard_main(root: Path) -> int:
 def main(root: Path, build: str, read: str) -> int:
     try:
         session_token(root, build, read, sys.stdin.read(), dict(os.environ))
-    except (OSError, ValueError) as failed:
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError) as failed:
         print(f"workshop session-token: {failed}", file=sys.stderr)
     return 0  # a hook that fails leaves the made-up token of the settings, which gets no answer from GitHub
