@@ -1,0 +1,9 @@
+# One state field, and `held` for a stop. An entry goes in only where each match it makes is right.
+[attrs]
+status = { to = "state", except = ["response", "item", "features", "board", "self", "reply", "act", "tools"] }
+
+[kwargs]
+status = { to = "state", values = ["running", "parked", "waiting", "done"] }
+
+[strings]
+"your turn" = "held"

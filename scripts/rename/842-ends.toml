@@ -1,0 +1,4 @@
+# One end state. `landed`, `done` and `deployed` mean more than one thing, so they are hand edits.
+[words]
+"pause_new_at" = "hold_new_at"
+"pause_steps_at" = "hold_steps_at"
