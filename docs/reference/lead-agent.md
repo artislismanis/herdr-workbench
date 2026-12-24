@@ -96,7 +96,7 @@ A build whose ticket is in a workstream (a split design, or a stack) is asked to
 
 ### Follow-up tickets
 
-When a run merges, the next `tick` makes one model call about its findings, and drafts a ticket for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. It reads the findings, the review reports and the open tickets of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test`, `size` (`S`, `M` or `L`) and `risk` (`low`, `medium` or `high`), and the key of an open ticket it repeats.
+When a run merges, the next `tick` makes one model call about its findings, and drafts a ticket for each one that stayed unfixed: a `note` the run accepted, or a `pre-existing` finding still open, from `ai-review` and `security`. Where [`git blame`](../../plugins/workshop/workshop/features/pre_existing.md) shows the branch changed its line, a `pre-existing` finding turns `blocking` and gets no draft. The call reads the findings, the review reports and the open tickets of the repo. It writes `title`, `problem`, `where` (`file:line`), `fix`, `test`, `size` (`S`, `M` or `L`) and `risk` (`low`, `medium` or `high`), and the key of an open ticket it repeats.
 
 - A draft that repeats an open ticket is left out. A key that names no open ticket changes nothing, so the draft stays.
 - Nothing is drafted for a repo while any of its ticket sources can't be read. A finding gets one draft.
@@ -116,7 +116,7 @@ A Claude session for one workstream, briefed from its record on each start: the 
 
 It never builds from its chat. It names a change and waits for your go, then sends it on as [the Lead tab](#talk-to-the-lead) does.
 
-It keeps [a wait](../../plugins/workshop/workshop/features/lead_wait.md) of its own running, which wakes it for the tickets of its workstream alone. Once its session holds over 150,000 tokens, it writes a handover file. It then asks you to close its tab and open the workstream lead again.
+It keeps [a wait](../../plugins/workshop/workshop/features/lead_wait.md) of its own running, which wakes it for the tickets of its workstream alone. Once its session holds over 300,000 tokens, it writes a handover file. It then asks you to close its tab and open the workstream lead again. [The wait](../../plugins/workshop/workshop/features/lead_wait.md) says when it gives no warning of the size.
 
 - It runs on Opus with the connectors of the Lead tab and a deny list of its own. `[lead] allow` lifts nothing on it, but `[agents] allow` does. A write tool on one of those connectors isn't refused.
 - It is refused `follow-up`, `reset-auto` and every `workshop` command that acts for you, but `start` and `wait`. It is refused `tick` and `advance` too. So are `ci`, `size`, `sample`, `refresh`, `doctor`, `lead`, `pr-context`, `open-board`, `session-token` and `stats --share`. After your go it may run the plain forms of `herdr agent start` and `herdr agent prompt`, which can type into any agent. A flag such as `--session` is still refused on both. Other ways to type into a `herdr` pane are refused, with or without a flag. Only its brief makes it wait for your go. Wide process kills are refused too.
@@ -133,7 +133,7 @@ As its chat opens, the Lead runs `workshop catch-up`. It tells you [what happene
 
 It asks one at a time, with three options. It acts on your answer before the next.
 
-The Lead keeps [a wait](../../plugins/workshop/workshop/features/lead_wait.md) running in the background, which uses no model. The wait ends once something needs the Lead, and the Lead acts on what it prints. Every hour the Lead reviews its own work. Once its chat holds over 150,000 tokens, it writes a handover file and starts a fresh chat from that.
+The Lead keeps [a wait](../../plugins/workshop/workshop/features/lead_wait.md) running in the background, which uses no model. The wait ends once something needs the Lead, and the Lead acts on what it prints. Every hour the Lead reviews its own work. Once its chat holds over 300,000 tokens, it writes a handover file and starts a fresh chat from that. `workshop lead --fresh` refuses for 30 minutes after you last wrote in the Lead chat. It also refuses while a question from `workshop ask` is open, or where it can't tell. To restart anyway, ask the Lead to add `--now`.
 
 While a run is live, a hook refuses the Lead tab [a question dialog](../../plugins/workshop/workshop/features/question_guard.md). An open dialog would stop the Lead until you answer. The Lead puts the decision on the list of `workshop needs-you` instead. Set `[lead] block_questions = false` to turn the hook off. A change to it works at once. A tab keeps the hooks it opened with, so reopen it after an update.
 

@@ -179,6 +179,14 @@ def held_up(store: Store) -> set[str]:
     return {ref for row in (rows.values() if isinstance(rows, dict) else ()) if sound_row(row) and "card" in row for ref in named_in(row["card"]["holds_up"])}
 
 
+def open_question(store: Store) -> bool:
+    """Whether a question from `workshop ask` is open. Unlike `held_up`, a file that can't be read raises, as it can't tell there is none."""
+    rows = store.read(STATE).get("rows", {})
+    if not all(map(sound_row, rows.values())):
+        raise ValueError(f"{STATE} has a row of the wrong shape")
+    return any("card" in row for row in rows.values())
+
+
 def lead_row(ident: str, row: dict[str, Any]) -> Found:
     card = row["card"]
     named = sorted(named_in(LINK.sub("", card["holds_up"])))
