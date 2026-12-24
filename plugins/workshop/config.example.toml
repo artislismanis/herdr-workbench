@@ -166,14 +166,15 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # Agents get your gh login unless you name a token here. Make a fine-grained one for these repos with
 # Contents read and write; Pull requests, Issues, Actions, Commit statuses and Dependabot alerts
 # read-only; nothing else. Save it in a file and chmod 600 it. Workshop's own steps keep your login.
+# The gh and git of an agent read the file at each call. No agent has the token in its environment.
 # docs/reference/safety.md, A token that can't act as you
 # [github]
 # agent_token_file = "~/.config/workshop/agent-token"   # a path, never the token itself
-# Steps that only read (read_only = true), talks and single calls can hold a second token that can't write: the
+# Steps that only read (read_only = true), talks and single calls can use a second token that can't write: the
 # same permissions, all read-only. Without agent_token_file, builders use your gh login and the doctor warns.
 # docs/reference/safety.md, A token that can't act as you
 # read_only_token_file = "~/.config/workshop/read-only-token"   # a path, never the token itself
-# The Lead tab and workstream leads can hold a token of their own, in place of your gh login. So can the
+# The Lead tab and workstream leads can use a token of their own, in place of your gh login. So can the
 # workshop commands they run. Pick its permissions in docs/reference/safety.md.
 # lead_token_file = "~/.config/workshop/lead-token"   # a path, never the token itself
 
@@ -269,6 +270,7 @@ token = ""                    # an API token from id.atlassian.com. JIRA_TOKEN i
 # mcp = ["https://api.slite.com/mcp"]   # connectors for the Lead tab you talk to, as `claude mcp list` shows them. Not for the lead agent
 # allow = ["gh pr merge", "git restore"]   # deny rules the Lead tab may skip, by phrase
 # block_questions = true      # no question dialog in the Lead tab while a run is live. An open one stops the tab. false allows it
+# remote_control = false      # true starts the Lead tab with Remote Control on, so you can reach it from a phone
 # act = ["fix", "merge", "resume", "tickets"]   # chores the lead does alone, each logged: push a conflict fix, merge on your go once a fix is green, rerun a step after a usage reset. "tickets" lets the Lead tab close and comment, with your AI tag, and logs nothing. Add "land", with "merge", to let the tick merge finished, green drafts that without_me allows. Without both, the tick starts no merge of its own. Add "install" to let the tick install a new main of workshop once its checks pass. It logs only a failed install. "fix" also retries a run at the ai-review round cap, twice a run at most. Default none
 
 # ── Live checks ──────────────────────────────────────────────────────────────────────────────────

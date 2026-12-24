@@ -10,6 +10,7 @@ from typing import Any, Callable
 from .review import section
 
 ID = r"[\w-]+"  # a session id that is safe in a file name
+OUTER_STATE = "WORKSHOP_OUTER_STATE_ROOT"  # for an agent in a live check, the state folder of the workshop outside it
 KINDS = ("agent", "gate", "command", "proof", "draft_pr", "ci", "copilot")
 PUBLISH = ("pr", "ticket")
 EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume relies on refuses it

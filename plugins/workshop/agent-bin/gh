@@ -1,0 +1,10 @@
+#!/usr/bin/python3 -BEP
+"""The `gh` that is first on PATH for an agent with a token, and what git asks for a login: docs/reference/safety.md."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from workshop.gh_login import become_gh  # noqa: E402
+
+sys.exit(become_gh(sys.argv[1:]))

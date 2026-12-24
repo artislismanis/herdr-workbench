@@ -6,6 +6,8 @@ The Lead tab is told to review such a stop first and decide it. It takes it to y
 
 One exception is a slip in a path. The agent can repeat the call with the full path to its own worktree or scratch folder. It says so in its report. A way named in your workflow choices or in the step prompt stays open.
 
+Workshop tells each step and the Lead tab to save text with Write and Edit. A deny rule reads every word of a Bash command, the saved text too. Write and Edit run nothing.
+
 At the end of each round, workshop logs a `denied` event for each denied call, subagents included. It holds the run, step, tool and kind of rule. It holds no text from the call.
 
 | Kind | What denied it |

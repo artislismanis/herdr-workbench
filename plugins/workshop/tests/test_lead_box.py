@@ -64,7 +64,7 @@ class Box(unittest.TestCase):
             made.clock = lambda: self.now
             return made
 
-        for patch in (cli_patch("make_source", side_effect=lambda *_: self.source), mock.patch("workshop.__main__.Engine", side_effect=engine), mock.patch.object(acting, "_sessions", side_effect=lambda: self.sessions), mock.patch.object(question_guard, "times_out", return_value=False)):
+        for patch in (cli_patch("make_source", side_effect=lambda *_: self.source), mock.patch("workshop.__main__.Engine", side_effect=engine), mock.patch.object(acting, "sessions", side_effect=lambda: self.sessions), mock.patch.object(question_guard, "times_out", return_value=False)):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -569,13 +569,13 @@ class Outside(unittest.TestCase):
             proof.parent.mkdir(parents=True)
             proof.touch()
             for session, known in ((("s1", "/x"), True), (("s2", str(root / "lead")), True), (("s2", str(root / "lead" / "work")), False), (("", ""), False)):
-                with self.subTest(session=session), mock.patch.object(acting, "_sessions", return_value=[session]):
+                with self.subTest(session=session), mock.patch.object(acting, "sessions", return_value=[session]):
                     self.assertEqual(acting.in_lead_tab(root), known)
             (root / "lead").mkdir()
             self.addCleanup(os.chdir, os.getcwd())
             os.chdir(root / "lead")
             for sessions, known in (([("", "")], True), ([("s2", "")], True), ([("s2", "/x")], False), ([], False)):
-                with self.subTest(sessions=sessions), mock.patch.object(acting, "_sessions", return_value=sessions):
+                with self.subTest(sessions=sessions), mock.patch.object(acting, "sessions", return_value=sessions):
                     self.assertEqual(acting.in_lead_tab(root), known)
             os.chdir(Path(__file__).parent)
 

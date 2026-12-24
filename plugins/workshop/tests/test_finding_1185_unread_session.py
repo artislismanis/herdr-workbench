@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import test_lead_box  # noqa: E402
 from workshop import acting  # noqa: E402
 
-SESSIONS = acting._sessions  # the box tests replace it
+SESSIONS = acting.sessions  # the box tests replace it
 
 
 class UnreadSession(unittest.TestCase):
@@ -29,7 +29,7 @@ class UnreadSession(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(home)
         for text in ("{", '{"sessionId": "lead"}'):
-            with self.subTest(text=text), mock.patch.object(acting, "_sessions", SESSIONS):
+            with self.subTest(text=text), mock.patch.object(acting, "sessions", SESSIONS):
                 file.write_text(text, encoding="utf-8")
                 sent, said = box.settle("approve", "1")
                 self.assertEqual((sent, "Open a question box" in said), ([], True), said)

@@ -18,6 +18,7 @@ from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .engine_base import has_priority, holding, sharing, size_named, waits_reason, note_left_out
+from .gh_login import read_token
 from .keep import WATCH_DAYS
 from .pipeline import RISKS, PipelineError, config, config_path, load, state_root, whole
 from .profiles import RISK, analysis, can_prepare, cell_for, cell_of, check, choose, floor_in, preparing, raise_to, stand_in, where_of
@@ -47,39 +48,19 @@ def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]
         raise KeyError("a chat claim or reply needs a [chat] table")
     return found
 
-def _token(cfg: dict[str, Any], key: str) -> str:
-    github = cfg.get("github", {})
-    if not isinstance(github, dict):
-        raise ValueError("github must be a table")
-    if key not in github:
-        return ""
-    named = github[key]
-    if not isinstance(named, str) or not (path := Path(named).expanduser()).is_absolute():
-        raise ValueError(f"github.{key} must be a full path, or one from ~")
-    try:
-        found = path.read_text(encoding="utf-8").split()
-    except UnicodeError:
-        raise ValueError(f"github.{key}: {path} isn't text") from None
-    except OSError as failed:
-        raise ValueError(f"github.{key}: can't read {path}: {failed.strerror}") from None
-    if len(found) != 1:
-        raise ValueError(f"github.{key}: {path} must hold one token and nothing else")
-    return found[0]
-
-
 def agent_token(cfg: dict[str, Any]) -> str:
-    """The token builders get as GH_TOKEN, or "" with none set. One that's set and can't be read raises, as agents would quietly get your login instead."""
-    return _token(cfg, "agent_token_file")
+    """The token the gh and git of builders use, or "" with none set. One that's set and can't be read raises, as agents would quietly get your login instead."""
+    return read_token(cfg, "agent_token_file")
 
 
 def read_only_token(cfg: dict[str, Any]) -> str:
-    """The token steps that only read get as GH_TOKEN, or "" with none set. Raises like agent_token."""
-    return _token(cfg, "read_only_token_file")
+    """The token the gh and git of steps that only read use, or "" with none set. Raises like agent_token."""
+    return read_token(cfg, "read_only_token_file")
 
 
 def lead_token(cfg: dict[str, Any]) -> str:
-    """The token the Lead tab and workstream leads get as GH_TOKEN, or "" with none set. Raises like agent_token."""
-    return _token(cfg, "lead_token_file")
+    """The token the gh and git of the Lead tab and workstream leads use, or "" with none set. Raises like agent_token."""
+    return read_token(cfg, "lead_token_file")
 
 
 def chat_of(cfg: dict[str, Any]) -> Chat | None:
@@ -286,6 +267,8 @@ def bad_lead(cfg: dict[str, Any]) -> str:
         return f"lead.act must be a list of words from {', '.join(ACTS)}"
     if not isinstance(lead.get("block_questions", True), bool):
         return "lead.block_questions must be true or false"
+    if not isinstance(lead.get("remote_control", False), bool):
+        return "lead.remote_control must be true or false"
     return ""
 
 def acts_of(cfg: dict[str, Any]) -> frozenset[str]:
