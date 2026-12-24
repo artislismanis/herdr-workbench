@@ -74,7 +74,9 @@ These get past the hook:
 
 ### Checks where the act happens
 
-Two checks don't read the text of a shell command. So `env git` or a script meets the same check as the plain form.
+These checks don't read the text of a shell command. So `env git` or a script meets the same check as the plain form.
+
+The Lead tab also checks the words `gh` gets. So a variable can't hide [the delivery label](../../plugins/workshop/workshop/features/without_me.md#the-guard-on-the-delivery-label). [Limits of the guard](../../plugins/workshop/workshop/features/without_me.md#limits-of-the-guard) lists what gets past.
 
 `workshop` looks at what started it. It reads each parent process for a Claude Code session. It reads `CLAUDE_CODE_SESSION_ID` too. It refuses a run agent each command that acts for you. A step or `[agents] allow` can lift one. The message names the command and the session.
 
