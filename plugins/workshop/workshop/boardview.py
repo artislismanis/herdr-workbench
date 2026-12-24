@@ -860,7 +860,7 @@ class Standing:
                 named, why = PARKED, reason
             elif waits or given:
                 named, why = MERGES_ITSELF, waits or f"the merge of #{number_of(given)}"
-            elif self.landing.left(url) and (url in self.landing.dropped or saved.get("move") != "done"):
+            elif self.landing.left(url) and (url in self.landing.dropped or saved.get("move") != "done" and not any(r.merged_by for r in group)):
                 named, word = "Needs you", word if named == "Needs you" else "merge"
             elif url in self.landing.landed and named == "Needs you" and pr:  # merged since the last refresh
                 named, word, at = DONE, "merged", stamp(pr["updated"])

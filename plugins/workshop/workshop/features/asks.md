@@ -11,6 +11,8 @@ The list holds these:
 - A question from the Lead
 - A red base, someone else's PR to review, and a PR of yours to fix, respond to or take out of draft
 
+A PR to fix, respond to or take out of draft gets no second entry to merge it. Where your merge go on it was dropped, `Why now` says so.
+
 The ones that hold up the most tickets come first. A snoozed one comes last, and so does one that [merges by itself](land.md#where-the-board-lists-it) or is on [hold](hold.md). A tie goes by the type of row, then age. `--json` lists the tickets under `holds`, each as `<repo>/<key>`.
 
 A decision holds up these:
@@ -33,7 +35,7 @@ A number stays while its decision waits. A new stop gets a new number, and so do
 | A stopped run or a gate | `yes` for the recommendation, the number of an option, `talk` or your own words |
 | A stop with several questions | `talk`, your own words, or `yes` if each question has a recommendation. The entry gives each one |
 | A run that waits for a talk | `talk` or `yes` |
-| A merge | `yes` or `1`. If the list lacks the head commit, `decide` merges nothing |
+| A merge | `yes` or `1`. If the list lacks the head commit, `decide` merges nothing. A PR left to the Lead has no recommendation, so give `1`. So does one whose merge you cancelled |
 | A follow-up ticket | `1` files it and `2` skips it |
 | A question from the Lead | `yes`, a number, `talk` or your own words |
 | A `red`, `review`, `fix`, `respond` or `ready` entry | None. `decide` sends nothing and names the key or command to use |

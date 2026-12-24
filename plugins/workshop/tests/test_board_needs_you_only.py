@@ -221,6 +221,14 @@ class MergesItself(Numbered):
         self.assertEqual(title, "Needs you")
         self.assertRegex(text, rf"^ +{self.ask()['number']} ")
 
+    def test_a_dropped_go_on_a_pr_with_changes_requested_is_one_decision(self):
+        self.change("926", opened=True)
+        self.pr(926, move="you", mine=True, state="changes requested")
+        self.store.write(DROPPED, {url(926): {"why": "a check failed"}})
+        (one,) = [one for one in self.decisions() if one["ref"] == url(926)]
+        self.assertEqual(one["kind"], "respond")
+        self.assertIn("Your go on #926 was dropped: a check failed", one["why_now"])
+
     def test_needs_you_still_numbers_it_and_decide_still_answers(self):
         self.verdict("wait")
         self.assertEqual(self.needs_you_json(), [("r", "926")])

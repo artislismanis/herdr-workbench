@@ -262,6 +262,9 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
             continue
         if one := to_do(row, runs):
             found.append(one)
+            shown.add(row.url)  # one decision for each PR: features/asks.md
+            if row.url in dropped:
+                one.why_now.append(f"Your go on #{number_of(row.url)} was dropped: {dropped[row.url]['why']}")
         for run in row.people:
             if heading(run) != "Needs you":
                 continue
@@ -279,7 +282,8 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
     prs = {p["url"]: p for p in read_state(engine.store, SNAPSHOT).get("prs", {}).get("items", [])}
     ready = {url for url, pr in prs.items() if pr["mine"] and pr["move"] != "done" and YOUR_MOVE.get(pr["state"]) == "merge"}
     on_board = {row.url for row in standing.rows if row.group in ("Needs you", "Snoozed")}
-    left = {url: why for url in {*prs, *on_board} if url not in dropped and prs.get(url, {}).get("move") != "done" and (why := standing.landing.left(url))}
+    over = {run.pr for run in runs if run.merged_by}  # a merged PR soon leaves the snapshot
+    left = {url: why for url in {*prs, *on_board} - over if url not in dropped and prs.get(url, {}).get("move") != "done" and (why := standing.landing.left(url))}
     for url in sorted(ready | set(dropped) | set(left)):
         pr = prs.get(url, {})
         working = any(run.pr == url and run.status == "running" for run in runs)
@@ -295,7 +299,7 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
         ident = f"pr|{url}|dropped|{pr.get('head', '')}|{why}" if url in dropped else f"pr|{url}|left|{pr.get('head', '')}|{why}" if url in left else f"pr|{url}|merge|{pr.get('head', '')}"
         head = pr.get("head", "")
         options = [(1, "Merge it", "merge", head)] if head else []
-        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head else None, why=why if head else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head, names=[url]))
+        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head and url not in left else None, why=why if head and url not in left else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head, names=[url]))
     drafts = followups.drafts_of(read_state(engine.store, followups.STATE))
     for draft in (d for d in (drafts if isinstance(drafts, list) else []) if sound(d, DRAFT) and d["state"] == "waiting"):
         ref = f"{draft['repo']}/{draft['key']}"
