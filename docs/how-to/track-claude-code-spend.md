@@ -97,6 +97,44 @@ Each panel answers one question.
 - **Spend**, **API requests**, **5-minute cache writes (tokens)** and **1-hour cache writes (tokens)**: the totals over the range.
 - **Requests**: each request, as a log.
 
+The row **What each step costs over time** has [a section of its own](#what-each-step-costs-over-time).
+
+## What each step costs over time
+
+An agent can call a second model as its advisor. The panels above count that spend under the model of the agent. This row reads Prometheus, which keeps the spend of the advisor apart.
+
+- **Spend per day by step and model** (`step` and `model`): which model each step pays for. One stacked bar a day.
+- **Share of spend outside the main model**: how much of each step goes to any other model, such as the advisor.
+- **Output tokens per day by step**: how much each step writes. The advisor counts here too.
+
+A blue line marks a new version of Claude Code. Where a step gets a new main model, the line is orange. These lines are on this row alone. Hover over the foot of a line to read its name.
+
+## How to read the row on step costs
+
+The main model of a step is the one that reads and writes the most cache that day. The main version is the one with the most spend. A line shows where one of them differs from the last day with data. That looks back up to 14 days. A request with no `step` never sets off an orange line.
+
+- A session that runs over midnight counts in both days. The second day holds the spend of the first day too.
+- A bar stands at the start of its day. In the panels above, a bar stands at the end.
+- Prometheus drops data after 15 days, so the row goes no further back.
+
+## Check the row on step costs against Loki
+
+Run both queries in **Explore**, as instant queries. Set the end of the time range to the midnight that ends the day you want. Each gives the spend of `ai-review` over the 24 hours before it.
+
+In Prometheus:
+
+```text
+sum(max_over_time(claude_code_cost_usage_USD_total{step="ai-review"}[1d]))
+```
+
+In Loki:
+
+```text
+sum(sum_over_time({service_name="claude-code"} | event_name="api_request" | step="ai-review" | unwrap cost_usd [1d]))
+```
+
+The two figures agree when they are within 5% of each other. A session over midnight makes the one from Prometheus higher, so try a day without one before you suspect a fault.
+
 ## Tickets in the spend panels
 
 **Spend by size and risk** counts each ticket that has a size, a risk and a request in the range. It need not have merged. Two repos can use the same ticket number, and each pair of `repo` and `ticket` counts once.
@@ -166,7 +204,7 @@ Machines without the header are refused, so set it on every machine first.
 
 Each `api_request` event has the model, effort, cost in USD, input and output tokens, cache reads, 5-minute and 1-hour cache writes, duration and session id. Events also carry your account's email and organisation id, so keep the files private.
 
-The dashboard reads cost from these events in Loki, not from Prometheus's counters: a short headless session can export its counter once, which Prometheus reads as no increase.
+Most panels read cost from these events in Loki. The row on step costs takes the highest value of each session from the counters in Prometheus, with `max_over_time`. A short session can send its counter once, and `increase()` reads that as no spend.
 
 ## Read it from a script
 
