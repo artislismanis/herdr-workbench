@@ -28,7 +28,7 @@ from urllib.parse import quote
 
 from . import cost, etags, features, gh_login, hidden, leaks, livecheck, pack, prs, pushes, scanners, spacing, system, transcripts, workstreams
 from .gh_login import TOKEN_KEYS, token_env
-from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state_root
+from .pipeline import ACTING, SUBAGENT_MODEL, config, config_folders, config_path, state_root
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .spacing import glob as _glob
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
@@ -127,7 +127,6 @@ HUNG = 128 + signal.SIGRTMAX  # the exit code a shell gives a suite that worksho
 HOLD = "import sys; sys.path.insert(0, sys.argv.pop(1)); from workshop.suite import hold; sys.exit(hold(sys.argv[1:]))"
 AGENT_ALLOW: list[str] = []  # phrases from [agents] allow: each lifts every deny rule that holds it, for every agent
 RESET_RULE = "Bash(*{} reset-auto*)"
-TOKEN_FILES: list[Path] = []  # every token file in the config, which no agent or Lead tab reads
 BASES: list[str] = []  # the base branch of every repo in the config, which no agent or Lead tab pushes to
 # What can come before and after a base in a push. A bare * would take in `feature/main` and `main-fix`.
 BASE_STARTS = (" ", '"', "'", ":", "+", "refs/heads/")
@@ -861,8 +860,10 @@ def agent_settings(work: Path | None = None, servers: list[str] | None = None, b
 
 
 def token_file_rules() -> list[str]:
-    """Few and broad, as auto mode limits the size of the rules. A path in another spelling gets past: docs/reference/safety.md."""
-    return [rule for path in dict.fromkeys(TOKEN_FILES) for rule in (f"Read(/{path})", *(f"Bash(*{spelled}*)" for spelled in _spellings(path)))]
+    """Every token file in the config. Few and broad, as auto mode limits the size of the rules. A path in another spelling gets past: docs/reference/safety.md."""
+    github = config().get("github", {}) if config_path().is_file() else {}
+    files = dict.fromkeys(Path(github[key]).expanduser() for key in gh_login.FILE_KEYS if key in github)
+    return [rule for path in files for rule in (f"Read(/{path})", *(f"Bash(*{spelled}*)" for spelled in _spellings(path)))]
 
 
 def hide_hooks() -> dict[str, Any]:

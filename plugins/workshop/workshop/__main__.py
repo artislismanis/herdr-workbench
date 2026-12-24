@@ -461,7 +461,6 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
         take_turn(root, lambda: (still(), work()), what=what)
 
     tools.AGENT_ALLOW[:] = cfg.get("agents", {}).get("allow", [])
-    tools.TOKEN_FILES[:] = [Path(cfg["github"][key]).expanduser() for key in gh_login.FILE_KEYS if key in cfg.get("github", {})]
     tools.BASES[:] = [repo.get("base", "main") for repo in cfg.get("repos", {}).values()]
     engine = Engine(
         Tools(token, read, lead_held),

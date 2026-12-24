@@ -21,7 +21,6 @@ from fakes import tokens  # noqa: E402
 from test_lead_token import MADE, SPACES  # noqa: E402
 from test_one_off_settings import reading  # noqa: E402
 from test_read_token import repo  # noqa: E402
-from workshop import tools as tools_module  # noqa: E402
 from workshop.__main__ import main  # noqa: E402
 from workshop.gh_login import BIN, MADE_UP, ours, token_of  # noqa: E402
 from workshop.tools import Launch, Tools, agent_settings, reviewer_settings  # noqa: E402
@@ -58,8 +57,6 @@ class Case(unittest.TestCase):
         self.config = Path(tokens(build, read, lead))
         os.environ["WORKSHOP_CONFIG"] = self.base["WORKSHOP_CONFIG"] = str(self.config)
         self.tools = Tools(build, read, lead)
-        files = [self.config.parent / key for key, token in (("agent_token_file", build), ("read_only_token_file", read), ("lead_token_file", lead)) if token]
-        self.enterContext(mock.patch.object(tools_module, "TOKEN_FILES", files))
 
     def start(self, kind, before=None):
         """The settings files an agent of this kind starts with, its session id, and the environment and words of its process."""
@@ -193,6 +190,18 @@ class Starts(Case):
         shared = reader[0][1]  # the local settings, which the last start wrote
         self.assertEqual([self.said(([shared], one[1], {}), "gh x") for one in (builder, reader)], [[BUILD], [READ]])
 
+    def test_with_only_the_read_only_key_a_builder_on_the_settings_of_a_reader_uses_your_login(self):
+        self.use("", READ)
+        builder, reader = self.start("builder"), self.start("reader")
+        shared = reader[0][1]
+        for command in (f"gh x; {FILL}", Commands.workshop(self, 'print(run("gh", "x"), run("gh", "x"))')):
+            self.assertEqual([self.said(([shared], one[1], {}), command) for one in (builder, reader)], [[YOURS] * 2, [READ] * 2])
+
+    def test_a_builder_whose_keys_are_gone_fails_the_call(self):
+        started = self.start("builder")
+        self.config.write_text("", encoding="utf-8")
+        self.assertEqual(self.shell(started, "gh x").stdout, "")
+
     def test_a_run_agent_cant_be_recorded_as_a_lead(self):
         self.use(BUILD, "", LEAD)  # a builder then has no record of its kind
         _, session, _ = self.start("builder")
@@ -223,12 +232,12 @@ class Files(Case):
 
     def test_each_start_is_refused_a_read_of_every_token_file(self):
         inside = self.home / ".config" / "workshop" / "token"
-        with mock.patch.object(tools_module, "TOKEN_FILES", [inside, Path("/elsewhere/token")]):
-            for kind in KINDS:
-                for settings in self.start(kind)[0]:
-                    deny = settings["permissions"]["deny"]
-                    for rule in (f"Read(/{inside})", "Read(//elsewhere/token)", "Bash(*/elsewhere/token*)", f"Bash(*{inside}*)", "Bash(*~/.config/workshop/token*)", "Bash(*$HOME/.config/workshop/token*)"):
-                        self.assertIn(rule, deny, kind)
+        self.config.write_text('[github]\nagent_token_file = "~/.config/workshop/token"\nlead_token_file = "/elsewhere/token"\n', encoding="utf-8")
+        for kind in KINDS:
+            for settings in self.start(kind)[0]:
+                deny = settings["permissions"]["deny"]
+                for rule in (f"Read(/{inside})", "Read(//elsewhere/token)", "Bash(*/elsewhere/token*)", f"Bash(*{inside}*)", "Bash(*~/.config/workshop/token*)", "Bash(*$HOME/.config/workshop/token*)"):
+                    self.assertIn(rule, deny, kind)
 
 
 class Yours(Case):

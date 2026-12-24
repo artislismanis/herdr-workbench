@@ -185,6 +185,7 @@ The limits:
 - The repo's `qa` command, and git hooks in workshop's own commits, still run with your login, so code an agent writes isn't covered there.
 - A fine-grained token covers one owner, so `doctor` fails, by name, for repos under another owner.
 - Agents already running keep the login they started with until they're restarted.
+- A running builder can move to your `gh` login at its next call. That happens where you take out `agent_token_file` and keep `read_only_token_file`.
 - A command the agent in self-review runs through `workshop ci` gets that step's token, so one that needs write access to contents fails with the read-only token.
 - A talk opened in your main checkout gets the read-only token by flag alone, and workshop writes nothing to those settings. After a herdr restart it holds your own login.
 - The local settings of a run's worktree have `gh` and `git` use an agent token until the worktree goes. That holds for any Claude session there, yours too, also in a worktree you already had that a run used. Your `gh` writes and `hunk-pr-push` fail there. `prefix+shift+u` still works.

@@ -92,14 +92,16 @@ def read_token(cfg: Mapping[str, Any], key: str) -> str:
 
 
 def token_of(session: str) -> str:
-    """The token of a session, by the record of its kind that workshop wrote. One with no record gets the token that can do least."""
+    """The token of a session, by the record of its kind that workshop wrote, or "" for a builder where only the read-only key is set, as that one uses your login. One with no record gets the token that can do least."""
     record = session_records(state_root()) / session
     kind = record.read_text(encoding="utf-8").strip() if session and record.is_file() else ""
     build, read, lead = FILE_KEYS
     cfg = config()
-    for key in {"lead": (lead,), "build": (build, read)}.get(kind, (read, build)):
+    for key in {"lead": (lead,), "build": (build,)}.get(kind, (read, build)):
         if token := read_token(cfg, key):
             return token
+    if kind == "build" and read_token(cfg, read):
+        return ""
     raise ValueError("the config names no token file for this agent")
 
 
@@ -111,7 +113,7 @@ def callers_token() -> str:
 
 
 def become_gh(words: list[str], agent: bool = True) -> int:
-    """Becomes the real `gh`, with the token of the session that called it where that is an agent with one. Without its token such a call fails, as it would run on your login."""
+    """Becomes the real `gh`, with the token of the session that called it where that is an agent with one. Where its token can't be read such a call fails, as it would run on your login."""
     path = past(os.environ.get("PATH", os.defpath))
     if not (gh := shutil.which("gh", path=path)):
         print("gh: command not found", file=sys.stderr)
@@ -119,10 +121,11 @@ def become_gh(words: list[str], agent: bool = True) -> int:
     env = os.environ | {"PATH": path}
     if agent or ours(env):
         try:
-            env |= token_env(callers_token())
+            token = callers_token()
         except (OSError, ValueError, AttributeError, TypeError) as failed:
             print(f"gh didn't run, as workshop has no token to give it: {failed}", file=sys.stderr)
             return 1
+        env = env | token_env(token) if token else without(env) if ours(env) else env
         if Path(env.get("GH_CONFIG_DIR", "")).name == NO_LOGIN:
             del env["GH_CONFIG_DIR"]  # so your aliases and settings hold
     for ignored in (signal.SIGPIPE, signal.SIGXFSZ):  # Python ignores both, and `gh` would inherit that
