@@ -13,7 +13,7 @@ from typing import Any, NamedTuple
 from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import WEAKENING, criteria
-from .reason_codes import UNKNOWN, checked
+from .reason_codes import CAPPED, REFUSED, UNKNOWN, checked
 from .review import section
 from .shell import ToolError
 from .store import LABELS, Run, Store, read_state
@@ -130,7 +130,6 @@ FIX_PR = "fix-pr.json"  # the draft the after-merge agent asks workshop to open 
 REPLAN = "\n\nThis run is planning again, and the ticket may have changed. Read `{run}/brief.md` as it is now and plan afresh. Don't reuse an earlier plan, such as a `tasks-*.md` or `stale-*` file in `{run}`."  # after a restart or a rethink
 RETHINK = "rethink.md"  # the prompt that sends a builder back from a review stop to build another way
 RETHINK_OPEN = "rethink-open.md"  # the findings still open then, which the send-back would set aside
-CAPPED = re.compile(r"\S+ still says \S+ after \d+ rounds\.")  # how _follow words the stop at a round cap
 RED_CI = "fix-ci.md"  # the prompt for failing checks, whichever step it goes to
 PR_TEXT = "pr.md"  # the title on its first line, then the description
 PR_BODY = "pr-body.md"  # a new description a reply run drafts, sent on your go with its replies
@@ -741,7 +740,6 @@ class Park(Exception):
         self.reason_code = checked(code)
 
 
-REFUSED = "The settings refused the agent"
 ON_BOARD = "The run needs you. Read the rest on the board."  # all a stop sends once a call is denied, with the labels
 DENIED_TEXT = "<denied command>"
 NONCE = secrets.token_hex(16)  # new in each process, so no agent can type the marks

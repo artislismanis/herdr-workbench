@@ -115,6 +115,8 @@ Workshop fills an empty or missing `outcome` of an ended run from its older fiel
 
 A stopped run always has a code. A run that goes on with no hold has none. The events `parked`, `waiting`, `held` and `files_held` hold the code of the stop or hold they log. The `held` event has an empty code once a limit lifts. `workshop hold` logs no event.
 
+The figures of `workshop stats` read the code of a stop first. They read its text where the code covers more than one group, as `broken` and `failed` do. They do the same for a raw error, worded `<step> failed: <error>`. An older event has no code, so they go by its text. The patterns for that text are in `reason_codes.py`.
+
 A stop with the code `unknown` waits for you. [The lead agent](lead-agent.md) takes no look at it, and no retry rule clears it. An answer you give in the pane of its agent still sets it going. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.
 
 `workshop hold` gives a run the code `on-hold`. `code_before_hold` keeps the code of the stop, or of a newer stop during the hold. `workshop hold off` puts that code back. A run that a note stopped has no other code, so it stays `on-hold` until it goes on.
