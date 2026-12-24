@@ -6,6 +6,7 @@ from typing import Any
 
 from .engine_base import STOPS
 from .engine_base import NUDGE
+from .reason_codes import UNKNOWN
 from .rules import CI, GITHUB, GONE, QUIET, TIME, WATCH_MORE, Rule, match
 from .shell import limited_by
 from .store import Run
@@ -15,20 +16,22 @@ from .tools import KILL_GRACE
 class Rules:
     """The part of the engine that applies rule retries to a stop."""
 
-    def _stopped(self, run: Run, step: dict[str, Any], reason: str) -> None:
+    def _stopped(self, run: Run, step: dict[str, Any], reason: str, code: str) -> None:
         """A stop a rule can clear is tried again, and nobody hears of it. Any other parks the run, unless GitHub's limit caused it."""
         if limit := limited_by(sys.exception()):
             self._wait_for_github(run, limit)
             return
-        if rule := self._rule_for(run, step, reason):
+        if rule := self._rule_for(run, step, reason, code):
             try:
                 self._apply_rule(run, step, rule, reason)
                 return
             except STOPS as failed:
                 self.store.event(run, "check_failed", reason=f"{rule.name} rule: {failed}")
-        self._park(run, reason)
+        self._park(run, reason, code)
 
-    def _rule_for(self, run: Run, step: dict[str, Any], reason: str) -> Rule | None:
+    def _rule_for(self, run: Run, step: dict[str, Any], reason: str, code: str) -> Rule | None:
+        if code == UNKNOWN:  # yours, whatever its text says
+            return None
         rule = match(reason)
         # A gate or a talk is yours, and closing a talk's agent is your choice. A talk frozen mid-turn is no one's choice.
         # A second check never carries on: features/second_check.md.

@@ -10,6 +10,7 @@ from . import hidden
 from .engine_base import CHANGED, STEP_TIMEOUT, STOPS, Park
 from .pipeline import REPO_PAIRS, REPO_STANDARDS
 from .proof import criteria, regression, resolved, table_problems, weakened, weakenings, from_another
+from .reason_codes import code_of
 from .review import section, with_needs_you
 from .shell import Offline
 from .store import Run
@@ -46,7 +47,7 @@ class Proof:
             if not (failed := self._failed_so_far(run)) or self._report(run, step).exists():  # a finished proof's report names them
                 raise
             reason = str(stop) if isinstance(stop, Park) else self._prompt_failed(run, step, stop)
-            raise Park(f"{reason}\n\n{failed}") from stop
+            raise Park(f"{reason}\n\n{failed}", code_of(stop)) from stop
 
     def _failed_so_far(self, run: Run) -> str:
         """The done lines a pass at this stop would waive, on one line, as the stop's card shows only the first few. Empty where there are none."""
@@ -67,7 +68,7 @@ class Proof:
                 self._restore_proof(run)
                 self._take_out_hidden(run)
             except STOPS as failed:
-                raise Park(f"{stop}\n\nThe worktree still holds the base's files, as putting them back failed: {failed}. {self._how_to_restore(run)}") from failed
+                raise Park(f"{stop}\n\nThe worktree still holds the base's files, as putting them back failed: {failed}. {self._how_to_restore(run)}", "broken") from failed
             raise
 
     def _restore_proof(self, run: Run) -> None:
@@ -100,7 +101,7 @@ class Proof:
         run.hidden_red = []  # before any stop, or a pass would take an earlier round's
         self._restore_proof(run)  # a tick that died partway may have left the base's files
         if left := self._take_out_hidden(run):  # and its copies
-            raise Park(f"The hidden tests go where files were edited since proof laid its copies: {', '.join(left)}. Nothing was overwritten or removed. Commit or move them in {run.worktree}, then retry, or pass proof by hand, which runs no hidden test.")
+            raise Park(f"The hidden tests go where files were edited since proof laid its copies: {', '.join(left)}. Nothing was overwritten or removed. Commit or move them in {run.worktree}, then retry, or pass proof by hand, which runs no hidden test.", "changed")
         self._keep_earlier(self._report(run, step))
         (self.store.files(run) / EVIDENCE).unlink(missing_ok=True)
         text = self._built(run)
@@ -131,7 +132,7 @@ class Proof:
         if problems:
             self._proof_done(run, step, problems)
         elif kept := self.tools.in_the_way(work, run.proof_tree, run.proof_base):
-            raise Park(f"The proof's base run would write over files that git doesn't hold for this change, such as ignored ones: {', '.join(kept)}. Move them out of {work}, then retry.")
+            raise Park(f"The proof's base run would write over files that git doesn't hold for this change, such as ignored ones: {', '.join(kept)}. Move them out of {work}, then retry.", "changed")
         else:
             run.proof_laid, run.proof_test = True, test[0]  # pinned, so both runs are of the one test
             self.save(run)  # before a file moves, so a tick killed here still puts them back
@@ -157,10 +158,10 @@ class Proof:
         same, differs = self.tools.committed(work, folder / hidden.TREE, paths)
         if differs:
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
-            raise Park(f"The hidden tests go where committed files differ from them: {', '.join(differs)}. Nothing was overwritten. Rename the file in {work} and commit it, then retry. Or send the tests back with `retry --to {hidden.STEP}`, or pass proof by hand, which runs no hidden test.")
+            raise Park(f"The hidden tests go where committed files differ from them: {', '.join(differs)}. Nothing was overwritten. Rename the file in {work} and commit it, then retry. Or send the tests back with `retry --to {hidden.STEP}`, or pass proof by hand, which runs no hidden test.", "changed")
         if kept := hidden.in_the_way(work, paths, [*run.hidden_laid, *same]):
             run.hidden_notes = ["- Unverified: the hidden acceptance tests didn't run, as other files were where they go."]
-            raise Park(f"The hidden tests go where files are that proof didn't put there: {', '.join(kept)}. Nothing was overwritten. Move or rename them in {work}, then retry, or pass proof by hand, which runs no hidden test.")
+            raise Park(f"The hidden tests go where files are that proof didn't put there: {', '.join(kept)}. Nothing was overwritten. Move or rename them in {work}, then retry, or pass proof by hand, which runs no hidden test.", "changed")
         run.hidden_laid = sorted({*run.hidden_laid, *paths})
         self.save(run)  # before a file is written, so a tick killed here doesn't take its own copies for someone else's
         hidden.lay(folder, work, paths)
@@ -217,7 +218,7 @@ class Proof:
         if rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, "FAILED", f"See {report}.")
             return True
-        raise Park(f"{step['id']} failed. See {report}.")
+        raise Park(f"{step['id']} failed. See {report}.", "failed")
 
     def _say_weakened(self, run: Run, step: dict[str, Any]) -> None:
         """Lists under Needs you what someone else's PR weakens in its tests, as nothing can be sent back. The whole PR, as one still in it still matters."""
@@ -271,16 +272,16 @@ class Proof:
             named = ", ".join(f"{path} (blob {blob})" if blob else f"{path} (gone)" for path, blob in edited)
             lost = f"\n\nThese files changed while the base's were laid: {named}. The change's files were put back over them. `git cat-file -p <blob> > <path>` gets an edit back."
         if not result:
-            raise Park(f"The proof's {side} run ended without a readable exit code, as after a restart of the machine, so it says nothing about the test. Retry to run it again.{lost}")
+            raise Park(f"The proof's {side} run ended without a readable exit code, as after a restart of the machine, so it says nothing about the test. Retry to run it again.{lost}", "broken")
         if edited:
-            raise Park(f"The proof's {side} run can't be trusted, as the files under it changed. Retry to run it again.{lost}")
+            raise Park(f"The proof's {side} run can't be trusted, as the files under it changed. Retry to run it again.{lost}", "changed")
         self._restore_proof(run)
         now = self.tools.proof_snapshot(work)
         if now != run.proof_tree:
             touched = ", ".join(self.tools.touched(work, run.proof_tree, now))
             raise Park(
                 f"The proof's {side} run {CHANGED}: {touched}. The files before it are tree {run.proof_tree}, and now {now}. "
-                f"`git diff {run.proof_tree} {now}` shows the changes, `git show {run.proof_tree}:<path> > <path>` restores a file, and delete one that's new."
+                f"`git diff {run.proof_tree} {now}` shows the changes, `git show {run.proof_tree}:<path> > <path>` restores a file, and delete one that's new.", "changed"
             )
         return result
 
@@ -305,7 +306,7 @@ class Proof:
         for at, entry in enumerate(self._hidden_tests(run)):
             result = _exit_result(hidden.command_file(self.store.files(run), f"proof-hidden-{at}", "exit"))
             if not result:
-                raise Park("A hidden test's run no longer has a readable exit code. Retry to run it again.")
+                raise Park("A hidden test's run no longer has a readable exit code. Retry to run it again.", "broken")
             if result != "0":
                 ended = "ran past its time limit" if result == "timeout" else f"fails, with exit code {result}"
                 (passed if self._passed(run, entry) else problems).append(f"{self._done_line(run, entry['line'])}: its hidden test {ended}.")
@@ -321,7 +322,7 @@ class Proof:
             return
         results = {name: _exit_result(files / f"proof-{name}.exit") for name in ("base", "head")}
         if not results["base"]:  # read again, as a crash since can have emptied it
-            raise Park("The proof's base run no longer has a readable exit code. Retry to run it again.")
+            raise Park("The proof's base run no longer has a readable exit code. Retry to run it again.", "broken")
         problems = [GREEN_AT_BASE] if results["base"] == "0" else []
         if results["head"] != "0":
             problems.append("With the change the test " + ("ran past its time limit." if results["head"] == "timeout" else f"fails, with exit code {results['head']}."))
@@ -403,7 +404,7 @@ class Proof:
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
-            raise Park(f"{step['id']} failed. See {report}.")
+            raise Park(f"{step['id']} failed. See {report}.", "failed")
 
     def _unverified(self, run: Run, events: list[dict[str, Any]]) -> list[str]:
         """A line for each criterion the builder couldn't check, and for a bug's proof that couldn't run."""

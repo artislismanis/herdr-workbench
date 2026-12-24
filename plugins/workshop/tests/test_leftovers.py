@@ -291,7 +291,7 @@ class ClosedTickets(World):
         run = self.left()
         self.assertIn("uncommitted", self.engine.kept_why(run))
         self.engine.store.event(run, "answered")
-        self.engine._wait(run, "Which one?")
+        self.engine._wait(run, "Which one?", "question")
         self.assertEqual(self.engine.kept_why(run), "")
 
     def test_a_commit_that_only_the_pr_has_is_safe(self):

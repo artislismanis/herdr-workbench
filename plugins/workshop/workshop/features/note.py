@@ -9,6 +9,7 @@ from ..engine import Engine
 from ..engine_base import REVIEW_CALL, STOPS
 from ..events import ID, NAME, NUMBER, Event, Field
 from ..pipeline import is_security, moves_branch
+from ..reason_codes import ON_HOLD
 from ..shell import ToolError
 from ..store import Run
 from . import Command
@@ -138,7 +139,7 @@ def _stopped_for(run: Run) -> str:
 
 
 def _stop(engine: Engine, run: Run, reason: str, by: str = "") -> None:
-    engine._park(run, reason, yours=by != LEAD)
+    engine._park(run, reason, ON_HOLD, yours=by != LEAD)
     run.hold_reason = LEAD_HOLD if by == LEAD else HOLD
     engine.save(run)
 
@@ -223,15 +224,15 @@ def note(engine: Engine, argv: list[str], by: str = "") -> str:
     run.guidance.append({"text": text, "read": False, "planned": False, "by": by})
     engine._new_guidance(run)
     engine.store.event(run, "note_left", step=at, stop=stop, line=int(changed[0]) if changed else 0, by=by)
-    was = run.status, run.reason, run.hold_reason
+    was = run.status, run.reason, run.hold_reason, run.reason_code
     if going and stop or rewrite:  # note.md, "A note cut short can leave the run stopped"
         then = "Leave it again before you retry, or the build goes on with the old hidden tests." if rewrite else "A retry starts the step again."
-        run.status, run.reason, run.hold_reason = "parked", f"{before}The note at {at} was cut short. {then}", LEAD_HOLD if by == LEAD else HOLD
+        run.status, run.reason, run.hold_reason, run.reason_code = "parked", f"{before}The note at {at} was cut short. {then}", LEAD_HOLD if by == LEAD else HOLD, ON_HOLD
     engine.save(run)
     engine._note(run, "answers.md", _worded(run.guidance[-1:], "A person's note:", f"A note of the Lead. {WEIGHED}"))  # note.md, "A note cut short can leave the run stopped"
     if plan:
         (engine.store.files(run) / "tasks.md").write_text(plan, encoding="utf-8")
-    run.status, run.reason, run.hold_reason = was
+    run.status, run.reason, run.hold_reason, run.reason_code = was
     if moves:
         try:
             engine._send_back(run, "", hidden.STEP, stopped=True, go=False)

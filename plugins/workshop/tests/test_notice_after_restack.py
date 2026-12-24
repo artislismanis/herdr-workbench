@@ -49,7 +49,7 @@ class BackFromARestack(keeping.Case):
 
         self.tools.tips, self.tools.ancestor, self.tools.conflict = {"workshop/de-0": "new"}, False, True
         run = self.engine.advance(self.engine.restack(run))
-        self.engine._park(run, "The conflict needs a look.")
+        self.engine._park(run, "The conflict needs a look.", "conflict")
         self.engine.save(run)
         age(self.engine, "parked", 3600)
         self.assertEqual(look(self.engine).count("The conflict needs a look."), 1)

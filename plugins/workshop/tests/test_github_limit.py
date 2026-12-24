@@ -336,7 +336,7 @@ class CiAnswer(test_engine_keeping.FixingCi):
 
         def hand_pass(run):
             run.phase = "pushed"
-            self.engine._park(run, "Stop.")
+            self.engine._park(run, "Stop.", "broken")
             with mock.patch.object(self.engine, "advance", side_effect=lambda run: run):
                 return self.engine.accept(run)
 
@@ -372,7 +372,7 @@ class CiAnswer(test_engine_keeping.FixingCi):
             return self.engine.store.load("r", run.key)
 
         ways = {
-            "park": lambda run: (self.engine._park(run, "Stop."), run)[1],
+            "park": lambda run: (self.engine._park(run, "Stop.", "broken"), run)[1],
             "note back to build": note_back,
             "note ends the work": note_end,
             "send back": lambda run: self.engine._send_back(run, "", "fix-ci", stopped=True, go=False),
@@ -505,7 +505,7 @@ class CiCommand(FakeGitHub, test_engine_keeping.FixingCi):
 
     def test_a_stop_keeps_the_command_and_your_answer_runs_it_once(self):
         run = self.owed()
-        self.engine._park(run, "Stop.")
+        self.engine._park(run, "Stop.", "broken")
         self.engine.save(run)
         run = self.engine.store.load("r", run.key)
         self.assertEqual((run.status, run.ci_owed, run.github_until, run.held), ("parked", True, 0.0, ""))
@@ -516,7 +516,7 @@ class CiCommand(FakeGitHub, test_engine_keeping.FixingCi):
 
     def test_a_retry_runs_the_command_once_too(self):
         run = self.owed()
-        self.engine._park(run, "Stop.")
+        self.engine._park(run, "Stop.", "broken")
         run = self.engine.advance(self.engine.retry(run))
         self.assertEqual((run.status, run.ci_owed, self.tools.ci_started), ("running", False, [("make ci", "their-branch")]), run.reason)
 

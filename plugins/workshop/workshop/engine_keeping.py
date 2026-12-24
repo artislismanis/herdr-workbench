@@ -30,7 +30,7 @@ class Keeping:
         below = self.store.load(run.repo, run.below)
         if below.landed in ("closed", "dropped"):
             if run.status != "parked":
-                self._park(run, f"The PR for {run.below} below it is {below.landed}, so this branch has nothing to sit on. Drop it, or move it onto the base by hand.")
+                self._park(run, f"The PR for {run.below} below it is {below.landed}, so this branch has nothing to sit on. Drop it, or move it onto the base by hand.", "changed")
                 self.save(run)
             return run
         merged = bool(below.merged_by)
@@ -66,7 +66,7 @@ class Keeping:
                     self.store.event(run, "check_failed", reason=str(found))
                     self._notify(run, "needs you", str(found))
             elif run.status != "parked":  # told once, not at each tick
-                self._park(run, str(found))
+                self._park(run, str(found), found.reason_code)
                 self.save(run)
             return run
         except STOPS as failed:
@@ -111,7 +111,7 @@ class Keeping:
             self._let_go(review, keep=False)
             if step and review.phase == "prompted" and self._kept_edits(review, step):
                 review.phase = ""
-                self._park(review, f"{step['id']} is read-only but changed files.")
+                self._park(review, f"{step['id']} is read-only but changed files.", "rule")
                 self.save(review)
                 continue
             self._end_wait(review)
@@ -147,7 +147,7 @@ class Keeping:
     def _resolve(self, run: Run, onto: str, moved: tuple[str, str, str, bool]) -> None:
         """A fresh agent resolves the conflict, as a step slotted in before whatever's next."""
         if sum(s["id"] == "restack" for s in run.pipeline["steps"]) >= RESTACKS:
-            self._park(run, f"Moving onto {onto} hit a conflict again. Run git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head} in {run.worktree}.")
+            self._park(run, f"Moving onto {onto} hit a conflict again. Run git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head} in {run.worktree}.", "conflict")
             self.save(run)
             return
         (self.store.files(run) / "onto.md").write_text(f"git fetch --no-tags origin {shlex.quote(tracking_refspec(onto))} && git rebase --onto {shlex.quote(tracking_ref(onto))} {run.below_head}\n", encoding="utf-8")
@@ -170,7 +170,7 @@ class Keeping:
             return Path(held.worktree), held.branch
         path, branch = self.tools.pr_worktree(Path(run.repo_path), run.pr.rsplit("/", 1)[-1], run.base)
         if path.resolve() == Path(run.repo_path).resolve():
-            raise Park(f"{branch} is checked out in {run.repo_path}. Switch that checkout to another branch, then try again.")
+            raise Park(f"{branch} is checked out in {run.repo_path}. Switch that checkout to another branch, then try again.", "changed")
         return path, branch
 
     def _sharing(self, run: Run) -> Run | None:
@@ -192,10 +192,10 @@ class Keeping:
         named = f" in {', '.join(files)}" if files else ""
         if run.below or any(r.below for r in self.store.all() if r.repo == run.repo and r.pr == run.pr):
             if self.clock() > deadline:
-                raise Park(f"A conflict needs your call: the PR still clashes with {run.base}, the branch below it{named}, and restack hasn't moved it.")
+                raise Park(f"A conflict needs your call: the PR still clashes with {run.base}, the branch below it{named}, and restack hasn't moved it.", "conflict")
             return True
         if run.clashes >= RESTACKS:
-            raise Park(f"A conflict needs your call: the PR clashes with {run.base} again{named}, after {run.clashes} fixes.")
+            raise Park(f"A conflict needs your call: the PR clashes with {run.base} again{named}, after {run.clashes} fixes.", "conflict")
         self._add_clash_fix(run, work, tip, files)
         return True
 
@@ -254,12 +254,12 @@ class Keeping:
             return
         if run.phase == "":
             if self.tools.merging(work):  # committing now would stage the conflict markers
-                raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.")
+                raise Park(f"A merge is still in progress in {work}, so nothing was committed or pushed. Finish it or run git merge --abort there, then retry.", "conflict")
             if run.base_tip and not self.tools.contains(work, run.base_tip):  # said FIXED or passed by hand, the PR would still conflict
                 again = ", or drop this run and run workshop fix-conflict again" if run.resolving else ""
-                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge {shlex.quote(tracking_ref(run.base))} in {work} and commit it, then retry{again}.")
+                raise Park(f"origin/{run.base} isn't merged into this branch, so nothing was committed or pushed. Run git merge {shlex.quote(tracking_ref(run.base))} in {work} and commit it, then retry{again}.", "conflict")
             if run.clash_head and not self.tools.contains(work, run.clash_head):
-                raise Park(f"A conflict needs your call: the fix rewrote the history of {run.branch}, so nothing was pushed. Check the branch still has all its work. Then run git merge -s ours {run.clash_head} in {work} and retry.")
+                raise Park(f"A conflict needs your call: the fix rewrote the history of {run.branch}, so nothing was pushed. Check the branch still has all its work. Then run git merge -s ours {run.clash_head} in {work} and retry.", "conflict")
             what, message = ("conflict", f"Resolve conflicts on {run.key.removeprefix('conflict-')}") if run.base_tip else ("CI", f"Fix CI on {run.key.removeprefix('ci-')}")
             self._commit(run, work, message)
             unpushed = self.tools.unpushed(work, run.branch)
@@ -268,7 +268,7 @@ class Keeping:
             alone = shown and run.resolving and "fix" in self.acts and not self._stacked(run)
             if config or shown and not alone:  # a draft too, as a fix has no handover to carry it
                 why = f"changes check config: {', '.join(config)}" if config else "is ready, and the PR is open to your team"
-                self._wait(run, f"The {what} fix {why}. Check it, then push it or say what to change.")
+                self._wait(run, f"The {what} fix {why}. Check it, then push it or say what to change.", "gate")
                 try:
                     self.tools.open_review(run.pane, work, f"origin/{run.branch}", True)
                 except STOPS as failed:  # the diff is in the workspace either way
@@ -289,7 +289,7 @@ class Keeping:
         self._note_checks(run, checks)
         if head != (ours := self.tools.head(work)):
             if not self._workshops_update(run, head, lambda sha: sha == ours):
-                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.")
+                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.", "changed")
             self._move_to(run, work, head)
             return
         deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
@@ -319,7 +319,7 @@ class Keeping:
         # A CI fix has checks to wait for. A conflict's may be in a repo with none.
         if state == "none" and (run.resolving or not run.fixing) and self.clock() - run.started_at > CI_NONE:
             if partly:
-                raise Park("No checks ran on the PR, and qa ran only the tests that cover the change. Start CI, or take `touched` out of the repo's commands and start again.")
+                raise Park("No checks ran on the PR, and qa ran only the tests that cover the change. Start CI, or take `touched` out of the repo's commands and start again.", "failed")
             self._fixed(run, head)  # first, so a failed read of GitHub leaves the step to run again
             self._keep_earlier(self._report(run, step))
             self._report(run, step).write_text(f"No checks ran on the {'push' if run.resolving else 'draft'}. Either this repo has no CI, or its CI skips drafts and needs a ci command to start it.\n\nVERDICT: PASS\n", encoding="utf-8")
@@ -329,7 +329,7 @@ class Keeping:
             return
         if state in ("pending", "none"):
             if self.clock() > deadline:
-                raise Park(f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes" + (f": {', '.join(unlisted)}, which {run.base} requires, never started." if unlisted else ".") if state == "pending" else "No checks ran on the fix.")
+                raise Park(f"CI hasn't finished after {int(deadline - run.started_at) // 60} minutes" + (f": {', '.join(unlisted)}, which {run.base} requires, never started." if unlisted else ".") if state == "pending" else "No checks ran on the fix.", "broken" if state == "pending" else "failed")
             return
         verdict = "PASS" if state == "passed" else "FAILED"
         left = []
@@ -350,11 +350,11 @@ class Keeping:
             self._check_passed(run, step["id"])
             run.step, run.phase = run.step + 1, ""
         elif run.fixing and (spent := self._still_red(run, head, checks)):  # before the round limit, whose stop wouldn't say what each try did
-            raise Park(spent)
+            raise Park(spent, "rounds")
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
-            raise Park(f"CI still fails. See {report}.")
+            raise Park(f"CI still fails. See {report}.", "failed")
 
     def _unlisted(self, run: Run, checks: list[dict[str, str]]) -> list[str]:
         """The checks the base requires that GitHub doesn't list yet. It adds a job that needs others only once they end, so the rest can all have passed before it."""
@@ -423,12 +423,12 @@ class Keeping:
         if not (theirs or self._workshops_update(run, tip, partial(self.tools.contains, work))):
             if tip == run.pushed or self.tools.made_here(work, tip):
                 return  # the fix rewrote its own history, which _push settles
-            raise Park(f"The PR's head is {tip[:7]}, which workshop didn't put there, so {MOVED}. Nothing was pushed. Look before going on.")
+            raise Park(f"The PR's head is {tip[:7]}, which workshop didn't put there, so {MOVED}. Nothing was pushed. Look before going on.", "changed")
         try:
             self.tools.merge_in(work, tip)
         except Conflict as failed:
             said = " ".join(str(failed).split())[:300]
-            raise Park(f"Merging the PR's head, {tip[:7]}, {UNMERGED}, so nothing was pushed. Run git merge {shlex.quote(tracking_ref(run.branch))} in {work}, commit it, then retry. Git said: {said}") from failed
+            raise Park(f"Merging the PR's head, {tip[:7]}, {UNMERGED}, so nothing was pushed. Run git merge {shlex.quote(tracking_ref(run.branch))} in {work}, commit it, then retry. Git said: {said}", "conflict") from failed
 
     def _move_to(self, run: Run, work: Path, head: str) -> None:
         """Brings the checkout to the PR's new head, so a later fix pushes on top of it, and waits for that commit's checks as after a push."""
@@ -437,7 +437,7 @@ class Keeping:
         except Offline:
             raise
         except ToolError as failed:
-            raise Park(f"Couldn't move {work} to the PR's head, {head[:7]}: {failed}") from failed
+            raise Park(f"Couldn't move {work} to the PR's head, {head[:7]}: {failed}", "broken") from failed
         self._start_draft_ci(run, work)
         run.started_at, run.watch_until = self.clock(), 0.0
 
@@ -513,7 +513,7 @@ class Keeping:
         try:
             self.tools.rerun_checks(Path(run.worktree), links)
         except STOPS as failed:
-            raise Park(f"The failed checks couldn't be rerun: {failed}") from failed
+            raise Park(f"The failed checks couldn't be rerun: {failed}", "broken") from failed
         run.rerun_red = ""  # only once it's done, so a retry reruns them
         run.started_at = self.clock()  # so the old result doesn't count while the rerun registers
         return True
@@ -537,14 +537,14 @@ class Keeping:
             return
         if run.phase == "":
             if not self.tools.ask_copilot(work, run.pr):
-                raise Park("GitHub didn't request a Copilot review, so Copilot isn't on for this repo. Set copilot = false under this repo's [review] table.")
+                raise Park("GitHub didn't request a Copilot review, so Copilot isn't on for this repo. Set copilot = false under this repo's [review] table.", "broken")
             run.phase, run.started_at = "asked", self.clock()
             self.store.event(run, "step", step=step["id"], state="running")
             return
         reviewed, threads = self.tools.copilot(work, run.pr, run.started_at - 60)  # GitHub's clock and this one differ a little
         if not reviewed:
             if self.clock() - run.started_at > step.get("minutes", COPILOT_MINUTES) * 60:
-                raise Park(f"Copilot hasn't reviewed the draft after {step.get('minutes', COPILOT_MINUTES)} minutes. Retry asks it again.")
+                raise Park(f"Copilot hasn't reviewed the draft after {step.get('minutes', COPILOT_MINUTES)} minutes. Retry asks it again.", "broken")
             return
         self._keep_earlier(report)
         if not threads:
@@ -558,7 +558,7 @@ class Keeping:
         if rule := step.get("then", {}).get("COMMENTS"):
             self._follow(run, step, rule, "COMMENTS", f"See {report}.")
         else:
-            raise Park(f"Copilot left {len(threads)} threads. See {report}.")
+            raise Park(f"Copilot left {len(threads)} threads. See {report}.", "failed")
 
     def _answer_copilot(self, run: Run, step: dict[str, Any], replies: Path) -> None:
         """The fixes are pushed by now, so each reply can say what changed."""
@@ -582,7 +582,7 @@ class Keeping:
             else:
                 left.append(f"`{thread['path']}:{thread['line']}`")
         if left:
-            raise Park(f"Copilot threads still open with no reply: {', '.join(left)}.")
+            raise Park(f"Copilot threads still open with no reply: {', '.join(left)}.", "failed")
         self.store.event(run, "step", step=step["id"], state="done", verdict="ANSWERED")
         run.step, run.phase = run.step + 1, ""
 
@@ -641,7 +641,7 @@ class Keeping:
         pushed = bool(self.tools.unpushed(work, run.branch))
         if pushed:
             if (state := self.tools.pr_state(run.pr)["state"]) != "OPEN":
-                raise Park(f"The PR is {state.lower()}, so workshop won't push to it.")
+                raise Park(f"The PR is {state.lower()}, so workshop won't push to it.", "changed")
             if not run.fixing:
                 self._push(run, work)
                 self.store.event(run, "pushed")
@@ -673,7 +673,7 @@ class Keeping:
         """A fix's push counts against its issue on a watched PR, however the fix was started, and says how to undo it."""
         entry, issue = self.watched(run.pr), self._issue(run)
         if entry and len(tries := entry["pushes"].get(issue, [])) >= PUSHES:
-            raise Park(self._three_pushes(run, tries, ", so workshop won't push a fourth"))
+            raise Park(self._three_pushes(run, tries, ", so workshop won't push a fourth"), "rounds")
         self._take_in(run, work, theirs)
         old = self.tools.remote_tip(work, run.branch)
         if entry:

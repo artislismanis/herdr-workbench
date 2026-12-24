@@ -92,7 +92,7 @@ def whole(value: Any, least: int) -> bool:
 
 
 class PipelineError(ValueError):
-    pass
+    reason_code = "broken"  # of a run it stops: reason_codes.py
 
 
 def config_path() -> Path:

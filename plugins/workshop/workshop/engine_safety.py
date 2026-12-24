@@ -41,7 +41,7 @@ class Safety:
         stops = self.budget_stops(run)
         if share >= 1 and stoppable and stops:
             run.phase, run.over_budget = "finished", True
-            self._wait(run, f"It has spent ${spent:.2f} of its ${run.budget_from + limit:.2f} budget: {breakdown(events)}.")
+            self._wait(run, f"It has spent ${spent:.2f} of its ${run.budget_from + limit:.2f} budget: {breakdown(events)}.", "budget")
             self._block(run)
             return True
         if share >= 1 and not stops and not run.budget_spent_told:
@@ -101,7 +101,7 @@ class Safety:
         try:
             self._look_alikes(run)
         except Shadowed as found:
-            raise Park(str(found)) from found  # the bare reason, which the lead and learn read from its start
+            raise Park(str(found), found.reason_code) from found  # the bare reason, which the lead and learn read from its start
 
     def _check_secrets(self, run: Run, step: dict[str, Any], told: str = "") -> None:
         """An agent's own commits get past what workshop leaves out of its own, so they're looked at as the step ends. A look that fails raises, unless you were `told` of that failure and passed the step again."""
@@ -119,7 +119,7 @@ class Safety:
             raise Park(
                 f"{step['id']} {COMMITTED_SECRET}: {', '.join(found)}. To take it out, rewrite the commits in {run.worktree}, "
                 f"such as with git reset --soft {since}, then commit again without the secret. Then retry. A retry or pass without that keeps it. "
-                "If the agent already pushed it, workshop can only report it: rewriting here doesn't take it back, so change the secret."
+                "If the agent already pushed it, workshop can only report it: rewriting here doesn't take it back, so change the secret.", "rule"
             )
 
     def _check_rules(self, run: Run, step: dict[str, Any], passing: bool = False) -> bool:
@@ -133,7 +133,7 @@ class Safety:
                 run.unvetted = ""
             return False
         if passing or diff_rules.outcome(hit.rule for hit in hits) == "refuse":
-            raise Park(f"{step['id']} went against {RULED}:\n{diff_rules.told(hits)}\nUndo it in {run.worktree} or say so in a retry. A pass takes it as it is.")
+            raise Park(f"{step['id']} went against {RULED}:\n{diff_rules.told(hits)}\nUndo it in {run.worktree} or say so in a retry. A pass takes it as it is.", "rule")
         diff_rules.hold(self, run, step, hits)
         return True
 
@@ -161,7 +161,7 @@ class Safety:
         try:
             untrusted = self._untrusted_hooks(run)
         except STOPS as failed:
-            raise Park(f"The hooks in {run.worktree} couldn't be checked: {failed}") from failed
+            raise Park(f"The hooks in {run.worktree} couldn't be checked: {failed}", "rule") from failed
         unseen = run.hooks_pending and set(untrusted) - set(run.hooks_pending)
         run.hooks_changed = bool(untrusted) and bool(run.hooks_changed or unseen)
         run.hooks_pending = list(untrusted)
@@ -171,7 +171,7 @@ class Safety:
             where = ", ".join(sorted({place for places in untrusted.values() for place in places}))
             raise Park(
                 f"{where} adds or changes hooks, which run outside the deny list. {since}Short hash: {marks}. Restore the file in {run.worktree} and retry, "
-                "or retry as it is to accept these hooks. Only the person's own retry accepts them, on the board or in their own terminal. The Lead must ask them to retry."
+                "or retry as it is to accept these hooks. Only the person's own retry accepts them, on the board or in their own terminal. The Lead must ask them to retry.", "rule"
             )
 
     def _accept_hooks(self, run: Run) -> None:

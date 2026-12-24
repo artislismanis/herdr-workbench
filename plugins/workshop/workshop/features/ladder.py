@@ -72,7 +72,7 @@ def stops(engine: Any, run: Run, step: dict[str, Any]) -> bool:
                 if engine.budget_stops(run):
                     entry["bought"] = run.over_budget = True
                     more = f", about ${cost:.2f} more," if cost else ""
-                    engine._wait(run, f"It has spent ${spent:.2f} of its ${cap:.2f} budget, and {step['id']} on rung {number}, {onto['model']} at {onto['effort']}{more} does not fit: {breakdown(events)}.")
+                    engine._wait(run, f"It has spent ${spent:.2f} of its ${cap:.2f} budget, and {step['id']} on rung {number}, {onto['model']} at {onto['effort']}{more} does not fit: {breakdown(events)}.", "budget")
                     engine._block(run)
                     return True
                 rung = None

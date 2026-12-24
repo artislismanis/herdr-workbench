@@ -338,6 +338,8 @@ def fix_reason(fix: dict[str, Any]) -> str:
 class CommitRefused(ToolError):
     """The repo's own commit checks said no. Their output says why."""
 
+    reason_code = "failed"
+
 
 class HeadMoved(ToolError):
     """The PR has commits you weren't shown when you approved its merge."""
@@ -360,6 +362,8 @@ class MergeConflict(ToolError):
 class Shadowed(ToolError):
     """The clone has a tag or a local branch that git reads in place of a branch on origin."""
 
+    reason_code = "changed"
+
 
 class UsageLimit(ToolError):
     """`claude -p` was refused by the 5h or weekly limit. It gives up until `resets`."""
@@ -371,6 +375,8 @@ class UsageLimit(ToolError):
 
 class Conflict(ToolError):
     """A branch couldn't move onto the one below it without a person's or an agent's call."""
+
+    reason_code = "conflict"
 
 
 def slug(key: str) -> str:

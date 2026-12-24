@@ -20,7 +20,7 @@ class StaleStallMark(Case):
             self.now += seconds
             run = self.engine.advance(run)
         self.assertTrue(run.stalled)
-        self.engine._park(run, "stopped")
+        self.engine._park(run, "stopped", "broken")
         self.engine.save(run)
         run = self.engine.retry(run, "again")
         self.now += 1

@@ -14,7 +14,7 @@ from workshop.features import note, plan_clash  # noqa: E402
 class RetrySay(Clashes):
     def test_what_the_person_said_on_a_retry_gives_them_the_clash(self):
         first = self.ends(self.begin("DE-1"), plan())
-        self.engine._park(first, "It broke.")
+        self.engine._park(first, "It broke.", "broken")
         self.engine.save(first)
         self.engine.retry(self.load("DE-1"), "The lead starts agents. I decided that.")
         self.ends(self.begin("DE-2"), plan(block()))

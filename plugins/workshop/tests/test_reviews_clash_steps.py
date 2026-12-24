@@ -51,7 +51,7 @@ class StepsOfTheRepoAfterAClashFix(Case):
 
     def sent_back_from_the_fix(self, step):
         run = self.clash_fixed(step)
-        self.engine._park(run, "qa ran past its time limit.")
+        self.engine._park(run, "qa ran past its time limit.", "broken")
         return self.reworked(self.engine.retry(run, to="implement"))
 
     def reaches_ci(self, run):

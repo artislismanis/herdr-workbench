@@ -90,7 +90,7 @@ class Steps:
                 wait = next(waits, None) if re.search(r"\bagent_pane_busy\b", str(refused)) else None
                 if wait is None:
                     if re.search(r"\bagent_not_ready\b", str(refused)) and on_screen(self.tools.screen(pane)) == TRUST:
-                        raise Park(f"{step['id']} {BLOCKED_AT_TRUST} Run `claude` in {run.repo_path}, accept, then /exit, and retry.") from refused
+                        raise Park(f"{step['id']} {BLOCKED_AT_TRUST} Run `claude` in {run.repo_path}, accept, then /exit, and retry.", "question") from refused
                     raise
                 self.store.event(run, "rule_retried", step=step["id"], rule=rules.BUSY, reason=str(refused), until=self.clock() + wait)
                 self.wait(wait)
@@ -405,7 +405,7 @@ class Steps:
         limit = step.get("minutes", STEP_TIMEOUT / 60) * 60
         # Outside the agent's own time limit, which a status other than working never reaches. A usage limit's wait doesn't count.
         if said in ("working", "blocked", "unknown") and run.deadline_from and not run.resumes_at and self.clock() - run.deadline_from > 2 * limit:
-            raise Park(f"{step['id']} passed its deadline of {int(2 * limit // 60)} minutes, twice its time limit. It had said {said} for {int((self.clock() - run.seen_since) // 60)} minutes. Look in its pane for where it stopped.")
+            raise Park(f"{step['id']} passed its deadline of {int(2 * limit // 60)} minutes, twice its time limit. It had said {said} for {int((self.clock() - run.seen_since) // 60)} minutes. Look in its pane for where it stopped.", "broken")
         # The report, or a diagnostic's premise.md, ends the round, even with a background task the transcript never closed, such as one it killed.
         if self._in_background(run, step, status):
             status = "working"
@@ -414,7 +414,7 @@ class Steps:
                 self._end_wait(run)
                 run.started_at = self.clock()
             if now - run.started_at - self.tools.in_line(work, run.started_at, now) > limit:
-                raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.")
+                raise Park(f"{step['id']} ran past its time limit. Look at agent {agent}.", "broken")
             if said == "working":  # one waiting on its own background work holds still by design
                 guidance.deliver(self, run, step)
                 self._quiet(run, agent)
@@ -430,11 +430,11 @@ class Steps:
             if waited <= self.prompt_minutes * 60:
                 return
             # Usually a permission prompt, such as one a repo's hook asks for: say what it asks, so you know without opening the pane.
-            raise Park(f"Agent {agent} {WAITING}. It had said blocked for {int(waited // 60)} minutes. Look in its pane for what it asks.")
+            raise Park(f"Agent {agent} {WAITING}. It had said blocked for {int(waited // 60)} minutes. Look in its pane for what it asks.", "question")
         if status == "unknown" and not self._reported(run, step) and not self._asks(run) and not self._diagnosed(run, step):
             return  # only the report, or a question, proves a turn ended
         if status == "gone":
-            raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
+            raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.", "broken")
         if not self._waits_for_limit(run, step, agent):
             self._agent_finished(run, step)
 
@@ -482,7 +482,7 @@ class Steps:
             return
         still = self.clock() - max(run.moved_at, run.started_at)
         if still > self.quiet_minutes * 60:
-            raise Park(f"Agent {agent} showed nothing new for {int(still // 60)} minutes, with no new commit, while herdr said it was working. Look in its pane for where it stopped.")
+            raise Park(f"Agent {agent} showed nothing new for {int(still // 60)} minutes, with no new commit, while herdr said it was working. Look in its pane for where it stopped.", "broken")
 
     def _moved(self, run: Run) -> bool | None:
         """Whether the agent's pane or branch head changed since the last look, or None if the pane can't be read."""
@@ -531,7 +531,7 @@ class Steps:
             if self.clock() < run.resumes_at:
                 return True
             if held := self.throttle.hold_steps():
-                run.held = held
+                run.hold_back(held, "usage")
                 return True
             self._end_wait(run)
             self._new_turn(run, agent, CUT_OFF)
@@ -546,16 +546,17 @@ class Steps:
         run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again
         resumes = datetime.fromtimestamp(run.resumes_at)
         day = "" if resumes.date() == datetime.fromtimestamp(self.clock()).date() else "%a "  # a weekly reset can be days off
-        run.held = f"The usage limit cut {step['id']} off, so it goes on after the reset, from {resumes.strftime(day + '%H:%M')}."
-        self.store.event(run, "held", reason=run.held)
+        run.hold_back(f"The usage limit cut {step['id']} off, so it goes on after the reset, from {resumes.strftime(day + '%H:%M')}.", "usage")
+        self.store.event(run, "held", reason=run.held, reason_code=run.reason_code)
         return True
 
     def _end_wait(self, run: Run) -> None:
         """Only a step about to start looks at the throttle's hold again, so a wait clears its own."""
         if not run.resumes_at:
             return
-        run.resumes_at, run.held = 0.0, ""
-        self.store.event(run, "held", reason="")
+        run.resumes_at = 0.0
+        run.hold_back("")
+        self.store.event(run, "held", reason="", reason_code="")
 
     def _talk(self, run: Run, step: dict[str, Any], agent: str, status: str) -> None:
         """A conversation has no time limit, and an agent going quiet just means it's your turn. Only a report with its verdict ends it."""
@@ -566,7 +567,7 @@ class Steps:
             run.step, run.phase = run.step + 1, ""
             return
         if status == "gone" and not self._agreed(run, step):
-            raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.")
+            raise Park(f"Agent {agent} has gone, so {step['id']} didn't finish.", "broken")
         if status == "working":
             self._quiet(run, agent)
             return
@@ -592,8 +593,8 @@ class Steps:
     def _held(self, run: Run) -> bool:
         held = self.throttle.hold_steps()
         if bool(held) != bool(run.held):
-            self.store.event(run, "held", reason=held)
-        run.held = held
+            self.store.event(run, "held", reason=held, reason_code="usage" if held else "")
+        run.hold_back(held, "usage")
         return bool(held)
 
     def _keep_earlier(self, report: Path) -> Path | None:
@@ -645,7 +646,7 @@ class Steps:
             # A review has its own check, and nothing in its checkout lands in the PR.
             run.qa_tree = self.tools.snapshot(Path(run.worktree)) if qa and not run.reviewing else ""
             if run.qa_tree and run.qa_tree == run.qa_failed_tree:
-                raise Park(f"The fix after qa failed changed no files, so qa would fail the same way. See {report}.")
+                raise Park(f"The fix after qa failed changed no files, so qa would fail the same way. See {report}.", "failed")
             self._keep_earlier(report)
             run.preflighting = False
             if qa and (preflight := run.commands.get("preflight")):
@@ -672,13 +673,13 @@ class Steps:
                 if qa:
                     self._log_qa_tests(run, since, finished)
                 what = "process died without an exit code" if gone and not hung else "ran past its time limit"
-                raise Park(f"{step['id']} {what}{self._also_changed(run, step, report)}. See {report}.")
+                raise Park(f"{step['id']} {what}{self._also_changed(run, step, report)}. See {report}.", "broken")
             return
         run.phase, run.command_pid = "", 0
         if qa:
             self._log_qa_tests(run, self._line_taken(run, report), finished)
         if run.reviewing and self.tools.tracked_changes(Path(run.worktree)):
-            raise Park(f"{step['id']} changed tracked files, and a review only posts from a clean checkout. Restore them in {run.worktree}, then pass or retry.")
+            raise Park(f"{step['id']} changed tracked files, and a review only posts from a clean checkout. Restore them in {run.worktree}, then pass or retry.", "rule")
         verdict = "PASS" if finished.read_text(encoding="utf-8").strip() == "0" else "FAILED"
         where = f"See {report}."
         if self._changed_by_qa(run, step, report):
@@ -695,7 +696,7 @@ class Steps:
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, where)
         else:
-            raise Park(f"{step['id']} failed. {where}")
+            raise Park(f"{step['id']} failed. {where}", "failed")
 
     def _gone(self, run: Run) -> bool:
         """A pid of 0 reads as alive to `running`, so it never counts as gone."""
@@ -793,9 +794,9 @@ class Steps:
             return
         # The report is named, never quoted: the reason goes on the ticket, and a login's output can hold a code or an account.
         if not done and gone:
-            raise Park(f"preflight process died without an exit code, so {step['id']} never ran. See {report}.")
+            raise Park(f"preflight process died without an exit code, so {step['id']} never ran. See {report}.", "broken")
         what = "failed" if done else f"didn't finish in {PREFLIGHT_SECONDS // 60} minutes"
-        raise Park(f"login: preflight {what}, so {step['id']} didn't run. See {report}.")
+        raise Park(f"login: preflight {what}, so {step['id']} didn't run. See {report}.", "failed")
 
     def _root_base(self, run: Run) -> str:
         """The base branch at the bottom of the run's stack, as a PR below could relax the rules. `HEAD`, the default branch, where a run below is gone."""
@@ -876,7 +877,7 @@ class Steps:
         wanted = self._criteria(run) if step["id"] == app_evidence.STEP else []
         if step["id"] == app_evidence.STEP:
             if not wanted:  # before an agent is paid for, as nothing checked mustn't pass
-                raise Park(f"{step['id']} has nothing to check: the plan has no done lines, and the builder's report has no acceptance criteria.")
+                raise Park(f"{step['id']} has nothing to check: the plan has no done lines, and the builder's report has no acceptance criteria.", "report")
             captures = self.store.files(run) / app_evidence.CAPTURES
             if captures.exists():
                 shutil.rmtree(captures)  # so the handover only lists this round's
@@ -945,7 +946,7 @@ class Steps:
         try:
             method = prompt_text(asks, Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get("own")), parts=step.get("parts"))
         except PipelineError as missing:
-            raise Park(str(missing)) from missing
+            raise Park(str(missing), missing.reason_code) from missing
         if prompt == RETHINK:  # on top of the step's own method, which still says what to build and report
             method = f"{prompt_text(self._trial_prompt(run, step, step['prompt']), Path(run.repo_path) if run.repo_path else None, run.repo, own=bool(step.get('own')))}\n\n{method}"
         if not shipped(asks) or step.get("own"):  # a step of your own: its rules come from its settings
@@ -1086,9 +1087,9 @@ class Steps:
         report = self._report(run, step)
         wrong, _, why = self._left_problems(run, step)
         if wrong:  # after it was told once
-            raise Park(why)
+            raise Park(why, "report")
         if step.get("read_only") and self._kept_edits(run, step):
-            raise Park(f"{step['id']} is read-only but changed files.")
+            raise Park(f"{step['id']} is read-only but changed files.", "rule")
         if not step.get("read_only") or run.unvetted == step["id"]:
             self._check_secrets(run, step)
         if self._check_rules(run, step):
@@ -1096,19 +1097,19 @@ class Steps:
         if not report.exists():
             said, passing = self.tools.api_error(Path(run.worktree), run.started_at)
             why = f", as its last turn ended on {'a passing' if passing else 'an'} API error: {said}" if said else "."
-            raise Park(f"{step['id']} finished without writing {report.name}{why}")
+            raise Park(f"{step['id']} finished without writing {report.name}{why}", "report")
         verdict = ""
         if allowed := step.get("verdict"):
             found = verdicts(report.read_text(encoding="utf-8"))
             verdict = found[-1] if found else ""
             if verdict not in allowed:
-                raise Park(f"{step['id']} gave no valid verdict.")
+                raise Park(f"{step['id']} gave no valid verdict.", "report")
         if step["id"] == app_evidence.STEP:  # the rows decide, whatever the last line says
             said = report.read_text(encoding="utf-8", errors="replace")
             verdict = app_evidence.route(said)
             if app_evidence.nothing_shown(said) and not run.no_visible_part:
                 listed = "; ".join(f"{number}. {line}" for number, line in enumerate(self._criteria(run), 1))
-                raise Park(f"{step['id']} showed nothing: every criterion is listed as not visible in the app, and the plan doesn't say the change has no visible part. {listed} See {report}. Pass it if that's right, or retry saying what to look at.")
+                raise Park(f"{step['id']} showed nothing: every criterion is listed as not visible in the app, and the plan doesn't say the change has no visible part. {listed} See {report}. Pass it if that's right, or retry saying what to look at.", "report")
         if _is_security(step) and run.scanned:  # whatever the agent made of them
             said, block = report.read_text(encoding="utf-8", errors="replace"), f"## Scanners\n\n{run.scanned}\n"
             if block not in said:
@@ -1162,7 +1163,7 @@ class Steps:
             said.append(f"{step['id']} is read-only but changed files. Look in {run.worktree}.")
         if running:
             said.append(f"{step['id']} left processes running. Stop them, then retry: {'; '.join(running)}")
-        raise Park(" ".join(said))
+        raise Park(" ".join(said), "rule")
 
     def _kept_edits(self, run: Run, step: dict[str, Any]) -> bool:
         """Whether a read-only step left changes behind. Files it changed that were clean before it go back as HEAD has them, so its report still counts."""
@@ -1203,7 +1204,7 @@ class Steps:
             self._record_heads(run)
             denied = run.denied_step.get(step["id"], [])
             run.started_at = self.clock()  # the cost so far is logged, so it isn't counted again after the answer
-            self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}" + (refused_note(denied, run.worktree) if denied else ""))
+            self._wait(run, f"{step['id']} asks: {ask.read_text(encoding='utf-8').strip()}" + (refused_note(denied, run.worktree) if denied else ""), "denied" if denied else "question")
             if denied:
                 self.store.event(run, "refused", step=step["id"], commands=[spoken(label) for label in denied])
             self._block(run)
@@ -1405,8 +1406,8 @@ class Steps:
             run.end_hold()
             return False
         if reason != run.reason:
-            self.store.event(run, "files_held", reason=reason)
-        run.waits_on, run.reason, run.wake_at = holder, reason, self.clock() + HELD_CHECK
+            self.store.event(run, "files_held", reason=reason, reason_code="files")
+        run.waits_on, run.reason, run.reason_code, run.wake_at = holder, reason, "files", self.clock() + HELD_CHECK
         run.held_since = run.held_since or self.clock()
         return True
 

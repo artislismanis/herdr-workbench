@@ -66,7 +66,7 @@ class SoftLimit(Case):
 
     def test_a_retry_after_a_stop_can_say_it_again(self):
         run = self.after(self.begin(), 30)
-        self.engine._park(run, "stopped")
+        self.engine._park(run, "stopped", "broken")
         self.engine.save(run)
         self.now += 40 * 60
         run = self.after(self.engine.retry(run, "again"), 0)

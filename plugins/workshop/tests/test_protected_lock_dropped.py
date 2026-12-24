@@ -31,7 +31,7 @@ class Dropped(OnAPr):
         self.tools.pr = {"isDraft": True, "state": "OPEN"}
         run = self.engine.rework(run)
         self.assertEqual(run.status, "running")
-        self.engine._park(run, "The rework is stuck.")
+        self.engine._park(run, "The rework is stuck.", "broken")
         self.engine.save(run)
         return run
 

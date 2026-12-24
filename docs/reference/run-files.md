@@ -89,6 +89,40 @@ These have not ended, so the field is empty:
 
 Workshop fills an empty or missing `outcome` of an ended run from its older fields. It does so as it loads or saves the run.
 
+## The reason code of a stop
+
+`reason_code` in the file of a run says why the run is stopped or held. It is one word from this list, for code to read. The text for you is in `reason`, `held` or `hold_reason`.
+
+| `reason_code` | Meaning |
+|---|---|
+| `gate` | A planned step waits for your yes, or you said no at one |
+| `question` | An agent or workshop asks you something |
+| `rule` | A rule or guard on the diff, the files or the commands stopped it |
+| `denied` | An agent was refused a command, and asks |
+| `failed` | A test, a check or a command failed, or a step had nothing to deliver |
+| `rounds` | It was sent back as often as it may be |
+| `budget` | It has spent what it may |
+| `files` | Another run changes the same files |
+| `clash` | Its plan clashes with another plan |
+| `conflict` | Its branch clashes with the base, or with the PR below it |
+| `usage` | The Claude limit holds it |
+| `github` | The hourly limit of GitHub holds it |
+| `on-hold` | `workshop hold` or a note set it aside |
+| `broken` | A tool, an agent or the setup died, hung, ran out of time or can't start |
+| `changed` | The branch, the PR or the checkout isn't as workshop left it |
+| `report` | What an agent wrote is missing or can't be used |
+| `unknown` | Nothing gave a code |
+
+A stopped run always has a code. A run that goes on with no hold has none. The events `parked`, `waiting`, `held` and `files_held` hold the code of the stop or hold they log. The `held` event has an empty code once a limit lifts. `workshop hold` logs no event.
+
+A stop with the code `unknown` waits for you. [The lead agent](lead-agent.md) takes no look at it, and no retry rule clears it. An answer you give in the pane of its agent still sets it going. Workshop reads a stopped run as `unknown` where its file has no code from the list. A file saved by an older workshop is one such case.
+
+`workshop hold` gives a run the code `on-hold`. `code_before_hold` keeps the code of the stop, or of a newer stop during the hold. `workshop hold off` puts that code back. A run that a note stopped has no other code, so it stays `on-hold` until it goes on.
+
+A command workshop refuses before a run starts has no code. A step that waits for a set time or a free slot has none either.
+
+`CODES` in `plugins/workshop/workshop/reason_codes.py` is the list. A new stop passes its code to `Park`, `_park` or `_wait`, and a test fails where one is missing.
+
 ## Test copies
 
 Agents make test copies in `~/.herdr/worktrees/test-copies`, each with a file beside it that says whose it is. [Test copies](../../plugins/workshop/workshop/features/leftovers.md#test-copies) says when the tick removes them. `leftovers.json` in the state folder has the time of the last look and why each copy stayed.

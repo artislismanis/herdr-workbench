@@ -295,7 +295,7 @@ class Outlets(Case):
     def test_a_stop_after_a_denial_sends_no_word_of_its_reason(self):
         run = self.start()
         self.tools.denied_text = {"a": COMMAND}
-        self.engine._park(run, "An agent's own words.")
+        self.engine._park(run, "An agent's own words.", "broken")
         log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
         for out in ("\n".join(self.source.sent), log):
             self.assertIn(ON_BOARD.split(".")[0], out)
@@ -340,7 +340,7 @@ class Outlets(Case):
                         findings.take(known, "ai-review", 1, "", "tree", [{"id": "F1", "kind": "blocking", "summary": "x"}], {}, {}, [])
                         findings.save(self.engine.store.files(run) / findings.FILE, known)
                     run.step = 1
-                    self.engine._park(run, "stopped")
+                    self.engine._park(run, "stopped", "broken")
                 act(run)
                 log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
                 # a send back from your review logs no note
@@ -354,7 +354,7 @@ class Outlets(Case):
     def test_a_retry_by_the_lead_agent_is_still_cut(self):
         run = self.start()
         self.tools.denied_text = {"a": COMMAND}
-        self.engine._park(run, "stopped")
+        self.engine._park(run, "stopped", "broken")
         self.engine.retry(run, f"Run {COMMAND}", person=False)
         log = (self.engine.store.root / "events.jsonl").read_text(encoding="utf-8")
         self.assertNotIn(PLAIN, "\n".join(self.source.sent) + log)
@@ -364,8 +364,8 @@ class Outlets(Case):
         self.tools.denied_text, self.tools.denials = {"a": "git push --force"}, [("a", "Bash", "bash_rule")]
         run = self.start()
         with mock.patch.object(self.engine, "_deny_rules", return_value=[rule]):
-            self.engine._park(run, "stopped")
-            self.engine._wait(run, "asks")
+            self.engine._park(run, "stopped", "broken")
+            self.engine._wait(run, "asks", "question")
         run.status, run.denied_step = "running", {run.current["id"]: [denied_label("Bash", "bash_rule", "git push --force", [rule])]}
         (self.engine.store.files(run) / "ask.md").write_text("Ask: what now?", encoding="utf-8")
         for _ in range(2):  # a card that breaks the limits goes back once

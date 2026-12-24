@@ -1557,7 +1557,7 @@ class Questions(Case):
     def test_asking_again_waits_without_resuming_the_agent(self):
         run = self.asked()
         prompts = len(self.tools.prompts)
-        self.engine.ask_again(run, "Ask: Approve and merge #2 at def5678?")
+        self.engine.ask_again(run, "Ask: Approve and merge #2 at def5678?", "gate")
         self.assertEqual((run.status, run.reason), ("waiting", "Ask: Approve and merge #2 at def5678?"))
         self.assertEqual((self.kept() / "ask.md").read_text(encoding="utf-8"), "Ask: Approve and merge #2 at def5678?\n")
         self.assertEqual(len(self.tools.prompts), prompts)

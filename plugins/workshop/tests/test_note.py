@@ -141,14 +141,14 @@ class Delivery(Noted):
 
     def test_a_stopped_run_keeps_it_and_stays_stopped(self):
         run = self.to_implement(PLAIN)
-        self.engine._park(run, "It broke.")
+        self.engine._park(run, "It broke.", "broken")
         self.engine.save(run)
         run = self.leave("--stop", "--no-done-line")
         self.assertEqual((run.status, run.reason, run.hold_reason, run.unread_note), ("parked", "It broke.", "", True))
 
     def test_a_line_the_lead_changes_on_a_stopped_run_never_reads_as_a_stop_of_yours(self):
         run = self.to_implement()
-        self.engine._park(run, "It broke.")
+        self.engine._park(run, "It broke.", "broken")
         self.engine.save(run)
         note.note(self.engine, ["note", "DE-1", SAID, "--done-line", "1", NEW], note.LEAD)
         run = self.load()
@@ -247,7 +247,7 @@ class DoneLines(Noted):
                     self.setUp()
                     run = self.to_implement()
                     if stopped:
-                        self.engine._park(run, stopped)
+                        self.engine._park(run, stopped, "broken")
                         self.engine.save(run)
                     self.leave(*flags, "--done-line", "1", NEW)
                     self.assertEqual(answers.entries(self.engine.store)[-1]["question"], stopped)
@@ -308,7 +308,7 @@ class DoneLines(Noted):
         run = self.to_implement(["tasks", "acceptance-tests", "implement", "ai-review"])
         self.build(run)
         run = self.load()
-        self.engine._park(run, f"{REVIEW_CALL}.")
+        self.engine._park(run, f"{REVIEW_CALL}.", "question")
         self.engine.save(run)
         self.assertIn("recommendation", self.engine.choices(run)[0][0][0])
         self.assertEqual(self.engine.choices(self.leave("--done-line", "1", NEW))[0], [("Run it again", "retry", "")])

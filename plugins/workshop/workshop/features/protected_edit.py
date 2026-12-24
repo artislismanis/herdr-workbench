@@ -200,7 +200,7 @@ def asked(engine: Engine, run: Run, step: dict[str, Any]) -> None:
         used = run.loops[f"{step['id']}="] = run.loops.get(f"{step['id']}=", 0) + 1
         if used > run.edit_rounds:
             run.edit_told = told
-            raise Park(f"{step['id']} sent {used} bad diffs for protected files. The last one: {bad}") from bad
+            raise Park(f"{step['id']} sent {used} bad diffs for protected files. The last one: {bad}", "rounds") from bad
         engine._new_turn(run, run.step_agent or run.agent, told)
         return
     _show(engine, run, step, _record(engine, run, edit), edit.lines)
@@ -213,7 +213,7 @@ def _record(engine: Engine, run: Run, edit: Edit) -> dict[str, Any]:
 
 def _show(engine: Engine, run: Run, step: dict[str, Any], record: dict[str, Any], lines: tuple[int, int]) -> None:
     run.edit_shown, run.edit_digest, run.edit_write = record, edit_digest(record), False
-    engine._wait(run, "\n".join([f"{step['id']} asks to change {len(record['reasons'])} protected file{'s' * (len(record['reasons']) != 1)}. Lines added: {lines[0]}. Lines taken out: {lines[1]}.", *(f"- `{visible(name)}`: {why}" for name, why in record['reasons'].items())]))
+    engine._wait(run, "\n".join([f"{step['id']} asks to change {len(record['reasons'])} protected file{'s' * (len(record['reasons']) != 1)}. Lines added: {lines[0]}. Lines taken out: {lines[1]}.", *(f"- `{visible(name)}`: {why}" for name, why in record['reasons'].items())]), "rule")
     engine._block(run)
 
 
@@ -295,17 +295,17 @@ def _settle(engine: Engine, run: Run, step: dict[str, Any]) -> str:
     """Writes the files of a yes, and returns what the agent is told. Safe to run again from any point. Raises Park where they can be neither written nor put back."""
     record, work = run.edit_shown, Path(run.worktree)
     if edit_digest(record) != run.edit_digest:
-        raise Park(STUCK.format(why="its record of that diff has changed"))
+        raise Park(STUCK.format(why="its record of that diff has changed"), "broken")
     files = record["files"]
     if odd := [path for path, sides in files.items() if not any(_holds(work, path, side) for side in sides)]:
-        raise Park(STUCK.format(why=f"{_named(odd)} holds neither the old text nor the new"))
+        raise Park(STUCK.format(why=f"{_named(odd)} holds neither the old text nor the new"), "broken")
     try:
         _write(work, files, 1)
     except (Bad, OSError) as failed:
         try:
             _write(work, files, 0)
         except (Bad, OSError) as stuck:
-            raise Park(STUCK.format(why=stuck)) from stuck
+            raise Park(STUCK.format(why=stuck), "broken") from stuck
         _clear(run, NOT_APPLIED.format(path=_set_aside(engine, run)))
         return f"Nothing was applied: {failed}. {run.edit_told}"
     hooks = [hashlib.sha256(edit_hooks(files).encode()).hexdigest()] if record["accepts"] else []
@@ -382,6 +382,7 @@ def apply(engine: Engine, run: Run, digest: str) -> str:
     except Park as stuck:
         if not run.reason.startswith(str(stuck)):
             run.reason = "\n".join([str(stuck), *run.reason.splitlines()[1:]])
+            run.stopped_by(stuck.reason_code)
             engine.store.event(run, "check_failed", reason=str(stuck))
             engine.save(run)
         return str(stuck)

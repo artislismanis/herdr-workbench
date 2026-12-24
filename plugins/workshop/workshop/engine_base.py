@@ -13,6 +13,7 @@ from typing import Any, NamedTuple
 from . import app_evidence, learn, workstreams
 from .pipeline import EFFORT, contract_text, is_security as _is_security
 from .proof import WEAKENING, criteria
+from .reason_codes import UNKNOWN, checked
 from .review import section
 from .shell import ToolError
 from .store import LABELS, Run, Store, read_state
@@ -312,6 +313,18 @@ def template_headings(work: Path) -> list[str]:
     return re.findall(r"^##\s+(.+?)\s*$", found.read_text(encoding="utf-8"), re.MULTILINE) if found else []
 
 
+def gate_code(step: dict[str, Any]) -> str:
+    """The reason code of a wait at this gate."""
+    return "rule" if step.get("rules") else "gate"
+
+
+def route_code(step: dict[str, Any], verdict: str) -> str:
+    """The reason code of a verdict that parks its run. From the step and the verdict, as a saved pipeline holds its routes as they were."""
+    if step["id"] in ("fix-conflict", "restack"):
+        return "conflict"
+    return {"FAILED": "failed", "COULD_NOT_RUN": "failed", "REJECTED": "gate"}.get(verdict, "question")
+
+
 def no_rule(run: Run, step: dict[str, Any]) -> dict[str, Any]:
     """Where a no at a gate or a waiting merge goes. Empty means the run parks. A clash fix takes the route of its failed checks."""
     if step["kind"] != "ci":
@@ -432,7 +445,7 @@ def owned_files(lines: list[str], count: int) -> dict[int, list[str]]:
                 raise ValueError(f"gives no PR number from 1 to {count}")
             owned.setdefault(int(number), []).extend(map(bare, listed(words)))
         except ValueError as wrong:
-            raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.") from wrong
+            raise Park(f"The line `OWNS:{line.rstrip()}` {wrong}. Fix that line in the report, then retry.", "report") from wrong
     return owned
 
 
@@ -689,7 +702,7 @@ def check_overlap(parts: list[tuple[str, str, bool]], owned: dict[int, list[str]
             if m in waits_on[n]:
                 continue
             if both := shared(owned.get(m, []), owned.get(n, [])):
-                raise Park(f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.")
+                raise Park(f"PR {m} and PR {n} both own `{both}`, and neither depends on the other. Fix the `OWNS:` lines in the report, or drop ` | alone` from one of them, then retry.", "report")
 
 
 def size_named(choice: str) -> str:
@@ -721,7 +734,11 @@ def _risk_line(rated: dict[str, Any]) -> str:
 
 
 class Park(Exception):
-    """Stop here for a person. The message says why."""
+    """Stop here for a person. The message says why, and the code says it for other code to read. One that refuses a command has no run to stop, so it needs none."""
+
+    def __init__(self, message: str, code: str = UNKNOWN) -> None:
+        super().__init__(message)
+        self.reason_code = checked(code)
 
 
 REFUSED = "The settings refused the agent"

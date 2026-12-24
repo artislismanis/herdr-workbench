@@ -148,7 +148,7 @@ class Ticks(Case):
 
     def test_a_held_run_is_not_carried_on_from_its_pane(self):
         run = self.start()
-        self.engine._park(run, f"Agent {run.agent} is waiting for an answer in its pane.")
+        self.engine._park(run, f"Agent {run.agent} is waiting for an answer in its pane.", "question")
         self.engine.save(run)
         self.held(run)
         self.tools.statuses[run.agent] = "idle"

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..engine import Engine
+from ..reason_codes import ON_HOLD
 from ..shell import ToolError
 from . import Command
 
@@ -20,6 +21,8 @@ def hold(engine: Engine, argv: list[str]) -> str:
         if not run.hold_reason:
             raise ToolError(f"{name} has no hold.")
         run.hold_reason = ""
+        if run.code_before_hold:
+            run.reason_code, run.code_before_hold = run.code_before_hold, ""
         engine.save(run)
         return f"Took {name} off hold."
     reason = " ".join(" ".join(argv[2:]).split())
@@ -28,6 +31,8 @@ def hold(engine: Engine, argv: list[str]) -> str:
     if not engine.holdable(run):
         raise ToolError(f"{name} isn't stopped and has no open PR of its own, so there's nothing to hold.")
     run.hold_reason = reason
+    if run.reason_code != ON_HOLD:
+        run.reason_code, run.code_before_hold = ON_HOLD, run.reason_code
     engine.save(run)
     return f"{name} is on hold: {reason}"
 

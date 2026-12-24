@@ -85,7 +85,7 @@ class Rounds(Case):
 
     def test_a_retry_keeps_the_count_and_a_restart_clears_it(self):
         run = self.review(self.start())
-        self.engine._park(run, "stopped")
+        self.engine._park(run, "stopped", "broken")
         run = self.engine.retry(run, "again")
         run = self.review(self.build(run))
         self.assertIn(ASKED, self.sent())

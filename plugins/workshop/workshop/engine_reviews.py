@@ -133,13 +133,13 @@ class Reviews:
         text, why = self.reviewer_report(run)
         if why:
             run.step, run.phase = 0, ""  # a retry runs the review afresh, which sets this report aside
-            raise Park(f"{report} gave no valid verdict: {why}")
+            raise Park(f"{report} gave no valid verdict: {why}", "report")
         found, said = findings(text), (verdicts(text) or [""])[-1]
         if found is None or not run.read_head:
-            raise Park(f"{report} has no readable `## Findings` section, so its verdict isn't acted on.")
+            raise Park(f"{report} has no readable `## Findings` section, so its verdict isn't acted on.", "report")
         blocking = blocking_ids(text)
         if said != "PASS" and not blocking:
-            raise Park(f"{report} says {said or 'nothing'} with no blocking finding.")
+            raise Park(f"{report} says {said or 'nothing'} with no blocking finding.", "report")
         run.judged_at = stamp
         late = bool(blocking) and self._pr_merged(run)
         ends = {"outcome": "reviewed"} if blocking and not late else {}  # the run itself ends once its checkout is let go
@@ -164,7 +164,7 @@ class Reviews:
             f"Option 1: Approve and merge it at {run.read_head[:7]}.",
             "Option 2: Leave it unmerged, and say what to change.",
             "Recommendation: 1, as the review is clean.",
-        ]))
+        ]), "gate")
 
     def _pr_merged(self, run: Run) -> bool:
         """A failed read says no, so nothing ends on it."""
@@ -231,7 +231,7 @@ class Reviews:
             "Option 1: Yes. You read what merged, as workshop can't judge it." if why else "Option 1: Yes. You open a ticket for the fix, as workshop opens none.",
             "Option 2: No. The code stays as it merged.",
             "Recommendation: 1, as no review stands behind the merge." if why else "Recommendation: 1, as the review calls it blocking.",
-        ]))
+        ]), "question")
 
     def _finish_check(self, run: Run) -> None:
         """Writes what the second check said into the folder of the run it read, and records it, as only that lands the PR. The tick sends a not safe back."""
@@ -255,7 +255,7 @@ class Reviews:
             why = "its checkout had moved to another commit."
         if why:
             run.step, run.phase = 0, ""  # the stop is at the check's step, where retry, answer and pass apply
-            raise Park(f"{report} gave no valid verdict: {why}")
+            raise Park(f"{report} gave no valid verdict: {why}", "report")
         if lacks:
             self.store.event(run, "downgraded", step=step["id"], ids=list(lacks), delivery=run.check_of)
         fault = "" if safe else "\n\n".join(blocking.values()) or "\n".join(section(text, "findings")).strip()
@@ -406,7 +406,7 @@ class Reviews:
                     self.store.event(run, "check_failed", reason=str(failed))
                 return
             if self.tools.merging(work):  # committing now would stage the conflict markers
-                raise Park("A merge is still in progress")
+                raise Park("A merge is still in progress", "changed")
             self._commit(run, work, f"Address review comments on {run.key.removeprefix('reply-')}")
             if self._fix_checks(run, work) or self.tools.branch_secrets(work, run.base):
                 run.push_waits = "They change check config, or a commit looks like it holds a secret."
@@ -417,9 +417,9 @@ class Reviews:
                 return
             self.tools.push(work, run.branch)
             if (tip := self.tools.remote_tip(work, run.branch)) != (head := self.tools.head(work)):
-                raise Park(f"GitHub has {tip[:7] or 'no such branch'}, not {head[:7]}")
+                raise Park(f"GitHub has {tip[:7] or 'no such branch'}, not {head[:7]}", "changed")
         except (Park, *STOPS) as failed:
-            raise Park(f"The fixes in {work} may not be on GitHub: {str(failed).rstrip('.')}. Settle that there, then run workshop retry {run.repo}/{run.key}.") from failed
+            raise Park(f"The fixes in {work} may not be on GitHub: {str(failed).rstrip('.')}. Settle that there, then run workshop retry {run.repo}/{run.key}.", "changed") from failed
         self.store.event(run, "pushed")
         from .features import protected_edit  # here, as `workshop update` loads no feature file
 
