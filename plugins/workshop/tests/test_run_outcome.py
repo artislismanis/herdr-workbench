@@ -1,16 +1,21 @@
 import isolation  # noqa: F401
 import ast
+import contextlib
+import io
 import json
+import os
 import random
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from board_fakes import event  # noqa: E402
 from fakes import FakeSource, FakeThrottle, FakeTools, to_draft  # noqa: E402
+from workshop import __main__ as cli  # noqa: E402
 from workshop.boardview import doing, run_style, stage_state  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.engine_landing import PROD_CHECK  # noqa: E402
@@ -260,11 +265,10 @@ def marks(tree):
 
 
 class OneSetter(unittest.TestCase):
-    # What marks no end: a handover, a restack, a green fix, and checks that stop or pass after the merge. Then what went out, which `conclude` reads next, and a load.
+    # What marks no end: a handover, a restack, a green fix, and checks that stop or pass after the merge. Then what went out, which `conclude` reads next.
     ALLOWED = sorted([
         *[("engine.py", "_finish", "status", "done")] * 4, ("engine.py", "_finish", "landed", "green"), ("engine_interventions.py", "_drop", "status", "done"),
         ("engine_reviews.py", "posted", "posted", "?"), ("engine_reviews.py", "send_replies", "replied", True), ("tools.py", "answer_thread", "posted", True),
-        ("store.py", "run_from", "outcome", "?"), ("store.py", "run_from", "outcome_text", "?"),
         *[("boardview.py", "row_item", "status", "?")] * 2, ("note.py", "note", "status", "?"),  # a row's words, and a running run's own status put back
     ], key=str)
 
@@ -303,6 +307,37 @@ class Loads(unittest.TestCase):
             self.store.save(first)
             again = self.store.load("r", "7")
             self.assertEqual((again, again.outcome, again.outcome_text), (first, first.outcome, first.outcome_text))
+
+    def test_a_saved_empty_outcome_never_hides_an_ending(self):
+        for fields, outcome, label, word, *_ in SHAPES:
+            with self.subTest(fields):
+                saved = json.loads(json.dumps(vars(made(fields)))) | {"outcome": "", "outcome_text": ""}
+                run = run_from(json.dumps(saved), Path("r--7.json"))
+                self.assertEqual((run.outcome, bool(run.outcome_text), run.label, doing(run)), (outcome, bool(outcome), label, word))
+                run = made({})
+                vars(run).update(fields)
+                self.store.save(run)
+                self.assertEqual((run.outcome, self.store.load("r", "7")), (outcome, run))
+
+    def test_a_closed_pr_is_not_marked_as_a_drop(self):
+        marks = {landed: stage_state(made({"status": "running", "landed": landed, "pr": URL}), [0]) for landed in ("closed", "dropped")}
+        self.assertEqual(marks, {"closed": ("◐", "green", "working"), "dropped": ("◐", "red", "dropped")})
+
+    def test_the_three_json_commands_hold_both_fields(self):
+        config = self.store.root / "config.toml"
+        config.write_text(f"[repos.r]\npath = '{self.store.root}'\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.store.root), "WORKSHOP_CONFIG": str(config)}):
+            store = Store(cli.state_root())
+            store.save(made({"landed": "closed", "pr": URL}))
+            store.save(made({"status": "parked", "reason": "Tests fail."}, "8"))
+            said = {}
+            for argv in (["status", "--json"], ["needs-you", "--json"], ["explain", "--json", "7"]):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(cli.main(argv), 0)
+                shown = json.loads(out.getvalue())
+                said[argv[0]] = {run["key"]: (run["outcome"], run["outcome_text"]) for run in shown.get("runs", [shown])}
+        closed, going = ("dropped", "Its PR closed without a merge."), ("", "")
+        self.assertEqual(said, {"status": {"7": closed, "8": going}, "needs-you": {"8": going}, "explain": {"7": closed}})
 
     def test_what_conclude_writes_is_what_the_older_fields_say(self):
         rng = random.Random(1204)

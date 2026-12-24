@@ -270,7 +270,7 @@ def stage_state(run: Run, indexes: list[int]) -> tuple[str, str, str]:
         return "○", "dim", "not started"
     here = not completed(run) and run.step in indexes
     reworked = any(run.loops.get(steps[index]["id"]) for index in indexes)
-    if here and run.outcome == "dropped":
+    if here and run.landed == "dropped":
         return "◐", "red", "dropped"
     if here and run.status == "parked":
         return "◐", "red", "fix"
@@ -443,11 +443,9 @@ def lead_view(events: list[dict[str, Any]], now: float, width: int) -> list[Line
 
 def doing(run: Run) -> str:
     """A run's word: what you do next while it waits on you, working while an agent has it, waiting while people do, and how it ended."""
-    if run.outcome == "released":
-        return "done"
-    if run.landed in ("merged", "closed", "dropped"):  # the word on screen, as `dropped` is the outcome of a closed PR too
-        return run.landed
-    if run.outcome or (run.status == "done" and not run.with_you and run.on_a_pr):
+    if run.landed in ("merged", "closed", "dropped"):
+        return "done" if run.deployed == "prod" else run.landed
+    if run.landed or (run.status == "done" and not run.with_you and run.on_a_pr):
         return "done"
     if run.analysing and run.status == "waiting" and run.current and run.current["kind"] == "gate":
         return "review"  # a report to read, which waits its turn with the PRs to review
@@ -1415,7 +1413,7 @@ def timeline(run: Run, events: list[dict[str, Any]], reports: tuple[str, ...], w
         finished = [e for e in seen if e["type"] == "step" and e.get("state") == "done"]
         rounds = len([e for e in seen if e["type"] == "step" and e.get("state") == "running"])
         current = index == run.step and not completed(run)
-        mark, style = ("◐", "red" if run.outcome == "dropped" else COLOURS[run.status]) if current else ("●", "green") if index < run.step or done_all(run) or (finished and not run.until) else ("○", "dim")
+        mark, style = ("◐", "red" if run.landed == "dropped" else COLOURS[run.status]) if current else ("●", "green") if index < run.step or done_all(run) or (finished and not run.until) else ("○", "dim")
         verdict = finished[-1].get("verdict", "") if finished else ""
         # Solid: workshop saw the result itself. Hollow: the agent's word. Gates are yours, so unmarked.
         source = "" if verdict in ("", "SKIPPED") else "◆" if step["kind"] in ("command", "proof", "ci") else "◇" if step["kind"] == "agent" else ""

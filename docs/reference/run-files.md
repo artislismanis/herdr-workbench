@@ -80,7 +80,9 @@ These have not ended, so the field is empty:
 - An independent review that waits for you
 - A run whose checks you dropped after the merge, until workshop next follows its PR
 
-`Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. An ended run with no `outcome` in its file gets one from its older fields as it loads. The event that ends a run holds the same `outcome`. A review you posted before its run finished has no such event.
+`Run.conclude` in `plugins/workshop/workshop/store.py` is the one place that ends a run. The event that ends a run holds the same `outcome`. A review you posted before its run finished has no such event.
+
+Workshop fills an empty or missing `outcome` of an ended run from its older fields. It does so as it loads or saves the run.
 
 ## Test copies
 

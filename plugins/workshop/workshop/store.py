@@ -97,7 +97,7 @@ class Run:
     stopped_at: float = 0.0  # when it last stopped for the person
     left_out: list[dict[str, str]] = field(default_factory=list)  # each shared path that held nothing: the other run, and why
     landed: str = ""  # what became of the PR
-    outcome: str = ""  # how the run ended, or empty until it has. Only `conclude` sets it: docs/reference/run-files.md
+    outcome: str = ""  # how the run ended, or empty until it has. Set by `conclude`, or `fill_outcome` for an older file: docs/reference/run-files.md
     outcome_text: str = ""  # the same in plain words
     moved: str = ""  # where the ticket last moved to
     opened: bool = False  # the PR has left draft
@@ -243,8 +243,13 @@ class Run:
     passed_lines: list[dict[str, str]] = field(default_factory=list)  # those you passed, with your note, so their hidden test's failure sends nothing back
 
     def __post_init__(self) -> None:
-        if not self.outcome:  # such as a run file from before the field
-            self.outcome, self.outcome_text = self._ending()
+        self.fill_outcome()
+
+    def fill_outcome(self) -> None:
+        """An ended run with no outcome gets it from the older fields, as it loads and as it's saved."""
+        ending = self._ending()
+        if ending[0] and not self.outcome:
+            self.outcome, self.outcome_text = ending
 
     def _ending(self) -> tuple[str, str]:
         """The outcome and its text, worked out from the older fields. Both are empty for a run that hasn't ended."""
@@ -282,7 +287,7 @@ class Run:
     @property
     def label(self) -> str:
         """A finished run is still with people until its PR lands."""
-        if self.outcome == "released":
+        if self.deployed == "prod" and self.landed == "merged":
             return "in prod"
         finished = "replied" if self.replied else "drafted" if self.with_you else "done" if self.replying else "posted" if self.on_a_pr else "in review"
         return self.landed or self.deployed or (finished if self.status == "done" else "your turn" if self.your_turn else NAMES[self.status])
@@ -451,10 +456,7 @@ def run_from(text: str, path: Path) -> Run:
     """Run files outlive the code that wrote them, so a field that's gone is ignored rather than a board that won't open."""
     saved, known = json.loads(text), {f.name for f in fields(Run)}
     check_format(saved, path)
-    run = Run(**{name: value for name, value in saved.items() if name in known})
-    if "outcome" in saved:  # kept as it is, even where the older fields would say something else
-        run.outcome, run.outcome_text = saved["outcome"], saved.get("outcome_text", "")
-    return run
+    return Run(**{name: value for name, value in saved.items() if name in known})
 
 
 def utc(at: float | None = None) -> str:
@@ -566,6 +568,7 @@ class Store:
         with contextlib.suppress(FileNotFoundError, ValueError):  # a file that isn't JSON is replaced
             check_format(json.loads(path.read_text(encoding="utf-8")), path)
         run.folder = str(path.with_suffix(""))
+        run.fill_outcome()
         write_json(path, {"format": FORMAT} | asdict(run))
         if (run.landed or run.merged_by) and (known := self.read(LABELS)).pop(f"{run.repo}/{run.key}", None):
             self.write(LABELS, known)
