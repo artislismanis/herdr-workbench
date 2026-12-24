@@ -16,14 +16,15 @@ from typing import Any, Protocol
 from . import hidden, stopcards, ticket_copy
 from .backlog import SNAPSHOT
 from .boardlog import Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Line, Span, Standing, Work, ago, backlog, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, latest_name, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
 from .engine import APPROVALS, CI_LIVE, STOPS, SWEEP_EVERY, SWEEPS, Engine
-from .engine_base import BASES, MERGING, no_rule
+from .engine_base import BASES, MERGING, PR_BODY, no_rule
 from .pipeline import RISKS
 from .where import WHERE
+from .review import read_agent_file
 from .prs import FAILING
 from . import settle
 from .settle import SETTLED, SNOOZED, Hold
@@ -37,8 +38,8 @@ from .updates import INSTALLED, STATE as UPDATE
 from .usage import samples
 
 SKIPPED = "skipped.json"
-TABS = ("Now", "Backlog", "Delivery", "Review", "Operate", "Usage")  # what to do, the order work moves through, then how it went
-NOW, BACKLOG, DELIVERY, REVIEW, OPERATE, USAGE = range(6)
+TABS = ("Now", "Backlog", "Delivery", "Review", "Operate", "Shipped", "Usage")  # what to do, the order work moves through, then how it went
+NOW, BACKLOG, DELIVERY, REVIEW, OPERATE, SHIPPED, USAGE = range(7)
 TOP = 1  # a gap under herdr's tab bar
 WHEEL = 3
 MESSAGE_SECONDS = 5
@@ -126,6 +127,7 @@ class Board:
         self.hold = Hold()
         self.shown = False  # the list under Done lately, or under Snoozed on Now
         self.snoozing: tuple[str, str] | None = None  # the row a snooze card is for
+        self.shipped: tuple[Any, ...] = ()  # what features/shipped.py worked out from the log
         self.tab, self.offset = NOW, 0
         self.picked: tuple[str, str] | None = None
         self.open: tuple[str, str] | None = None
@@ -245,7 +247,7 @@ class Board:
 
     def reports(self, run: Run) -> tuple[str, ...]:
         found = [p for p in self.store.files(run).iterdir() if p.suffix in (".md", ".json") and not p.name.startswith("prompt-") and p.name not in (WHERE, ticket_copy.FILE)]
-        return tuple(str(p) for p in sorted(found, key=lambda p: p.stat().st_mtime, reverse=True))
+        return tuple(str(p) for p in sorted(found, key=lambda p: p.lstat().st_mtime, reverse=True))
 
     def panelled(self, width: int) -> bool:
         return width >= PANEL_WIDTH and self.tab in (NOW, DELIVERY, REVIEW, OPERATE) and not self.open
@@ -254,10 +256,13 @@ class Board:
         return width * LIST_SHARE // 100
 
     def viewed(self, width: int) -> list[Line]:
+        path = Path(self.viewing)
         try:
-            return document(self.viewing, Path(self.viewing).read_text(encoding="utf-8", errors="replace"), width)
-        except OSError as failed:
-            return document(self.viewing, str(failed), width)
+            guarded = latest_name(path.name) in ("replies.json", PR_BODY)
+            text = read_agent_file(path) or "" if guarded else path.read_text(encoding="utf-8", errors="replace")
+        except (OSError, ValueError) as failed:
+            text = str(failed)
+        return document(self.viewing, text, width)
 
     def stop_report(self, run: Run) -> tuple[str, str]:
         return stopcards.stop_report(self.engine, run)
@@ -289,6 +294,10 @@ class Board:
     def detail(self, ref: tuple[str, str] | None, width: int) -> list[Line]:
         if (item := self.ticket(ref)) and ref:
             return ticket_view(ref[1], item, self.skipped, width)
+        if ref and ref[0] == "#shipped":
+            from .features import shipped  # here, as `workshop update` loads no feature file
+
+            return shipped.gone(self, ref, width)
         if ref and ref[0] == "#pr" and (entry := red_merges(self.bases).get(ref[1])):
             return [*wrapped(red_advice(entry), width, "red"), plain(), plain(ref[1], "dim")]
         if pr := next((p for p in self.pr_items() if ("#pr", p["url"]) == ref), None):
@@ -401,6 +410,10 @@ class Board:
             return usage_view(samples(self.store.root), self.events, self.meter.read(), self.clock(), width, self.engine.throttle.pace())
         if self.tab == BACKLOG:
             return backlog(self.snapshot, self.skipped, self.store.exists, width, self.engine.queue_place, self.filter, {f"{r.repo}/{r.key.removeprefix('prep-')}": r for r in self.runs if r.preparing and not r.landed}, self.standing().asking)
+        if self.tab == SHIPPED:
+            from .features import shipped  # here, as `workshop update` loads no feature file
+
+            return shipped.view(self, width)
         now, work, standing = self.clock(), self.work(), self.standing()
         expanded = self.shown or bool(self.filter)
         if self.tab == NOW:
@@ -467,6 +480,11 @@ class Board:
             index = choices.index(self.selected(lines)) + by
             self.picked = choices[max(0, min(index, len(choices) - 1))]
             self.viewing, self.side, self.earlier = "", 0, False
+            # The digest and repeated lines can't be picked, so a key past either end moves the window: shipped.md.
+            if self.tab == SHIPPED and index >= len(choices):
+                self.offset += 1
+            elif self.tab == SHIPPED and index <= 0:
+                self.offset = 0
         else:
             self.offset = max(0, self.offset + by)
 
@@ -538,7 +556,7 @@ class Board:
             else:
                 self.begin_snooze(row)
             return True
-        if key == SHOW and self.tab not in (BACKLOG, USAGE) and not self.open:
+        if key == SHOW and self.tab not in (BACKLOG, SHIPPED, USAGE) and not self.open:
             self.shown = not self.shown
             return True
         if key == FIND and self.tab != USAGE and not self.open:
@@ -597,6 +615,10 @@ class Board:
 
     def link(self, lines: list[Line]) -> str:
         ref = self.open or self.selected(lines)
+        if self.tab == SHIPPED:
+            from .features import shipped  # here, as `workshop update` loads no feature file
+
+            return shipped.link(self, ref)
         if item := self.ticket(ref):
             return item["url"]
         return ref[1] if ref and ref[0] == "#pr" else run.pr if (run := self.target(lines)) else ""
@@ -1307,7 +1329,7 @@ class Board:
         offers += [("Q queue", QUEUE_KEY)] * bool(self.queueable(lines))
         sleeping = (row := self.standing().row_of(self.open or self.selected(lines))) and row.group in ("Needs you", "Snoozed")
         offers += [("z wake" if row and row.group == "Snoozed" else "z snooze", SNOOZE)] * bool(sleeping)
-        offers += [("s hide list" if self.shown else "s list", SHOW)] * (self.tab not in (BACKLOG, USAGE) and not self.open)
+        offers += [("s hide list" if self.shown else "s list", SHOW)] * (self.tab not in (BACKLOG, SHIPPED, USAGE) and not self.open)
         offers += [("u update", UPDATE_KEY)] * self.behind()
         offers += [(f"esc clear /{self.filter}", ESCAPE)] if self.filter and not self.open else [("/ filter", FIND)] * (self.tab != USAGE and not self.open)
         common = [("g review" if run and self.engine.review_ready(run) else "g workspace", ord("g"))] * bool(run and run.pane) + [("o link", ord("o"))] * bool(self.link(lines)) + [("w wide" if self.phone else "w phone", PHONE), ("L lead", LEAD), ("r refresh", ord("r"))] + ([] if self.open else [("q quit", ord("q"))])
@@ -1470,7 +1492,9 @@ class Board:
         chosen = self.selected(lines)
         at = next((i for i, line in enumerate(lines) if any(ref == chosen for _, ref in refs(line))), None)
         if at is not None:
-            self.offset = max(min(self.offset, at), at - height + 1)
+            # `move` scrolls on past the last pick, so don't pull the window back: shipped.md.
+            past = self.tab == SHIPPED and not (self.open or self.viewing) and chosen == self.choices(lines)[-1]
+            self.offset = max(min(self.offset, len(lines) if past else at), at - height + 1)
         self.offset = max(0, min(self.offset, len(lines) - height))
         return lines[self.offset : self.offset + height]
 

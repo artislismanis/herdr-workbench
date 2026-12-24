@@ -12,6 +12,7 @@ from typing import Any
 from .chat import Chat
 from .engine import STOPS, Engine
 from .engine_base import PR_BODY
+from .review import read_agent_file
 from .launch import chat_of, review_settings, waited
 from .shell import run, run_json
 from .store import Run
@@ -135,12 +136,19 @@ def awaits_go(engine: Engine, run: Run) -> bool:
 
 def finish_reply(engine: Engine, run: Run, path: str, root: Path) -> int:
     """Shows everything that would leave this machine, then one go for all of it."""
+    body = engine.store.files(run) / PR_BODY
+    try:
+        read_agent_file(body.with_name("replies.json"))  # or a yes would post nothing and call it replied
+        text = read_agent_file(body)
+    except STOPS as failed:
+        print(failed)
+        return 1
     behind = engine.tools.unpushed(Path(path), run.branch)
     changed = engine.tools.changes(Path(path)) + ([f"{behind} commit(s) not pushed"] if behind else [])
     print(f"{run.repo}/{run.key}  {run.pr}")
     print("\n".join(["Fixes to push:", *changed]) if changed else "No fixes to push.")
-    if (body := engine.store.files(run) / PR_BODY).exists():
-        print(f"\nNew PR description, from {body}:\n{body.read_text(encoding='utf-8').strip()}")
+    if text is not None:
+        print(f"\nNew PR description, from {body}:\n{text.strip()}")
     replies = engine.replies(run)
     print(f"\n{len(replies)} repl{'y' if len(replies) == 1 else 'ies'} to post:")
     for reply in replies:

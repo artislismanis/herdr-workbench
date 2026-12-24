@@ -391,7 +391,7 @@ def watch_facts(engine: Engine, cfg: dict[str, Any], run: Run, health: dict[str,
         # A checkout that isn't at the PR's head, say after someone else's push, would get a fix it can't push.
         unfinished=bool(run.worktree) and bool(engine.tools.tracked_changes(work) or engine.tools.unpushed(work, run.branch) or engine.tools.head(work) != head),
         full=len(active) >= cfg.get("max_active", 2) or bool(engine.throttle.hold_new(len(active)) or load_held(cfg)),  # not max_waiting, as a fix shrinks that pile
-        replying=any(r.replying and r.pr == run.pr and not r.landed and not r.replied for r in engine.store.all()),
+        replying=any(r.owes_replies and r.pr == run.pr and not r.landed for r in engine.store.all()),
         red_passed=head in run.left_red and not red & set(engine._required(run)),
     )
 
