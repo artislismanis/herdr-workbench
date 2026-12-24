@@ -26,7 +26,7 @@ from ..shell import ToolError
 from ..stopcards import APPLY_EDIT, DROP_IT, SEND_BACK, TALK, TALK_ROW, Ask, cards, numbered
 from ..store import Run, Store, now, read_state, stamp
 from ..without_me import merge_refusal
-from . import Command
+from . import Command, second_check
 
 STATE, LOCK = "asks.json", "asks.lock"
 TOP = 999
@@ -292,14 +292,16 @@ def gather(engine: Engine, cfg: dict[str, Any], merged: set[str], seen: tuple[St
         waiting = sorted({ref for run in runs if run.pr == url for ref in behind(runs, run.repo, run.key)})
         starts = [*(name(run) for run in runs if run.pr == url and not run.on_a_pr), *waiting]
         number = url.rsplit("/", 1)[-1]
-        why = dropped[url]["why"] if url in dropped else left.get(url) or "It's ready to merge."
-        repo = pr.get("repo") or url.split("/pull/")[0].rsplit("/", 1)[-1]
+        repo, head = pr.get("repo") or url.split("/pull/")[0].rsplit("/", 1)[-1], pr.get("head", "")
+        made = next((run.repo for run in runs if run.pr == url and not run.on_a_pr), repo)  # a PR has the name on GitHub, which the config can change
+        barred = "" if url in left or url in dropped else second_check.bars(engine, cfg, made, url, head)
+        why = dropped[url]["why"] if url in dropped else left.get(url) or (f"Workshop holds it: {barred}." if barred else "It's ready to merge.")
         ask = f"Your go on #{number} was dropped. Merge it?" if url in dropped else f"Workshop won't merge #{number}. Merge it?" if url in left else f"Merge #{number}, {pr['title']}?"
         snoozed = any(row.key == url and row.group not in ("Needs you", "With people") for row in standing.rows)
         ident = f"pr|{url}|dropped|{pr.get('head', '')}|{why}" if url in dropped else f"pr|{url}|left|{pr.get('head', '')}|{why}" if url in left else f"pr|{url}|merge|{pr.get('head', '')}"
-        head = pr.get("head", "")
+        advised = bool(head) and not (barred or url in left or url in dropped)
         options = [(1, "Merge it", "merge", head)] if head else []
-        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if head and url not in {*left, *dropped} else None, why=why if head and url not in {*left, *dropped} else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head, names=[url]))
+        found.append(Found(ident, "merge", ask, ref=url, why_now=[why], options=options, picked=1 if advised else None, why=why if advised else "", holds_up=said_holding(waiting, "PR"), since=pr.get("since") or pr.get("updated", ""), order=(snoozed, rank("merge")), holds=starts, repo=repo, key="merge", url=url, head=head, names=[url]))
     drafts = followups.drafts_of(read_state(engine.store, followups.STATE))
     for draft in (d for d in (drafts if isinstance(drafts, list) else []) if sound(d, DRAFT) and d["state"] == "waiting"):
         ref = f"{draft['repo']}/{draft['key']}"

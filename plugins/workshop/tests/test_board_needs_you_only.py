@@ -8,7 +8,7 @@ from unittest import mock
 
 from board_acceptance_world import DELIVERY, HOUR, NOW, OPERATE, REVIEW, WIDTH, World, url
 from test_board_needs_you_acceptance import Everything
-from workshop.engine_base import BASES, CANCELLED, DROPPED, LANDING, MERGING, VERDICTS
+from workshop.engine_base import BASES, CANCELLED, DROPPED, LANDING, MERGING, VERDICTS, commit_key, pr_key
 
 LANDS = '[lead]\nact = ["land", "merge"]\n[repos.r.without_me]\nmerge = ["S-low"]\n'
 LISTS = {"Now": NOW, "Delivery": DELIVERY, "Review": REVIEW, "Operate": OPERATE}
@@ -242,6 +242,39 @@ class MergesItself(Numbered):
         self.verdict("wait")
         self.look()
         self.assertEqual((self.reminded(), self.sidebar("926")), (set(), "merging"))
+
+
+class HeldBySecondCheck(Numbered):
+    """A PR you marked ready, which GitHub says can merge."""
+
+    repo_extra = 'second_check = ["medium", "high"]'
+
+    def setUp(self):
+        super().setUp()
+        self.add("926", status="done", pr=url(926), quiet=0.1, opened=True)
+        self.pr(926, mine=True, state="approved", repo="named-otherwise-on-github")
+
+    def ask(self, records):
+        self.store.write("second-checks.json", records)
+        (one,) = [one for one in self.decisions() if one["ref"] == url(926)]
+        return one["recommendation"]["option"], one["why_now"], len(one["options"])
+
+    def test_what_the_check_holds_is_the_reason_and_nothing_is_recommended(self):
+        mine = pr_key(url(926))
+        for records, why in (
+            ({mine: {"verdict": "not safe", "head": "head926"}}, "its second check says not safe"),
+            ({mine: {"checking": "head926"}}, "its second check gave no verdict"),
+            ({mine: {"verdict": "safe", "head": "old"}}, "its second check is of another commit"),
+            ({commit_key("head926"): {"verdict": "not safe"}}, "its second check says not safe"),
+        ):
+            with self.subTest(why, records=records):
+                self.assertEqual(self.ask(records), (None, [f"Workshop holds it: {why}."], 1))
+        self.assertEqual(self.ask({mine: {"verdict": "safe", "head": "head926"}}), (1, ["It's ready to merge."], 1))
+
+    def test_a_repo_with_no_second_check_is_not_held(self):
+        self.repo_extra = ""
+        self.configure()
+        self.assertEqual(self.ask({pr_key(url(926)): {"verdict": "not safe", "head": "head926"}})[0], 1)
 
 
 class OffInConfig(Numbered):

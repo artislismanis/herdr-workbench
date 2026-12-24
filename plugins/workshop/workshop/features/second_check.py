@@ -2,7 +2,7 @@
 
 import re
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -82,21 +82,32 @@ def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: s
         return ""
     if why := _broken(engine):
         return f"{url} waits for you: {why}. {YOURS}."
-    said = second_verdicts(engine.store)
-    barred = {key for key, record in said.items() if key.startswith(commit_key("")) and record.get("verdict") != "safe"}
     for layer in landing(engine, url):  # GitHub merges the PRs below this one along with it
-        record = said.get(pr_key(layer))
-        why = "" if record is None else _against(engine, name, record)
-        if not why and (barred or record is not None):
-            mine = pr_key(layer) == pr_key(url)
-            at = head if mine else engine.tools.checks(layer)[0]
-            if commit_key(at) in barred:
-                why = NOT_SAFE
-            elif record is not None and record.get("head") not in ((at, carried) if mine else (at,)):
-                why = "its second check is of another commit"
-        if why:
+        mine = pr_key(layer) == pr_key(url)
+        if why := _bars(engine, name, layer, (lambda: head) if mine else (lambda: engine.tools.checks(layer)[0]), carried if mine else ""):
             return f"{layer} waits for you: {why}. {YOURS}."
     return ""
+
+
+def bars(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: str) -> str:
+    """Why refusal() stops a merge of this PR at head, or nothing. It calls nothing, so it leaves out the layers below."""
+    if not listed(cfg, name):
+        return ""
+    return _broken(engine) or _bars(engine, name, url, lambda: head)
+
+
+def _bars(engine: Engine, name: str, url: str, head: Callable[[], str], carried: str = "") -> str:
+    said = second_verdicts(engine.store)
+    barred = {key for key, record in said.items() if key.startswith(commit_key("")) and record.get("verdict") != "safe"}
+    record = said.get(pr_key(url))
+    if record is not None and (why := _against(engine, name, record)):
+        return why
+    if not barred and record is None:
+        return ""
+    at = head()
+    if commit_key(at) in barred:
+        return NOT_SAFE
+    return "its second check is of another commit" if record is not None and record.get("head") not in (at, carried or at) else ""
 
 
 def said_of(engine: Engine, name: str, url: str) -> str:

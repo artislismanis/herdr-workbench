@@ -63,6 +63,7 @@ class World(unittest.TestCase):
 
     hours = ALL_DAY
     extra = ""  # more top-level config lines
+    repo_extra = ""  # more lines of the repo's own config
 
     def setUp(self):
         tmp = Path(tempfile.mkdtemp())
@@ -85,7 +86,7 @@ class World(unittest.TestCase):
         self.write_snapshot()
 
     def configure(self, **settings):
-        lines = ["done_hours = 24", *(f"{name} = {value}" for name, value in settings.items()), self.extra, "[repos.r]", f"path = '{self.tmp}'", "[throttle.hours]", *(f"{day} = [{span[0]}, {span[1]}]" for day, span in self.hours.items())]
+        lines = ["done_hours = 24", *(f"{name} = {value}" for name, value in settings.items()), self.extra, "[repos.r]", f"path = '{self.tmp}'", self.repo_extra, "[throttle.hours]", *(f"{day} = [{span[0]}, {span[1]}]" for day, span in self.hours.items())]
         self.config.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.cfg = tomllib.loads(self.config.read_text(encoding="utf-8"))
 

@@ -7,7 +7,8 @@ The list holds these:
 - A stopped run, a gate or a run that waits for a talk
 - A draft to review or post, and a drafted follow-up ticket
 - Your own PR that is ready to merge, and a merge go that was dropped
-- Your own PR that the tick left to the Lead, or whose merge you cancelled
+- Your own PR that the tick marked ready, then left to the Lead
+- Your own PR whose merge you cancelled
 - A question from the Lead
 - A red base, someone else's PR to review, and a PR of yours to fix, respond to or take out of draft
 
@@ -35,7 +36,7 @@ A number stays while its decision waits. A new stop gets a new number, and so do
 | A stopped run or a gate | `yes` for the recommendation, the number of an option, `talk` or your own words |
 | A stop with several questions | `talk`, your own words, or `yes` if each question has a recommendation. The entry gives each one |
 | A run that waits for a talk | `talk` or `yes` |
-| A merge | `yes` or `1`. If the list lacks the head commit, `decide` merges nothing. Give `1` where there is no recommendation. That is a PR left to the Lead, a cancelled merge or a dropped go |
+| A merge | `yes` or `1`. If the list lacks the head commit, `decide` merges nothing. Give `1` where there is no recommendation. There are four such cases: a cancelled merge, a dropped go, a PR its second check holds and a ready PR the tick left to the Lead. `Why now` gives the reason |
 | A follow-up ticket | `1` files it and `2` skips it |
 | A question from the Lead | `yes`, a number, `talk` or your own words |
 | A `red`, `review`, `fix`, `respond` or `ready` entry | None. `decide` sends nothing and names the key or command to use |
