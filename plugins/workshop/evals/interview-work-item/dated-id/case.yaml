@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: dated-id
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  run/interview-work-item.md states what done looks like as behaviour, though the ticket lists build steps, and ends READY.

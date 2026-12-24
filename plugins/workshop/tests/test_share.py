@@ -174,6 +174,16 @@ class Aggregates(unittest.TestCase):
         self.assertEqual((found["M", "talked"]["cost_usd"], found["M", "talked"]["minutes"]), (spread(4.0, 6.0), spread(120.0, 240.0)))
         self.assertEqual(found["L", "talked"]["minutes"], NONE)  # never signed off
 
+    def test_the_steps_that_prepare_a_ticket_are_named_and_split_drafted_from_talked(self):
+        ways = (("draft-plan", "drafted"), ("write-work-item", "drafted"), ("write-work-item-design", "drafted"), ("grill-plan", "talked"), ("interview-work-item", "talked"), ("interview-work-item-requirements", "talked"))
+        log = []
+        for key, (step, _) in enumerate(ways):
+            log += [ev("sized", 3, 10, key=f"prep-{key}", size="M", by="you", suggested=""), spent(3, f"prep-{key}", step, 1.0 + key), ev("signed_off", 3, 12, key=f"prep-{key}", step=step, section="Design")]
+        report = self.build(log)
+        self.assertEqual({s["step"] for s in report["steps"]}, {step for step, _ in ways})
+        found = {p["style"]: p["cost_usd"] for p in report["prepare"] if p["size"] == "M"}
+        self.assertEqual((found["drafted"], found["talked"]), (spread(1.0, 2.0, 3.0), spread(4.0, 5.0, 6.0)))
+
     def test_staged_tickets_are_costed_apart_from_talked_ones(self):
         def prepared(key, steps, usd):
             return [

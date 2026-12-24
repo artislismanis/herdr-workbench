@@ -20,14 +20,14 @@ Only a message the person sends is their go. A yes you write yourself is not one
 Always pass `--json`: the text changes its wording, the JSON's field names are stable.
 
 - `workshop status --json`: every run, what is held and what is skipped.
-- `workshop needs-you --json`: `decisions` lists each open decision with its number and whole card. `runs` lists what the board has under Needs you, each with `next` and `choices`. `dropped_merges` lists each go on a merge that ended without the person asking, with `pr` and `why`.
+- `workshop needs-you --json`: `decisions` lists each open decision with its number and whole card. `runs` lists what the board has under Needs you, Merging by itself, Parked and Snoozed, each with `next` and `choices`. `dropped_merges` lists each go on a merge that ended without the person asking, with `pr` and `why`.
 - `workshop explain --json <repo>/<key>`: one run. `why` and `next` say the stop and what to do, `choices` the commands that answer it, `report` the file a gate asks the person to read, `files` the brief and each step's report, and `events` the last moves.
 - `workshop list --json`: what is ready to start, with an `error` for a repo whose source failed.
 - `workshop stats --json`: the headline figures: first pass, cost per ticket, send-backs, stops and interventions, and what became of the review's findings.
 
 Read the files `explain` names before you say why a run stopped. Never guess.
 
-PRs of others that wait for the person's review are not in `needs-you`. They are under `prs.items` in `~/.local/state/workshop/board.json`, where `move == "you"`.
+PRs of others that wait for the person's review are in `decisions`, with `kind` as `review`. No answer clears a `red`, `review`, `fix`, `respond` or `ready` entry. `decide` sends nothing for one and names the key or command to use.
 
 ## Every command
 

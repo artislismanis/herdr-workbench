@@ -7,6 +7,7 @@ from statistics import median
 from typing import Any, NamedTuple
 
 from ..boardview import Line, Span, cell, columns, number_of, plain, rule, wrapped
+from ..events import ended_as
 from ..outcomes import Merged
 from ..shadow import claims
 from ..stats import _counted_for, _merges, _totals, _week
@@ -45,7 +46,7 @@ def delivered(events: list[dict[str, Any]]) -> list[Merged]:
     for (repo, key), attempts in claims(events).items():
         report, starts = None, []
         for attempt in reversed(attempts):
-            if end := next((e for e in attempt if e["type"] == "swept" or e["type"] == "finished" and e.get("pipeline") == "analysis"), None):
+            if end := next((e for e in attempt if ended_as(e) == "swept" or e["type"] == "finished" and ended_as(e) == "analysed"), None):
                 report = Merged(repo, key, "", spent_at(end), end, attempt)
                 reports.append(report)
             elif any(e["type"] == "merged" for e in attempt):

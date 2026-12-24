@@ -4,6 +4,7 @@ import configparser
 import contextlib
 import filecmp
 import fnmatch
+import glob
 import json
 import math
 import os
@@ -31,7 +32,7 @@ from .pipeline import ACTING, SUBAGENT_MODEL, config_folders, config_path, state
 from .shell import AUTO_MODE, AUTO_MODE_OFFER, Limited, ToolError, Unanswered, herdr_run, herdr_socket, on_screen, run, run_json, unresolved, write_private
 from .spacing import glob as _glob
 from .throttle import HIT, LENGTHS, LIMIT_HIT, reset_time, within
-from .store import run_from, stamp
+from .store import UnknownFormat, run_from, stamp
 
 BOARD = "workshop"  # the board's workspace
 BOARD_TAB = "Dashboard"
@@ -560,8 +561,8 @@ def _checks_over(state: Path) -> set[str]:
     """The run folders, by name, of the checks and reviews that have ended and whose PR has merged or closed. Read from the run records alone, and one that can't be read frees no folder."""
     runs = {}
     for path in state.glob("runs/*.json"):
-        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError):
-            runs[path.stem] = run_from(path.read_text(encoding="utf-8"))
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, UnknownFormat):
+            runs[path.stem] = run_from(path.read_text(encoding="utf-8"), path)
     over = {name: run for name, run in runs.items() if run.merged_by or run.landed in ("merged", "closed")}
     prs_over = {run.pr for run in over.values() if run.pr}
     # `landed` is `reviewed` as a check ends, with its PR still open, so the run it read says what became of that.
@@ -2407,6 +2408,36 @@ class Tools:
         if done.returncode != 0:
             raise ToolError(f"git diff failed: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout.decode(errors="replace")
+
+    def blamed(self, work: Path, since: str, path: str, first: int, last: int) -> list[int] | None:
+        """Those of a file's lines that the branch changed since a commit, committed or not. None where the worktree doesn't hold them all."""
+        root = Path(os.path.realpath(work))
+        file = Path(os.path.realpath(root / path))  # a link is read as the file it names, and `resolve` raises on one that loops
+        if file.is_relative_to(root) and not file.exists() and len(ends := self.listed(work, f"**/{glob.escape(path)}")) == 1:
+            file = Path(os.path.realpath(root / ends[0]))  # the path was only the end of one
+        if not file.is_relative_to(root) or not file.is_file():
+            return None
+        text, name = file.read_bytes(), str(file.relative_to(root))
+        if not 1 <= first <= last <= text.count(b"\n") + bool(text and not text.endswith(b"\n")):
+            return None
+        if _names(work, "ls-files", "--others", "--exclude-standard", "--", f":(literal){name}"):  # blame refuses a file git doesn't track
+            return list(range(first, last + 1))
+        # `--no-ignore-revs-file`, or a branch could list its own commit and its lines would look old.
+        try:
+            # Not `run`, which turns a carriage return into a new line: features/pre_existing.md.
+            done = subprocess.run(["git", "blame", "--incremental", "--root", "--no-ignore-revs-file", "--no-textconv", "-L", f"{first},{last}", f"^{since}", "--", name], cwd=work, capture_output=True, timeout=pack.SECONDS)
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"git blame ran past {pack.SECONDS:g} seconds") from None
+        if done.returncode != 0:
+            raise ToolError(f"git blame failed: {done.stderr.decode(errors='replace').strip()}")
+        old, lines, commit = set(), [], ""
+        for line in done.stdout.decode(errors="replace").split("\n"):
+            if group := re.fullmatch(r"([0-9a-f]{40,64}) \d+ (\d+) (\d+)", line):
+                commit = group[1]
+                lines += [(commit, int(group[2]) + n) for n in range(int(group[3]))]
+            elif line == "boundary":  # git gives this once a commit, at its first lines
+                old.add(commit)
+        return sorted(number for commit, number in lines if commit not in old)
 
     def tree_id(self, work: Path, ref: str) -> str:
         """The tree a commit holds, or the tree itself."""

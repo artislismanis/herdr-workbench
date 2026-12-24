@@ -2,10 +2,14 @@
 
 import isolation  # noqa: F401
 import json
+import random
 import shlex
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import UTC, datetime
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
@@ -17,13 +21,17 @@ from test_own_folders import refused  # noqa: E402
 from test_workstream_lead import Lead  # noqa: E402
 
 from workshop import transcripts  # noqa: E402
+from workshop.__main__ import main  # noqa: E402
+from workshop.features import asks  # noqa: E402
 from workshop.features.lead_wait import FULL  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
+from workshop.store import Store  # noqa: E402
 from workshop.tools import Tools, agent_settings, handover, lead_brief  # noqa: E402
 
 SPACES = {"result": {"workspaces": [{"workspace_id": "w2", "label": "workshop"}]}}
 MADE = {"result": {"root_pane": {"pane_id": "w2:p5"}}}
 OPEN = [{"tab_id": "w2:t2", "label": "Lead"}]
+NOW = 1_800_000_000.0
 
 
 class Tab(unittest.TestCase):
@@ -124,6 +132,96 @@ class Tab(unittest.TestCase):
         self.assertTrue(refused(agent_settings()["permissions"]["deny"], "Bash", "workshop wait"))
 
 
+class Command(unittest.TestCase):
+    """`workshop lead --fresh` closes no tab while the person talks or a question is open, unless `--now`."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        config = self.home / "config.toml"
+        config.write_text("[repos]\n", encoding="utf-8")
+        env = {"HOME": str(self.home), "WORKSHOP_CONFIG": str(config), "XDG_STATE_HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.home / "claude")}
+        self.engine = mock.Mock()
+        self.engine.clock.return_value = NOW
+        self.engine.store = Store(self.home / "workshop")
+        self.engine.store.root.mkdir(exist_ok=True)
+        for patch in (mock.patch.dict("os.environ", env), mock.patch("workshop.__main__.Engine", return_value=self.engine)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.folder = transcripts.transcripts(self.engine.store.root / "lead")
+
+    def given(self, minutes_ago=None, question=False):
+        """The person's last message, so long ago, and whether a question is open."""
+        self.folder.mkdir(parents=True, exist_ok=True)
+        lines = [] if minutes_ago is None else [{"type": "user", "timestamp": datetime.fromtimestamp(NOW - minutes_ago * 60, UTC).isoformat(), "origin": {"kind": "human"}, "message": {"content": "Wait"}}]
+        (self.folder / "a.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        card = {"card": {"ask": "Ship it?"}, "number": 1}
+        self.engine.store.write("asks.json", {"rows": {"lead|1": card} if question else {}})
+
+    def run_lead(self, *argv):
+        self.engine.tools.open_lead.reset_mock()
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()) as err:
+            code = main(["lead", *argv])
+        return code, err.getvalue()
+
+    def test_a_recent_message_is_refused_and_says_why(self):
+        self.given(minutes_ago=5)
+        code, said = self.run_lead("--fresh")
+        self.assertEqual(code, 1)
+        for wanted in ("wrote in this chat in the last 30 minutes", "--now"):
+            self.assertIn(wanted, said)
+        self.engine.tools.open_lead.assert_not_called()
+
+    def test_an_open_question_is_refused_and_says_why(self):
+        self.engine.store.write("asks.json", {})
+        card = self.home / "card.md"
+        card.write_text("Ask: Ship it?\nWhy now: It is ready.\nOption 1: Ship. It lands, with some risk.\nOption 2: Wait. It is safe, and late.\nRecommendation: 1, the tests pass.\nHolds up: r/1\n", encoding="utf-8")
+        asks.add(self.engine, str(card))
+        code, said = self.run_lead("--fresh")
+        self.assertEqual(code, 1)
+        self.assertIn("a question from `workshop ask` is open", said)
+        self.engine.tools.open_lead.assert_not_called()
+
+    def test_now_restarts_in_both_cases_in_either_order(self):
+        self.given(minutes_ago=1, question=True)
+        for argv in (("--fresh", "--now"), ("--now", "--fresh")):
+            self.assertEqual(self.run_lead(*argv), (0, ""))
+            self.assertTrue(self.engine.tools.open_lead.call_args.kwargs["fresh"])
+
+    def test_now_alone_is_refused_and_the_bare_form_is_not_held(self):
+        self.given(minutes_ago=1, question=True)
+        self.assertEqual(self.run_lead("--now")[0], 2)
+        self.engine.tools.open_lead.assert_not_called()
+        self.assertEqual(self.run_lead(), (0, ""))
+        self.assertFalse(self.engine.tools.open_lead.call_args.kwargs["fresh"])
+
+    def test_chats_that_cannot_be_read_are_refused(self):
+        self.given()
+        for name, patch in (("chat", mock.patch.object(transcripts, "entries", side_effect=OSError("sealed"))), ("folder", mock.patch.object(Path, "iterdir", side_effect=PermissionError("sealed")))):
+            with self.subTest(name), patch:
+                code, said = self.run_lead("--fresh")
+                self.assertEqual(code, 1)
+                self.assertIn("Can't tell whether this chat can restart: sealed", said)
+                self.engine.tools.open_lead.assert_not_called()
+
+    def test_property_no_tab_closes_after_a_recent_message_or_with_a_question_open(self):
+        made = random.Random(1189)
+        for _ in range(200):
+            ago = made.choice((None, made.uniform(0, 29.9), made.uniform(30, 600)))
+            question = made.random() < 0.5
+            self.given(ago, question)
+            held = question or ago is not None and ago < 30
+            with self.subTest(ago=ago, question=question):
+                self.assertEqual(self.run_lead("--fresh")[0], int(held))
+                self.assertEqual(self.engine.tools.open_lead.called, not held)
+
+    def test_a_run_agent_and_a_workstream_lead_are_refused_in_any_order(self):
+        for deny in (agent_settings(self.home / "work")["permissions"]["deny"], agent_settings(changes_nothing=True, acting=False)["permissions"]["deny"]):
+            for argv in ("--fresh", "--fresh --now", "--now --fresh"):
+                self.assertTrue(refused(deny, "Bash", f"workshop lead {argv}"), argv)
+
+
 class Briefs(Lead):
     HANDOVER = (f"{FULL:,} tokens", "in the middle of", "what comes next", "the person", "Name each agent you started", "first, where it exists")
 
@@ -151,12 +249,14 @@ class Briefs(Lead):
         brief = lead_brief("")
         for wanted in (*self.HANDOVER, "~/.local/state/lead-handover/lead.md", "`workshop lead --fresh`"):
             self.assertIn(wanted, brief)
+        for wanted in ("30 minutes after the person last wrote here", "a question from `workshop ask` is open", "`--now`"):
+            self.assertIn(wanted, brief)
 
     def test_the_workstream_lead_has_the_same_with_its_own_ticket_and_file(self):
         self.on()
         self.open()
         brief = self.opened[0][1]
-        for wanted in (*self.HANDOVER, "as a background command", "start it again", "Set no schedule for looks", "`workshop wait repo/DE-1`", f"`{handover(self.name)}`"):
+        for wanted in (*self.HANDOVER, "30 minutes after the person last wrote here", "a question from `workshop ask` is open", "as a background command", "start it again", "Set no schedule for looks", "`workshop wait repo/DE-1`", f"`{handover(self.name)}`"):
             self.assertIn(wanted, brief)
 
 

@@ -33,7 +33,7 @@ class Slots(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = Store(Path(tmp.name))
-        self.engine = mock.Mock(store=self.store, holds={}, tools=FakeTools(self.store.root))
+        self.engine = mock.Mock(store=self.store, holds={}, verdicts={}, clock=time.time, tools=FakeTools(self.store.root))
         self.engine.in_order.side_effect = lambda _repo, keys: sorted(keys)
         self.engine.throttle.hold_new.return_value = ""
         self.cfg = {"repos": {"a": {}, "b": {}}, "max_active": 1}

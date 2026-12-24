@@ -159,7 +159,33 @@ model = "opus"
 effort = "medium"
 verdict = ["REPLIED", "FIXED", "REWORK"]
 
-# One talk per stage. Your yes to the agent's summary is the go, and nothing reaches the ticket before it.
+# The two steps that prepare a ticket. interview-work-item asks you one question at a time, then writes. write-work-item
+# drafts first, and you mark it up. Your yes is the go, and nothing reaches the ticket before it.
+# `parts` is ["requirements"], ["design"] or both, which a step that sets none covers. It decides section, label, stage and
+# queues, so none is set here. An id ending in one part, such as interview-work-item-design, covers that part alone.
+[step.interview-work-item]
+kind = "agent"
+prompt = "interview-work-item.md"
+interactive = true
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop", "AskUserQuestion"]
+model = "sonnet"
+effort = "medium"
+verdict = ["READY"]
+
+[step.write-work-item]
+kind = "agent"
+prompt = "write-work-item.md"
+interactive = true
+fresh = true
+read_only = true
+tools = ["Bash", "Read", "Write", "Agent", "Skill", "ToolSearch", "WebFetch", "WebSearch", "Monitor", "TaskStop"]
+model = "sonnet"
+effort = "medium"
+verdict = ["READY", "TALK", "TALK_LARGE"]
+
+# No shipped pipeline lists requirements, design, grill-plan or draft-plan. They stay for saved runs and pipelines of your own.
 [step.requirements]
 stage = "Plan"
 kind = "agent"
@@ -189,7 +215,6 @@ section = "Design"
 label = "designed"
 queues = true
 
-# A medium ticket's one talk, over requirements and design together.
 [step.grill-plan]
 stage = "Design"
 kind = "agent"
@@ -205,7 +230,6 @@ section = "Design"
 label = "designed"
 queues = true
 
-# grill-plan without the questions one at a time: a draft you mark up in the annotate pane, then one revision and your go.
 [step.draft-plan]
 stage = "Design"
 kind = "agent"

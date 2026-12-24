@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from board_acceptance_world import BACKLOG, DELIVERY, NOW, OPERATE, REVIEW, TABBED, World, url  # noqa: E402
+from board_acceptance_world import BACKLOG, DELIVERY, HOUR, NOW, OPERATE, REVIEW, TABBED, World, url  # noqa: E402
 
 ENTER = 10
 
@@ -64,6 +64,20 @@ class OneSource(Everything):
         self.assertEqual({self.who(ref) for ref in pile}, self.WAITING)
         self.assertEqual(len(pile), len(self.WAITING), "each ask once")
         self.assertEqual(self.reminded(), self.WAITING, "the reminders")
+
+    def test_a_question_from_the_lead_counts_on_now_alone_and_what_waits_by_itself_on_no_tab(self):
+        card = self.tmp / "card.md"
+        card.write_text("Ask: Which table?\nWhy now: Two could hold them.\nOption 1: The old one.\nRecommendation: 1, it is there.\nHolds up: r/1 waits.\n", encoding="utf-8")
+        self.assertEqual(self.cli("ask", str(card))[0], 0)
+        self.change("101", hold_reason="later")
+        self.look()
+        self.now += 2 * HOUR
+        board = self.look()
+        for name, tab in (*TABBED.items(), ("Now", NOW)):
+            self.assertEqual(self.count(board, name), len(self.waiting_on(board, tab)), name)
+        self.assertEqual(self.count(board, "Now"), len(self.WAITING), "one more, and one parked")
+        self.assertEqual(sum(self.count(board, name) for name in TABBED), len(self.WAITING) - 1)
+        self.assertIn("Lead", self.reminded())
 
     def test_the_sidebar_says_decide_or_fix_only_for_what_waits(self):
         self.look()

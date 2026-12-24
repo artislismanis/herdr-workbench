@@ -1,16 +1,15 @@
 name: prompt-evals-talks
-# Runs the requirements and grill-plan talks on a ticket whose done lines are build steps, when a grill prompt,
-# their cases, the code they build on or the harness change.
+# Runs the interview over the requirements, and over both parts, on a ticket whose done lines are build steps, when
+# the prompt of a step that prepares a ticket, their cases, the code they build on or the harness change.
 # Once a pull request, when it's marked ready for review or labeled `evals`, and not on every push (#424).
 on:
   pull_request:
     types: [ready_for_review, labeled]
     paths:
-      - "plugins/workshop/workshop/prompts/grill-requirements.md"
-      - "plugins/workshop/workshop/prompts/grill-plan.md"
-      - "plugins/workshop/workshop/prompts/grill-design.md"
-      - "plugins/workshop/evals/requirements/**"
-      - "plugins/workshop/evals/grill-plan/**"
+      - "plugins/workshop/workshop/prompts/interview-work-item.md"
+      - "plugins/workshop/workshop/prompts/write-work-item.md"
+      - "plugins/workshop/evals/interview-work-item/**"
+      - "plugins/workshop/evals/interview-work-item-requirements/**"
       - "plugins/workshop/evals/tasks/fixture/**"
       - "plugins/workshop/evals/ai-review/fixture/**"
       - "plugins/workshop/evals/run.sh"
@@ -54,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        step: [requirements, grill-plan]
+        step: [interview-work-item-requirements, interview-work-item]
     uses: ./.github/workflows/prompt-evals.yml
     with:
       step: ${{ matrix.step }}

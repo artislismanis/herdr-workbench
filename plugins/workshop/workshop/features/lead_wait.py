@@ -14,12 +14,13 @@ from ..engine import Engine
 from ..launch import config, config_path
 from ..shell import ToolError
 from ..store import Log, Run
-from ..tools import handover
-from . import Command, focus
+from ..tools import HANDED_ON, handover
+from . import Command, asks, focus
 
 USAGE = "Usage: workshop wait [<repo>/<key>] [--running]"
 EVERY, PAUSE, QUIET = 5 * 60, 5, 30 * 60  # seconds between looks, between reads of the log, and before a thing is told again
-FULL = 150_000  # tokens of context past which a lead starts a fresh chat. Both briefs name it
+FULL = 300_000  # tokens of context past which a lead starts a fresh chat. Both briefs name it
+TALK = 30 * 60  # seconds after the person last wrote in a lead's chat in which it isn't restarted
 COUNT = re.compile(r"(?<![\w/#.-])\d+(?:\.\d+)?(?!\.?\w|[-/])")  # never the number in a ticket, a PR or a version
 NUMBERED = re.compile(r"(?<!\S)[^\s/]*\d[^\s/]*(?!\S)")  # any word with a digit, such as the id of a failed request, but no path or ticket
 COUNTED = ("base_red", "write_gave_up")  # the events whose text is a fault. A number in what an agent or a person wrote makes it another thing
@@ -100,13 +101,29 @@ def held(home: Path) -> int:
     return sizes[-1] if sizes else 0
 
 
-def full(home: Path, name: str) -> list[str]:
+def keep_chat(engine: Engine, home: Path) -> str:
+    """Why the chat of the lead in `home` isn't to be restarted now, or nothing: "A fresh chat past 300,000 tokens" in lead_wait.md."""
+    try:
+        spoke = transcripts.spoke_at(transcripts.transcripts(home), HANDED_ON.format(handover()), replied=False)
+        if engine.clock() - spoke < TALK:
+            return f"the person wrote in this chat in the last {TALK // 60} minutes"
+        return "a question from `workshop ask` is open" if asks.open_question(engine.store) else ""
+    except focus.BROKEN as failed:
+        raise ToolError(f"Can't tell whether this chat can restart: {failed}") from failed
+
+
+def full(engine: Engine, home: Path, name: str) -> list[str]:
     try:
         tokens = held(home)
     except OSError as failed:
         return [f"Can't tell how much this chat holds: {failed}"]
     if tokens <= FULL:
         return []
+    try:
+        if keep_chat(engine, home):
+            return []
+    except ToolError as failed:
+        return [str(failed)]
     start = "ask the person to close this tab and open the workstream lead again" if name else "run `workshop lead --fresh`"
     return [f"This chat holds {tokens:,} tokens, over {FULL:,}. Write {handover(name or 'lead')}, then {start}"]
 
@@ -145,7 +162,7 @@ def wait(engine: Engine, cfg: dict[str, Any], name: str, file: str) -> None:
         if due or new:
             store.write(file, state)
         if new:
-            print("\n".join([*new.values(), *full(store.root / "lead" / name, name)]))
+            print("\n".join([*new.values(), *full(engine, store.root / "lead" / name, name)]))
             return
         time.sleep(PAUSE)
     print("A newer `workshop wait` has taken over from this one.")

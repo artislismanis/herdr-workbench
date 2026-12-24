@@ -42,7 +42,7 @@ def show_status(engine: Engine, cfg: dict[str, Any], as_json: bool = False) -> N
         aside = f" On hold: {run.hold_reason}" if run.hold_reason else ""
         print(f"{run.label:9} {run.repo}/{run.key} {step} {queued or run.held or run.reason or run.pr}{aside}{unread}")
     for run in runs:
-        if run.status == "done" and not (run.landed or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
+        if run.status == "done" and not (run.outcome or run.on_a_pr or run.independent) and (why := holds.get(run.pr)):
             print(f"unlanded {run.repo}/{run.key} {' '.join(why.split())}")
     for ref, why in kept.items():
         print(f"kept     {ref} {why}")

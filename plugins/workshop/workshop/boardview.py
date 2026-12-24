@@ -40,11 +40,11 @@ GOOD_EVENTS = ("finished", "approved", "landed")
 MOVES = {"you": "Needs you", "others": "With people", "done": "Done lately"}
 RESPOND = ("changes requested", "comments to address")
 ASK_AGAIN = "re-review"  # on your own PR, where it's yours to ask for
-WORDS = ("fix", "decide", "check", "merge", "respond", "review", "working", "stalled", "waiting", "preprod", "merged", "closed", "dropped", "done")  # every word a row can say. Waiting on you, what you do; otherwise working, waiting or how it ended
+WORDS = ("fix", "decide", "ask", "check", "merge", "respond", "review", "working", "stalled", "waiting", "preprod", "merged", "closed", "dropped", "done")  # every word a row can say. Waiting on you, what you do; otherwise working, waiting or how it ended
 REASONS = {"needs review": "asked of you", "open": "not asked of you", "checks failing": ""}  # the facts beside it say CI failing
 OWNER = {True: "", False: "theirs"}  # the colour of a row's tab symbol: yours plain like the titles, others' grey, and darker than the selection when selected
 SIGNS = {"Now": "✱", "Backlog": "☰", "Delivery": "▸", "Review": "⌕", "Operate": "⟳", "Shipped": "✓", "Usage": "⧖"}  # on each tab, and on Now rows to say which tab they belong to. One column wide, so rows line up
-NEXT_UP = ("fix", "decide", "check", "merge", "respond", "review")  # what waiting on you says: what you do next, closest to done first, as finishing frees someone. Unstopping a run comes before all of it
+NEXT_UP = ("fix", "decide", "ask", "check", "merge", "respond", "review")  # what waiting on you says: what you do next, closest to done first, as finishing frees someone. Unstopping a run comes before all of it
 YOUR_MOVE = {"draft": "draft", "checks failing": "fix", "approved": "merge", "you approved": "merge"}  # your own PR, by its state. The rest of yours is respond
 CI_DOTS = {"SUCCESS": "green", "FAILURE": "red", "ERROR": "red", "PENDING": "yellow", "EXPECTED": "yellow"}
 PACE_AMBER, PACE_RED = 10, 25  # points ahead of an even pace, so a busy start isn't an alarm
@@ -67,6 +67,7 @@ LIMITED = "GitHub's hourly limit is used up, so this is from the last update. It
 DONE_HOURS = 24  # how long finished work stays on Delivery and Review, unless the config's done_hours says otherwise
 OPERATE_HOURS = 72  # after the merge things move slower
 KANBAN_WIDTH = 80
+WHY_WIDTH = 40  # what a merge waits for or a hold says, cut here so the title keeps its room
 WHO_WIDTH = 100  # narrower than this, the who column goes, as the title says more. By width, so every tab drops it together
 STALE_AMBER = 3600  # working seconds waiting on you
 
@@ -83,6 +84,7 @@ class Line:
     run: Run | None = None
     pr: dict[str, Any] | None = None
     path: str = ""
+    asked: str = ""  # a question from the Lead, which has no run and no PR
 
     @property
     def text(self) -> str:
@@ -96,6 +98,8 @@ class Line:
     def ref(self) -> tuple[str, str] | None:
         if self.path:
             return ("#file", self.path)
+        if self.asked:
+            return ("#ask", self.asked)
         if self.pr:
             return ("#pr", self.pr["url"])
         return (self.run.repo, self.run.key) if self.run else None
@@ -113,12 +117,12 @@ def refs(line: Line) -> list[tuple[int, tuple[str, str]]]:
     return found
 
 
-def only(lines: list[Line], text: str) -> list[Line]:
-    """The rows that match, under their headings. A heading with none goes, and so does what isn't a row."""
+def only(lines: list[Line], text: str, questions: bool = False) -> list[Line]:
+    """The rows that match, under their headings. A heading with none goes, and so does what isn't a row. `questions` keeps those of the Lead, which no repo's chip matches."""
     kept: list[Line] = []
     heading: Line | None = None
     for line in lines:
-        if refs(line) and text.lower() in line.text.lower():
+        if refs(line) and (text.lower() in line.text.lower() or questions and line.asked):
             kept += [*([plain()] if kept and heading else []), *([heading] if heading else []), line]
             heading = None
         elif line.text.startswith("─ "):
@@ -476,7 +480,7 @@ def run_groups(runs: list[Run], events: list[dict[str, Any]], title: Callable[[R
 
 def tab_rows(found: dict[str, list["Row"]], title: Callable[[Run], str], ci: Callable[[str], str], width: int, now: float, work: Work, expanded: bool, now_tab: bool = False) -> list[Line]:
     """Each heading with its rows in one shape. Finished work is a count until you ask for the list, so the live rows stay in view. Now lists only what's to do, and counts what's put aside."""
-    shown = ("Needs you", "With agents", *(["Snoozed"] if expanded else [])) if now_tab else (*LIVE_GROUPS, *([DONE] if expanded else []))
+    shown = ("Needs you", MERGES_ITSELF, PARKED, "With agents", *(["Snoozed"] if expanded else [])) if now_tab else (*LIVE_GROUPS, *([DONE] if expanded else []))
     lines = rows_under({group: [row_item(row, title, ci) for row in found[group]] for group in shown}, width, now, work)
     counted = "Snoozed" if now_tab else DONE
     return [*lines, plain(f"  {counted} {len(found[counted])}", "dim"), plain()] if found[counted] and counted not in shown else lines
@@ -485,7 +489,7 @@ def tab_rows(found: dict[str, list["Row"]], title: Callable[[Run], str], ci: Cal
 def rows_under(groups: dict[str, list["Item"]], width: int, now: float, work: Work) -> list[Line]:
     """Each group under its heading and count, in one row shape, with columns sized across them all so they line up."""
     shown = [item for items in groups.values() for item in items]
-    sizes = max((columns(item.name) for item in shown), default=0), max((columns(item.who) for item in shown), default=0)
+    sizes = max((columns(item.name) for item in shown), default=0), min(max((columns(item.who) for item in shown), default=0), WHY_WIDTH), max((len(str(item.number)) for item in shown if item.number), default=0)
     return [line for heading_name, items in groups.items() if items for line in (rule(f"{heading_name} {len(items)}", width), *(item_row(item, sizes, width, now, work) for item in items), plain())]
 
 
@@ -572,7 +576,7 @@ def live(run: Run | None) -> bool:
 def pull_group(pr: dict[str, Any], run: Run | None) -> str:
     if not live(run):
         return MOVES[pr["move"]]
-    return "With agents" if run.status == "running" else "Needs you"
+    return "With agents" if run.status == "running" and not run.your_turn else "Needs you"
 
 
 def pull_rank(pr: dict[str, Any], run: Run | None) -> tuple[int, str]:
@@ -603,7 +607,10 @@ class Waiting(NamedTuple):
 
 
 DONE = "Done lately"
-LIVE_GROUPS = ("Needs you", "With agents", "With people", "Snoozed")
+MERGES_ITSELF, PARKED = "Merging by itself", "Parked"  # what waits on you in the run files, and yet not now: features/land.md and features/hold.md
+LIVE_GROUPS = ("Needs you", MERGES_ITSELF, PARKED, "With agents", "With people", "Snoozed")
+LISTED = ("Needs you", MERGES_ITSELF, PARKED, "Snoozed")  # what `needs-you` lists, as you asked for the full list
+TICKS_STOPPED = 900  # seconds with no tick, after which a draft it would merge is yours again
 HELPER = re.compile(r"^([a-z]+)-")
 
 
@@ -626,9 +633,67 @@ def change_of(run: Run) -> str:
     return f"{run.status}|{run.current['id'] if run.current else ''}|{run.reason}"
 
 
-def claim(run: Run) -> tuple[int, int]:
-    """Which run of a row gives it its word: one waiting on you first, then one at work, and the one closest to done."""
-    return (0 if heading(run) == "Needs you" else 1 if run.status == "running" else 2, rank(doing(run)))
+def order_of(group: list[Run]) -> list[str]:
+    return [f"after {r.below}" for r in group if r.below][:1] + ["merge order" for r in group if r.merge_after][:1]
+
+
+def claim(run: Run) -> tuple[int, int, bool]:
+    """Which run of a row gives it its word: one waiting on you first, then one at work, and the one closest to done. Of two that wait on you alike, a helper goes before its ticket."""
+    asks = heading(run) == "Needs you"
+    return (0 if asks else 1 if run.status == "running" else 2, rank(doing(run)), asks and not run.on_a_pr)
+
+
+@dataclass
+class Landing:
+    """What the tick saved of the merges it makes, by PR URL, and the repos where the config lets it make them."""
+
+    merging: dict[str, Any] = field(default_factory=dict)
+    dropped: dict[str, Any] = field(default_factory=dict)
+    cancelled: dict[str, Any] = field(default_factory=dict)
+    marks: dict[str, Any] = field(default_factory=dict)
+    landed: dict[str, Any] = field(default_factory=dict)
+    verdicts: dict[str, Any] = field(default_factory=dict)
+    repos: Collection[str] = ()
+
+    @cached_property
+    def given(self) -> dict[str, str]:
+        """Each run whose listed PRs have your go, with one that still waits."""
+        return {entry["run"]: url for url, entry in self.merging.items() if entry.get("run")}
+
+    def entry(self, url: str) -> dict[str, Any] | None:
+        """The waiting merge that takes this PR, alone or in a stack."""
+        return next((entry for top, entry in self.merging.items() if url == top or url in entry.get("stack", {})), None)
+
+    def refused(self, url: str) -> str:
+        """Why the last tick left the merge of a PR to a person, or nothing."""
+        verdict = self.verdicts.get("prs", {}).get(url, {})
+        return verdict["why"] if verdict.get("kind") in ("leave", "refuse") else ""
+
+    def left(self, url: str) -> str:
+        """Why a PR that has left draft gets no merge until you give a go, or nothing. One the tick never marked ready is with people."""
+        why = self.refused(url) if self.marks.get(url, {}).get("ready") else ""
+        if entry := self.entry(url):
+            return why if entry.get("tick") else ""
+        if url in self.dropped:
+            return self.dropped[url]["why"]
+        return "" if url in self.landed else self.cancelled.get(url, "") or why
+
+    def waits_for(self, url: str, ticket: Run | None, since: str, now: float) -> str:
+        """What the merge of a PR waits for where workshop makes it, or nothing where it's a person's to make."""
+        verdict = self.verdicts.get("prs", {}).get(url)
+        later = verdict["why"] if verdict and verdict["kind"] in ("wait", "held") else ""
+        if entry := self.entry(url):
+            if entry.get("tick") and self.refused(url):
+                return ""
+            return later if later and entry.get("tick") else f"{entry['fixing']} is at work on it" if entry.get("fixing") and not entry.get("fixed") else "its checks haven't finished"
+        if url in self.dropped or url in self.cancelled or ticket is None or ticket.held or ticket.repo not in self.repos:
+            return ""
+        if not (ticket.with_you or self.marks.get(url, {}).get("ready")):
+            return ""
+        ticked = self.verdicts.get("at", 0)
+        if now - (ticked if verdict or not since else max(ticked, stamp(since))) > TICKS_STOPPED:
+            return ""
+        return later if verdict else "the tick hasn't looked at it yet"
 
 
 @dataclass
@@ -650,6 +715,13 @@ class Row:
     owner: Run | None = None
     red: dict[str, Any] | None = None  # the merge whose CI on its base failed
     held: str = ""  # what holds the merge of your PR
+    asking: list[Run] = field(default_factory=list)  # the runs in it that wait on you now
+    why: str = ""  # what its merge waits for, or the reason of its hold
+    asked: Any = None  # its decision on the list of `workshop needs-you`
+
+    @property
+    def url(self) -> str:
+        return self.key if self.red or self.pr else self.run.pr if self.run else ""
 
 
 def red_merges(records: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -669,10 +741,10 @@ def red_advice(entry: dict[str, Any]) -> str:
 class Standing:
     """Everything the board says about what waits on you, worked out once from the run files, the log and the PR snapshot, so the tabs, the counts, the reminders and the sidebar can't disagree."""
 
-    def __init__(self, runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None, hours: float = DONE_HOURS, operate: float = OPERATE_HOURS, whole: bool = False, rows: bool = True, last: dict[tuple[str, str], str] | None = None, bases: dict[str, Any] | None = None, admin: Callable[[str], bool] = lambda url: True) -> None:
+    def __init__(self, runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None, hours: float = DONE_HOURS, operate: float = OPERATE_HOURS, whole: bool = False, rows: bool = True, last: dict[tuple[str, str], str] | None = None, bases: dict[str, Any] | None = None, admin: Callable[[str], bool] = lambda url: True, landing: Landing | None = None) -> None:
         """`whole` takes `items` as the PRs to list, as a caller has already chosen them. Without `rows` it only works out what has settled. `last` is `moved_at(events)`, for a caller that has it already."""
         self.now, self.hold, self.last, self.whole = now, hold or Hold(), moved_at(events) if last is None else last, whole
-        self.events, self.admin = events, admin
+        self.events, self.admin, self.landing = events, admin, landing or Landing()
         self.window = {"Operate": operate} | {tab: hours for tab in ("Backlog", "Delivery", "Review")}
         self.prs = {p["url"]: p for p in items}
         self.settled: dict[tuple[str, str], float] = {}
@@ -685,9 +757,9 @@ class Standing:
         self.rows = [self.red_row(url, entry) for url, entry in red_merges(bases or {}).items()] + self.build(runs, items, listed) if rows else []  # first, as row_of takes the first of a ref
 
     @classmethod
-    def of(cls, store: Store, reviewable: Callable[[Run], bool], now: float, hours: float = DONE_HOURS) -> "Standing":
+    def of(cls, store: Store, reviewable: Callable[[Run], bool], now: float, hours: float = DONE_HOURS, landing: Landing | None = None) -> "Standing":
         """From the files alone, as `needs-you`, the reminders and the sidebar read it."""
-        return cls(store.all(), read_state(store, SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=read_state(store, BASES))
+        return cls(store.all(), read_state(store, SNAPSHOT).get("prs", {}).get("items", []), reviewable, store.history(), now, settle.load(store), hours, bases=read_state(store, BASES), landing=landing)
 
     @classmethod
     def settled_in(cls, store: Store, now: float, hours: float = DONE_HOURS) -> set[tuple[str, str]]:
@@ -706,7 +778,7 @@ class Standing:
     def settle(self, run: Run, hours: float) -> None:
         ref, key = (run.repo, run.key), f"{run.repo}/{run.key}"
         if key in self.hold.settled:
-            if run.status == "running" or (run.merged_by and not run.landed) or self.stopped_anew(run, self.hold.settled[key]):
+            if run.status == "running" or (run.merged_by and not run.outcome) or self.stopped_anew(run, self.hold.settled[key]):
                 self.lapsed.add(key)
             else:
                 self.settled[ref] = self.hold.settled[key]
@@ -761,7 +833,10 @@ class Standing:
 
     def row(self, tab: str, group: list[Run], owner: Run | None, pr: dict[str, Any] | None) -> Row:
         live = [r for r in group if (r.repo, r.key) not in self.settled]
-        focus = min(live, key=claim) if live else None
+        url, ticket = pr["url"] if pr else owner.pr if owner else "", owner if owner in live and owner.status == "done" and not owner.on_a_pr else None
+        waits = self.landing.waits_for(url, ticket, self.last.get((ticket.repo, ticket.key), "") if ticket else "", self.now) if url else ""
+        asking = [r for r in live if heading(r) == "Needs you" and not r.hold_reason and name(r) not in self.landing.given and not (waits and r is ticket)]
+        focus = min(asking or live, key=claim) if live else None
         key = pr["url"] if pr else f"{owner.repo}/{owner.key}" if owner else ""
         saved = pr or self.prs.get(owner.pr if owner else "") or {}
         merged = saved.get("state") == "merged"
@@ -778,13 +853,27 @@ class Standing:
         at = max((self.settled[(r.repo, r.key)] for r in group if (r.repo, r.key) in self.settled), default=float("-inf"))
         if named == DONE and pr:
             at = max(at, stamp(pr["updated"]))
+        why = ""
+        if named in ("Needs you", "With people") and not asking:
+            given = next((self.landing.given[name(r)] for r in live if name(r) in self.landing.given), "")
+            if reason := next((r.hold_reason for r in live if r.hold_reason and (r is owner or heading(r) == "Needs you")), ""):
+                named, why = PARKED, reason
+            elif waits or given:
+                named, why = MERGES_ITSELF, waits or f"the merge of #{number_of(given)}"
+            elif self.landing.left(url) and (url in self.landing.dropped or saved.get("move") != "done" and not any(r.merged_by for r in group)):
+                named, word = "Needs you", word if named == "Needs you" else "merge"
+            elif url in self.landing.landed and named == "Needs you" and pr:  # merged since the last refresh
+                named, word, at = DONE, "merged", stamp(pr["updated"])
         if named == "Needs you" and key in self.hold.snoozed:
             if asleep(self.hold.snoozed[key], change, self.now):
                 named = "Snoozed"
             else:
                 self.woke.add(key)
         held = self.holds(saved, group) if named != DONE else ""
-        return Row(("#pr", key) if pr else ((focus or owner).repo, (focus or owner).key), key, tab, named, focus if pr else focus or owner, pr, word, since, order, change, at, live, owner, held=held)
+        if named == MERGES_ITSELF:
+            said = [*(["checks red"] if saved.get("checks") in FAILING else []), *order_of(group)]
+            held, why = "", ", ".join(said) or why
+        return Row(("#pr", key) if pr else ((focus or owner).repo, (focus or owner).key), key, tab, named, focus if pr else focus or owner, pr, word, since, order, change, at, live, owner, held=held, asking=asking if named == "Needs you" else [], why=why)
 
     def holds(self, pr: dict[str, Any], group: list[Run]) -> str:
         """What holds a merge of your PR, as far as the saved state has it."""
@@ -795,9 +884,7 @@ class Standing:
             found.append(f"{count} open thread{'s' * (count > 1)}")
         if pr["state"] == "draft" and "APPROVED" not in pr.get("reviews", {}).values() and not self.admin(pr["url"]):
             found.append("no approval")
-        found += [f"after {r.below}" for r in group if r.below][:1]
-        found += ["merge order" for r in group if r.merge_after][:1]
-        return ", ".join(filter(None, found))
+        return ", ".join(filter(None, [*found, *order_of(group)]))
 
     def red_row(self, url: str, entry: dict[str, Any]) -> Row:
         group = "Needs you"
@@ -810,7 +897,22 @@ class Standing:
         return Row(("#pr", url), url, "Operate", group, None, None, "fix", since, since, entry["commit"], red=entry)
 
     def asking(self, run: Run) -> bool:
-        return heading(run) == "Needs you" and any(row.group == "Needs you" and any((p.repo, p.key) == (run.repo, run.key) for p in row.people) for row in self.rows)
+        return any((r.repo, r.key) == (run.repo, run.key) for row in self.rows for r in row.asking)
+
+    def take(self, found: list[Any]) -> "Standing":
+        """Gives each row its decision from the numbered list, and each open question of the Lead a row on Now."""
+        runs = {(one.run.repo, one.run.key): one for one in found if one.run}
+        urls = {url: one for one in sorted(found, key=lambda one: not one.run) for url in one.names}
+        for row in self.rows:
+            if row.group in ("Needs you", "Snoozed"):
+                row.asked = runs.get((row.run.repo, row.run.key)) if row.run and heading(row.run) == "Needs you" else urls.get(row.url)
+        for one in (one for one in found if one.kind == "lead"):
+            entry = self.hold.snoozed.get(one.ident)
+            aside = bool(entry) and asleep(entry, one.ident, self.now)
+            if entry and not aside:
+                self.woke.add(one.ident)
+            self.rows.append(Row(("#ask", one.ident), one.ident, "Now", "Snoozed" if aside else "Needs you", None, None, "ask", one.since, one.since, one.ident, asked=one))
+        return self
 
     def asks(self) -> list[Row]:
         return [row for row in self.rows if row.group == "Needs you"]
@@ -824,7 +926,7 @@ class Standing:
         for row in (r for r in self.rows if tab in (None, r.tab)):
             if row.group != DONE or self.now - row.at <= self.window.get(row.tab, DONE_HOURS) * 3600:
                 found[row.group].append(row)
-        for group in ("Needs you", "Snoozed"):
+        for group in LISTED:
             found[group].sort(key=lambda row: (rank(row.word), row.order))
         for group in ("With agents", "With people"):
             found[group].sort(key=lambda row: ORDER.index(row.run.status) if row.run else 0)
@@ -833,6 +935,7 @@ class Standing:
 
     def waiting(self) -> list["Waiting"]:
         red = [Waiting(row.ref, red_name(row.key, row.red), row.word, row.since, row.tab, row.red["repo"]) for row in self.asks() if row.red]
+        red += [Waiting(row.ref, "Lead", row.word, row.since, row.tab, "") for row in self.asks() if row.ref[0] == "#ask"]
         return red + [Waiting(row.ref, pr_name(row.pr) if row.pr else name(row.run), row.word, row.since, row.tab, row.pr["repo"] if row.pr else row.run.repo) for row in self.asks() if row.pr or row.run]
 
     def sidebar(self, run: Run) -> str:
@@ -843,8 +946,9 @@ class Standing:
         mine = [row for row in self.rows if any((p.repo, p.key) == ref for p in row.people)]
         if any(row.group == "Snoozed" for row in mine):
             return "snoozed"
-        asking = heading(run) == "Needs you" and any(row.group == "Needs you" for row in mine)
-        return "waiting" if run.label in ("fix", "decide") and not asking else run.label
+        if mine and heading(run) == "Needs you" and not self.asking(run):
+            return "parked" if run.hold_reason else "merging"
+        return "waiting" if run.label in ("fix", "decide") and not self.asking(run) else run.label
 
 
 def waiting(runs: list[Run], items: list[dict[str, Any]], reviewable: Callable[[Run], bool], events: list[dict[str, Any]], now: float = 0.0, hold: Hold | None = None) -> list[Waiting]:
@@ -965,6 +1069,9 @@ class Item:
     pr: dict[str, Any] | None = None
     waiting: bool = False  # on you, so its age turns amber then red
     tone: str = ""  # the title's colour: yellow when someone reviewed first, or a sweep left something alone
+    number: int = 0  # of its decision
+    why: str = ""  # said before the title where the who column has gone
+    asked: str = ""
 
 
 def pull_item(pr: dict[str, Any], run: Run | None) -> Item:
@@ -983,12 +1090,35 @@ def run_item(run: Run, title: str, stamp: str, checks: str = "", kind: str = "",
 
 
 def row_item(row: Row, title: Callable[[Run], str], ci: Callable[[str], str]) -> Item:
+    """What waits on you has its number and says what is asked, but a draft keeps its title, as its ask is the same for each. What waits by itself says for what."""
+    item, asked = plain_item(row, title, ci), row.asked
+    if asked:
+        item.number = asked.number
+        item.title = item.title if asked.kind == "draft" else before_title(row) + first_line(asked.ask)
+    if row.group in (MERGES_ITSELF, PARKED):
+        item.status, item.who, item.why, item.waiting = ("", ""), row.why, row.why, False
+    elif row.word == "merge" and item.status[0] != row.word:  # your go was dropped on a PR that waits with people
+        item.status, item.waiting = (row.word, "yellow"), True
+    return item
+
+
+def folded(row: Row) -> list[str]:
+    return [helper_name(r) for r in row.people if row.owner and r is not row.owner and r.on_a_pr and not row.owner.on_a_pr]
+
+
+def before_title(row: Row) -> str:
+    """What holds the merge, and the helpers folded under the ticket."""
+    return (f"({row.held}) " if row.held else "") + (f"[{', '.join(folded(row))}] " if folded(row) else "")
+
+
+def plain_item(row: Row, title: Callable[[Run], str], ci: Callable[[str], str]) -> Item:
     """A row as the one row shape. A ticket with runs folded under it says which, by their names, and shows the ticket's own title."""
+    if row.ref[0] == "#ask":
+        return Item((rank(row.word), row.since), OWNER[True], (row.word, "yellow"), "Lead", "", "you", row.since, Span(" "), row.tab, waiting=True, asked=row.key)
     if row.red:
         said = f"{row.red['branch']} is red: {', '.join(row.red['red'])} failed"
         return Item((rank(row.word), row.since), OWNER[True], (row.word, "red"), red_name(row.key, row.red), said, "you", row.since, Span("●", "red"), row.tab, pr={"url": row.key}, waiting=True)
-    folded = [helper_name(r) for r in row.people if row.owner and r is not row.owner and r.on_a_pr and not row.owner.on_a_pr]
-    prefix = (f"({row.held}) " if row.held else "") + (f"[{', '.join(folded)}] " if folded else "")
+    prefix = before_title(row)
     ticket = row.owner if row.owner and not row.owner.on_a_pr else None
     if row.pr:
         item = pull_item(row.pr, row.run)
@@ -996,7 +1126,7 @@ def row_item(row: Row, title: Callable[[Run], str], ci: Callable[[str], str]) ->
         item.title, item.kind = prefix + item.title, row.tab
         return item
     run = row.run
-    item = run_item(run, prefix + title(row.owner if folded and row.owner else run), row.since, ci(run.pr), row.tab, row.word if row.group == DONE and not run.landed else "")
+    item = run_item(run, prefix + title(row.owner if folded(row) and row.owner else run), row.since, ci(run.pr), row.tab, row.word if row.group == DONE and not run.landed else "")
     item.name = row_name(ticket or run)
     return item
 
@@ -1008,13 +1138,15 @@ def stale(at: str, now: float, work: Work = WORK) -> str:
     return "red" if waited >= day else "yellow" if waited >= STALE_AMBER else "dim"
 
 
-def item_row(item: Item, sizes: tuple[int, int], width: int, now: float, work: Work = WORK) -> Line:
+def item_row(item: Item, sizes: tuple[int, int, int], width: int, now: float, work: Work = WORK) -> Line:
     """The one row shape, on every tab. On a narrow panel the who column goes first, then the title gives way, so the age and CI dot stay."""
     who = sizes[1] if width >= WHO_WIDTH else 0
-    room = width - sizes[0] - who - (25 if who else 24)
+    number = f" {item.number or '':>{sizes[2]}}" if sizes[2] else ""
+    room = width - sizes[0] - who - (25 if who else 24) - len(number)
+    title = f"({item.why}) {item.title}" if item.why and not who else item.title
     told = [Span(cell(item.who, who) + " ", item.owner)] if who else []
     age = Span(f"{since(item.stamp, now):>4} ", stale(item.stamp, now, work) if item.waiting else "dim")
-    return Line([Span(" "), Span(SIGNS[item.kind] + " ", item.owner), Span(cell(item.status[0], 10) + " ", item.status[1]), Span(cell(item.name, sizes[0]) + " "), Span(cell(item.title, max(room, 1)) + " ", item.tone), *told, age, item.dot], item.run, item.pr)
+    return Line([Span(f"{number} "), Span(SIGNS[item.kind] + " ", item.owner), Span(cell(item.status[0], 10) + " ", item.status[1]), Span(cell(item.name, sizes[0]) + " "), Span(cell(title, max(room, 1)) + " ", item.tone), *told, age, item.dot], item.run, item.pr, asked=item.asked)
 
 
 def now_view(runs: list[Run], prs: list[dict[str, Any]], linked: Callable[[dict[str, Any]], Run | None], title: Callable[[Run], str], queued: list[tuple[str, str]], events: list[dict[str, Any]], now: float, width: int, ci: Callable[[str], str] = lambda url: "", work: Work = WORK, standing: "Standing | None" = None, expanded: bool = False) -> list[Line]:
@@ -1344,6 +1476,12 @@ def document(path: str, text: str, width: int) -> list[Line]:
 
 def briefing(handover: str, width: int) -> list[Line]:
     return [plain(), Line([Span("▌ Handover", "green")]), *(plain("  " + part.text) for item in handover.splitlines() for part in wrapped(item, width - 2))] if handover else []
+
+
+def lead_story(one: Any, width: int) -> list[Line]:
+    """A question from the Lead in full, as its row has room for the ask alone."""
+    options = [line for n, text, _, _ in one.options for line in wrapped(f"{n}. {text}{' (recommended)' if n == one.picked else ''}", width)]
+    return [*wrapped(one.ask, width, "bold"), plain(), *(line for why in one.why_now for line in wrapped(f"Why now: {why}", width)), plain(), *options, plain(), *wrapped(f"Recommendation: {one.why}" if one.why else "", width), *wrapped(f"Holds up: {one.holds_up}", width, "dim")]
 
 
 def merging_line(pending: dict[str, Any] | None, width: int) -> list[Line]:
