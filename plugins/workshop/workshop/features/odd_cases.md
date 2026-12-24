@@ -32,7 +32,7 @@ Workshop logs `unknown` for a missing line, two causes or a word off this list. 
 
 Workshop only records the cause. It changes no verdict and sends no work back.
 
-`workshop stats` counts `blocking` findings by cause. It leaves out any logged before causes existed.
+`workshop stats` counts `blocking` findings by cause. It leaves out any logged before causes existed. `--share` exports counts by cause too. `--since` limits them, and a word off the list is `other`.
 
 ## Compare before and after
 

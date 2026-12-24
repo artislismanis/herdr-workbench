@@ -29,6 +29,7 @@ FIELDS = {
     "cells[].cell", "cells[].tickets", "cells[].cost_usd", "cells[].rounds", "cells[].minutes",
     "repos[].repo", "repos[].tickets", "repos[].cost_usd",
     "send_backs[].by", "send_backs[].count", "self_review_reworks", "send_back_causes[].source", "send_back_causes[].cause", "send_back_causes[].count",
+    "finding_causes[].cause", "finding_causes[].count",
     "interventions[].what", "interventions[].count",
     "stops[].kind", "stops[].count",
     "steps[].step", "steps[].rounds", "steps[].cost_usd", "steps[].turns", "steps[].peak_context",
@@ -249,6 +250,12 @@ def _cause_counts(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"source": source, "cause": cause, "count": n} for (source, cause), n in sorted(held.items(), key=lambda item: (item[0][0], -item[1], item[0][1]))]
 
 
+def _finding_causes(inside: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    from .features.odd_cases import figures  # here, as `workshop update` loads no feature file
+
+    return _listed(figures(inside), {*FINDING_CAUSES, UNKNOWN}, "cause")
+
+
 def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | None, claude: str | None) -> dict[str, Any]:
     """The export, from the whole log and the day to start from, which is empty for all of it."""
     numbers: dict[str, str] = {}
@@ -288,6 +295,7 @@ def build(events: list[dict[str, Any]], since: str, today: str, workshop: str | 
         "send_backs": _listed(_senders(inside), STEPS | {"you"}, "by"),
         "self_review_reworks": sum(e["type"] == "rework" for e in inside),
         "send_back_causes": _cause_counts(inside),
+        "finding_causes": _finding_causes(inside),
         "interventions": _listed(Counter(e["what"] for e in inside if e["type"] == "intervened"), WHAT, "what"),
         "stops": _listed(_stops(inside), STOP_KINDS, "kind"),
         "steps": steps,

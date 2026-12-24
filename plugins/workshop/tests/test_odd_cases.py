@@ -188,6 +188,11 @@ class Figures(unittest.TestCase):
         self.assertIn("Blocking findings, by cause:\n  plan 2, unknown 1", stats(self.LOG, {}))
         self.assertNotIn("Blocking findings, by cause", stats([found()], {}))
 
+    def test_the_share_counts_findings_by_cause_and_a_made_up_one_is_other(self):
+        shared = build([*self.LOG, found("ZEBRA-4471"), found("QUAGGA-12")], "", "2026-12-20", None, None)
+        self.assertEqual(shared["finding_causes"], [{"cause": "other", "count": 2}, {"cause": "plan", "count": 2}, {"cause": "unknown", "count": 1}])
+        self.assertNotIn("ZEBRA", json.dumps(shared))
+
     def test_the_share_lets_out_only_fixed_names(self):
         log = [ev("sent_back", step="build", by="ai-review", verdict="CHANGES_NEEDED"), ev("send_back_cause", source="ai-review", causes=["narrow format", "unknown", "ZEBRA-4471"])]
         shared = build(log, "", "2026-12-20", None, None)

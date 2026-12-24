@@ -399,7 +399,7 @@ class Output(unittest.TestCase):
 
     def test_the_output_keys_are_the_allowlist_and_the_doc_lists_the_same(self):
         log = [*LOG, ev("claimed", 5, key="a", override=False, restart=False), ev("shadow", 5, key="a", step="handover", verdict="passes", source="ticket", head="h"), ev("merged", 6, key="a", head="h"), ev("sized", 3, key="prep-9", size="M", by="you", suggested=""), ev("signed_off", 3, 1, key="prep-9", step="design", section="Design"),
-               finding(5, "F1", "note", "fixed", ""), ev("scored", 6, key="1", scorer="s", target="run", label="good", score=1.0, passed=True, step_model="", week="2026-W50"),
+               finding(5, "F1", "note", "fixed", ""), finding(5, "F2", "blocking", "fixed", "") | {"cause": "plan"}, ev("scored", 6, key="1", scorer="s", target="run", label="good", score=1.0, passed=True, step_model="", week="2026-W50"),
                ev("step", 6, key="a", step="qa", state="running", arm="main", model="", share=30)]
         found = build(log, "", "2026-12-20", "c" * 40, "2.1.5")
         keys = set(paths(found))
