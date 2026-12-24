@@ -4,11 +4,25 @@
 
 ## Which lines it checks
 
-Workshop reads the lines from the heading of the finding, as in `### F1 (a.py:3-9) pre-existing: one line`. Where the heading gives none, it reads each `path:line` in the text. A path with a space needs backticks there.
+Workshop reads the lines from the heading of the finding, as in `### F1 (a.py:3-9) pre-existing: one line`. Where the heading gives none, it takes them from the text of the finding. A path with a space needs backticks there.
 
-In `a.py:3, 7` the `7` is a line of `a.py` too. A finding can give the end of a path, such as `a.py` for `pkg/a.py`. Workshop takes it where one file in the worktree matches.
+A finding can give the end of a path, such as `a.py` for `pkg/a.py`. Workshop takes it where one file in the worktree matches.
 
 It compares those lines with the commit where the branch left its base. A fix on an open PR uses the PR branch on `origin`. There, a fault the PR added reads as `old`. Edits with no commit count too.
+
+## How it reads a line with no file
+
+A line with no file belongs to the last file given with a line. But a file named nearer in the same sentence wins. So after `a.py:3`, workshop reads these as lines of `a.py`:
+
+- `:7`, or `line 7` in the text
+- A number in a list, as in `a.py:3, 7`
+- `:7` to `:9`, as the range `7-9`
+
+Some numbers can be a count or a line of something else. These make the finding `unchecked`:
+
+- The end of a list with a word after it, as in `a.py:7, 2 callers`. In backticks, or after `lines`, each number is a line
+- `a.py:7 to 9`, with no colon before the `9`
+- `line 4 of` or `line 4 in` anything, even a file
 
 ## Three answers: old, touched or unchecked
 

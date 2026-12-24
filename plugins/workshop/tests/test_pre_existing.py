@@ -169,10 +169,35 @@ class Places(unittest.TestCase):
             ("a.py:3-9, my dir/b.py:4 and c.py:5", "", ["a.py:3-9", "my dir/b.py:4", "c.py:5"]),
             ("", "See a.py:3-9, `my dir/b.py:4` and c.py:5, 7.", ["a.py:3-9", "my dir/b.py:4", "c.py:5", "c.py:7"]),
             ("a.py:3, 5-6 and `b.py:4`, 9", "", ["a.py:3", "a.py:5-6", "b.py:4", "b.py:9"]),
-            ("", "No place, at http://localhost:80.", []),
+            ("a.py:3, :7 and `:9`", "", ["a.py:3", "a.py:7", "a.py:9"]),
+            ("a.py:3 to :9", "", ["a.py:3-9"]),
+            ("", "See `a.py:3` and `:7`. It runs (`:9`), and line 12 too.", ["a.py:3", "a.py:7", "a.py:9", "a.py:12"]),
+            ("", "See `a.py:3` to `:9`, `b.py:4` to `b.py:6` and lines 7 to 8.", ["a.py:3-9", "b.py:4-6", "b.py:7-8"]),
+            ("", "See `a.py:3, 7 and 9`, a.py:4, 5 and `b.py:6`.", ["a.py:3", "a.py:7", "a.py:9", "a.py:4", "a.py:5", "b.py:6"]),
+            ("", "`a.py:3` reads `b.json`. The call is at `:7`.", ["a.py:3", "a.py:7"]),
+            ("", "`a.py:3` is fine. In `b.py`, `:7` and `:9` break.", ["a.py:3", "b.py:7", "b.py:9"]),
+            ("", "No place, at http://localhost:80, `x[:3]` or 2, 3 calls.", []),
         ):
             with self.subTest(location=location, body=body):
                 self.assertEqual(pre_existing.places({"location": location}, body), want)
+
+    def test_a_number_that_can_be_a_count_comes_as_no_place(self):
+        for body, want in (
+            ("At a.py:7, 2 callers read it.", ["a.py:7", None]),
+            ("At a.py:7, 2-3 callers read it.", ["a.py:7", None]),
+            ("At a.py:7, 8 and 9 callers read it.", ["a.py:7", None]),
+            ("At a.py:7 to 9.", ["a.py:7", None]),
+            ("At `a.py:7`. It stops at line 4 of 9.", ["a.py:7", None]),
+            ("At a.py:7, 2.5 seconds in.", ["a.py:7"]),
+        ):
+            with self.subTest(body):
+                self.assertEqual([place if pre_existing.PLACE.fullmatch(place) else None for place in pre_existing.places({"location": ""}, body)], want)
+
+    def test_a_long_report_is_read_in_one_pass(self):
+        for text in ("a" * 50000, "a." * 50000, "`a:" * 20000, "a.py:" + "3, " * 20000 + "x", "line 3 of " * 5000):
+            with self.subTest(text[:10]):
+                code = f"import sys; sys.path[:0] = {sys.path[:2]!r}; from workshop.features import pre_existing; pre_existing.places({{'location': ''}}, sys.stdin.read())"
+                subprocess.run([sys.executable, "-c", code], input=text, text=True, check=True, timeout=20)
 
 
 class Repo(unittest.TestCase):
@@ -291,12 +316,19 @@ class Always(Repo):
             for n in range(8):
                 first = rng.randint(1, len(lines))
                 last = rng.randint(first, min(first + 2, len(lines)))
-                place = f"{name}:{first}-{last}"
-                found.append(finding(f"({place}) ", id=f"F{n + 1}") if rng.random() < 0.5 else finding("", id=f"F{n + 1}", body=f"See `{place}`."))
+                place, count = f"{name}:{first}-{last}", rng.randint(1, len(lines))
+                body = rng.choice([f"See `{place}`.", f"See `{name}:{first}` to `:{last}`.", f"See `{name}:{first}`, `:{first}-{last}`.", f"At {place}, {count} callers read it."])
+                found.append(finding(f"({place}) ", id=f"F{n + 1}") if rng.random() < 0.3 else finding("", id=f"F{n + 1}", body=body))
                 want.append("pre-existing" if all(old for _, old in lines[first - 1 : last]) else "blocking")
             text, _ = self.look(Tools().blamed, report(*found), [])
             with self.subTest(case=case):
                 self.assertEqual([f["kind"] for f in findings(text)], want)
+
+    def test_an_old_line_beside_a_number_in_doubt_is_not_checked(self):
+        self.write("a.py", *"abcdefgh")
+        self.base = self.commit()
+        _, (seen,) = self.look(Tools().blamed, report(finding("", body="At a.py:7, 2 callers read it.")), [])
+        self.assertEqual(seen["lines"], "unchecked")
 
     def test_a_second_check_changes_neither_the_report_nor_the_log(self):
         rng, self.base = random.Random(697), "base"

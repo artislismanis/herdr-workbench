@@ -11,24 +11,44 @@ from ..events import ID, Event, Field
 from ..review import as_kind, finding_blocks, findings
 from ..store import Run
 
-SPAN = r"\d+(?:[-–]\d+)?"
-LINES = rf"{SPAN}(?:, ?{SPAN})*"
-IN_BODY = re.compile(rf"`[^`\n]+:{LINES}`|{ledger.NAMED.pattern.removesuffix(r'\d+')}{LINES}")
-BETWEEN = re.compile(r"(?<=[\d`])\s*(?:,|;|\band\b)\s*")
+SPAN = r"\d+(?:[-–]\d+)?(?![\w%]|[.–-]\d)"
+JOIN = r"(?: *[,;] *(?:and +)?| +and +)"
+LINES = rf"{SPAN}(?:{JOIN}{SPAN})*"
+SURE = rf"{SPAN}(?:(?:{JOIN}{SPAN})+(?! +(?!and +`?[^\s`]*:\d)[\w`*]))?"  # not each number in a list, as the last can be a count: pre_existing.md
+IN_BODY = re.compile(rf"(?P<other>\b[Ll]ines? {LINES} (?:of|in)\b)|`[^`\n]+:{LINES}`|\b[Ll]ines {LINES}|(?:{ledger.NAMED.pattern.removesuffix(r'\d+')}|(?<![^\s`(]):|\b[Ll]ine ){SURE}(?P<doubt>(?:{JOIN}| to ){SPAN})?")
+RANGE = re.compile(r"((?<![^\s`(])([^\s`(]*):\d+)`?(?: to |[-–])`?\2?:(?=\d)|(\b[Ll]ines \d+) to (?=\d)")
+FILE = re.compile(r"(?<![\w.@+/-])[\w.@+/-]*\w\.[a-z]\w*")
+BETWEEN = re.compile(rf"(?<=[\d`]){JOIN}")
 PLACE = re.compile(r"(.+?):(\d+)(?:[-–](\d+))?")
 OLD, TOUCHED, UNCHECKED = "old", "touched", "unchecked"
 
 
 def places(finding: dict[str, str], block: str) -> list[str]:
-    """What the heading gives as its place, or else each `path:line` in the text. A bare number takes the path before it."""
-    named = []
-    for text in [finding["location"]] if finding["location"] else [match[0] for match in IN_BODY.finditer(block)]:
-        path = ""
-        for part in (part.strip(" `") for part in BETWEEN.split(text)):
-            if at := PLACE.fullmatch(part):
-                path = f"{at[1]}:"
-            named.append(path + part if re.fullmatch(SPAN, part) else part)
+    """What the heading gives as its place, or else each line in the text, with its file. One that can be a count comes as written, which no look can read: pre_existing.md."""
+    text = RANGE.sub(lambda at: f"{at[1] or at[3]}-", finding["location"] or block)
+    if finding["location"]:
+        return _with_files(text, "")[0]
+    named, path, end = [], "", 0
+    for match in IN_BODY.finditer(text):
+        since = FILE.findall(re.split(r"\.\s|\n", text[end : match.start()])[-1])
+        path, end = since[-1] if since else path, match.end()
+        if match["other"]:
+            named.append(match[0])
+            continue
+        doubt = match["doubt"] or ""
+        found, path = _with_files(re.sub(r"^[Ll]ines? ", "", match[0].removesuffix(doubt)), path)
+        named += [*found, doubt] if doubt else found
     return named
+
+
+def _with_files(text: str, path: str) -> tuple[list[str], str]:
+    """Each place in a list, where a line alone takes the file before it, and the last file."""
+    named = []
+    for part in (part.strip(" `") for part in BETWEEN.split(text)):
+        if at := PLACE.fullmatch(part):
+            path = at[1]
+        named.append(f"{path}:{part.removeprefix(':')}" if path and re.fullmatch(f":?{SPAN}", part) else part)
+    return named, path
 
 
 def checked(engine: Engine, run: Run, step: dict[str, Any], text: str, saved: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
