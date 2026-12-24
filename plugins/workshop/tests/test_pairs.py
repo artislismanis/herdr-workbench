@@ -175,6 +175,22 @@ class Maps(Repo):
         self.write({"api.py": API.replace("users", "people")})
         self.fails("`link.py` went from")
 
+    def test_a_side_git_cannot_follow_at_the_base_fails_until_the_map_has_the_real_path(self):
+        self.write({"was/a": "x"})
+        (self.work / "slash.py").symlink_to("api.py/")
+        (self.work / "gap.py").symlink_to("gap/../api.py")
+        self.commit()
+        git(self.work, "push", "-q", "origin", "topic:main")
+        git(self.work, "rm", "-rq", "was")
+        (self.work / "gap").mkdir()
+        self.write({"was": API, "api.py": API.replace("users", "people")})
+        for file in ("slash.py", "gap.py", "was"):
+            with self.subTest(file):
+                self.write({".workshop/pairs.toml": table(sides=[{**SIDES[0], "file": file}, SIDES[1]])})
+                self.fails(f"Pair 1 'users route': `{file}` isn't a plain file at", "put the real path in the map")
+        self.write({".workshop/pairs.toml": table()})
+        self.fails("`api.py` went from")
+
     def test_a_bad_map_is_named_with_no_traceback(self):
         for text, said in {
             "[[pair]\n": "isn't valid TOML",

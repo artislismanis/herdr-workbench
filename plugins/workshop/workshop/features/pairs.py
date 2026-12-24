@@ -49,11 +49,15 @@ def _read(root: Path, file: str) -> tuple[Path, str]:
 
 def _read_at(root: Path, commit: str, file: str) -> str:
     """The same file at a commit, or an empty string where the commit has none."""
-    done = subprocess.run(["git", "cat-file", "--batch", "--follow-symlinks", "-z"], cwd=root, input=f"{commit}:{file}\0".encode(), capture_output=True)
+    wanted = f"{commit}:{PurePosixPath(file)}".encode()
+    done = subprocess.run(["git", "cat-file", "--batch", "--follow-symlinks", "-z"], cwd=root, input=wanted + b"\0", capture_output=True)
     if done.returncode:
         raise ToolError(f"`{file}` can't be read at {commit[:12]}: {done.stderr.decode(errors='replace').strip()}")
-    head = re.match(rb"[0-9a-f]+ blob \d+\n", done.stdout)
-    return _text(done.stdout[head.end() : -1]) if head else ""
+    if done.stdout == wanted + b" missing\n":
+        return ""
+    if not (head := re.match(rb"[0-9a-f]+ blob \d+\n", done.stdout)):
+        raise ToolError(f"`{file}` isn't a plain file at {commit[:12]}, or is behind a link git can't follow. For a link, put the real path in the map. Otherwise leave the pair out until the base has the file")
+    return _text(done.stdout[head.end() : -1])
 
 
 def _text(data: bytes) -> str:
@@ -68,7 +72,7 @@ def _side(root: Path, fork: str, side: dict[str, str]) -> tuple[set[str], set[st
         raise ToolError(f"`{file}` isn't a file git would commit here, so there is no older copy to compare")
     try:
         pattern = re.compile(side["pattern"], re.MULTILINE)
-    except (re.error, OverflowError, RecursionError) as bad:
+    except (re.error, ValueError, OverflowError, RecursionError) as bad:
         raise ToolError(f"the pattern for `{file}` isn't a valid regular expression: {bad}") from bad
 
     def values(text: str) -> set[str]:
@@ -107,7 +111,7 @@ def _pairs(root: Path) -> list[Any]:
         return []
     try:
         table = tomllib.loads(_read(root, REPO_PAIRS)[1])
-    except (tomllib.TOMLDecodeError, RecursionError) as bad:
+    except (ValueError, RecursionError) as bad:
         raise ToolError(f"`{REPO_PAIRS}` isn't valid TOML: {bad}") from bad
     if set(table) - {"pair"} or not isinstance(table.get("pair", []), list):
         raise ToolError(f"`{REPO_PAIRS}` holds only `[[pair]]` tables. It has: {', '.join(table)}.")

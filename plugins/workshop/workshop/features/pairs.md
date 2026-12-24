@@ -34,6 +34,8 @@ A pair fails if one side changed and the two sides differ. The output has both f
 
 A pair also fails if the command can't check it. Examples are a missing file, an ignored file and a path out of the repo. A pattern that finds no value fails too. With no map or an empty one, the command passes.
 
+Git must also find a plain file at the base, or nothing. For a link git can't follow, put the real path in the map. Was the path a folder? Leave the pair out until the base has the file.
+
 ## The base
 
 In the worktree of a run, the command uses the base of that run. For a stacked run, that is the layer below. Elsewhere it uses the default branch of `origin`. Name another with `workshop pairs --base <ref>`.
