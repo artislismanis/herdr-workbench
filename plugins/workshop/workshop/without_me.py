@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .engine import STOPS, Engine, Park, ci_state
+from .label_check import API_WRITES, REFUSED, labels_in, proven
 from .launch import acts_of, prepare_source
 from .pipeline import RISKS, SIZES
 from .shell import Offline, ToolError
@@ -181,15 +182,11 @@ LABELS = re.compile(r"(?:--(?:add-)?label(?![\w-])|(?<!\S)-[a-z]*l)[=\s]*(.*?)(?
 PLAIN = re.compile(r"[\w\s,.:/#+-]*[^\W_][\w\s,.:/#+-]*")
 TEXTS = re.compile(r"""(?<!\S)(?:--(?:title|body)|-[tb])[\s=]*(?:"(?:\\.|[^"\\])*"|'[^']*')""")
 RENAMES = re.compile(rf"\bgh{FLAGS}label{FLAGS}(?:edit\b|clone\b|\S*[$`{{])")
-API_WRITES = re.compile(r"\bapi\b.*(?:\s-[a-z]*[fx]|--(?:raw-)?field|--input|--method|graphql)", re.S)
+BY_PATH = re.compile(r"/gh(?![\w.-])")  # the stand-in never sees such a call
 
 
-def labels_in(cfg: Mapping[str, Any]) -> set[str]:
-    return {str(entry.get("label", repo.get("label", "ai"))).lower() for repo in cfg.get("repos", {}).values() for entry in repo.get("sources", [repo])}
-
-
-def adds_label(command: str, labels: set[str]) -> bool:
-    """Whether a Bash command puts a delivery label on a ticket through `gh`. One that can't be read plainly counts, such as one with a variable outside its title and body."""
+def adds_label(command: str, labels: set[str], final: bool = False) -> bool:
+    """Whether a Bash command puts a delivery label on a ticket through `gh`. One that can't be read plainly counts, such as one with a variable outside its title and body. With `final`, the check on the words `gh` gets judges those."""
     text = QUOTES.sub("", command.lower())
     if not re.search(r"\bgh\b", text):
         return False
@@ -197,13 +194,18 @@ def adds_label(command: str, labels: set[str]) -> bool:
         return True
     if not WRITES.search(text):
         return False
+    final = final and not BY_PATH.search(text)
     bare = WRITES.search(QUOTES.sub("", TEXTS.sub(" ", command.lower())))
-    if bare and re.search(r"[$`{]", bare.string[bare.start():]):  # what the shell puts there could be a flag
+    if not final and bare and re.search(r"[$`{]", bare.string[bare.start():]):  # what the shell puts there could be a flag
         return True
-    return any(not PLAIN.fullmatch(value) or labels & set(re.split(r"[,\s]+", value)) for value in LABELS.findall(text))
+    return any(not (final or PLAIN.fullmatch(value)) or labels & set(re.split(r"[,\s]+", value)) for value in LABELS.findall(text))
 
 
 def label_guard(stdin: str, cfg: Mapping[str, Any]) -> str:
     """The PreToolUse hook of the Lead tab. A deny rule can't do this, as GitHub reads a label in any case and `gh` takes it in many forms."""
-    command = (json.loads(stdin or "{}").get("tool_input") or {}).get("command", "")
-    return "Refused: queue a ticket with `workshop queue <repo>/<key>`, which holds it to the settings of the repo. Write any other `gh issue` or `gh pr` command with no variable outside its title and body." if adds_label(command, labels_in(cfg)) else ""
+    event = json.loads(stdin or "{}")
+    command = (event.get("tool_input") or {}).get("command", "")
+    final = proven(str(event.get("session_id", "")))
+    if not adds_label(command, labels_in(cfg), final):
+        return ""
+    return REFUSED if final else f"{REFUSED} Write any other `gh issue` or `gh pr` command with no variable outside its title and body."

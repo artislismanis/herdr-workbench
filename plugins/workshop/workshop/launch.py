@@ -7,7 +7,6 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -20,7 +19,7 @@ from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
 from .engine_base import has_priority, holding, sharing, size_named, waits_reason, note_left_out
 from .keep import WATCH_DAYS
-from .pipeline import RISKS, PipelineError, config_path, load, state_root, whole
+from .pipeline import RISKS, PipelineError, config, config_path, load, state_root, whole
 from .profiles import RISK, analysis, cell_for, choose, floor_in, preparing, raise_to, where_of
 from .shell import ToolError
 from .sources import CLAIMS, CheckSource, CiSource, EditableSource, IndependentSource, MarkdownSource, MultiSource, PrepareSource, PullRequestSource, ReplySource, Source, SweepSource, Ticket, bad_sources, failures, for_key, make_source, needs_labels
@@ -38,9 +37,6 @@ TITLE = 72
 OVERLAP_WAITS = ("merge", "pr")  # what a ticket waits for when a started run plans to change one of its files
 STACK_DEPTH = 5  # layers at most: more needs a new plan, not another layer
 ACTS = ("fix", "install", "land", "merge", "resume", "tickets")  # the chores `[lead] act` may hand the lead
-
-def config() -> dict[str, Any]:
-    return tomllib.loads(config_path().read_text(encoding="utf-8"))
 
 def review_settings(cfg: dict[str, Any], repo: dict[str, Any]) -> dict[str, str]:
     """Yours, and a repo's can differ. The defaults assume nothing about how a team claims reviews."""

@@ -876,7 +876,7 @@ def clean_env(env: dict[str, str] | None = None) -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if k not in TOKEN_KEYS} | (env or {})
 SESSION_HOOK = "workshop session-token"
 GUARD_HOOK = transcripts.GUARD_HOOK
-LEAD_HOOK = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "workshop acting-guard lead || exit 2"}]}, {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "workshop question-guard || exit 1", "timeout": 15}]}]}  # one fails shut and one open: features/question_guard.md
+LEAD_HOOK = {"SessionStart": [{"hooks": [{"type": "command", "command": "workshop label-check"}]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "workshop acting-guard lead || exit 2"}]}, {"matcher": "AskUserQuestion", "hooks": [{"type": "command", "command": "workshop question-guard || exit 1", "timeout": 15}]}]}  # one fails shut and one open: features/question_guard.md
 HIDE_TIMEOUT = 30  # seconds, far over what a large output takes, as one that times out goes through unhidden
 
 
