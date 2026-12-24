@@ -201,6 +201,59 @@ class Ends(OnAPr):
                 run = self.deliver()
                 self.assertEqual((run.status, run.opened, self.rules()), ("done", way == "marked ready", []))
 
+    def handed_over_beside(self, status: str, lead: str, starts: bool = True) -> Run:
+        """A rework that ends while a fix of the same PR is at work in the checkout."""
+        run = self.deliver()
+        (self.engine.store.files(run) / "rework.md").write_text("Rename x to y.")
+        self.tools.pr = {"isDraft": True, "state": "OPEN"}
+        run = self.engine.rework(run)
+        self.engine.store.save(Run(repo="r", key="ci-7", repo_path=str(self.root), base="main", pipeline=load("fix-ci"), worktree=run.worktree, pr=self.URL, fixing=True, status=status))
+        self.tools.pr = run.pr
+        real = self.engine.review
+
+        def review(*args):
+            real(*args)
+            self.tools.statuses[run.agent] = lead
+            self.tools.start_fails = not starts
+
+        self.engine.review = review
+        return self.answer(run, "implement", "Done\n")
+
+    def test_a_handover_leaves_it_for_a_fix_still_at_work(self):
+        for status in ("running", "parked"):
+            for lead in ("idle", "gone"):
+                with self.subTest(status=status, lead=lead):
+                    self.setUp()
+                    run = self.handed_over_beside(status, lead)
+                    self.assertEqual((run.status, self.tools.handovers[-1]), ("done", lead == "gone"))
+                    self.assert_locked()
+
+    def test_a_lead_that_fails_to_start_leaves_it_for_the_fix_too(self):
+        run = self.handed_over_beside("running", "gone", starts=False)
+        self.assertEqual((run.status, self.engine.store.events(run)[-1]["type"]), ("done", "review_failed"))
+        self.assert_locked()
+
+    def test_a_restack_that_ends_drops_it_unless_a_fix_is_at_work(self):
+        for on_a_pr in (False, True):
+            for busy in (False, True):
+                with self.subTest(on_a_pr=on_a_pr, busy=busy):
+                    self.setUp()
+                    run = self.deliver()
+                    run.pr, run.replying = self.URL, on_a_pr
+                    run.pipeline["steps"].append({"id": "restack", "kind": "agent"})
+                    self.engine._lock_protected(run, True)
+                    self.assert_locked()
+                    if busy:
+                        self.engine.store.save(Run(repo="r", key="ci-7", repo_path=str(self.root), base="main", pipeline=load("fix-ci"), worktree=run.worktree, pr=self.URL, fixing=True, status="running"))
+                    self.engine._finish(run)
+                    self.assertEqual((run.status, self.rules()), ("done", protected_edits(self.tools.work) if busy else []))
+
+    def test_settings_that_cant_be_written_dont_stop_a_handover(self):
+        self.tools.restore_settings = mock.Mock(side_effect=OSError("No space left on device"))
+        run = self.deliver()
+        self.assertEqual(run.status, "done")
+        self.assertIn("No space left on device", [e.get("reason") for e in self.engine.store.events(run) if e["type"] == "check_failed"])
+
     def test_a_rework_puts_it_back_for_the_same_agent_and_the_next_handover_drops_it(self):
         run = self.deliver()
         started = len(self.tools.started)

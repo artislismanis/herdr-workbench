@@ -450,6 +450,7 @@ class Landing:
             else:
                 self._sweep_scratchpads(run)
                 self.store.event(run, "kept_worktree", reason=f"another run, {self._sharing(run).key}, uses it too")
+                self._lock_protected(run, False)
         except STOPS as failed:  # the run has ended, whatever stays behind
             self.store.event(run, "check_failed", reason=f"clean-up after the drop: {failed}")
 
@@ -548,8 +549,7 @@ class Landing:
                 if Path(run.worktree).is_dir():
                     self.tools.remove_checkout(Path(run.repo_path), Path(run.worktree))
             elif Path(run.worktree).is_dir():  # a checkout someone deleted by hand is tidied already
-                if not dropped:
-                    self._lock_protected(run, False)  # ahead of the checks, as any of them can leave the checkout to you
+                self._lock_protected(run, False)  # ahead of the checks, as any of them can leave the checkout to you
                 if dropped:
                     checked = self._check_holds_nothing(run)
                 elif landed_head and not self.tools.on_pr(Path(run.worktree), run.pr, landed_head):

@@ -64,7 +64,7 @@ Older sets of hidden tests sit inside `hidden-tests/`, so the same rules cover t
 
 A protected file is any `.mcp.json` or any file in a `.claude` folder. It can give an agent more rights, so the file tools of a run agent can't edit it. The rule is in the launch flags of the agent. It is in `.claude/settings.local.json` of the worktree too, so it holds for an agent that herdr resumes.
 
-The local settings bind a session of your own in that worktree too, and a talk there. That lasts while a run works or waits in it. Workshop takes the rule out of the local settings when it hands the work over. It does the same when a fix, a reply or a review ends. The local settings of a dropped run stay as they are.
+The local settings bind a session of your own in that worktree too, and a talk there. That lasts while any run works or waits in it. After that, workshop takes the rule out of the local settings. It does so when it hands the work over. It does the same when a fix, a reply or a review ends, and when you drop a run.
 
 - The flags of an open agent keep the rule after the run ends.
 - `[agents] allow` doesn't lift it.
