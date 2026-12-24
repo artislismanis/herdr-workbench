@@ -22,6 +22,8 @@ Build and review apart, leaving out the cost of writing the lists:
 | Search tool | Build | 5 | $4.46 | $4.06 | -10% |
 | Search tool | Review | 5 | $2.32 | $2.51 | +8% |
 
+The +10% for reviews with the list falls to about 7% on equal terms, under the bar. One review, of ticket 1056 on failed Dependabot jobs, was cut off and run again. The rerun reused text the first try had cached, which saved it $0.08.
+
 | Arm | Runs compared | Arm billed | Control billed | Saving | Faults missed | Control missed | Verdict |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Reading list | 10 | $10.52 ($4.29 of it lists) | $6.57 | -60% | 3 of 5 | 1 of 5 | drop |
@@ -30,7 +32,7 @@ Build and review apart, leaving out the cost of writing the lists:
 - Reading list: its reviews missed more faults. With the cost of writing the lists, it billed far more. One or two runs a cell is thin. Both sums still point the same way.
 - Search tool: agents called it once in 10 runs. This trial says little about what code search can do. One run can flip this verdict.
 - Cost: reruns of the same ticket, step and arm differed up to 1.5 times.
-- Reading: search did not cut what agents read in builds. The list cut it over all five builds, but not on first runs.
+- Reading: search did not cut what agents read in builds. The list cut it over all five builds, but not on first runs. The agents that wrote the three lists read 352k characters on top. With those, the list arm read more than the control.
 
 ## Rules set before the first paid run
 
@@ -52,7 +54,7 @@ Each ticket had a blocking fault in its first review, with its own test on `main
 
 ## Arms
 
-Each arm replays two steps. The build step (`implement`) starts from the base. The AI review (`ai-review`) reads the old reviewed commit, to hunt the same fault. Each step keeps the model and effort it first had. Each replay also gets the review pack that workshop builds today.
+Each arm replays two steps. The build step (`implement`) starts from the base. The AI review (`ai-review`) reads the old reviewed commit, to hunt the same fault. Each step keeps the model and effort it first had. Only a review gets a review pack, the one from the first review of its ticket.
 
 - Control: the step as it first ran.
 - Reading list: a fresh agent wrote one list a ticket at the base. Its prompt said that it had planned the ticket. It got the brief and the plan, and had to read the code first. A real planner has read the code already. The cost of a list here is not what that planner would pay.
@@ -194,7 +196,7 @@ This trial can't show these things.
 - A small saving. One or two runs a cell are too few to prove 10%.
 - What heavy use of search does. A prompt line alone did not get agents to call Serena.
 - How large tickets behave. All three are small and from one repo.
-- What the engine would bill. Take the first build and review of all three tickets. The engine billed $4.44 for them and the control replays $4.37. The engine was higher in five of those six, and double on the 1013 build. Compare arms with each other.
+- What the engine would bill. Take the first build and review of all three tickets. The engine billed $4.44 for them and the control replays $4.36. The engine was higher in five of those six, and double on the 1013 build. Compare arms with each other.
 - True minutes. Some runs ran side by side on one machine.
 
 ## Method, to rebuild it
