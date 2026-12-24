@@ -254,6 +254,21 @@ class Ends(OnAPr):
         self.assertEqual(run.status, "done")
         self.assertIn("No space left on device", [e.get("reason") for e in self.engine.store.events(run) if e["type"] == "check_failed"])
 
+    def test_settings_that_cant_be_written_dont_stop_a_restack(self):
+        for on_a_pr in (False, True):
+            with self.subTest(on_a_pr=on_a_pr):
+                self.setUp()
+                run = self.deliver()
+                run.pr, run.replying = self.URL, on_a_pr
+                run.pipeline["steps"].append({"id": "restack", "kind": "agent"})
+                self.engine._lock_protected(run, True)
+                self.engine.store.save(Run(repo="r", key="ci-7", repo_path=str(self.root), base="main", pipeline=load("fix-ci"), worktree=run.worktree, pr=self.URL, fixing=True, status="done" if on_a_pr else "running"))
+                run.status, run.step = "running", len(run.pipeline["steps"])
+                self.tools.restore_settings = mock.Mock(side_effect=OSError("No space left on device"))
+                run = self.engine.advance(run)
+                self.assertEqual(run.status, "done")
+                self.assertIn("No space left on device", [e.get("reason") for e in self.engine.store.events(run) if e["type"] == "check_failed"])
+
     def test_a_rework_puts_it_back_for_the_same_agent_and_the_next_handover_drops_it(self):
         run = self.deliver()
         started = len(self.tools.started)
