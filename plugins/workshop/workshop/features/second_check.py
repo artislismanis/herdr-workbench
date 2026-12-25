@@ -20,6 +20,7 @@ RISKS_LISTED = ("medium", "high")
 SENDER = "second-check"  # who a send-back is from, which is no step of the pipeline it goes back into
 BROKEN_SAID = "second-checks-broken.json"  # why the records last couldn't be read, so it's said once
 NOT_SAFE = "its second check says not safe"
+NONE_YET = "it has no second check yet"
 FIX_WAIT = "waits for the conflict fix to pass its checks and reviews."
 YOURS = "Press M on the board, or run workshop merge in your own terminal"
 
@@ -72,7 +73,7 @@ def holds(engine: Engine, run: Run, head: str) -> str:
     try:
         text = (engine.store.files(run) / SECOND_CHECK).read_text(encoding="utf-8")
     except FileNotFoundError:
-        return "it has no second check yet"
+        return NONE_YET
     except (OSError, UnicodeError) as failed:
         return f"its {SECOND_CHECK} can't be read: {failed}. {YOURS}"
     said, commit = re.search(r"^Verdict: (safe|not safe)$", text, re.MULTILINE), re.search(r"^Commit: (\S+)$", text, re.MULTILINE)
@@ -96,7 +97,7 @@ def refusal(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: s
         return f"{url} waits for you: {why}. {YOURS}."
     for layer in landing(engine, url):  # GitHub merges the PRs below this one along with it
         mine = pr_key(layer) == pr_key(url)
-        if why := _bars(engine, name, layer, (lambda: head) if mine else (lambda: engine.tools.checks(layer)[0]), carried if mine else ""):
+        if why := _bars(engine, cfg, name, layer, (lambda: head) if mine else (lambda: engine.tools.checks(layer)[0]), carried if mine else ""):
             return f"{layer} waits for you: {why}. {YOURS}."
     return ""
 
@@ -105,21 +106,21 @@ def bars(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: str)
     """Why refusal() stops a merge of this PR at head, or nothing. It calls nothing, so it leaves out the layers below."""
     if not listed(cfg, name):
         return ""
-    return _broken(engine) or _bars(engine, name, url, lambda: head)
+    return _broken(engine) or _bars(engine, cfg, name, url, lambda: head)
 
 
-def _bars(engine: Engine, name: str, url: str, head: Callable[[], str], carried: str = "") -> str:
+def _bars(engine: Engine, cfg: Mapping[str, Any], name: str, url: str, head: Callable[[], str], carried: str = "") -> str:
     said = second_verdicts(engine.store)
     barred = {key for key, record in said.items() if key.startswith(commit_key("")) and record.get("verdict") != "safe"}
     record = said.get(pr_key(url))
     if record is not None and (why := _against(engine, name, record)):
         return why
-    if not barred and record is None:
-        return ""
-    at = head()
+    at = head() if barred or record is not None else ""
     if commit_key(at) in barred:
         return NOT_SAFE
-    return "its second check is of another commit" if record is not None and record.get("head") not in (at, carried or at) else ""
+    if record is None:  # a dropped run counts, so a drop lifts nothing
+        return NONE_YET if any(pr_key(run.pr) == pr_key(url) and _builds(run) and covers(engine, cfg, run) for run in engine.store.all()) else ""
+    return "its second check is of another commit" if record.get("head") not in (at, carried or at) else ""
 
 
 def said_of(engine: Engine, name: str, url: str) -> str:
@@ -267,8 +268,12 @@ def _acted(engine: Engine, run: Run, how: str) -> None:
     engine.store.write(SECOND_VERDICTS, said | {key: said[key] | {"acted": how}})
 
 
+def _builds(run: Run) -> bool:
+    return not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent)
+
+
 def _delivers(run: Run) -> bool:
-    return bool(run.worktree) and not (run.on_a_pr or run.preparing or run.sweeping or run.analysing or run.independent or run.landed or run.merged_by)
+    return bool(run.worktree) and _builds(run) and not (run.landed or run.merged_by)
 
 
 def _past_reviews(run: Run) -> bool:

@@ -16,6 +16,7 @@ import test_second_check as checks  # noqa: E402
 from workshop import profiles  # noqa: E402
 from workshop.features import second_check  # noqa: E402
 from workshop.launch import set_room  # noqa: E402
+from workshop.shell import ToolError  # noqa: E402
 
 WAITS = "waits for the conflict fix to pass its checks and reviews."
 
@@ -182,6 +183,55 @@ class DuringAConflictFix(AtCi):
                     self.assertEqual((self.started(), self.read()), (before, [run.pushed]))
                     self.report(checks.SAFE)  # else it is still at work as the next clash comes
                     run = self.run_()
+
+
+class BeforeItsFirstCheck(AtCi):
+    """A merge with no person, of a PR no check has started on: there is no record to read."""
+
+    merged = checks.Lands.merged
+    NONE_YET = "waits for you: it has no second check yet"
+
+    def test_the_lead_cannot_merge_a_pushed_fix_while_no_slot_is_free(self):
+        run = self.clash()
+        run.pr = checks.URL
+        self.engine.save(run)
+        for move in (self.fixed, self.qa_passes, self.passes, self.passes):
+            run = move(self.run_())
+        self.assertEqual((run.phase, run.pushed), ("pushed", "commit2"), run.reason)
+        self.full = True
+        self.tick_on(run.pushed)
+        self.assertEqual((self.read(), self.verdicts()), ([], {}))
+        with self.assertRaisesRegex(ToolError, f"pull/9 {self.NONE_YET}"):
+            self.merged(head=run.pushed)
+        self.full = False
+        self.tick_on(run.pushed)
+        self.report(checks.SAFE)
+        self.assertEqual(self.merged(head=run.pushed), [(checks.URL, "commit2")])
+
+    def test_nor_one_that_had_no_conflict_or_sits_below_the_pr(self):
+        self.delivery(status="done")
+        self.tools.below = (checks.URL,)
+        for url in (checks.URL, checks.NEXT):
+            with self.subTest(url), self.assertRaisesRegex(ToolError, f"pull/9 {self.NONE_YET}"):
+                self.merged(url)
+
+    def test_a_drop_of_the_run_does_not_let_the_lead_merge(self):
+        self.engine.drop(self.delivery(status="parked"))
+        self.assertEqual(self.run_().landed, "dropped")
+        with self.assertRaisesRegex(ToolError, f"pull/9 {self.NONE_YET}"):
+            self.merged()
+
+    def test_the_card_of_the_merge_says_so_too(self):
+        self.delivery(status="done")
+        self.assertEqual(second_check.bars(self.engine, self.cfg, "repo", checks.URL, "one"), "it has no second check yet")
+
+    def test_your_own_merge_and_a_risk_that_gets_no_check_go_through(self):
+        for cell, person in (("S-medium", True), ("S-low", False)):
+            with self.subTest(cell):
+                self.setUp()
+                self.delivery(cell=cell, status="done")
+                self.engine.person = person
+                self.assertEqual(self.merged(), [(checks.URL, "one")])
 
 
 class AnAnswerFromBeforeThePush(Conflicts):
