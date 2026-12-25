@@ -29,7 +29,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Commands](../../docs/reference/commands.md) | Commands · JSON output |
 | [Pipelines](../../docs/reference/pipelines.md) | Pipelines · Analysis work items · A floor for one work item · Tests for blocking findings |
 | [Safety](../../docs/reference/safety.md) | Safety · What an agent is kept from · A token that can't act as you · Limits |
-| [Tickets](../../docs/reference/tickets.md) | Work items · Several sources · Backlog · A draft instead of the talk · PRs |
+| [Work items](../../docs/reference/work-items.md) | Work items · Several sources · Backlog · A draft instead of the talk · PRs |
 | [Board](../../docs/reference/board.md) | Board |
 | [The Operator](../../docs/reference/lead-agent.md) | The Operator · What it keeps, and what it proposes · Reconcile on merge · Talk to the Principal |
 | [The lines that make a finding block](workshop/features/blocking_lines.md) | The three lines and the four faults that always block · What workshop turns into a note |

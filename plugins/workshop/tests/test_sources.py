@@ -1,6 +1,8 @@
 import isolation  # noqa: F401
 import io
 import os
+import random
+import re
 import sys
 import tempfile
 import unittest
@@ -12,7 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from workshop.sources import PERMISSIONS, GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, filing, noted, prepared, shortened, taken_over, wiki  # noqa: E402
+from workshop.sources import ORIGINAL_LINE, PERMISSIONS,GitHubSource, Item, JiraSource, MarkdownSource, PrepareSource, PullRequestSource, ReplySource, SweepSource, filing, noted, prepared, shortened, taken_over, wiki  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from workshop.tools import slug  # noqa: E402
 
@@ -42,40 +44,80 @@ class Wiki(unittest.TestCase):
 
 class Prepared(unittest.TestCase):
     def test_jira_gets_wiki_headings_and_converts_what_was_markdown(self):
-        old = "## Requirements\n\nDo `x`\n\n## Original ticket\n\nh1. Mine"
-        self.assertEqual(prepared(old, "Design", "Like **so**", "h2. ", wiki), "h2. Requirements\n\nDo {{x}}\n\nh2. Design\n\nLike *so*\n\nh2. Original ticket\n\nh1. Mine")
+        old = "## Requirements\n\nDo `x`\n\n## Original work item\n\nh1. Mine"
+        self.assertEqual(prepared(old, "Design", "Like **so**", "h2. ", wiki), "h2. Requirements\n\nDo {{x}}\n\nh2. Design\n\nLike *so*\n\nh2. Original work item\n\nh1. Mine")
 
     def test_jira_leaves_a_wiki_section_as_it_is(self):
         once = prepared("Mine", "Requirements", "Do `x`", "h2. ", wiki)
-        self.assertEqual(prepared(once, "Design", "Y", "h2. ", wiki), "h2. Requirements\n\nDo {{x}}\n\nh2. Design\n\nY\n\nh2. Original ticket\n\nMine")
+        self.assertEqual(prepared(once, "Design", "Y", "h2. ", wiki), "h2. Requirements\n\nDo {{x}}\n\nh2. Design\n\nY\n\nh2. Original work item\n\nMine")
 
     def test_the_first_section_goes_above_the_original(self):
-        self.assertEqual(prepared("Please add it", "Requirements", "Do X"), "## Requirements\n\nDo X\n\n## Original ticket\n\nPlease add it")
+        self.assertEqual(prepared("Please add it", "Requirements", "Do X"), "## Requirements\n\nDo X\n\n## Original work item\n\nPlease add it")
 
     def test_a_later_section_keeps_the_earlier_one(self):
         body = prepared(prepared("Old", "Requirements", "Do X"), "Design", "Like so")
-        self.assertEqual(body, "## Requirements\n\nDo X\n\n## Design\n\nLike so\n\n## Original ticket\n\nOld")
+        self.assertEqual(body, "## Requirements\n\nDo X\n\n## Design\n\nLike so\n\n## Original work item\n\nOld")
 
     def test_a_rerun_replaces_and_keeps_one_original(self):
         once = prepared("Old", "Requirements", "Do X")
         twice = prepared(once, "Requirements", "Do Y")
-        self.assertEqual(twice, "## Requirements\n\nDo Y\n\n## Original ticket\n\nOld")
+        self.assertEqual(twice, "## Requirements\n\nDo Y\n\n## Original work item\n\nOld")
         self.assertEqual(prepared(twice, "Requirements", "Do Y"), twice)
 
     def test_the_original_can_use_the_same_headings(self):
         body = prepared("## Design\n\nmine", "Requirements", "Do X")
-        self.assertEqual(prepared(body, "Design", "Like so"), "## Requirements\n\nDo X\n\n## Design\n\nLike so\n\n## Original ticket\n\n## Design\n\nmine")
+        self.assertEqual(prepared(body, "Design", "Like so"), "## Requirements\n\nDo X\n\n## Design\n\nLike so\n\n## Original work item\n\n## Design\n\nmine")
 
     def test_a_web_edit_doesnt_nest_it(self):
         edited = prepared("Old", "Requirements", "Do X").replace("\n", "\r\n")
-        self.assertEqual(prepared(edited, "Requirements", "Do Y"), "## Requirements\n\nDo Y\n\n## Original ticket\n\nOld")
+        self.assertEqual(prepared(edited, "Requirements", "Do Y"), "## Requirements\n\nDo Y\n\n## Original work item\n\nOld")
 
     def test_an_empty_original_with_its_newline_trimmed_doesnt_nest_it(self):
         once = prepared("", "Requirements", "Do X").rstrip()
-        self.assertEqual(prepared(once, "Requirements", "Do Y"), "## Requirements\n\nDo Y\n\n## Original ticket\n")
+        self.assertEqual(prepared(once, "Requirements", "Do Y"), "## Requirements\n\nDo Y\n\n## Original work item\n")
 
     def test_an_empty_work_item_still_has_its_shape(self):
-        self.assertEqual(prepared("", "Requirements", "Do X"), "## Requirements\n\nDo X\n\n## Original ticket\n")
+        self.assertEqual(prepared("", "Requirements", "Do X"), "## Requirements\n\nDo X\n\n## Original work item\n")
+
+    def test_either_heading_over_the_original_is_read(self):
+        for mark in ("## ", "h2. "):
+            for heading in ("Original ticket", "Original work item"):
+                for end, after in (("\n", ""), ("\r\n", ""), ("\n", " \t ")):
+                    with self.subTest(mark=mark, heading=heading, end=end, after=after):
+                        body = end.join(["## Requirements", "", "Do X", "", f"{mark}{heading}{after}", "", "Old"])
+                        self.assertEqual(prepared(body, "Design", "Y"), "## Requirements\n\nDo X\n\n## Design\n\nY\n\n## Original work item\n\nOld")
+
+    def test_an_indented_heading_under_a_section_stays_indented(self):
+        once = prepared("## Requirements\n\n    ## Original ticket\n\n## Original ticket\n\nOld", "Design", "Y")
+        self.assertEqual(once, "## Requirements\n\n    ## Original ticket\n\n## Design\n\nY\n\n## Original work item\n\nOld")
+        self.assertEqual(prepared(once, "Design", "Y"), once)
+
+    def test_a_body_with_both_headings_splits_at_the_first(self):
+        for first, second in (("Original ticket", "Original work item"), ("Original work item", "Original ticket")):
+            with self.subTest(first=first):
+                written = prepared(f"## {first}\n\nMine\n\n## {second}\n\nAlso mine", "Design", "Y")
+                self.assertEqual(written, f"## Design\n\nY\n\n## Original work item\n\nMine\n\n## {second}\n\nAlso mine")
+
+
+def bodies(extra=()):
+    """Bodies made of headings, near misses and plain lines, from a fixed seed."""
+    lines = ["", "Text", "## Design", "## Requirements", "h2. Design", "## Original ticket", "h2. Original ticket", "## Original ticket \t", "### Original ticket", "## Original tickets", " ## Original ticket", "Original ticket", "## Original ticket, again", *extra]
+    pick = random.Random(1290)
+    for _ in range(2000):
+        yield pick.choice(("\n", "\r\n")).join(pick.choices(lines, k=pick.randrange(10)))
+
+
+class OriginalHeading(unittest.TestCase):
+    def test_a_second_write_of_the_same_section_changes_nothing(self):
+        for body in bodies(("## Original work item", "h2. Original work item")):
+            for heading, markup in (("## ", str), ("h2. ", wiki)):
+                once = prepared(body, "Design", "Like **so**", heading, markup)
+                self.assertEqual(prepared(once, "Design", "Like **so**", heading, markup), once, repr(body))
+
+    def test_the_old_heading_splits_a_body_where_it_did(self):
+        before = re.compile(r"^(?:## |h2\. )Original ticket[ \t]*$", re.MULTILINE)  # a copy of the pattern that knew one heading
+        for body in bodies():
+            self.assertEqual(ORIGINAL_LINE.split(body), before.split(body), repr(body))
 
 
 class LandedWrites(unittest.TestCase):
@@ -274,7 +316,7 @@ class PrepareWorkItems(unittest.TestCase):
 
     def test_a_go_writes_to_the_real_work_item_with_your_label_names(self):
         self.source.publish("prep-7", "Requirements", "Do X", "planned")
-        self.inner.rewrite.assert_called_once_with("7", "## Requirements\n\nDo X\n\n## Original ticket\n\nOld")
+        self.inner.rewrite.assert_called_once_with("7", "## Requirements\n\nDo X\n\n## Original work item\n\nOld")
         self.inner.tag.assert_called_once_with("7", "scoped")
 
     def test_queueing_labels_and_takes_the_work_item(self):
@@ -414,23 +456,23 @@ class WorkItemWrites(unittest.TestCase):
 
     def test_jira_hands_work_on_once_inside_the_original_and_links_both(self):
         source, calls = self.jira(), []
-        body = ["h2. Requirements\n\nR\n\nh2. Original ticket\n\nO"]
+        body = ["h2. Requirements\n\nR\n\nh2. Original work item\n\nO"]
         source._call = lambda method, path, payload=None: calls.append((method, path, payload)) or ({"fields": {"description": body[0]}} if method == "GET" else {})
         source.rewrite = lambda key, text: body.__setitem__(0, text)
         source.hand_on("AB-1", "AB-2", "Test `x`.")
         source.hand_on("AB-1", "AB-2", "Test y.")
-        self.assertEqual(body[0], "h2. Requirements\n\nR\n\nh2. Original ticket\n\nO\n\nh2. Taken over from AB-1\n\nTest y.\n\n")
+        self.assertEqual(body[0], "h2. Requirements\n\nR\n\nh2. Original work item\n\nO\n\nh2. Taken over from AB-1\n\nTest y.\n\n")
         self.assertIn(("POST", "issueLink", {"type": {"name": "Relates"}, "inwardIssue": {"key": "AB-1"}, "outwardIssue": {"key": "AB-2"}}), calls)
 
     def test_github_hands_work_on_once_after_the_original(self):
-        source, body, edited = GitHubSource(Path("."), "ai"), ["## Requirements\n\nR\n\n## Original ticket\n\nO"], []
+        source, body, edited = GitHubSource(Path("."), "ai"), ["## Requirements\n\nR\n\n## Original work item\n\nO"], []
         source.body = lambda key: body[0]
         source.closed = lambda key: False
         source.rewrite = lambda key, text: edited.append(key) or body.__setitem__(0, text)
         source.hand_on("1", "9", "Test x.")
         source.hand_on("1", "#9", "Test y.")
         source.hand_on("12", "9", "Test z.")
-        self.assertEqual(body[0], "## Requirements\n\nR\n\n## Original ticket\n\nO\n\n## Taken over from #1\n\nTest y.\n\n## Taken over from #12\n\nTest z.\n")
+        self.assertEqual(body[0], "## Requirements\n\nR\n\n## Original work item\n\nO\n\n## Taken over from #1\n\nTest y.\n\n## Taken over from #12\n\nTest z.\n")
         self.assertEqual(edited, ["9", "9", "9"])
 
     def test_github_hands_no_work_to_a_closed_issue_or_to_the_origin(self):
@@ -450,7 +492,7 @@ class WorkItemWrites(unittest.TestCase):
         self.assertEqual(taken_over("## Taken over from #1\n\n## Next\n", "#1", "Test y."), "## Taken over from #1\n\nTest y.\n\n## Next\n")
 
     def test_a_note_goes_under_its_own_heading_after_all_else_and_a_second_from_the_same_landing_replaces_it(self):
-        for source, heading, first in ((self.jira(), "h2. ", "h2. Original ticket\n\nO"), (GitHubSource(Path("."), "ai"), "## ", "## Original ticket\n\nO")):
+        for source, heading, first in ((self.jira(), "h2. ", "h2. Original work item\n\nO"), (GitHubSource(Path("."), "ai"), "## ", "## Original work item\n\nO")):
             body = [f"{first}\n\n{heading}Since the design: AB-3\n\nOther.\n"]
             source.body, source.rewrite = lambda key, body=body: body[0], lambda key, text, body=body: body.__setitem__(0, text)
             source.note("AB-2", "AB-1", "Quote `x`.")
