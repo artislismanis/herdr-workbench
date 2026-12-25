@@ -419,6 +419,7 @@ class Top(World):
         self.cfg["repos"]["r"]["without_me"] = {"merge": ["S-low"]}
         self.store.write(VERDICTS, {"at": NOW, "prs": {PR: {"kind": "wait", "why": "a review runs"}}})
         self.green()
+        self.store.note("r", "1", "profiled", cell="S-low", size="S", sized_by="label", risk="low", rated_by="label", decided="workshop", floor="")
         self.assertIn(NO_LIVE_RUN, self.said("top"))
 
     def test_a_run_at_work_prints_only_past_the_limit_from_its_own_events(self):
