@@ -153,7 +153,8 @@ class SecondCheckVerdicts(test_second_check.Checks):
         return self.engine.store.read(VERDICTS)["prs"][test_second_check.URL]["kind"], row.group
 
     def test_a_check_still_running_is_waited_for(self):
-        self.delivery(stands="finished")
+        run = self.delivery(stands="finished")
+        self.engine.store.event(run, "profiled", cell="S-medium", size="S", sized_by="label", risk="medium", rated_by="label", decided="workshop", floor="")
         self.tick()
         self.assertEqual(self.saved(), ("held", "Merging by itself"))
 

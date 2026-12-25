@@ -66,6 +66,7 @@ class MergesItself(Numbered):
     def setUp(self):
         super().setUp()
         self.add("926", stands="finished", pr=url(926), quiet=0.1)
+        self.log("926", "profiled", 0.1, cell="S-low", size="S", sized_by="label", risk="low", rated_by="label", decided="workshop", floor="")
         self.pr(926, mine=True, state="draft")
 
     def verdict(self, kind, why="its reason", ago=60, number=926):
