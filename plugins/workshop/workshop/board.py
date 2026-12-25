@@ -560,6 +560,7 @@ class Board:
         self.record.acted()
         if card := self.asking:
             if key in ENTERS and self.clock() < self.takes_enter_at:
+                self.hold_enter()
                 return True
             if self.failed:  # the card holds the message, so a key has been read past it
                 self.message, self.failed = "", False
@@ -920,7 +921,7 @@ class Board:
             self.hold_enter()
 
     def hold_enter(self) -> None:
-        """For a card that opened by itself, so an `enter` meant for the last one can't answer it."""
+        """For a card that opened by itself or from `Drop it`, so an `enter` meant for the last one can't answer it. Each ignored `enter` starts it again, as a held key repeats."""
         self.takes_enter_at = self.clock() + ENTER_HELD_SECONDS
 
     def say_moved(self, key: str, wrote: tuple[str, ...]) -> None:
@@ -1229,6 +1230,8 @@ class Board:
         since = self.record.card
         self.begin_note(opened)
         self.record.card = since  # `took` runs from the first card, as `workshop events` says
+        if command == DROP_IT:
+            self.hold_enter()
 
     def log_answer(self, asking: Ask, typing: bool, command: str) -> Callable[[], None]:
         """Takes the figures at the key press. Calling what it returns logs them."""

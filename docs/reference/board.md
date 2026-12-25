@@ -100,7 +100,15 @@ A card stays until you close it or answer it. While a card is open, the next que
 
 That message and a failure message stay until you press a key. Resizing the window leaves them up. Until you press a key, any later message is added to it. So you don't lose one you haven't read.
 
-Some cards open by themselves and ignore `enter` for one second. These are the card for a new stop, a next question, the keep offer, the size card and the second merge ask. Other keys work at once, and a card you open has no wait.
+Some cards ignore `enter` for one second, so a double press can't answer them unread. Each ignored `enter` restarts the wait. Holding `enter` down can't answer them either. Other keys work at once. These cards open by themselves and wait:
+
+- The card for a new stop
+- The next question of a run, once your answers are sent
+- The keep offer
+- The size card
+- The second merge ask
+
+The drop card that `Drop it` opens waits too. Any other card takes `enter` at once. That includes the drop card from `d`.
 
 A stop's card also has links, each only where it has something to open. Each takes a click or a key, and the card stays.
 

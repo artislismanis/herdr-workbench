@@ -124,6 +124,8 @@ class MovedStop(unittest.TestCase):
             self.board.choice = options.index(command)
             self.board.press(10)
             self.stopped("1", reason="Another reason.")
+            now = self.board.clock() + 1  # the drop card holds `enter` for a second
+            self.board.clock = lambda now=now: now
             self.enter()
             self.assert_moved()
             self.board.press(27)
