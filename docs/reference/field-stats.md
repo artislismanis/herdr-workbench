@@ -82,7 +82,7 @@ A field with `[]` is a list of records, each with the fields beside it. A field 
 | `arms[].step` | a step workshop ships, or `other` |
 | `arms[].arm` | `main` or `trial`, of a step on trial |
 | `arms[].model` | a model in workshop's price list, a short name such as `sonnet`, or `other` |
-| `arms[].effort` | the effort the arm started at, empty where the trial names none, or `other` |
+| `arms[].effort` | `low`, `medium`, `high`, `xhigh` or `other`, and empty where the trial names no effort |
 | `arms[].runs` | runs in the arm |
 | `arms[].rounds` | their rounds |
 | `arms[].verdicts` | rounds that ended with a verdict other than `APPROVE`, `COMMENT` or `REQUEST_CHANGES` |

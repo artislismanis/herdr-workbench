@@ -21,7 +21,7 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 - `prompt` is the prompt file of the `trial` arm. `again` is its file for later rounds. If the step has its own `again`, the trial needs `prompt` and `again`.
 - `share` is a percentage above 0 and below 100.
 - `runs` is how many runs can pass unread before a warning. It defaults to 50.
-- `decides` names the figure that decides the trial. `guards` lists the figures that must not get worse. [Read the verdict](#read-the-verdict) has the names.
+- `decides` names the figure that decides the trial. `guards` lists the figures to check for harm. [Read the verdict](#read-the-verdict) has the names.
 - `later = true` holds the draw until the second round of the step. The first round runs as the step sets it. A run with one round counts for neither arm.
 - A run in a cell such as `M-high` never draws an arm, and takes no part in the figures. A repo with its own `pipeline` has no cell. Its runs draw, unless the next point refuses them.
 - A trial `prompt` on any step is for low and medium-risk runs. Before each round, workshop reads the logged rating and the risk label. It takes the higher of the two. A run rated high gets the prompt of the step itself from then on. An unrated run does too, such as one with no ticket. Some reviews also need a `pr-text` step after them. These are the reviews whose notes workshop reads, listed below. The id of the review makes no difference. Without that step, the run gets the prompt of the step itself. A refused run counts for neither arm.
@@ -35,19 +35,19 @@ step.ai-review = { model = "opus", trial = { model = "sonnet", share = 30 } }
 
 ### Trial an effort
 
-Both arms climb the [effort ladder](ladder.md) of their cell where the trial names an `effort`. Each arm starts on its own model and effort. After each send-back, it takes the next rung above where it is. To make a trial of a model climb, name an `effort` too.
+Each arm starts on its own model and effort. It then climbs the ladder of its cell, as [the ladder page](ladder.md) says. To make a trial of a model climb, name an `effort` too.
 
 Only `implement` and a CI fix climb. A trial of effort on any other step stays at the effort of its arm.
 
-- The figures file a run under the model and effort its arm started on.
-- With `later = true`, the arm starts at the draw. No rung from before it counts.
-- A climbed arm that can't start moves to `main`. It keeps no rung from the trial.
+- The rows list each run under the model and effort its arm started on.
+- With `later = true`, the climb starts at the draw. Workshop drops any rung from before it.
+- An arm that can't start moves to `main`. It drops any rung it climbed.
 
 ### Trials of effort to copy
 
 Run one trial at a time on each step.
 
-Start a build low and let it climb:
+Try Opus at `medium` against Sonnet at `high`, and let both climb:
 
 ```toml
 [step.implement]
@@ -122,33 +122,33 @@ Each row also counts what went wrong after the review:
 
 ### Read the verdict
 
-Below the rows, each trial has both arms side by side. The gap is the mean of the trial arm minus the mean of the main arm. Beside it is a normal 95% range for that gap. Lower is better for each figure:
+Below the rows, each trial has both arms side by side. The gap is the mean of the trial arm minus the mean of the main arm. Beside it is the likely range of that gap, at 95%. Lower is better for each figure:
 
 - `cost` and `minutes`: the whole run, as a weak build costs more in later steps.
 - `rounds` and `stops`: the step on trial.
 - `later_bugs`: bugs for each PR that the second check read.
-- `ci_failures`: red `ci` rounds for each run.
+- `ci_failures`: the times the `ci` step ended `FAILED`, for each run.
 
-`cost` decides where the trial names no other figure. `later_bugs` and `ci_failures` are then the guards. The newest run of the trial says which figures to use. The first rule that fits gives the verdict:
+`cost` decides unless `decides` names another figure. With no `guards` set, `later_bugs` and `ci_failures` guard it. The deciding figure never guards itself. The newest run of the trial says which figures to use. The first rule that fits gives the verdict:
 
 1. `too early`: an arm has fewer than 10 values of one of those figures.
-2. `keep main`: the whole range of the deciding figure or of a guard is worse.
-3. `keep the trial`: the whole range of the deciding figure is better. No guard has a mean over 20% worse.
-4. `no difference`: the whole range lies within 20% of the main arm.
+2. `keep main`: the whole range of the gap is above 0, for the deciding figure or a guard.
+3. `keep the trial`: the whole range for the deciding figure is below 0. No guard has a mean over 20% worse.
+4. `no difference`: the range for the deciding figure stays within 20% of the main mean.
 5. `too early`: all the rest.
 
-With `too early` comes a rough count of runs still to come. It takes the gap and the spread to stay as they are.
+With `too early` comes a rough count of runs still to come. Under rule 1, that is until each arm has 10 values. Under rule 5, it takes the gap and the spread to stay as they are.
 
-A verdict is advice, and the trial runs on until you end it. Set the figures before the first run and read them seldom. Each look is one more chance of a false winner.
+A verdict is advice, and the trial runs on until you end it. Set `decides` and `guards` before the first run. Read the verdict seldom, as each look risks a false winner.
 
 ### Which runs a verdict counts
 
 - It counts the last start of a run, once that has ended.
-- A run with rounds in both arms counts in neither.
+- A run with rounds in both arms counts in neither, though the rows count it in each.
 - `cost` leaves out a run with an unpriced round. The print has the count of those runs.
-- A new `model`, `effort`, `prompt`, `again` or `later` makes a new trial. It gets its own verdict.
-- Some old runs logged no hash of their trial. They count in the first trial of the step that names no `effort`.
+- A changed `model`, `effort`, `prompt`, `again` or `later` in `trial` makes a new trial. An edit inside a prompt file does not. Nor does a change to the step outside `trial`.
+- Some runs logged no hash of their trial. They count in the first trial of that step with no `effort`. Where the two `trial` arms ran different models, they stay apart.
 
-No verdict speaks for a high-risk cell, as its runs never draw. Each print logs a `trial_verdict` event for each trial. `--json` has the same in `trials`.
+Each print logs a `trial_verdict` event for each trial. `--json` lists the verdicts in `trials`, with each figure.
 
 To end a trial, delete the `trial` key. Runs already going keep their copy of the pipeline. One that has no arm yet still draws one at that step.

@@ -15,7 +15,7 @@ SMALL = 0.2  # a gap below this share of the main arm is too small to act on
 SURE = NormalDist().inv_cdf(0.975)  # for a 95% range
 KEEP, DROP, SAME, EARLY = "keep the trial", "keep main", "no difference", "too early"
 ARMS = ("main", "trial")
-SAID = {"cost": "cost of the run", "minutes": "minutes of the run", "rounds": "rounds of the step", "stops": "stops for you", "later_bugs": "later bugs a checked PR", "ci_failures": "CI failures a PR"}
+SAID = {"cost": "cost of the run", "minutes": "minutes of the run", "rounds": "rounds of the step", "stops": "stops for you", "later_bugs": "later bugs a checked PR", "ci_failures": "CI failures a run"}
 EVENTS = {
     "trial_verdict": Event(
         "2026-12-25",

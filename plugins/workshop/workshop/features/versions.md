@@ -26,18 +26,18 @@ The hash leaves these out:
 
 ## The parts of a version
 
-Each part has a hash of its own:
+A version has these parts:
 
 - A prompt or another file, by its name. All `workflow.md` files count as one part.
-- The order of the steps, as `ticket steps`.
+- The order of the steps and the other settings of the pipeline, as `ticket steps`.
 - The settings of one step, as `ticket.implement`.
 - `settings of the cell`, such as its `max_usd` and `ladder`.
 
 ## Read the result
 
-`workshop stats --by-version` prints a group for each change to one part, the newest first. The `before` line has the runs from before the change. The `after` line has the runs from then up to the next change of that part. Cost and time are an average for each run.
+`workshop stats --by-version` prints a group for each change to one part, the newest first. The `before` line has the runs since the previous change of that part. The `after` line has the runs up to the next one. Cost and time are an average for each run.
 
-A group for a file takes runs from all cells of a repo. A cell sets its own steps, so workshop looks for a change to a setting within one cell. The same change in more cells or repos makes one group. The group lists its cells.
+A file serves many cells, so its group takes runs from each. A setting belongs to one cell. Workshop looks for its changes there. Cells or repos with the same change share a group, which lists its cells.
 
 One last line counts the runs that logged a version without its parts. No group has them, as nothing says what changed.
 
@@ -47,15 +47,15 @@ A shadow verdict counts for the hash of its own run. You changed work it had pas
 
 ## Compare the two sides
 
-- Two parts that change at once make two groups with the same runs. The figures can't tell you which part did it.
-- The two sides ran in different weeks, on different tickets. A [trial](trial.md) runs both at once.
+- Two parts that change at once make two groups with the same runs. The figures can't tell you which of the two made the difference.
+- The runs on each side came at different times, on different tickets. A [trial](trial.md) runs its arms over the same weeks.
 - A prompt edit during a run changes its later steps. The hash stays the same.
 - One side can mix runs from before and after a change to workshop.
 - A restarted run counts under the hash of each start.
 
 ## JSON output
 
-`--json` prints the groups in `changes`. Each has `part`, `was`, `now`, `cells`, `before` and `after`. The last two hold the fields below, save `version` and `cell`.
+`--json` prints the groups in `changes`. Each has `part`, `was`, `now`, `cells`, `before` and `after`. `was` and `now` are the hashes of the part. The last two hold the fields below, save `version` and `cell`. `with_parts` and `no_parts` count the runs with and without parts.
 
 It also prints `versions`, with a row for each hash and cell. The command leaves out runs with no hash. Each row has these fields:
 
