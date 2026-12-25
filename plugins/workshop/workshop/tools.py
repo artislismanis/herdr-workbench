@@ -513,17 +513,21 @@ def submodules(work: Path) -> list[str]:
     return [entry.split("\t", 1)[1] for entry in _names(work, "ls-files", "-s") if entry.startswith("160000 ")]
 
 
-def _log_rows(work: Path, *args: str) -> list[list[str]]:
-    """The fields of each commit in git's log, split on %x1f."""
-    return [line.split("\x1f") for line in run("git", "log", "--no-show-signature", *args, "--", cwd=work).split("\n") if line]
+def _log_rows(work: Path, fields: str, *args: str) -> list[tuple[str, ...]]:
+    """The fields of each commit in git's log. Split on NUL alone, which no commit can hold, so no name or title can forge one."""
+    names = fields.split()
+    done = subprocess.run(["git", "log", "-z", "--no-show-signature", f"--format={'%x00'.join(names)}", *args, "--"], cwd=work, capture_output=True)
+    if done.returncode != 0:
+        raise ToolError(f"git log failed: {done.stderr.decode(errors='replace').strip()}")
+    return list(zip(*[iter(os.fsdecode(done.stdout).split("\0")[:-1])] * len(names), strict=True))
 
 
-def _replayed(work: Path, heads: list[list[str]], known: list[str]) -> dict[str, str]:
+def _replayed(work: Path, heads: list[tuple[str, ...]], known: list[str]) -> dict[str, str]:
     """What each copy of a commit in this worktree was made from, by HEAD's log, newest first. Copies git can't tell apart are left out: docs/reference/safety.md."""
 
-    def named(state: str, onto: str) -> dict[tuple[str, ...], list[str]]:
+    def named(state: str, *without: str) -> dict[tuple[str, ...], list[str]]:
         found: dict[tuple[str, ...], list[str]] = {}
-        for sha, *name in _log_rows(work, "--reverse", "--topo-order", "--no-merges", "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%s", state, "--not", onto, *known):
+        for sha, *name in _log_rows(work, "%H %an %ae %at %s", "--reverse", "--topo-order", "--no-merges", state, "--not", *without, *known):
             found.setdefault(tuple(name), []).append(sha)
         return found
 
@@ -532,14 +536,14 @@ def _replayed(work: Path, heads: list[list[str]], known: list[str]) -> dict[str,
     for sha, said, *_ in reversed(heads):
         if turn := REBASE_TURN.match(said):
             if turn[1] == "finish" and start[0]:
-                before, after = named(*start), named(sha, start[1])
+                before, after = named(*start, sha), named(sha, *start)  # a commit on both sides is no copy
                 # One copy short, and any of them could be the one that was skipped.
                 made |= {new: old for name, copies in after.items() if len(copies) == len(before.get(name, [])) for new, old in zip(copies, before[name], strict=True)}
             start = (was, sha) if turn[1] == "start" else ("", "")
-        elif said.startswith("commit (amend):") and was:
+        elif said.startswith("commit (amend):") and was != sha:
             made[sha] = was
-        elif said.startswith(("cherry-pick:", "commit (cherry-pick):")):
-            if source := COPIED_FROM.findall(run("git", "log", "-1", "--no-show-signature", "--format=%B", sha, "--", cwd=work)):
+        elif said.startswith(("cherry-pick:", "commit (cherry-pick):")) and WRITTEN.match(said):
+            if source := COPIED_FROM.findall(_log_rows(work, "%B", "-1", sha)[0][0]):
                 made[sha] = source[-1]
         was = sha
     return made
@@ -2867,22 +2871,22 @@ class Tools:
         """The commits of someone else at `tip` whose change the local `branch` lacks, the oldest first. What `known` reaches is on another branch. Raises where git can't tell. What counts as kept: docs/reference/safety.md."""
 
         def ask(*args: str) -> subprocess.CompletedProcess[str]:
-            return subprocess.run(["git", *args], cwd=work, capture_output=True, text=True)
+            return subprocess.run(["git", *args], cwd=work, capture_output=True, text=True, errors="replace")
 
-        ref, who = f"refs/heads/{branch}", "%an%x1f%ae%x1f%at"
+        ref, who = f"refs/heads/{branch}", "%an %ae %at"
         known = [k for k in known if k and ask("rev-parse", "--verify", "--quiet", f"{k}^{{commit}}").returncode == 0]
-        found = _log_rows(work, "--reverse", "--topo-order", f"--format=%H%x1f%h%x1f%P%x1f{who}", tip, "--not", ref, *known)
+        found = _log_rows(work, f"%H %h %P {who}", "--reverse", "--topo-order", tip, "--not", ref, *known)
         if not found:
             return []
-        heads, moves = (_log_rows(work, "--walk-reflogs", f"--format=%H%x1f%gs%x1f{who}", at) for at in ("HEAD", ref))
+        heads, moves = (_log_rows(work, f"%H %gs {who}", "--walk-reflogs", at) for at in ("HEAD", ref))
         log = heads + moves
         written = {row[0] for row in log if WRITTEN.match(row[1])}
-        authored = {tuple(row[2:]) for row in log if AUTHORED.match(row[1])}
-        found = [row for row in found if row[0] not in written or tuple(row[3:]) not in authored]
+        authored = {row[2:] for row in log if AUTHORED.match(row[1])}
+        found = [row for row in found if row[0] not in written or row[3:] not in authored]
         if not found:
             return []
         made, kept = _replayed(work, heads, known), set()
-        for copy, in _log_rows(work, "--no-merges", "--format=%H", ref, "--not", *known):
+        for copy, in _log_rows(work, "%H", "--no-merges", ref, "--not", *known):
             while (copy := made.get(copy, "")) and copy not in kept:
                 kept.add(copy)
         ours = self.head(work, f"{ref}^{{tree}}")

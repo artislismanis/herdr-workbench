@@ -204,6 +204,64 @@ class RestackDropsTheirWork(Case):
         (said,) = re.findall(r" by `([^`]*)`\. Nothing was pushed\. Run git cherry-pick ", run.reason)
         self.assertEqual(said, "]52;c;eA==? @octocat? Nothing was pushed")
 
+    def commit_as(self, author, name):
+        with mock.patch.dict(os.environ, {"GIT_AUTHOR_NAME": author, "GIT_AUTHOR_DATE": "1700000000 +0000"}):
+            return self.commit(self.other, name, "theirs")
+
+    def test_an_author_name_cant_forge_a_commit_at_risk(self):
+        forged = "\x1f".join(("0" * 40, "HEAD; touch pwned; echo @octocat", self.pushed, "x", "x", "1"))
+        self.commit_as(f"other\r{forged}", "theirs")
+        self.take_theirs()
+        self.assert_pushed(self.move("working"))
+
+    def test_an_author_name_cant_forge_who_made_a_commit(self):
+        theirs, email, at = self.commit_as("other", "shared"), "other@example.test", "1700000000"
+        made_here = f"{theirs}\x1fcommit: x"
+        self.commit_as("\r".join(("other", f"{made_here}\x1fother\x1f{email}\x1f{at}", f"{made_here}\x1f{at}", made_here, made_here)), "more")
+        self.take_theirs()
+        was = self.tip()
+        run = self.after_a_conflict_on("shared", lambda: git(self.work, "rebase", "--skip"))
+        self.assertEqual((self.tip(), run.stands), (was, "stop"), run.reason)
+        self.assertIn(theirs[:7], run.reason)
+
+    def test_an_author_or_file_name_that_isnt_utf_8_still_gets_a_stop(self):
+        git(self.other, "config", "i18n.commitEncoding", "unknown")  # or git turns the name into UTF-8
+        self.commit_as("oth\udcffer", "sh\udcffared")
+        self.take_theirs()
+        was = self.tip()
+        run = self.after_a_conflict_on("sh\udcffared", lambda: git(self.work, "rebase", "--skip"))
+        self.assertEqual((self.tip(), run.stands), (was, "stop"), run.reason)
+        self.assertIn("by `oth?er`", run.reason)
+
+    def test_an_amend_that_changes_nothing_keeps_the_source_of_a_copy(self):
+        self.commit(self.other, "shared", "theirs")
+        self.take_theirs()
+
+        def resolve_then_amend_nothing():
+            with mock.patch.dict(os.environ, {"GIT_COMMITTER_DATE": "1700000000 +0000"}):  # as within one second
+                self.resolve("shared")
+                was = git(self.work, "rev-parse", "HEAD")
+                git(self.work, "commit", "-q", "--amend", "--no-edit")
+            self.assertEqual(git(self.work, "rev-parse", "HEAD"), was)
+
+        self.assert_pushed(self.after_a_conflict_on("shared", resolve_then_amend_nothing))
+
+    def test_a_cherry_pick_that_makes_no_commit_makes_no_copy(self):
+        dropped = self.commit(self.other, "theirs")
+        git(self.other, "checkout", "-qb", "side", self.pushed)
+        self.commit(self.other, "side")
+        git(self.other, "commit", "-q", "--amend", "-m", f"side\n\n(cherry picked from commit {dropped})")
+        side = git(self.other, "rev-parse", "HEAD")
+        git(self.other, "checkout", "-q", "workshop/de-1")
+        git(self.other, "merge", "-q", "--no-edit", "side")
+        self.take_theirs()
+        was, run = self.tip(), self.run_on_top("working")
+        git(self.work, "reset", "-q", "--hard", self.pushed)
+        git(self.work, "cherry-pick", "--ff", side)
+        with self.assertRaisesRegex(Park, dropped[:7]):
+            self.engine._push(run, self.work)
+        self.assertEqual(self.tip(), was)
+
     def test_the_command_for_a_merge_puts_its_edit_back(self):
         self.their_merge()
         run = self.move("working")

@@ -33,7 +33,9 @@ A change of theirs counts as kept in one of these cases:
 - The local branch has a copy of their commit. A copy made in a conflict can have other content.
 - Their merge commit adds nothing to a clean merge of its parents.
 
-Workshop reads the reflog to learn which commit each copy was made from. After a rebase, a copy has the author, date and title of its source. Two commits of theirs can share all three. If the rebase skipped one of those two, workshop can't tell which. It then takes both as lost, unless the files already hold the change.
+Workshop reads the reflog to learn which commit each copy was made from. Only a new commit counts as a copy. Where a rebase leaves an earlier copy unchanged, workshop keeps the source it has for it.
+
+After a rebase, a copy has the author, date and title of its source. Two commits of theirs can share all three. If the rebase skipped one of those two, workshop can't tell which. It then takes both as lost, unless the files already hold the change.
 
 The stop lists each lost commit, its author and the command that puts it back. It cuts an author name at 40 characters. Run the command in the worktree, then retry. The `-x` in the command writes the id of their commit into the message of the copy. Without it, workshop can't tell where the copy came from.
 
