@@ -14,7 +14,7 @@ from typing import Any
 from .. import followups, stops, workstreams
 from ..backlog import SNAPSHOT
 from ..boardview import APPLY, ASK_AGAIN, DONE_HOURS, LISTED, YOUR_MOVE, Row, Standing, ago, doing, heading, moved_at, name, next_move, number_of, rank, red_advice
-from ..card import parse, spell
+from ..card import RECOMMENDED, bare, joined, parse, spell
 from ..engine import Engine, Park
 from ..engine_base import DROPPED, LANDED, MERGES, MERGING, TICKET_CLOSED, at_gate, listed_prs
 from ..events import NAME, NUMBER, Event, Field
@@ -29,6 +29,7 @@ from ..without_me import merge_refusal
 from . import Command, second_check
 
 STATE, LOCK = "asks.json", "asks.lock"
+QUEUE_ROW = "queue|"  # what starts the ident of a question on the queue
 TOP = 999
 SELF_REVIEW_KEY, MERGE_KEY, ANSWER_KEY = "prefix+shift+u", "M", "a"
 RUN_ANSWERS = ("approve", "send-to", "answer", "retry", "rethink", "pass", "drop", "merge-listed", "published", APPLY_EDIT)
@@ -131,7 +132,7 @@ def locked_state(engine: Engine) -> Iterator[dict[str, Any]]:
             state["merged"] = [url for url in merged if isinstance(url, str)] if isinstance(merged, list) else []
         state["next"] = state["next"] if isinstance(state.get("next"), int) else 1
         yield state
-        if json.dumps(state, sort_keys=True) != before and (state["rows"] or before != "{}"):
+        if json.dumps(state, sort_keys=True) != before and (state["rows"] or state.get("queue") or before != "{}"):
             engine.store.write(STATE, state)
 
 
@@ -146,13 +147,16 @@ def give_number(state: dict[str, Any]) -> int:
 
 def listing(engine: Engine, cfg: dict[str, Any], seen: tuple[Standing, list[Run], list[dict[str, Any]]] | None = None) -> list[Found]:
     """Every open decision, in the order that unblocks most, each with its number. `seen` is what the board has read already. That can be old, so it takes no number away."""
+    from . import gate_pick  # here, as that file loads this one
+
     with locked_state(engine) as state:
+        runs = seen[1] if seen else engine.store.all()
         lead = [lead_row(ident, row) for ident, row in state["rows"].items() if "card" in row]
-        found = [*gather(engine, cfg, set(state.get("merged", [])), seen), *lead]
+        found = [*gather(engine, cfg, set(state.get("merged", [])), seen), *gate_pick.queue_rows(engine, state, runs, bool(seen)), *lead]
         rows = state["rows"]
         for one in found:
             one.since = one.since or rows.get(one.ident, {}).get("since") or now()
-        count_held(engine, cfg, found, seen[1] if seen else engine.store.all())
+        count_held(engine, cfg, found, runs)
         found.sort(key=lambda one: (one.order[0], -len(one.holds), one.order[1], one.since))
         state["rows"] = rows if seen else {one.ident: rows[one.ident] for one in found if one.ident in rows}
         for place, one in enumerate(found, 1):
@@ -168,9 +172,9 @@ def named_in(holds_up: str) -> set[str]:
 
 
 def question(store: Store, number: str) -> str:
-    """Which open question from the Lead has this number, or nothing. Read with no lock, as in `held_up`."""
+    """Which open question of no run has this number, from the Lead or on the queue, or nothing. Read with no lock, as in `held_up`."""
     rows = read_state(store, STATE).get("rows")
-    return next((ident for ident, row in (rows.items() if isinstance(rows, dict) else ()) if sound_row(row) and "card" in row and str(row["number"]) == number), "")
+    return next((ident for ident, row in (rows.items() if isinstance(rows, dict) else ()) if sound_row(row) and ("card" in row or ident.startswith(QUEUE_ROW)) and str(row["number"]) == number), "")
 
 
 def held_up(store: Store) -> set[str]:
@@ -361,8 +365,8 @@ def choices_of(card: Ask) -> list[tuple[int, str, str, str]]:
 
 
 def unmarked(label: str, words: str) -> str:
-    """An agent's option without the board's mark, as the list gives the pick on its own."""
-    return words if label == f"{words} (recommended)" else label
+    """An agent's option without the board's mark, as the list gives the pick on its own. What a pick at a gate does stays."""
+    return label.removesuffix(RECOMMENDED) if label == words + RECOMMENDED or bare(label) == words else label
 
 
 def why_of(card: Ask) -> str:
@@ -386,7 +390,8 @@ def fill(one: Found, asked: list[Ask]) -> None:
 def text_of(one: Found) -> str:
     picked = next((text for n, text, _, _ in one.options if n == one.picked), "")
     advice = f"{one.picked}. {picked}. {one.why}" if one.picked else one.why or "none"
-    lines = [f"  {one.number}. {one.ask}", f"     Holds up: {one.holds_up}", f"     Recommendation: {advice}", f"     Age: {ago(time.time() - stamp(one.since))}"]
+    facts = one.why_now if one.kind == "queue" else []
+    lines = [f"  {one.number}. {one.ask}", *(f"     {fact}" for fact in facts), f"     Holds up: {one.holds_up}", f"     Recommendation: {advice}", f"     Age: {ago(time.time() - stamp(one.since))}"]
     return "\n".join(lines + ([f"     You chose {one.choice}. Press {one.your_key}."] if one.your_key else []))
 
 
@@ -478,8 +483,8 @@ def plain(words: str) -> str:
 
 
 def forms(label: str) -> set[str]:
-    """The ways to type a card's label: with or without its gain and cost, and without the mark."""
-    return {plain(part) for part in (label, label.rsplit(": ", 1)[0])}
+    """The ways to type a card's label: with or without its gain and cost, and without the marks."""
+    return {plain(part) for part in (label, bare(label), label.rsplit(": ", 1)[0])}
 
 
 def no_yes(one: Found) -> ToolError:
@@ -491,7 +496,8 @@ def spelled(one: Found, choice: str) -> str:
     if choice in ("yes", "talk") or choice.isdecimal():
         return choice
     rows = [(n, label, command) for card in one.cards for n, (label, command, _) in zip(numbered(card), card.options)] or [(n, text, command) for n, text, command, _ in one.options]
-    hits = [(n, command) for n, label, command in rows if plain(choice) in forms(label)]
+    ways = (lambda label: {plain(label)}, lambda label: {plain(bare(label))}, forms)  # the closest first, as one label can open another
+    hits = [(n, command) for way in ways for n, label, command in rows if plain(choice) in way(label)]
     if hits and len(one.cards) < 2:
         number, command = hits[0]
         if command == TALK:
@@ -545,6 +551,8 @@ def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, cho
         raise ToolError("Say `yes`, the number of an option, `talk` or your own words.")
     if one.kind == "lead":
         return decide_lead(engine, one, choice)
+    if one.kind == "queue":
+        return decide_queue(engine, cfg, one, choice)
     if one.to_do:
         raise ToolError(f"No answer clears decision {number}, so nothing was sent. {one.to_do}")
     if one.run and (one.kind == "talk" or one.kind == "draft" and choice == "talk"):
@@ -579,7 +587,7 @@ def decide_one(engine: Engine, cfg: dict[str, Any], number: str, one: Found, cho
         return send_merge(engine, cfg, one, text)
     if one.ident.startswith("follow|"):
         return send_and_record(engine, cfg, one, text, "follow-ups", command, words)
-    return send(engine, cfg, one, command, words, text)
+    return send(engine, cfg, one, command, words, words if bare(text) == words else text)
 
 
 def send_series(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> int:
@@ -592,8 +600,8 @@ def send_series(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) ->
         return send(engine, cfg, one, command, choice, choice)
     if not all(card.recommended for card in one.cards):
         raise ToolError(f"Not every question in decision {one.number} has a recommendation, so answer in words:{asked}")
-    words = "\n".join(f"{card.asked} {card.options[0][2]}" for card in one.cards)
     command = next((card.options[0][1] for card in one.cards if card.options[0][1].startswith("send-to ")), command)  # one fix takes them all to the build
+    command, words = joined(command, [(card.asked, *card.options[0][1:]) for card in one.cards])
     return send(engine, cfg, one, command, words, words)
 
 
@@ -645,6 +653,22 @@ def decide_lead(engine: Engine, one: Found, choice: str) -> int:
             raise gone(one.number)
         record(engine, one, said, engine.via)
     print(f"{one.ask}\n{said}")
+    return 0
+
+
+def decide_queue(engine: Engine, cfg: dict[str, Any], one: Found, choice: str) -> int:
+    """A yes is `workshop queue`, under its rules. A no leaves the ticket where it is."""
+    from . import gate_pick  # here, as that file loads this one
+
+    found = option(one, {"yes": "1", "no": "2"}.get(plain(choice)) or spelled(one, choice))
+    if found is None:
+        raise refuse(one, f"Decision {one.number} takes `yes`, `no` or one of its options.")
+    if found[2]:
+        return send_and_record(engine, cfg, one, found[1], found[2], one.ref)
+    if not gate_pick.close_queue(engine, one.ref):
+        raise gone(one.number)
+    record(engine, one, found[1], engine.via)
+    print(f"{one.ask}\n{found[1]}")
     return 0
 
 

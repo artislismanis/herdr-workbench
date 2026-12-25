@@ -930,13 +930,13 @@ class Standing:
         return any((r.repo, r.key) == (run.repo, run.key) for row in self.rows for r in row.asking)
 
     def take(self, found: list[Any]) -> "Standing":
-        """Gives each row its decision from the numbered list, and each open question of the Lead a row on Now."""
+        """Gives each row its decision from the numbered list, and each open question that no run or PR asks a row on Now."""
         runs = {(one.run.repo, one.run.key): one for one in found if one.run}
         urls = {url: one for one in sorted(found, key=lambda one: not one.run) for url in one.names}
         for row in self.rows:
             if row.group in ("Needs you", "Snoozed"):
                 row.asked = runs.get((row.run.repo, row.run.key)) if row.run and heading(row.run) == "Needs you" else urls.get(row.url)
-        for one in (one for one in found if one.kind == "lead"):
+        for one in (one for one in found if one.kind in ("lead", "queue")):
             entry = self.hold.snoozed.get(one.ident)
             aside = bool(entry) and asleep(entry, one.ident, self.now)
             if entry and not aside:
@@ -965,7 +965,7 @@ class Standing:
 
     def waiting(self) -> list["Waiting"]:
         red = [Waiting(row.ref, red_name(row.key, row.red), row.word, row.since, row.tab, row.red["repo"]) for row in self.asks() if row.red]
-        red += [Waiting(row.ref, "Lead", row.word, row.since, row.tab, "") for row in self.asks() if row.ref[0] == "#ask"]
+        red += [Waiting(row.ref, row.asked.ref or "Lead", row.word, row.since, row.tab, "") for row in self.asks() if row.ref[0] == "#ask"]
         return red + [Waiting(row.ref, pr_name(row.pr) if row.pr else name(row.run), row.word, row.since, row.tab, row.pr["repo"] if row.pr else row.run.repo) for row in self.asks() if row.pr or row.run]
 
     def sidebar(self, run: Run) -> str:
@@ -1146,7 +1146,7 @@ def before_title(row: Row) -> str:
 def plain_item(row: Row, title: Callable[[Run], str], ci: Callable[[str], str]) -> Item:
     """A row as the one row shape. A ticket with runs folded under it says which, by their names, and shows the ticket's own title."""
     if row.ref[0] == "#ask":
-        return Item((rank(row.word), row.since), OWNER[True], (row.word, "yellow"), "Lead", "", "you", row.since, Span(" "), row.tab, waiting=True, asked=row.key)
+        return Item((rank(row.word), row.since), OWNER[True], (row.word, "yellow"), row.asked.ref or "Lead", "", "you", row.since, Span(" "), row.tab, waiting=True, asked=row.key)
     if row.red:
         said = f"{row.red['branch']} is red: {', '.join(row.red['red'])} failed"
         return Item((rank(row.word), row.since), OWNER[True], (row.word, "red"), red_name(row.key, row.red), said, "you", row.since, Span("●", "red"), row.tab, pr={"url": row.key}, waiting=True)

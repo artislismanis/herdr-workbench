@@ -14,7 +14,7 @@ from ..engine_base import closing
 from ..pipeline import MARK, contract_text, prompt_text, prompts_of, shipped, workflow_files
 from ..shadow import claims
 from ..stats import shadow_verdicts
-from . import odd_cases, trial
+from . import gate_pick, odd_cases, trial
 
 K = TypeVar("K")
 CELL = "settings of the cell"  # the part that holds its budget, rounds and the like
@@ -63,6 +63,8 @@ def _added(pipeline: dict[str, Any], cell: str, prompts: dict[str, str]) -> set[
         names.add("visible.md")
     if any(odd_cases.listed(step, cell) for step in agents):
         names.add("odd-cases.md")
+    if pipeline.get("name") != "analysis" and any(gate_pick.on_a_plan(step) for step in pipeline["steps"]):
+        names.add("built-on.md")
     if pipeline.get("name") != "analysis" and any(step["id"] == "tasks" for step in agents):
         names |= {"plan-clash.md", "weigh-clash.md"}
     if any("{tests}" in text for text in prompts.values()):

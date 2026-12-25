@@ -106,7 +106,7 @@ Of `approve`, `send-to`, `answer`, `retry` and `pass`, workshop refuses any the 
 - A step over its budget and a run that is `parked` are failures.
 - Every other command keeps its own rules, such as `drop`, `talk`, `hold` and `rethink`.
 
-`workshop approve`: Says yes at a gate. At the gate of an [analysis report](pipelines.md#analysis-tickets), places replace where it goes, split by `;`.
+`workshop approve`: Says yes at a gate. At the gate of an [analysis report](pipelines.md#analysis-tickets), places replace where it goes, split by `;`. At the gate of a plan, you can add the words of [the option the plan is built on](../../plugins/workshop/workshop/features/gate_pick.md#your-pick-goes-to-the-next-agents). Any other words approve nothing.
 
 `workshop send-to <key> <step> "<note>"`: [Moves a run to a step you choose](../how-to/send-work-back.md#sending-work-back). It sends work back from a gate, a stop or your self-review. It also [sends a stopped run on](../how-to/send-work-back.md#sending-a-stopped-run-on) to a later step. A refused step changes nothing, and the message says why.
 

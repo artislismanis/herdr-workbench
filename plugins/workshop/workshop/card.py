@@ -6,10 +6,15 @@ from typing import NamedTuple
 
 from .review import BRIEF_LINE, section
 
-LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|Ask|Why now|Option \d+|Fixes|Recommendation):\*{0,2}\s*(.+)$")
+LINE = re.compile(r"^(?:[-*\s]*|\S+ asks: )\**(Overview|Ask|Why now|Option \d+|Fixes|Built on|Recommendation):\*{0,2}\s*(.+)$")
 WORDS = {"Ask": 15, "Why now": 15, "Option": 20, "Recommendation": 15}
 MOST_WHY, MOST_OPTIONS = 3, 3
 OPENS = ("Overview", "Ask", "What")
+RECOMMENDED = " (recommended)"
+STARTS, STARTS_IF = "starts the build", "starts the build if the other picks fit too"
+SETTLES, SETTLES_IF = "settles the plan, doesn't queue the ticket", "settles the plan if the other picks fit too, doesn't queue the ticket"
+BACK = "sends the plan back"
+EFFECTS = (STARTS, STARTS_IF, SETTLES, SETTLES_IF, BACK)  # what a pick at a gate does, as its label says it: features/gate_pick.md
 
 
 class Card(NamedTuple):
@@ -18,6 +23,7 @@ class Card(NamedTuple):
     options: tuple[tuple[int, str], ...]  # the number a card gave each option, and its words
     recommendation: str
     fixes: tuple[int, ...] = ()  # the options that ask the builder for a change: docs/reference/board.md
+    built_on: int | None = None  # the option the plan is built on: features/gate_pick.md
 
     def picked(self) -> int | None:
         """The number of the option the recommendation starts with, where it lists one."""
@@ -26,6 +32,20 @@ class Card(NamedTuple):
 
     def reason(self) -> str:
         return re.sub(r"^\d+\W*", "", self.recommendation).strip()
+
+
+def bare(label: str) -> str:
+    """An option's own words, without the marks a card puts after them."""
+    said = label.removesuffix(RECOMMENDED)
+    return next((said.removesuffix(f" ({effect})") for effect in EFFECTS if said.endswith(f" ({effect})")), said)
+
+
+def joined(change: str, picks: list[tuple[str, str, str]]) -> tuple[str, str]:
+    """The one command and the words a set of cards sends, from the ask, command and words of each pick. It approves only where each pick does. `change` sends the rest."""
+    notes = "\n".join(f"{asked} {words}" for asked, _, words in picks if words)
+    if all(command == "approve" for _, command, _ in picks):
+        return "approve", notes
+    return change if notes else picks[-1][1], notes
 
 
 def spell(command: str, ref: str, *words: str) -> list[str]:
@@ -61,15 +81,23 @@ def parse(text: str, words: bool = True) -> tuple[str, list[Card], list[str]]:
             parts[-1]["rec"] = said
         elif label == "Fixes":
             parts[-1]["fixes"] = tuple(map(int, said.split(","))) if re.fullmatch(r"\d{1,3}(\s*,\s*\d{1,3})*", said, re.ASCII) else ()
+        elif label == "Built on":
+            parts[-1].setdefault("built", []).append(said)
         else:
             parts[-1]["options"].append((int(label.split()[1]), said))
     cards, problems = [], []
     for n, part in enumerate(parts, 1):
-        card = Card(part.get("ask", ""), tuple(part["why"]), tuple(part["options"]), part.get("rec", ""), part.get("fixes", ()))
+        card = Card(part.get("ask", ""), tuple(part["why"]), tuple(part["options"]), part.get("rec", ""), part.get("fixes", ()), _built_on(part.get("built", []), part["options"]))
         cards.append(card)
         mine = _limits(card, words)
         problems += [f"Card {n}: {one}" if len(parts) > 1 else one for one in mine]
     return overview, cards, problems
+
+
+def _built_on(said: list[str], options: list[tuple[int, str]]) -> int | None:
+    """The option a card's one `Built on:` line names. Any other line counts as none, so it never breaks the card."""
+    number = int(said[0]) if len(said) == 1 and re.fullmatch(r"\d{1,3}", said[0], re.ASCII) else None
+    return number if [n for n, _ in options].count(number) == 1 else None
 
 
 def _limits(card: Card, words: bool) -> list[str]:
