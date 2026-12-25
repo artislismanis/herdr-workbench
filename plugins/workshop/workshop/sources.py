@@ -1000,15 +1000,20 @@ class CommandSource:
         if key in (items := self._listed()):
             return items[key]
         try:
-            return json.loads((self.saved / f"{key}.json").read_text(encoding="utf-8"))
+            return self._saved(key)
         except FileNotFoundError:
             raise ToolError(f"{self.name}: {key} isn't listed, and was never claimed") from None
+
+    def _saved(self, key: str) -> dict[str, Any]:
+        return json.loads((self.saved / f"{key}.json").read_text(encoding="utf-8"))
 
     def ready(self) -> list[str]:
         return list(self._listed())
 
-    def backlog(self) -> list[Item]:
-        return [Item(key, one["title"], one["labels"], True) for key, one in self._listed().items()]
+    def backlog(self, *, every: bool = False) -> list[Item]:
+        listed = self._listed()
+        claimed = {p.stem: self._saved(p.stem) for p in sorted(self.saved.glob("*.open")) if every}
+        return [Item(key, one["title"], one["labels"], key in listed) for key, one in (claimed | listed).items()]
 
     def get(self, key: str) -> Ticket:
         one = self._item(key)
@@ -1024,10 +1029,12 @@ class CommandSource:
         one = self._item(key)
         self.saved.mkdir(parents=True, exist_ok=True)
         (self.saved / f"{key}.json").write_text(json.dumps(one), encoding="utf-8")
+        (self.saved / f"{key}.open").touch()
         self._call("claim", key)
 
     def close(self, key: str, why: str) -> None:
         self._call("close", key)
+        (self.saved / f"{key}.open").unlink(missing_ok=True)
 
     def move(self, key: str, move: str) -> None:
         if move in CLOSING:  # the fix has landed, or the report is posted, so an upstream item such as a Sentry issue can be resolved
@@ -1858,9 +1865,9 @@ def _ready_now(source: Any) -> list[str]:
 
 
 def _backlog(source: Any, *, stored: bool, every: bool = False) -> list[Item]:
-    """The open tickets. Only GitHub's list can come from a saved answer. With `every`, claimed ones and those past the usual cap are in it, where the source can list them."""
+    """The open tickets. Only GitHub's list can come from a saved answer. With `every`, claimed ones and those past the usual cap are in it."""
     saved = {"stored": stored} if isinstance(source, GitHubSource | MultiSource) else {}
-    return source.backlog(**saved, **({"every": True} if every and not isinstance(source, CommandSource) else {}))
+    return source.backlog(**saved, **({"every": True} if every else {}))
 
 
 def left_queue(source: Any, key: str) -> str:

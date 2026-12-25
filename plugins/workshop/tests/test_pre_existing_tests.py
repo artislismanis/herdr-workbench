@@ -564,6 +564,31 @@ class Tickets(Old):
         self.assertEqual(list(pre_existing.lines(self.engine, self.run_).values()), ["- `other`: Rows go missing"])
         self.assertIn("<open_tickets>\n- other: Rows go missing\n</open_tickets>", self.tools.asked[-1]["prompt"])
 
+    def test_a_claimed_item_of_a_script_is_linked_until_it_is_closed(self):
+        script = self.root / "feed.sh"
+        script.write_text("""#!/bin/sh
+cd "$(dirname "$0")"
+[ "$1" = claim ] && touch claimed
+[ "$1" = list ] && if [ -f claimed ]; then echo '[]'; else echo '[{"id": "err-42", "title": "Rows go missing", "body": "x"}]'; fi
+exit 0
+""", encoding="utf-8")
+        script.chmod(0o755)
+        self.table = {"path": str(self.repo), "sources": [{"provider": "command", "command": [str(script)], "trusted": True}, {"provider": "markdown", "intents": str(self.inbox)}]}
+        run = Run(repo=self.NAME, key="md:old-bug", repo_path=str(self.repo), base="main", worktree=str(self.work), pipeline=pipeline(*self.STEPS))
+        self.engine.store.save(run)
+        source = self.engine.source_for(run)
+        source.claim("cmd:err-42")
+
+        def file(id):
+            self.tools.replies[:] = [json.dumps(self.drafts_of(id, duplicate="cmd:err-42"))]
+            return followups.file_old(self.engine, run, {"id": "ai-review"}, {"id": id, "summary": f"An old fault {id}"}, "a.py:3", "It drops a row.", TEST, {PATH: COPY})
+
+        self.assertEqual((file("F1")["ticket"], self.held()), ("cmd:err-42", []))
+        self.assertIn("- cmd:err-42: Rows go missing\n", self.tools.asked[-1]["prompt"])
+        source.move("cmd:err-42", "merged")
+        self.assertEqual((file("F2")["ticket"], len(self.held())), ("md:keep-the-last-row", 1))
+        self.assertNotIn("err-42", self.tools.asked[-1]["prompt"])
+
     def test_no_ticket_means_it_blocks_after_one_try(self):
         for name, patch in (("refused", mock.patch("workshop.sources.MarkdownSource.hand_on_new", side_effect=ToolError("HTTP 403"))), ("unread", mock.patch("workshop.followups.failures", return_value=[ToolError("HTTP 502")])), ("no draft", None)):
             with self.subTest(name):
