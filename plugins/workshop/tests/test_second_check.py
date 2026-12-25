@@ -1072,10 +1072,21 @@ class Stopped(Checks):
         def failed():
             return self.checked(NO_VERDICT), "retry or override"
 
+        def at_prompt():
+            self.delivery()
+            self.tick()
+            (check,) = self.checks()
+            self.tools.statuses[check.step_agent] = "blocked"
+            self.engine._park(check, f"Agent {check.step_agent} is waiting for an answer in its pane.", "question")
+            self.engine.save(check)
+            return check, "retry or override"
+
         for name, stopped, act in (
             ("answer", asking, lambda check: self.engine.answer(check, "yes")),
             ("retry", failed, lambda check: self.engine.retry(check)),
             ("override", failed, lambda check: self.engine.accept(check)),
+            ("retry at a prompt", at_prompt, lambda check: self.engine.retry(check, "Go on")),
+            ("override at a prompt", at_prompt, lambda check: self.engine.accept(check)),
         ):
             with self.subTest(name):
                 self.setUp()

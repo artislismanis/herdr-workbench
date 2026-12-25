@@ -11,8 +11,9 @@ import test_reviews_together
 import test_send_to
 from workshop import __main__ as cli
 from workshop.engine_base import MERGING, Park
+from workshop.shell import ToolError
 from workshop.sources import Comment
-from workshop.tick import resume_answers
+from workshop.tick import advance_all, resume_answers
 from test_retry_hooks_person import BOARD, TERMINAL
 
 WORDS = 'Use "v2" and \'v1\',\n\nkeep {run}, {out} and {{this}}.\nĀčē Жя 中'
@@ -119,6 +120,190 @@ class Answers(test_send_to.Sends):
         self.assertEqual((self.engine.store.read(MERGING), self.engine.store.find("repo/DE-1").passed, len(self.tools.prompts)), ({}, {}, before + 1))
 
 
+class PromptUp(test_send_to.Sends):
+    """An agent at a prompt in its pane, whose words herdr refuses."""
+
+    def setUp(self):
+        super().setUp()
+        real = self.tools.prompt
+
+        def prompt(name, text):
+            if self.tools.statuses.get(name) == "blocked":
+                raise ToolError('herdr agent failed: {"error":{"code":"agent_blocked"}}')
+            real(name, text)
+
+        self.tools.prompt = prompt
+
+    def under_way(self, step):
+        self.setUp()
+        run = self.engine.advance(self.at(step, "working"))
+        self.agent = run.step_agent or run.agent
+        return run
+
+    def at_prompt(self, step, minutes=11):
+        """A real run that stopped on a prompt in the pane, or at its deadline with more minutes."""
+        run = self.under_way(step)
+        self.tools.statuses[self.agent] = "blocked"
+        self.engine.advance(run)
+        now = self.engine.clock()
+        self.engine.clock = lambda: now + minutes * 60
+        run = self.engine.advance(run)
+        self.assertEqual((run.stands, run.reason_code), ("stop", "question" if minutes == 11 else "broken"), run.reason)
+        return run
+
+    def asking(self, step):
+        """A real run that waits on its agent's question, whose agent then came to a prompt."""
+        run = self.under_way(step)
+        self.engine._ask_file(run).write_text("Ask: Which API?\nWhy now: Two exist.\nOption 1: v1, as it is old.\nOption 2: v2, as it is new.\nRecommendation: 2, as I read both.\n", encoding="utf-8")
+        self.tools.statuses[self.agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual((run.stands, run.reason_code), ("wait", "question"), run.reason)
+        self.tools.statuses[self.agent] = "blocked"
+        return run
+
+    def planned(self):
+        """A plan that ended with a question, whose agent then came to a prompt."""
+        run = self.under_way("tasks")
+        (self.kept() / "tasks.md").write_text("Nothing says which API.\n\nVERDICT: BLOCKED\n", encoding="utf-8")
+        self.tools.statuses[self.agent] = "idle"
+        run = self.engine.advance(run)
+        self.assertEqual((run.stands, run.reason_code, run.phase), ("stop", "question", ""), run.reason)
+        self.tools.statuses[self.agent] = "blocked"
+        return run
+
+    def say(self, way, command, words="Use v2"):
+        """Says it, and returns what workshop said back."""
+        if way in ("comment", "plain comment"):
+            run = self.engine.store.find("repo/DE-1")
+            self.source.comments = lambda key, since: [Comment(run.blocked_at + 1, True, "me", words if way == "plain comment" else f"/ai {command} {words}")]
+            self.engine.unblock(run)
+            return self.source.reports[-1]
+        code, _, err = self.run_main(command, "repo/DE-1", words, **BOARD if way == "board" else TERMINAL)
+        self.assertEqual(code, 1)
+        return err
+
+    def refused(self, way, command):
+        """Asserts that this is refused and changes nothing, other than the one reply to a comment."""
+        files, reports, *rest = self.all_of_it()
+        run = self.engine.store.find("repo/DE-1")
+        said = self.say(way, command)
+        if "comment" not in way:
+            self.assertEqual(self.all_of_it(), (files, reports, *rest))
+        after = self.engine.store.find("repo/DE-1")
+        after.blocked_at = run.blocked_at  # the one mark a reply to a comment leaves
+        self.assertEqual((after, self.engine.store.events(after)), (run, self.engine.store.events(run)))
+        self.assertLessEqual(len(self.source.reports), len(reports) + ("comment" in way))
+        self.assertFalse((self.kept() / "answers.md").exists())
+        self.assertIn("Nothing was done.", said)
+        return said
+
+    def test_an_answer_to_a_prompt_that_is_still_up_is_refused_and_the_run_carries_on_from_its_pane(self):
+        for step, way in itertools.product(("tasks", "build", "ai-review"), ("terminal", "board", "comment")):
+            with self.subTest(step=step, way=way):
+                run = self.at_prompt(step)
+                self.assertNotIn("answer", [command for _, command, _ in self.engine.choices(run)[0]] + [self.engine.choices(run)[2]])
+                said = self.refused(way, "answer")
+                self.assertIn("answer it in the pane, and the run carries on by itself", said)
+                self.assertNotRegex(said, r"(workshop|/ai) answer")
+                self.tools.statuses[self.agent] = "idle"
+                advance_all(self.engine)
+                self.assertIn("unparked", [e["type"] for e in self.engine.store.events(run)])
+
+    def test_each_command_that_refusal_names_works_while_the_prompt_is_up(self):
+        for step, names in (("tasks", {"override", "send-to"}), ("build", {"retry", "override", "send-to"})):
+            self.at_prompt(step)
+            self.assertEqual(set(re.findall(r"`workshop ([a-z-]+) ", self.say("terminal", "answer"))), names)
+            for name in names:
+                with self.subTest(step=step, name=name):
+                    self.at_prompt(step)
+                    words = [{"tasks": "build", "build": "tasks"}[step], "Use v2"] if name == "send-to" else ["Use v2"]
+                    code, _, err = self.run_main(name, "repo/DE-1", *words, **TERMINAL)
+                    self.assertEqual((code, self.now_at()[0]), (0, "working"), err)
+
+    def test_words_for_an_agent_at_a_prompt_are_refused_at_each_other_stop(self):
+        stands = {
+            "asks": (lambda: self.asking("build"), "answer", ("terminal", "board", "comment", "plain comment")), "asks in the plan": (lambda: self.asking("tasks"), "answer", ("terminal", "plain comment")),
+            "plan ended": (self.planned, "answer", ("terminal", "board", "comment", "plain comment")), "plan ended, retry": (self.planned, "retry", ("terminal", "comment")),
+            "deadline": (lambda: self.at_prompt("tasks", 10000), "retry", ("terminal", "board", "comment", "plain comment")), "prompt": (lambda: self.at_prompt("tasks"), "retry", ("terminal", "comment", "plain comment")),
+        }
+        for name, (stand, command, ways) in stands.items():
+            for way in ways:
+                with self.subTest(name=name, way=way):
+                    stand()
+                    self.assertIn("Answer the prompt in the pane, and " + ("the run carries on by itself" if name == "prompt" else "send this again"), self.refused(way, command))
+                    self.tools.statuses[self.agent], before = "idle", len(self.tools.prompts)
+                    code, _, err = self.run_main(command, "repo/DE-1", "Use v2", **TERMINAL)
+                    self.assertEqual((code, self.now_at()[0], len(self.tools.prompts)), (0, "working", before + 1), err)
+                    self.assertIn("Use v2", self.tools.prompts[-1][1])
+
+    def test_a_refusal_at_another_stop_says_to_answer_the_prompt_first(self):
+        self.asking("build")
+        self.assertIn("Answer the prompt in the pane of its agent first. Then use `workshop answer repo/DE-1", self.refused("terminal", "retry"))
+
+    def test_a_retry_with_a_note_gives_it_to_a_new_agent(self):
+        for minutes in (11, 10000):
+            with self.subTest(minutes=minutes):
+                self.at_prompt("build", minutes)
+                code, _, err = self.run_main("retry", "repo/DE-1", "Use v2", **TERMINAL)
+                run = self.engine.store.find("repo/DE-1")
+                self.assertEqual((code, run.stands), (0, "working"), err)
+                self.assertNotEqual(run.step_agent, self.agent)
+                self.assertIn("Use v2", (self.kept() / "answers.md").read_text(encoding="utf-8"))
+                self.assertIn("answers.md", self.tools.prompts[-1][1])
+
+    def test_an_answer_workshop_sends_waits_for_the_prompt_and_then_goes_once(self):
+        for way in ("operator", "slot"):
+            with self.subTest(way=way):
+                run = self.asking("build")
+                if way == "slot":
+                    self.tools.statuses[self.agent] = "idle"
+                    self.engine.full = lambda: True
+                    with mock.patch.object(self.engine, "_open_to_a_note", return_value=False):
+                        run = self.engine.answer(run, "Use v2")
+                    self.assertTrue(run.queued_at)
+                    self.tools.statuses[self.agent], self.engine.full = "blocked", lambda: False
+                    resume_answers(self.engine)
+                else:
+                    self.engine.answer(run, "Use v2", who="The Operator", person=False, replied=True)
+                run, before = self.engine.store.find("repo/DE-1"), len(self.tools.prompts)
+                self.assertEqual((run.stands, run.reason_code, "Use v2" in run.current["answered"]), ("stop", "question", True))
+                self.refused_answer_kept()
+                self.tools.statuses[self.agent] = "idle"
+                advance_all(self.engine)
+                run = self.engine.store.find("repo/DE-1")
+                self.assertEqual((run.stands, len(self.tools.prompts), "answered" in run.current), ("working", before + 1, False))
+                self.assertEqual(self.tools.prompts[-1][0], self.agent)
+                self.assertIn("Use v2", self.tools.prompts[-1][1])
+
+    def test_words_that_wait_go_with_a_retry_made_first_and_never_again(self):
+        run = self.asking("build")
+        self.engine.answer(run, "Use v2", person=False, replied=True)
+        self.tools.statuses[self.agent], before = "idle", len(self.tools.prompts)
+        code, _, err = self.run_main("retry", "repo/DE-1", "And keep v1", **TERMINAL)
+        self.assertEqual((code, len(self.tools.prompts)), (0, before + 1), err)
+        self.assertRegex(self.tools.prompts[-1][1], r"(?s)Use v2.*And keep v1")
+        self.assertNotIn("answered", self.engine.store.find("repo/DE-1").current)
+
+    def refused_answer_kept(self):
+        """A second answer is refused, and leaves the one that waits as it was."""
+        before = self.all_of_it()
+        self.assertIn("answer it in the pane", self.say("terminal", "answer", "Use v3"))
+        self.assertEqual(self.all_of_it(), before)
+
+    def test_an_offer_workshop_closes_itself_stops_no_answer(self):
+        self.asking("build")
+        self.tools.prompt = lambda name, text: self.tools.prompts.append((name, text))  # as the real one closes the offer first
+        run = self.engine.store.find("repo/DE-1")
+        self.tools.screens[run.step_pane or run.pane] = "Not now | Don't show again"
+        self.assertEqual(self.run_main("answer", "repo/DE-1", "Use v2", **TERMINAL)[0], 0)
+        self.assertIn("Use v2", self.tools.prompts[-1][1])
+
+    def test_no_answer_from_herdr_refuses_nothing(self):
+        self.asking("build")
+        self.tools.unanswered = {self.agent}
+        self.assertEqual(self.run_main("answer", "repo/DE-1", "Use v2", **TERMINAL)[0], 0)
+
+
 class AnotherStepFirst(test_reviews_together.Case):
     def stopped(self):
         """A run whose `qa` ended with a question."""
@@ -157,6 +342,7 @@ class AnotherStepFirst(test_reviews_together.Case):
 
 for name in [name for name in dir(test_send_to.Sends) if name.startswith("test_")]:
     setattr(Answers, name, None)  # its tests run in test_send_to.py
+    setattr(PromptUp, name, None)
 
 
 if __name__ == "__main__":

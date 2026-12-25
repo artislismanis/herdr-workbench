@@ -32,6 +32,7 @@ STANDS = {
     stops.QUESTION: ("tasks", "wait", "ticket", {"reason": "tasks asks: Which API?"}),
     stops.REVIEW_QUESTION: ("ai-review", "wait", "ticket", {"reason": "ai-review asks: Is it right?"}),
     stops.STEP_QUESTION: ("ai-review", "stop", "ticket", {"reason": "ai-review says BLOCKED.", "reason_code": "question"}),
+    stops.PROMPT: ("build", "stop", "ticket", {"reason": "Agent b is waiting for an answer in its pane.", "reason_code": "question", "phase": "prompted"}),
     stops.FAILURE: ("qa", "stop", "ticket", {}),
     stops.EDIT: ("build", "wait", "ticket", {"edit_digest": "abc", "reason": "Apply this diff?"}),
     stops.PAGE: ("", "wait", "analysis", {"reason": "The Principal publishes the page."}),
@@ -161,7 +162,7 @@ class Table(test_send_to.Sends):
             self.setUp()
             run = self.stand(kind)
             for run.reason in TEXTS:
-                for run.reason_code in ("question",) if kind == stops.STEP_QUESTION else ("", "unknown", "from-later"):
+                for run.reason_code in ("question",) if kind in (stops.STEP_QUESTION, stops.PROMPT) else ("", "unknown", "from-later"):
                     self.assertEqual(stops.kind(run), kind, (run.reason, run.reason_code))
         self.setUp()
         self.assertEqual(stops.kind(self.stand(stops.QUESTION, reason_code="budget")), stops.FAILURE)

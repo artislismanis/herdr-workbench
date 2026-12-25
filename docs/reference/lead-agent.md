@@ -57,7 +57,7 @@ Four more stops clear themselves, with no rule count and an event in the log:
 
 - A checkout removed under a run is made again from its branch, and logs `worktree_gone`. This covers a fix, reply or PR review run whose checkout its delivery also records, and a fix no longer takes a delivery's checkout that has gone. A branch that went with it stops the run, as its commits are lost.
 - A read-only step that changed clean files gets them put back, and logs `discarded`. A commit, or a change to a file already changed, still stops.
-- A run held on a prompt in its agent's pane goes on once the agent has finished. The tick logs `unparked`.
+- A run held on a prompt in its agent's pane goes on once the agent has finished. The tick logs `unparked`. An answer that waited for the prompt goes to the agent then.
 - A `gh` call that can't connect to GitHub is tried three times. Where the GitHub rule allows, the step then waits for the next tick, and logs `offline`. A connection dropped after the request left still goes to the GitHub rule. A tick that finds `api.github.com` or the Jira host doesn't resolve does nothing at all, and logs `unresolved` once per outage, with the nameservers. It logs it again, with no reason, once names resolve.
 
 Gates and talks with you are never taken, bar a frozen talk under the quiet rule. Nor is an agent that's gone or out of time with a question for you. Changed hooks still stop the run before a new agent starts. A step sent back, such as after `ai-review` or red CI, starts again with those findings. A flaky check's rerun counts as a rule too: see Fixing CI on your PR.

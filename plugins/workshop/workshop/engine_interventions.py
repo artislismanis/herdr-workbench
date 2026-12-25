@@ -16,7 +16,7 @@ from .pipeline import blocks, moves_branch
 from .publishers import PAGE, for_lead, forget_lead_links, name_of
 from .reason_codes import code_of, leaked, moved, stopped_as
 from .review import proposed_places, verdicts
-from .shell import Unanswered, limited_by
+from .shell import AUTO_MODE, AUTO_MODE_OFFER, Unanswered, limited_by, on_screen
 from .store import Run, run_fields
 
 PASSABLE = ("agent", "command", "proof")  # the kinds of step a pass by hand can take
@@ -66,18 +66,20 @@ class Interventions:
             guidance = [c.text for c in comments if c.mine]
             if not guidance:
                 return run
-            if parsed := self._work_item_action(guidance[-1]):
-                try:
+            parsed = self._work_item_action(guidance[-1])
+            try:
+                if parsed:
                     if acted := self._act(run, *parsed):
                         return acted
                     guidance[-1] = parsed[1]  # an answer goes on as a plain comment does
-                except KeyError as refused:
-                    if parsed[0] != "send-to" and not isinstance(refused, stops.Refused):
-                        raise
-                    self._post(run, str(refused.args[0]))
-                    run.blocked_at = max(c.at for c in comments)  # or each tick answers it again
-                    self.save(run)
-                    return run
+                stops.reach(self, run)
+            except KeyError as refused:
+                if not isinstance(refused, stops.Refused) and not (parsed and parsed[0] == "send-to"):
+                    raise
+                self._post(run, str(refused.args[0]))
+                run.blocked_at = max(c.at for c in comments)  # or each tick answers it again
+                self.save(run)
+                return run
             self._intervened(run, "answer", said="\n\n".join(guidance), act="comment")
             if context := [f"{c.who}: {c.text}" for c in comments if not c.mine]:
                 # Other people's words inform the agent. They never steer it.
@@ -159,6 +161,23 @@ class Interventions:
         if command == "override":
             return kind in PASSABLE or self._watching_stopped(run)
         return command != "send-to" or bool(self.nameable(run))
+
+    def prompt_up(self, run: Run, retry: bool = False) -> bool:
+        """Whether the agent your words would go to sits at a prompt in its pane, where herdr refuses them. With `retry`, the agent the step would start again in."""
+        from .features import ladder  # here, as `workshop update` loads no feature file
+
+        step, under_way = run.current, run.phase == "prompted" and not retry
+        if step is None or step["kind"] != "agent" or run.check_of or run.independent and run.offered or step.get("fresh") and not under_way:
+            return False
+        if retry and ladder.climbs(run, step, retry=True):
+            return False
+        agent, pane = (run.step_agent, run.step_pane) if under_way and run.step_agent else (run.agent, run.pane)
+        try:
+            if self.tools.agent_status(agent) != "blocked" or not under_way and self._replaces(run, step, "blocked"):
+                return False
+        except Unanswered:  # no answer isn't a prompt
+            return False
+        return on_screen(self.tools.screen_text(pane)) not in (AUTO_MODE, AUTO_MODE_OFFER)  # workshop closes these itself
 
     def _lose_go(self, run: Run, why: str) -> None:
         """A run that goes back to work ends your go on its PR, which covered the code you saw. A review of another person's PR holds no go."""
@@ -290,7 +309,7 @@ class Interventions:
             self.store.event(run, "wait", reason=run.reason, reason_code=gate_code(step))  # a new wait on you, which stats times. No _wait, as you're here
             self.save(run)
             return run
-        if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step):
+        if note and step is not None and step["kind"] == "agent" and not ladder.climbs(run, step) and not (step.get("fresh") and self.prompt_up(run)):  # a new agent takes the note, as one at a prompt can't
             return self.answer(run, note, person=False, replied=replied or not question, where=where, guided=False)  # done above, for a person's
         if agreed:
             return self.resume(run)
@@ -533,6 +552,8 @@ class Interventions:
         self.store.event(run, "resumed")
         if blocked:  # stopping moved the work item to blocked, so it goes back as the work does
             self._move(run, "working")
+        if alive and run.current and "answered" in run.current:  # an answer that waited for the prompt in its pane
+            return self._send_answer(run)
         self.save(run)
         return self.advance(run)
 
@@ -933,27 +954,30 @@ class Interventions:
             return run
         return self._send_answer(run, prompt)
 
-    def _start_with(self, run: Run, prompt: str) -> None:
-        """The step starts again with your answer in its prompt. The step itself keeps the answer, as another can run first."""
-        run.phase, run.current["answered"] = "", "\n\n".join(filter(None, [run.current.get("answered"), prompt]))
-
-    def _send_answer(self, run: Run, prompt: str) -> Run:
+    def _send_answer(self, run: Run, prompt: str = "") -> Run:
+        """The step itself keeps your answer until its agent has it, as another step can run first."""
         step = run.current
-        self._move(run, "working")
+        step["answered"] = "\n\n".join(filter(None, [step.get("answered"), prompt]))
         agent = run.step_agent or run.agent
+        if run.phase == "prompted" and self.prompt_up(run):  # `answered_prompt` carries on from this stop
+            self._park(run, f"Agent {agent} {WAITING}. The answer it was due goes to it once you have answered there.", "question")
+            self.save(run)
+            return run
+        self._move(run, "working")
         try:
             if run.phase != "prompted" or self.tools.agent_status(agent) == "gone":
-                self._start_with(run, prompt)
+                run.phase = ""  # the step starts again, with the answer in its prompt
             else:
                 # The answer goes in the message: auto mode trusts what it's told, not what a file says.
                 if run.talk_pane:  # the talk wrote its token over the agent's own settings
                     self.tools.close_pane(run.talk_pane)
                     run.talk_pane = ""
                     self._keep(run, step, bool(step.get("read_only")), own=agent == run.agent)
-                self._new_turn(run, agent, prompt)
+                self._new_turn(run, agent, step["answered"])
+                step.pop("answered")
                 run.started_at = self.clock()
-        except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, and its prompt points at the answers
-            self._start_with(run, prompt)
+        except Unanswered:  # no answer isn't a failure: the step starts again once herdr answers, with the answer in its prompt
+            run.phase = ""
         except STOPS as stop:
             self._park(run, self._prompt_failed(run, step, stop), code_of(stop))
         self.save(run)

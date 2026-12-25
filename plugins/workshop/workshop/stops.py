@@ -15,6 +15,7 @@ OPEN_GATE = "A gate that names no step for a change"
 QUESTION = "A question"
 REVIEW_QUESTION = "A question a review asks before it ends"
 STEP_QUESTION = "A question a step ends with"
+PROMPT = "A prompt in the pane of the agent"
 FAILURE = "A failure"
 EDIT = "A diff to a protected file"
 PAGE = "A page that waits to be published"
@@ -24,6 +25,7 @@ FITS = {
     QUESTION: ("answer",),
     REVIEW_QUESTION: ("answer", "send-to"),
     STEP_QUESTION: ("answer", "retry", "override", "send-to"),
+    PROMPT: ("retry", "override", "send-to"),
     FAILURE: ("retry", "override", "send-to"),
     EDIT: ("apply-edit", "retry", "override", "send-to"),
     PAGE: ("published", "retry", "send-to"),
@@ -42,7 +44,9 @@ def kind(run: Run) -> str:
         return ""
     reads = (run.current or {}).get("kind") == "agent"  # an agent step, the only kind that can read an answer
     if run.stands == "stop":
-        return STEP_QUESTION if reads and not run.over_budget and own_code(run) == "question" else FAILURE
+        if not reads or run.over_budget or own_code(run) != "question":
+            return FAILURE
+        return PROMPT if run.phase == "prompted" else STEP_QUESTION
     if run.found_late:
         return QUESTION
     if run.over_budget or own_code(run) in ("budget", "broken"):
@@ -108,5 +112,18 @@ def ways(engine: Any, run: Run, mark: str = "", but: str = "") -> str:
 def check(engine: Any, run: Run, command: str, mark: str = "") -> None:
     """Refuses a command that doesn't fit the stop. For a person's command alone, as workshop answers and retries by itself too."""
     if not fits(engine, run, command):
-        at = kind(run)
-        raise Refused(f"{run.repo}/{run.key} is stopped at {at[0].lower()}{at[1:]}, which takes no `{command}`. Nothing was done. Use {ways(engine, run, mark)}.")
+        at, use, but = kind(run), "Use", ""
+        if at == PROMPT:
+            use, but = "If the prompt is still up, answer it in the pane, and the run carries on by itself. Or use", "retry" if engine.prompt_up(run, retry=True) else ""
+        elif engine.prompt_up(run) or engine.prompt_up(run, retry=True):
+            use = "Answer the prompt in the pane of its agent first. Then use"
+        raise Refused(f"{run.repo}/{run.key} is stopped at {at[0].lower()}{at[1:]}, which takes no `{command}`. Nothing was done. {use} {ways(engine, run, mark, but)}.")
+    if command in ("answer", "retry"):
+        reach(engine, run, retry=command == "retry")
+
+
+def reach(engine: Any, run: Run, retry: bool = False) -> None:
+    """Refuses words for an agent that sits at a prompt in its pane, as herdr would, before anything changed."""
+    if kind(run) and engine.prompt_up(run, retry):
+        then = "the run carries on by itself" if kind(run) == PROMPT else "send this again"
+        raise Refused(f"The agent of {run.repo}/{run.key} is at a prompt in its pane, so it can't take this. Nothing was done. Answer the prompt in the pane, and {then}.")
