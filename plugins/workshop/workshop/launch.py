@@ -430,14 +430,17 @@ def begin_review(engine: Engine, cfg: dict[str, Any], url: str, mode: str = "") 
     again = engine.store.exists(name, key) and engine.review_ready(engine.store.load(name, key))
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("review_pipeline", "review"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), claimed=claimed)
 
-def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run) -> Run:
-    """The one fresh review of a delivery's draft PR. Its ticket comes from the delivery's own source, and the run is the delivery's to name."""
+def begin_independent(engine: Engine, cfg: dict[str, Any], delivery: Run, head: str = "") -> Run:
+    """A fresh review of a delivery's draft PR at head. Its ticket comes from the delivery's own source, and the run is the delivery's to name."""
     name, number = repo_of(cfg, delivery.pr)
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
     key = f"rev-{number}"
-    delivery.reviewed_by = key  # before the start, so one that fails isn't tried again every tick
+    delivery.of_reply = bool(delivery.reviewed_by) or not delivery.wants_review
+    delivery.reviewed_by, delivery.review_head = key, head  # before the start, so one that fails isn't tried again every tick
     engine.save(delivery)
+    if engine.store.exists(name, key):
+        engine.replace_review(engine.store.load(name, key))
     source = IndependentSource(path, lambda: _ticket_of(engine.store, cfg, delivery))
     run = engine.start(name, key, path, source.details(key)["baseRefName"], load("independent-review", path, name), source, restart=engine.store.exists(name, key), commands=repo.get("commands"), pr=delivery.pr.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, delivery.pr), independent=True)
     engine.store.event(run, "independent_review", delivery=delivery.key, pr=delivery.pr)

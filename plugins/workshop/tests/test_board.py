@@ -484,7 +484,7 @@ class WatchNote(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         store = Store(Path(tmp.name))
-        runs = [run("7", "done", pr=self.URL), run("ci-7", "done", pr=self.URL, fixing=True, landed="green"), run("conflict-7", "done", pr=self.URL, fixing=True, resolving=True, landed="green"), run("ci-8", "done", pr="other", fixing=True, landed="green")]
+        runs = [run("7", "done", pr=self.URL), run("ci-7", "done", pr=self.URL, fixing=True, landed="green"), run("conflict-7", "done", pr=self.URL, fixing=True, resolving=True, landed="green"), run("ci-8", "done", pr="other", fixing=True, landed="green"), run("reply-7", "done", pr=self.URL, replying=True, replied=True)]
         for found in runs:
             store.save(found)
         for key, fields in events:
@@ -510,6 +510,9 @@ class WatchNote(unittest.TestCase):
 
     def test_a_pr_nothing_was_fixed_on_has_no_watch_section(self):
         self.assertFalse(any("Watch" in line for line in self.board(("7", {}))))
+
+    def test_a_reply_runs_push_is_no_fix_to_list(self):
+        self.assertFalse(any("Watch" in line for line in self.board(("reply-7", {"commit": "a" * 40}))))
 
 class HerdrNotice(unittest.TestCase):
     def status(self, reason, missing=()):

@@ -435,7 +435,7 @@ class Board:
         events = self.events_of(run)
         stopped = self.stop_report(run)
         on_it = {(r.repo, r.key) for r in self.runs if r.pr == pr["url"]}  # a fix has ended by the time you read what it pushed
-        pushed = [e for e in self.events if e["type"] == "pushed" and "commit" in e and (e["repo"], e["key"]) in on_it]
+        pushed = [e for e in self.events if e["type"] == "pushed" and "issue" in e and (e["repo"], e["key"]) in on_it]
         return pull_story(pr, run, self.advice(run), "" if run.replied else self.engine.handover(run, events), stopped[1], timeline(run, events, self.reports(run), width, ("", "") if run.current and run.current["kind"] == "gate" else stopped, self.earlier), width, self.engine.replies(run) if run.replying and run.with_you else [], watch_notes(pushed, width), self.lost(pr))
 
     def events_of(self, run: Run) -> list[dict[str, Any]]:

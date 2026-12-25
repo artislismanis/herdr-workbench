@@ -15,7 +15,7 @@ from ..backlog import github_repo, slug_of
 from ..basewatch import BASE_RED
 from ..boardview import change_of
 from ..engine import Engine
-from ..engine_base import STOPS, _sorts_findings, ci_state, delivers
+from ..engine_base import STOPS, VERDICTS, _sorts_findings, ci_state, delivers
 from ..events import came_back
 from ..launch import being_prepared, prepare_source, running
 from ..open_prs import FOCUS_AGE, shared
@@ -26,6 +26,7 @@ from ..shell import ToolError, run as sh
 from ..sources import needs_labels
 from ..store import SNAPSHOT, Run, read_jsonl, run_from, stamp
 from ..tools import owner_repo
+from ..without_me import UNREVIEWED
 from . import Command
 from .asks import held_up
 
@@ -370,6 +371,18 @@ def ready(look: Look) -> Iterator[str]:
             yield f"{url} is checked and green but not merged: `workshop merge {url} {health['head']}`"
 
 
+def unreviewed(look: Look) -> Iterator[str | ToolError]:
+    aside = yield from put_aside(look, SNOOZED)
+    judged = if_written(look.engine.store.root / VERDICTS, lambda found: dict(found["prs"].items()))
+    for url, verdict in judged.items():
+        runs = look.on(url)
+        landed = not any(delivers(run) and not (run.landed or run.merged_by) for run in runs)
+        if verdict["kind"] != "leave" or verdict["why"] not in UNREVIEWED or landed:
+            continue
+        if not any(snoozed(look, run, url, aside) for run in [*runs, None]):
+            yield f"{url} is left to you, as {verdict['why']}: read it, then `workshop merge {url}`"
+
+
 def not_installed(look: Look) -> Iterator[str]:
     if titles := updates.missing(updates.CHECKOUT, updates.since(look.engine.store, updates.CHECKOUT)):
         yield f"{len(titles)} merged commits of workshop aren't installed: `workshop update`"
@@ -439,7 +452,7 @@ CHECKS: tuple[tuple[Callable[[Look], Iterator[str | ToolError]], str], ...] = (
     (held, "which runs are held"), (not_asked, "which plans are off your list"),
     (send_backs, "which runs were sent back"), (growing, "whether a review's faults grow"), (rework, "how much rework there is"),
     (slow_step, "which steps are slow"), (cap, "how many runs are going"), (load_high, "how high the load is"),
-    (early, "which passes came early"), (ready, "which PRs are ready to land"), (not_installed, "whether workshop is installed"),
+    (early, "which passes came early"), (ready, "which PRs are ready to land"), (unreviewed, "which PRs lack a review"), (not_installed, "whether workshop is installed"),
     (old_plugins, "whether the plugins are installed"), (unlabelled, "which queued tickets lack labels"),
     (queue, "what starts by itself"), (free_slot, "whether a slot is free"),
 )
