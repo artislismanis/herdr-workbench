@@ -140,6 +140,7 @@ class Merge(unittest.TestCase):
         """A merge of a PR on the branch layer1, which requires nothing. foot is what the base under the stack requires, and below the checks of each open PR under this one."""
         engine = merging_engine()
         engine.tools.against_base.return_value["branch"] = "layer1"
+        engine.tools.pr_state.return_value["baseRefName"] = "layer1"
         engine.tools.in_stack.side_effect = lambda url: self.answer(stack)
         engine.tools.stack_base.side_effect = lambda url: self.answer(base)
         every = {self.URL: states} | {f"{self.URL}{n}": found for n, found in enumerate(below)}
@@ -491,9 +492,9 @@ class MergeListed(unittest.TestCase):
         if heads is not None:
             (self.folder / "merge-heads.json").write_text(json.dumps(heads), encoding="utf-8")
 
-    def go(self):
+    def go(self, **how):
         with cli_patch("repo_of", return_value=("r", "9")):
-            return cli.merge_listed(self.engine, {"repos": {"r": {"path": "/clone"}}}, self.run_)
+            return cli.merge_listed(self.engine, {"repos": {"r": {"path": "/clone"}}}, self.run_, **how)
 
     def test_each_listed_pr_merges_at_its_own_recorded_head_and_the_run_is_told(self):
         self.asked(dict(self.heads))
@@ -556,7 +557,7 @@ class MergeListed(unittest.TestCase):
 
     def test_a_pr_held_after_its_go_ended_is_not_merged_when_another_finishes(self):
         self.asked(dict(self.heads) | {"held": {self.ONE: "DE-9 was rejected and is back at work"}})
-        said = self.go()
+        said = self.go(old_go=True)
         self.assertEqual([c.args[0] for c in self.engine.tools.merge.call_args_list], [self.TWO])
         self.assertIn(f"Not merged: {self.ONE}: DE-9 was rejected and is back at work", said)
 
@@ -796,7 +797,7 @@ class StaleLayer(unittest.TestCase):
         self.engine.store.all.return_value = []
         self.engine.tools.checks.return_value = ("sha2", [])
         self.engine.tools.open_threads.return_value = 0
-        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "baseRefName": "main", "reviewDecision": "APPROVED"}
+        self.engine.tools.pr_state.return_value = {"state": "OPEN", "isDraft": False, "baseRefName": "layer1", "reviewDecision": "APPROVED"}
         self.engine.tools.against_base.return_value = {"behind": 0, "base": "sha1", "branch": "layer1", "mergeable": "MERGEABLE"}
         self.engine.tools.stale_below.side_effect = lambda url: Tools.__new__(Tools).stale_below(url)
         self.stack = True  # None: the PR is in no stack

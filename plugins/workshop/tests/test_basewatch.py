@@ -167,6 +167,7 @@ class Skip(Base):
         self.assertIsInstance(self.merge(TWO), Updating)
 
     def test_a_stacked_merge_is_recorded_on_the_base_under_its_bottom_layer(self):
+        self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "layer1"}
         self.engine.tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"branch": "layer1"}
         self.engine.tools.in_stack.return_value = True
         self.engine.tools.stack_base.return_value = "main"
@@ -432,6 +433,7 @@ class Stop(Base):
     def test_another_base_is_not_stopped(self):
         self.red()
         self.engine.tools.pr_state.side_effect = lambda url: {"state": "OPEN", "isDraft": False, "baseRefName": "dev", "mergeCommit": None}
+        self.engine.tools.against_base.side_effect = lambda url, head: self.gap(url, head) | {"branch": "dev"}
         self.merge(TWO)
         self.assertEqual(self.merged, [ONE, TWO])
 

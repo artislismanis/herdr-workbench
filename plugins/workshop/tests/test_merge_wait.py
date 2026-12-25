@@ -5,6 +5,7 @@ import collections
 import contextlib
 import dataclasses
 import io
+import itertools
 import json
 import random
 import subprocess
@@ -431,10 +432,78 @@ class Ends(Waits):
     def test_an_answer_to_a_listed_run_is_no_new_go_for_the_others(self):
         lister = self.lister()
         self.onto("release")
-        merge_listed(self.engine, self.cfg, lister)  # carried on, as cancelling another PR it lists does
+        merge_listed(self.engine, self.cfg, lister, old_go=True)  # as cancelling another PR it lists does
         self.background()
         self.assertIn("now goes into release", self.notice())
         self.assertEqual(self.merged, [])
+
+    def test_your_new_listed_go_takes_up_a_pr_whose_earlier_go_ended(self):
+        lister, ended = self.lister(), {URL: "a1", "held": {URL: "Your go ended, as it was for a merge into main."}}
+        self.engine.store.write(MERGING, {})
+        self.fresh()
+        self.onto("release")
+        (self.engine.store.files(lister) / "merge-heads.json").write_text(json.dumps(ended), encoding="utf-8")
+        self.assertIn("Waiting on checks", merge_listed(self.engine, self.cfg, lister))
+        self.background()
+        self.assertEqual((self.merged, self.notice()), (["a1"], ""))
+
+    def test_a_listed_go_whose_base_cant_be_read_says_it_keeps_the_go_it_had(self):
+        self.go()
+        lister = self.lister()
+        with mock.patch.object(self.tools, "checks", side_effect=Offline("no network")):
+            said = merge_listed(self.engine, self.cfg, lister)
+        self.assertIn(f"{URL} keeps the go it had", said)
+        self.assertNotIn("keeps the go", merge_listed(self.engine, self.cfg, lister))
+
+    def test_a_lower_pr_that_merges_during_the_wait_brings_the_checks_of_the_new_base(self):
+        self.on_a_stack()
+        self.tools.required_checks = lambda url, branch: ["ci", "rel"] if branch == "main" else ["ci"]
+        self.go()
+        self.tools.below, self.tools.ci = (), [check("ci", "SUCCESS"), check("rel", "IN_PROGRESS")]
+        self.onto("main")
+        self.background()
+        self.assertEqual((self.merged, self.notice(), bool(self.saved())), ([], "", True))
+        self.tools.ci = [check("ci", "SUCCESS"), check("rel", "SUCCESS")]
+        self.tick()
+        self.assertEqual(self.merged, ["a1"])
+
+    def test_a_lower_pr_that_merges_as_yours_is_about_to_has_the_new_base_weighed(self):
+        for state, merged in (("SUCCESS", ["a1"]), ("IN_PROGRESS", [])):
+            with self.subTest(state=state):
+                self.fresh()
+                self.merged.clear()
+                self.on_a_stack()
+                self.tools.required_checks = lambda url, branch: ["ci", "rel"] if branch == "main" else ["ci"]
+                self.tools.open_threads = lambda url: 0
+                self.go()
+                self.tools.ci = [check("ci", "SUCCESS"), check("rel", state)]
+
+                def lands(url):
+                    self.tools.below = ()
+                    self.onto("main")
+                    return 0
+
+                self.tools.open_threads = lands
+                self.background()
+                self.assertEqual((self.merged, self.notice(), bool(self.saved())), (merged, "", not merged))
+
+    def test_a_base_that_never_stands_still_is_not_merged(self):
+        self.on_a_stack()
+        self.go()
+        flips = itertools.cycle(("main", "layer1"))
+        self.tools.open_threads = lambda url: self.onto(next(flips)) or 0
+        self.background()
+        self.assertIn("its base keeps changing", self.notice())
+        self.assertEqual((self.merged, self.saved()), ([], None))
+
+    def test_another_listed_pr_makes_no_new_go_of_a_carried_on_list(self):
+        lister = self.lister()
+        folder = self.engine.store.files(lister)
+        (folder / "merges.md").write_text(f"{LOWER}\n{URL}\n", encoding="utf-8")
+        (folder / "merge-heads.json").write_text(json.dumps({LOWER: "old", URL: "a1", "held": {}}), encoding="utf-8")
+        self.onto("release")
+        merge_listed(self.engine, self.cfg, lister, old_go=True)  # LOWER has no saved merge, and was pushed to
+        self.assertEqual(self.saved()["target"]["base"], "main")
 
     def test_a_stack_moved_to_another_base_ends_the_go_of_a_layer(self):
         self.tools.stacked = True
