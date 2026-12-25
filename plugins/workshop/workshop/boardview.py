@@ -73,6 +73,9 @@ WHO_WIDTH = 100  # narrower than this, the who column goes, as the title says mo
 STALE_AMBER = 3600  # working seconds waiting on you
 
 
+HOLDS_PLACE = "\0"  # in no text that `clean` has read
+
+
 class Span(NamedTuple):
     text: str
     style: str = ""
@@ -137,7 +140,10 @@ def plain(text: str = "", style: str = "") -> Line:
 
 def wrapped(text: str, width: int, style: str = "") -> list[Line]:
     """For the detail views: lists stay one line per row, so the full text lives here."""
-    return [plain(part, style) for part in textwrap.wrap(clean(text), max(width, 20), break_on_hyphens=False)]
+    text, room = clean(text), max(width, 20)
+    if not text.isascii() and any(width_of(c) == 2 for c in text):  # `textwrap` counts letters, so a wide one holds a spare place
+        text, room = "".join(c + HOLDS_PLACE * (width_of(c) - 1) for c in text), room - 1
+    return [plain(part.replace(HOLDS_PLACE, ""), style) for part in textwrap.wrap(text, room, break_on_hyphens=False)]
 
 
 def clean(text: str) -> str:
@@ -1502,12 +1508,6 @@ def document(path: str, text: str, width: int) -> list[Line]:
 
 def briefing(handover: str, width: int) -> list[Line]:
     return [plain(), Line([Span("▌ Handover", "green")]), *(plain("  " + part.text) for item in handover.splitlines() for part in wrapped(item, width - 2))] if handover else []
-
-
-def lead_story(one: Any, width: int) -> list[Line]:
-    """A question from the Lead in full, as its row has room for the ask alone."""
-    options = [line for n, text, _, _ in one.options for line in wrapped(f"{n}. {text}{' (recommended)' if n == one.picked else ''}", width)]
-    return [*wrapped(one.ask, width, "bold"), plain(), *(line for why in one.why_now for line in wrapped(f"Why now: {why}", width)), plain(), *options, plain(), *wrapped(f"Recommendation: {one.why}" if one.why else "", width), *wrapped(f"Holds up: {one.holds_up}", width, "dim")]
 
 
 def merging_line(pending: dict[str, Any] | None, width: int) -> list[Line]:

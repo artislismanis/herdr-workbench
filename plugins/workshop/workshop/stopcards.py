@@ -9,6 +9,7 @@ from .card import Card, parse, shaped
 from .engine import Engine
 from .engine_base import COMMITTED_SECRET, DATA_WAIT, MERGES, fix_step, listed_prs, merge_heads
 from .lead import question, repeated, seen_of, suggestion
+from .reason_codes import leaked, pushed_over
 from .review import decisions
 from .store import Run
 
@@ -45,7 +46,10 @@ MERGE_ROW = "lands the work, hard to undo"
 GO_ON = "the run moves on, later changes cost more"
 ACCEPTS_HOOKS = "accepts the new hooks, which skip the deny list"
 KEEPS_SECRET = "keeps the secret if it's still committed"
+ACCEPTS_PUSH = "accepts the commits someone else pushed"
 USUAL = "Recommendation: the first row, as the usual one here. Nothing was checked."
+NO_ADVICE = "Recommendation: none, as a guard made this stop. Going on {accepts}."
+REPORT_ABOVE = ("The card didn't parse, so read the full report above.", "The full report is above.")
 
 
 def weighed(options: list[tuple[str, str, str]], risk: str = "") -> list[tuple[str, str, str]]:
@@ -84,6 +88,21 @@ def numbered(asking: Ask) -> list[int]:
     """The number each row of a card shows and is picked by."""
     top = max(asking.numbers, default=0)
     return [*asking.numbers, *range(top + 1, top + 1 + len(asking.options) - len(asking.numbers))]
+
+
+def with_talk(card: Ask) -> Ask:
+    """The card as the board shows it, which can also open a talk, for when one answer isn't enough."""
+    return card._replace(options=(*card.options, (TALK_ROW, TALK, "")))
+
+
+def accepted(run: Run) -> str:
+    """What going on accepts where a guard found something, or nothing."""
+    return ACCEPTS_HOOKS if run.hooks_pending else KEEPS_SECRET if leaked(run) else ACCEPTS_PUSH if pushed_over(run) else ""
+
+
+def guarded(run: Run) -> bool:
+    """Whether a guard made this stop, so no agent may word its card and nothing is recommended: features/question_first.md."""
+    return run.status == "parked" and bool(accepted(run))
 
 
 def stop_report(engine: Engine, run: Run) -> tuple[str, str]:
@@ -128,6 +147,8 @@ def cards(engine: Engine, run: Run) -> list[Ask]:
         count = len(listed_prs(engine.store.files(run)))
         merge = [(f"Approve and merge the {count} PR{'s' * (count != 1)} listed", "merge-listed", "")]
         options = [*merge, *own]
+    if guarded(run):
+        return [stop_card(engine, run, [*listed_heads(engine, run)], own, merge, typed, command)]
     report = stop_report(engine, run)[1]
     source = run.reason if shaped(run.reason) else report
     if shaped(source) and not (run.current or {}).get("proposals"):
@@ -148,18 +169,20 @@ def cards(engine: Engine, run: Run) -> list[Ask]:
 
 
 def stop_card(engine: Engine, run: Run, fits: list[str], options: list[tuple[str, str, str]], merge: list[tuple[str, str, str]], typed: str, command: str) -> Ask:
-    """A stop workshop makes itself, as a card. The recommendation is the first option `Engine.choices` gives, and drop it comes last, left off where there are no options so Enter never lands on it. A stop whose only option is to run it again also offers a send back, but not while hooks wait or on a committed secret, as a send back would accept either."""
+    """A stop workshop makes itself, as a card. The recommendation is the first option `Engine.choices` gives, and drop it comes last, left off where there are no options so Enter never lands on it. A stop a guard made recommends nothing. A stop whose only option is to run it again also offers a send back, but not while hooks wait or on a committed secret, as a send back would accept either."""
     step = (run.current or {}).get("id", "")
     reasons = [line for line in run.reason.splitlines() if line.strip()] or [f"{run.key} stopped at {step}."]
     why = [f"Why now: {line}" for line in reasons[1:3]] or [f"Why now: It waits for you at {step}."]
-    if reading := suggestion(engine, run):
+    guard = guarded(run)
+    if reading := (repeated if guard else suggestion)(engine, run):
         why = [*why[:2], f"Why now: {reading}" if reading == repeated(engine, run) else f"Why now: The lead agent: {reading}"]
     if options == [("Run it again", "retry", "")]:
         options = [*options, *([("Send it back to an earlier step", SEND_BACK, "")] if engine.targets(run) and not run.hooks_pending and COMMITTED_SECRET not in run.reason else [])]
-    mine = [(f"{label} (recommended)" if n == 0 else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
+    mine = [(f"{label} (recommended)" if n == 0 and not guard else label, cmd, words) for n, (label, cmd, words) in enumerate(options)]
     rows = [*mine[:1], *merge, *mine[1:]]
     rows += [("Drop it", DROP_IT, "")] * bool(rows)
-    return Ask(named(run), reasons[0], (*fits, *why, *[USUAL] * bool(options)), tuple(weighed(rows, ACCEPTS_HOOKS if run.hooks_pending else KEEPS_SECRET if COMMITTED_SECRET in run.reason else "")), typed, command, recommended=bool(options))
+    advice = NO_ADVICE.format(accepts=accepted(run)) if guard else USUAL
+    return Ask(named(run), reasons[0], (*fits, *why, *[advice] * bool(options)), tuple(weighed(rows, accepted(run))), typed, command, recommended=bool(options) and not guard)
 
 
 def again_lines(engine: Engine, run: Run) -> list[str]:
@@ -185,7 +208,7 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
     fits = [f"Overview: {overview}"] * bool(overview) + [*listed_heads(engine, run), *again_lines(engine, run)]
     if problems:
         title = next((item["Ask"] for item in decisions(source)[1] if "Ask" in item), run.reason.splitlines()[0])
-        return [Ask(named(run), title, (*fits, "The card didn't parse, so read the full report above." if report else "The card didn't parse."), tuple(options), typed, command)]
+        return [Ask(named(run), title, (*fits, REPORT_ABOVE[0] if report else "The card didn't parse."), tuple(options), typed, command)]
     fix = fix_step(run)
     asks, lead = [], lead_cards(engine, run, found) if agent and question(run) else []
     for n, card in enumerate(found, 1):
@@ -211,4 +234,4 @@ def card_asks(engine: Engine, run: Run, source: str, report: str, options: list[
 def plain_lines(engine: Engine, report: str) -> tuple[str, ...]:
     """A proposal's own lines are a brief already, and anything else stays in the panel above."""
     lines = tuple(line for line in report.splitlines() if line.startswith(("Why:", "Background:", "Bottom line:", "Overview:", *PROPOSAL_LINES)))
-    return lines or (("The full report is above.",) if report else ())
+    return lines or ((REPORT_ABOVE[1],) if report else ())

@@ -1525,6 +1525,8 @@ class Keys(unittest.TestCase):
         found = self.at_gate()
         (self.store.files(found) / "brief.md").write_text("# 1: A title\n\nPeople can't greet a team.\n", encoding="utf-8")
         lines = texts(self.board.detail((found.repo, found.key), 100))
+        self.assertIn("right tasks", lines[0])
+        lines = lines[next(i for i, t in enumerate(lines) if "Steps, log and cost" in t):]
         self.assertLess(next(i for i, t in enumerate(lines) if "can't greet" in t), next(i for i, t in enumerate(lines) if "right tasks" in t))
 
     def test_a_long_ticket_is_cut_and_says_where_the_rest_is(self):
