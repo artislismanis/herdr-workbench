@@ -2,6 +2,7 @@ import isolation  # noqa: F401
 import contextlib
 import io
 import random
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -11,41 +12,44 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import test_updates  # noqa: E402
 from test_tick_install import Ticking  # noqa: E402
 from test_updates import GREEN  # noqa: E402
 from workshop import updates  # noqa: E402
 from workshop.features import focus, install  # noqa: E402
 from workshop.features.hide_tokens import HIDDEN  # noqa: E402
 
-DOCTOR = """#!/bin/sh
-sha=$(git rev-parse --short HEAD)
-echo "doctor $sha $*" >> "$LOG"
-failed=0
-for said in "$LOG.machine" "$LOG.own-$sha"; do [ -e "$said" ] && cat "$said" && failed=1; done
-echo "ok   fine"
-exit $failed
-"""
 TOKEN = "FAIL web agent token: Bad credentials (HTTP 401)"
 JIRA = "FAIL api jira: no answer after 3 tries, request AB12:9F"
 RED = [{"name": "ci", "state": "FAILURE", "link": ""}]
 
 
 class Machine(Ticking):
+    """The doctor is a stub that holds its lines in memory. No test writes a made-up token to a file."""
+
     def setUp(self):
-        with mock.patch.object(test_updates, "DOCTOR", DOCTOR):
-            super().setUp()
+        super().setUp()
+        self.machine, self.alone, self.really_run = (), {}, updates._run_bounded
+        self.enterContext(mock.patch.object(updates, "_run_bounded", self.run_or_doctor))
+
+    def run_or_doctor(self, argv, cwd, *rest):
+        if "doctor" not in argv:
+            return self.really_run(argv, cwd, *rest)
+        commit = self.head(cwd)
+        with self.log.open("a") as log:
+            log.write(f"doctor {commit[:7]} {' '.join(argv[1:])}\n")
+        said = [*self.machine, *self.alone.get(commit, ())]
+        return subprocess.CompletedProcess(argv, int(bool(said)), "\n".join([*said, "ok   fine"]), "")
 
     def broken(self, *lines):
         """Every commit's doctor fails on these."""
-        Path(f"{self.log}.machine").write_text("".join(f"{line}\n" for line in lines))
+        self.machine = lines
 
     def well(self):
-        Path(f"{self.log}.machine").unlink(missing_ok=True)
+        self.machine = ()
 
     def own(self, commit, *lines):
         """Only this commit's doctor fails on these."""
-        Path(f"{self.log}.own-{commit[:7]}").write_text("".join(f"{line}\n" for line in lines))
+        self.alone[commit] = lines
 
     def ran(self):
         """What the stand-in scripts did since the last call."""
@@ -201,7 +205,7 @@ class Marked(Machine):
         self.own(self.first, TOKEN)
         self.tick()
         self.assertEqual(self.saved()["waits"], new)
-        Path(f"{self.log}.own-{self.first[:7]}").unlink()
+        self.own(self.first)
         self.tick()
         self.assertEqual(len(self.told()), 2)
         self.marked(new)
@@ -363,7 +367,7 @@ class Properties(Machine):
             name = rng.choice(["break", "merge", *steps])
             steps[name]()
             waits, head, told = "waits" in install.saved(self.store), self.head(self.clone), len(self.told())
-            broken = Path(f"{self.log}.machine").exists()
+            broken = bool(self.machine)
             self.ran()
             self.tick()
             ran, now = self.ran(), self.head(self.clone)
@@ -404,7 +408,7 @@ class Properties(Machine):
                 self.tick()
                 self.assertEqual((self.left(), self.ran()), (before, [self.doctored(old)]))
                 for commit in (new, old):
-                    Path(f"{self.log}.own-{commit[:7]}").unlink()
+                    self.own(commit)
                 self.tick()
                 self.assertEqual(self.head(self.clone), new)
 
