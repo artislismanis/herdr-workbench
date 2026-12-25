@@ -25,6 +25,7 @@ BASH_RULE = f"Bash(*{FOLDER}*)"
 BULLET = re.compile(r"(?:[-*+]|\d+[.)])\s+")
 CELLS = r"(?<!\\)\|"
 CODE_LINE = 20  # characters. A shorter line, such as an import, can be in a report by chance
+SHORT_LINE = 8  # characters. For a reason from a model, which loses little where it's held back by chance
 
 
 def in_pipeline(pipeline: dict[str, Any]) -> bool:
@@ -159,6 +160,17 @@ def changes(folder: Path, tasks: str) -> list[str]:
     return said
 
 
+def moved(folder: Path, tasks: str, again: list[str]) -> list[str]:
+    """A problem for each done line, not one of `again`, whose test isn't the last set's byte for byte."""
+    if not (kept := earlier(folder)) or (old := _by_line(kept[-1], tasks)) is None or (new := _by_line(folder, tasks)) is None:
+        return []
+    return [
+        f"Done line {number} isn't one to write again, so its entry and its files stay byte for byte as in `{kept[-1]}`: {text}"
+        for number, text in enumerate(done_lines(tasks), 1)
+        if text not in again and old.get(text, "") != new.get(text, "")
+    ]
+
+
 def public_text(tasks: str, brief: str = "") -> str:
     """What the builder reads, so a test may quote it. `done_lines` has each wrapped done line whole."""
     return "\n".join([tasks, brief, *done_lines(tasks)])
@@ -240,6 +252,23 @@ def _names(folder: Path, entries: list[dict[str, Any]]) -> set[str]:
 
 def names_one(folder: Path, text: str, entries: list[dict[str, Any]]) -> bool:
     return any(name in text for name in _names(folder, entries))
+
+
+def quotes(folder: Path, text: str, entries: list[dict[str, Any]], public: str) -> bool:
+    """Whether this holds a line of a hidden test or of its output, a long piece of one, or a path or id of one. Spaces are evened out first."""
+    names = _names(folder, entries)
+    ends = {end for name in names for end in (name.rsplit("/", 1)[-1], name.rsplit("::", 1)[-1]) if len(end) >= SHORT_LINE}
+    if any(name in text for name in names | ends):
+        return True
+    said, public = " ".join(text.split()), " ".join(public.split())
+    pieces = {piece for at in range(len(said) - CODE_LINE + 1) if (piece := said[at : at + CODE_LINE]) not in public}
+    files = [path for tree in trees(folder) for path in tree.rglob("*") if path.is_file()] + list((folder / "runs").glob("*.log"))
+    for path in files:
+        for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = " ".join(raw.split())
+            if len(line) >= SHORT_LINE and line in said and line not in public or any(piece in line for piece in pieces):
+                return True
+    return False
 
 
 def withhold(folder: Path, reason: str, entries: list[dict[str, Any]]) -> str:

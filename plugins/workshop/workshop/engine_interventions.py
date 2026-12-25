@@ -304,6 +304,7 @@ class Interventions:
         if step["id"] == hidden.STEP:
             self._writer_done(run, "")  # or the set `proof` runs stays unfinished, and the next rewrite deletes it
         if step["kind"] == "proof":
+            run.hidden_rewriting, run.hidden_owed = [], False  # a pass on past here leaves nothing to come back for
             again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
             run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": note} for red in run.hidden_red]
             run.hidden_red = []
@@ -781,6 +782,9 @@ class Interventions:
         rules = (s.get("then", {}).get("REJECTED", {}) for s in (*run.pipeline["steps"], blocks()["approve"]))
         run.next_prompt = prompt or next((r["prompt"] for r in rules if r.get("goto") == to and "prompt" in r), "")
         run.sent_back, run.heed_note, run.hidden_red, run.note = "", bool(note) or not afresh, [], {}
+        run.hidden_rewriting, run.hidden_owed = [], False
+        if hidden.in_pipeline(run.pipeline) and at <= run.index_of(hidden.STEP):
+            run.hidden_failed_before = []  # its tests are written again at your word, so a red after this is the first
         if found:
             run.sent_back, run.senders = found[0], found
             run.next_prompt = run.current["then"]["CHANGES_NEEDED"].get("prompt") or "fix.md"

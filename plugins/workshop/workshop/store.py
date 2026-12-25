@@ -252,6 +252,10 @@ class Run:
     waved_tests: list[str] = field(default_factory=list)  # those you passed, so a later proof lets them by
     hidden_red: list[dict[str, str]] = field(default_factory=list)  # the done lines, not passed yet, whose hidden test failed in the last proof
     passed_lines: list[dict[str, str]] = field(default_factory=list)  # those you passed, with your note, so their hidden test's failure sends nothing back
+    hidden_failed_before: list[str] = field(default_factory=list)  # the done lines red in the last proof that ran hidden tests: features/hidden_check.md
+    hidden_rewrites: list[str] = field(default_factory=list)  # the done lines whose test workshop has had written again, once each
+    hidden_rewriting: list[str] = field(default_factory=list)  # those the writer has yet to hand back
+    hidden_owed: bool = False  # the proof that sent them back had other faults too, which still go to the builder
 
     def __post_init__(self) -> None:
         self.fill_outcome()

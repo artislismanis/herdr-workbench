@@ -41,6 +41,9 @@ class Proof:
     """
 
     def _proof(self, run: Run, step: dict[str, Any]) -> None:
+        if run.hidden_owed and not run.phase:  # a step of its own, so the loop sees the run move
+            self._send_owed(run, step)
+            return
         try:
             self._guarded(run, lambda: self._proof_ran(run, step) if run.phase else self._start_proof(run, step))
         except (Park, *STOPS) as stop:
@@ -179,6 +182,10 @@ class Proof:
         text = self._done_text(run, number)
         return f"Done line {number}" + (f", {text!r}" if text else "")
 
+    def _line_text(self, run: Run, number: int) -> str:
+        """What a done line is known by, as its number can change."""
+        return self._done_text(run, number) or f"Done line {number}"
+
     def _line_key(self, run: Run, entry: dict[str, Any]) -> str:
         return hidden.line_key(self.store.files(run) / hidden.FOLDER, entry, self._done_text(run, entry["line"]))
 
@@ -189,7 +196,7 @@ class Proof:
     def _note_red(self, run: Run, entry: dict[str, Any]) -> None:
         """Kept as each test ends, so a proof that stops partway still has it for your pass."""
         if not self._passed(run, entry):
-            run.hidden_red.append({"key": self._line_key(run, entry), "line": self._done_text(run, entry["line"]) or f"Done line {entry['line']}", "name": self._done_line(run, entry["line"])})
+            run.hidden_red.append({"key": self._line_key(run, entry), "line": self._line_text(run, entry["line"]), "name": self._done_line(run, entry["line"])})
 
     def _unwaved(self, run: Run, found: list[tuple[str, str]]) -> list[str]:
         """The problems among these weakenings, less the lines you passed. The lines are kept, as a pass lets them by."""
@@ -300,25 +307,35 @@ class Proof:
             return
         self._finish_proof(run, step)
 
-    def _hidden_failures(self, run: Run) -> tuple[list[str], list[str]]:
-        """A problem for each hidden test that didn't pass, by its done line, and apart from those, the ones on lines you passed. Never its code or its output, as the builder reads this."""
-        problems, passed = [], []
+    def _hidden_failures(self, run: Run) -> tuple[dict[int, str], list[str]]:
+        """A problem for each hidden test that didn't pass, by its place among the tests, and apart from those, the ones on lines you passed. Never its code or its output, as the builder reads this."""
+        problems: dict[int, str] = {}
+        passed: list[str] = []
         for at, entry in enumerate(self._hidden_tests(run)):
             result = _exit_result(hidden.command_file(self.store.files(run), f"proof-hidden-{at}", "exit"))
             if not result:
                 raise Park("A hidden test's run no longer has a readable exit code. Retry to run it again.", "broken")
             if result != "0":
                 ended = "ran past its time limit" if result == "timeout" else f"fails, with exit code {result}"
-                (passed if self._passed(run, entry) else problems).append(f"{self._done_line(run, entry['line'])}: its hidden test {ended}.")
+                said = f"{self._done_line(run, entry['line'])}: its hidden test {ended}."
+                if self._passed(run, entry):
+                    passed.append(said)
+                else:
+                    problems[at] = said
         run.hidden_notes = [note for note in run.hidden_notes if note != NOT_REACHED]
         run.hidden_notes += [f"- {line} You passed that line by hand, so it sent nothing back." for line in passed]
         return problems, passed
 
     def _finish_proof(self, run: Run, step: dict[str, Any]) -> None:
+        from .features import hidden_check  # here, as `workshop update` loads no feature file
+
         files = self.store.files(run)
+        # Only where they ran, so a proof that ends before them counts as neither a pass nor a failure.
+        red = [line["line"] for line in run.hidden_red] if self._hidden_tests(run) else None
         if not run.bug:
             failed, waved = self._hidden_failures(run)
-            self._proof_done(run, step, failed, hidden_failed=len(failed), waved=waved)
+            problems, wrong = hidden_check.judge(self, run, step, failed)
+            self._proof_done(run, step, problems, hidden_failed=len(failed), waved=waved, wrong=wrong, red=red)
             return
         results = {name: _exit_result(files / f"proof-{name}.exit") for name in ("base", "head")}
         if not results["base"]:  # read again, as a crash since can have emptied it
@@ -326,10 +343,11 @@ class Proof:
         problems = [GREEN_AT_BASE] if results["base"] == "0" else []
         if results["head"] != "0":
             problems.append("With the change the test " + ("ran past its time limit." if results["head"] == "timeout" else f"fails, with exit code {results['head']}."))
-        red = "ran past its time limit at the base" if results["base"] == "timeout" else "red at the base"
+        at_base = "ran past its time limit at the base" if results["base"] == "timeout" else "red at the base"
         runs = [self._run_report(run, name, results[name]) for name in ("base", "head")]
         failed, waved = self._hidden_failures(run)
-        self._proof_done(run, step, [*problems, *failed], f"{red}, green with the change.", runs=runs, results=results, hidden_failed=len(failed), waved=waved)
+        kept, wrong = hidden_check.judge(self, run, step, failed)
+        self._proof_done(run, step, [*problems, *kept], f"{at_base}, green with the change.", runs=runs, results=results, hidden_failed=len(failed), waved=waved, wrong=wrong, red=red)
 
     def _run_report(self, run: Run, side: str, result: str, title: str = "") -> str:
         log = self.store.files(run) / f"proof-{side}.log"
@@ -381,12 +399,17 @@ class Proof:
         report = self._report(run, step)
         return report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
 
-    def _proof_done(self, run: Run, step: dict[str, Any], problems: list[str], passed: str = "the acceptance criteria table stands.", *, skipped: bool = False, runs: list[str] | None = None, results: dict[str, str] | None = None, hidden_failed: int = 0, waved: list[str] | None = None) -> None:
+    def _proof_done(self, run: Run, step: dict[str, Any], problems: list[str], passed: str = "the acceptance criteria table stands.", *, skipped: bool = False, runs: list[str] | None = None, results: dict[str, str] | None = None, hidden_failed: int = 0, waved: list[str] | None = None, wrong: dict[int, tuple[str, str]] | None = None, red: list[str] | None = None) -> None:
         self._take_out_hidden(run)
+        if red is not None:  # after that save, or a tick killed here would count this proof twice
+            run.hidden_failed_before = red
         report = self._report(run, step)
-        verdict = "FAILED" if problems else "PASS"
-        result = f"Result: {'the proof did not stand.' if problems else passed}"
+        stood = not (problems or wrong)
+        verdict = "PASS" if stood else "FAILED"
+        result = f"Result: {passed if stood else 'the proof did not stand.'}"
         listed = ["\n".join(f"- {problem}" for problem in problems)] if problems else []
+        if wrong and not problems:  # with other faults, the builder is told of those alone
+            listed = ["\n".join(f"- {self._done_line(run, number)}: its hidden test is written again, so there's nothing to fix." for number in wrong)]
         reasons = [f"- {self._done_line(run, entry['line'])}: {entry['reason']}" for entry in run.hidden_entries if "reason" in entry]
         uncovered = ["## Done lines no hidden test covers\n\n" + "\n".join(reasons)] if reasons else []
         by_hand = ["## Failed on lines you passed by hand, which sends nothing back\n\n" + "\n".join(f"- {line}" for line in waved)] if waved else []
@@ -398,13 +421,33 @@ class Proof:
             (self.store.files(run) / EVIDENCE).write_text("\n\n".join(evidence) + "\n", encoding="utf-8")
         ran = results or {}
         self.store.event(run, "proof", bug=run.bug, unverified=sum(row["status"] == "unverified" for row in rows), skipped=skipped, base=ran.get("base", ""), head=ran.get("head", ""), hidden_failed=hidden_failed, passed_failed=len(waved or []))
-        self.store.event(run, "step", step=step["id"], state="done", verdict="UNVERIFIED" if skipped and not problems else verdict)
-        if not problems:
+        self.store.event(run, "step", step=step["id"], state="done", verdict="UNVERIFIED" if skipped and stood else verdict)
+        if stood:
             run.step += 1
+        elif wrong:
+            from .features import hidden_check  # here, as `workshop update` loads no feature file
+
+            hidden_check.rewrite(self, run, step, wrong, owed=bool(problems))
         elif rule := step.get("then", {}).get("FAILED"):
             self._follow(run, step, rule, verdict, f"See {report}.")
         else:
             raise Park(f"{step['id']} failed. See {report}.", "failed")
+
+    def _rewritten(self, run: Run) -> bool:
+        """Once a rewrite of hidden tests is in, the run goes back to `proof`. Whether it moved."""
+        if not run.hidden_rewriting or run.step <= (writer := run.index_of(hidden.STEP)):
+            return False
+        run.hidden_rewriting = []
+        run.step = next(at for at, step in enumerate(run.pipeline["steps"]) if at > writer and step["kind"] == "proof")
+        return True
+
+    def _send_owed(self, run: Run, step: dict[str, Any]) -> None:
+        """Sends the builder what else the proof found before its rewrite, from the report it wrote then."""
+        run.hidden_owed = False
+        report = self._report(run, step)
+        if not (rule := step.get("then", {}).get("FAILED")):
+            raise Park(f"{step['id']} failed. See {report}.", "failed")
+        self._follow(run, step, rule, "FAILED", f"See {report}.")
 
     def _unverified(self, run: Run, events: list[dict[str, Any]]) -> list[str]:
         """A line for each criterion the builder couldn't check, and for a bug's proof that couldn't run."""

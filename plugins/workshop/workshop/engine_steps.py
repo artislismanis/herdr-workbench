@@ -306,7 +306,11 @@ class Steps:
             return []
         files = self.store.files(run)
         tasks, brief = (path.read_text(encoding="utf-8", errors="replace") if (path := files / name).exists() else "" for name in ("tasks.md", "brief.md"))
-        return hidden.problems(files / hidden.FOLDER, tasks, said, brief)
+        if (wrong := hidden.problems(files / hidden.FOLDER, tasks, said, brief)) or not run.hidden_rewriting:
+            return wrong
+        from .features import hidden_check  # here, as `workshop update` loads no feature file
+
+        return hidden.moved(files / hidden.FOLDER, tasks, run.hidden_rewriting) + hidden_check.repeated(files / hidden.FOLDER, said)
 
     def _criteria(self, run: Run) -> list[str]:
         tasks = self.store.files(run) / "tasks.md"
@@ -1064,7 +1068,12 @@ class Steps:
         if (before := files / hidden.BEFORE).exists():
             said += f"\n\nThis branch holds a build, which you must not see. Read the code, and try your tests, only in `{before}`: the repo from before the branch's work. Never read the worktree you start in, its git history or the report of a later step."
         if kept := hidden.earlier(files / hidden.FOLDER):
-            said += f"\n\nThe last tests are in `{kept[-1]}`. Write the whole set again under `{files / hidden.FOLDER}`, and copy a test unchanged where neither the plan nor a person's note changes its line."
+            if run.hidden_rewriting:
+                from .features.hidden_check import REASONS  # here, as `workshop update` loads no feature file
+
+                said += f"\n\nSome of the last tests are wrong. Their done lines are in `{files / hidden.FOLDER / REASONS}`, with why each test is wrong. The last tests are in `{kept[-1]}`. Write the whole set again under `{files / hidden.FOLDER}`, with a new test for each done line in that file. Each other done line keeps its entry and its files, byte for byte. Where one file serves both, put the new test in a file of its own. Your report quotes nothing from that file."
+            else:
+                said += f"\n\nThe last tests are in `{kept[-1]}`. Write the whole set again under `{files / hidden.FOLDER}`, and copy a test unchanged where neither the plan nor a person's note changes its line."
         return said
 
     def _trial_prompt(self, run: Run, step: dict[str, Any], prompt: str) -> str:
