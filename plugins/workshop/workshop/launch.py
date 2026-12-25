@@ -17,7 +17,7 @@ from .backlog import SNAPSHOT, github_repo
 from .boardview import DONE_HOURS, Standing, Work, full_pile
 from .chat import Chat
 from .engine import STOPS, SWEEPS, Engine, Park
-from .engine_base import has_priority, holding, sharing, size_named, waits_reason, note_left_out
+from .engine_base import delivers, has_priority, holding, pr_key, sharing, size_named, waits_reason, note_left_out
 from .gh_login import read_token
 from .keep import WATCH_DAYS
 from .pipeline import RISKS, PipelineError, config, config_path, load, state_root, whole
@@ -480,7 +480,10 @@ def begin_fix_ci(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
     return engine.start(name, key, path, source.details(key)["baseRefName"], load(repo.get("ci_pipeline", "fix-ci"), path, name), source, restart=again, commands=repo.get("commands"), pr=url.rstrip("/"), tag_cell=tag_cell(engine, cfg, name, url), fixing=True, ladder=ladder, budget=budget)
 
 def begin_fix_conflict(engine: Engine, cfg: dict[str, Any], url: str) -> Run:
+    """A fix of the PR's clash, refused while the run that opened the PR is at work: docs/how-to/review-a-pr.md, "Keeping a PR green"."""
     name, number = repo_of(cfg, url)
+    if own := next((run for run in engine.store.all() if run.status == "running" and delivers(run) and pr_key(run.pr) == pr_key(url)), None):
+        raise ToolError(f"{own.repo}/{own.key} opened {url} and is at work, so it fixes the clash itself. Try again once that run has finished or stopped.")
     repo = cfg["repos"][name]
     path = Path(repo["path"]).expanduser()
     source = CiSource(path)

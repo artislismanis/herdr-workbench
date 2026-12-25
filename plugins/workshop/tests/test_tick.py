@@ -877,6 +877,15 @@ class Watching(unittest.TestCase):
         self.tools.mergeable = "CONFLICTING"
         self.assertEqual(self.look(), [("conflict", self.URL)])
 
+    def test_a_clash_waits_for_the_run_that_opened_the_pr_to_finish(self):
+        self.look()
+        self.started.clear()
+        self.tools.mergeable, self.tools.heads = "CONFLICTING", ["newer"]
+        self.save("8", status="running")  # a second run that has the PR, beside the finished one the watch looks at
+        self.assertEqual((self.look(), self.entry()["tried"].get("conflict")), ([], None))
+        self.save("8", status="done")
+        self.assertEqual((self.look()[0], self.entry()["tried"]["conflict"]), (("conflict", self.URL), "newer"))
+
     def test_nothing_is_watched_unless_the_repo_says_so(self):
         for repo in ({}, {"watch": False}):
             self.cfg = {"repos": {"r": repo}}
