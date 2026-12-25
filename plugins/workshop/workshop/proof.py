@@ -232,7 +232,7 @@ def table_problems(rows: list[dict[str, str]] | None) -> list[str]:
     for row in rows:
         name = row["criterion"] or row["line"]
         if row["status"] not in STATUSES:
-            found.append(f"{name}: the status is {row['status'] or 'empty'}, not pass, fail or unverified.")
+            found.append(f"{name}: the status is {row['status'] or 'empty'}, not {', '.join(STATUSES[:-1])} or {STATUSES[-1]}.")
         elif row["status"] == "fail":
             found.append(f"{name}: the row says fail.")
         elif row["status"] == "pass" and not row["evidence"]:

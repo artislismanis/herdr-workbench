@@ -681,7 +681,7 @@ def claim(run: Run) -> tuple[int, int, bool]:
 
 @dataclass
 class Landing:
-    """What the tick saved of the merges it makes, by PR URL, and the repos where the config lets it make them."""
+    """What the tick saved of the merges it makes, by PR URL, and whether the config lets it merge a run's PR."""
 
     merging: dict[str, Any] = field(default_factory=dict)
     dropped: dict[str, Any] = field(default_factory=dict)
@@ -690,6 +690,7 @@ class Landing:
     landed: dict[str, Any] = field(default_factory=dict)
     verdicts: dict[str, Any] = field(default_factory=dict)
     repos: Collection[str] = ()
+    allows: Callable[[Run], bool] = lambda run: False
 
     @cached_property
     def given(self) -> dict[str, str]:
@@ -718,7 +719,10 @@ class Landing:
         """What the merge of a PR waits for where workshop makes it, or nothing where it's a person's to make."""
         verdict = self.verdicts.get("prs", {}).get(url)
         later = verdict["why"] if verdict and verdict["kind"] in ("wait", "held") else ""
-        if entry := self.entry(url):
+        entry = self.entry(url)
+        if work_item and (entry is None or entry.get("tick") or entry.get("lead")) and not self.allows(work_item):  # no go of yours covers it
+            return ""
+        if entry:
             if entry.get("tick") and self.refused(url):
                 return ""
             if later and entry.get("tick"):
@@ -727,7 +731,7 @@ class Landing:
                 return f"{entry['fixing']} is at work on it"
             settling = entry.get("ready") and not entry.get("fixed") and now - entry["since"] < CI_SETTLE
             return "it left draft and waits for checks to start" if settling else "its checks haven't finished"
-        if url in self.dropped or url in self.cancelled or work_item is None or work_item.held or work_item.repo not in self.repos:
+        if url in self.dropped or url in self.cancelled or work_item is None or work_item.held:
             return ""
         if not (work_item.with_you or self.marks.get(url, {}).get("ready")):
             return ""

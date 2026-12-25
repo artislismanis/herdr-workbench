@@ -37,7 +37,7 @@ These are fine: a torn line and having no Claude plugins. A missing `top.json`, 
 | `early` | A pull request has a pass while another review or fix of it runs | Wait |
 | `ready` | The pull request has no clash, and a second AI review or a second check passed its head commit. Checks have been green for longer than `ready` | `workshop merge` at that commit |
 | `unreviewed` | The last tick left a PR to you because no AI review counts at its head. A snoozed PR is left out | Read it, then `workshop merge` |
-| `not_installed` | Merged commits of workshop aren't installed | `workshop update` |
+| `not_installed` | Merged commits of workshop aren't installed. The line gives the reason where [the install from the tick](install.md#a-fault-on-the-machine) failed, or a fault on the machine holds it while `[lead] act` has `install` | `workshop update` |
 | `old_plugins` | A plugin from a repo in your config has a newer version | `claude plugin update` |
 | `unlabelled` | A queued work item lacks a size or risk label | Add them |
 | `queue` | Queued work items would take the runs past `max_active` | Check you want them all |

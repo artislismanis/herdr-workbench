@@ -1,10 +1,14 @@
 import isolation  # noqa: F401
+import random
+import string
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import proof  # noqa: E402
 from workshop.proof import bug_flag, criteria, finding_tests, form_problems, regression, table_problems, weakenings  # noqa: E402
 
 HEAD = "| Criterion | Status | Evidence |\n|---|---|---|\n"
@@ -160,6 +164,20 @@ class Criteria(unittest.TestCase):
         self.assertEqual(len(form_problems("Done.")), 1)
         self.assertEqual(form_problems(report("| A | pass | |\n| B | fail | `y` |")), [])
         self.assertEqual(form_problems(report("| A | pass | `x` |")), [])
+
+
+class RefusedStatus(unittest.TestCase):
+    def test_the_line_names_the_words_in_statuses_whatever_they_are(self):
+        draw = random.Random(1274)
+        rows = criteria(report("| B | done | `y` |"))
+        for _ in range(200):
+            words = tuple("".join(draw.choices(string.ascii_lowercase, k=draw.randint(5, 9))) for _ in range(draw.randint(2, 5)))
+            said = f"B: the status is done, not {', '.join(words[:-1])} or {words[-1]}."
+            with self.subTest(words=words), mock.patch.object(proof, "STATUSES", words):
+                self.assertEqual(table_problems(rows), [said])
+
+    def test_the_line_as_shipped(self):
+        self.assertEqual(table_problems(criteria(report("| B | done | `y` |"))), ["B: the status is done, not pass, fail or unverified."])
 
 
 class Regression(unittest.TestCase):
