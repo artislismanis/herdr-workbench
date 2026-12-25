@@ -141,7 +141,12 @@ class OldAndNewAgree(Talk):
         """Everything a yes leaves behind, but for the names of the step and its run."""
         self.fresh()
         run = self.agree(self.start(steps), report)
+        first = steps["steps"][0]
+        named = {first["prompt"], f"{steps['name']}.{first['id']}", f"{steps['name']} steps"}
         events = [{k: v for k, v in e.items() if k not in ("at", "step", "version")} for e in self.engine.store.history() if e["type"] not in ("step", "spent")]
+        for event in events:
+            if event["type"] == "claimed":
+                event["parts"] = {part: held for part, held in event["parts"].items() if part not in named}
         here = lambda text: str(text).replace(str(self.root), "ROOT").replace(self.engine._report(run, steps["steps"][0]).name, "REPORT.md")  # noqa: E731
         kept = {path.name: path.read_text() for path in sorted((self.root / "state").rglob("*.json")) if path.name in ("queue.json", "record.json")}
         return (run.status, run.landed, run.landed_as, here(run.reason), self.ticket.text, self.ticket.tags, self.ticket.reports, self.ticket.moves, self.calls, here(events), kept)
