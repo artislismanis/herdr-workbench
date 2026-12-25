@@ -13,6 +13,7 @@ These features add their own lines:
 - Rounds with and without a [design note](design_note.md)
 - [Effort ladder](ladder.md#what-stats-count), by rung
 - [Blocking findings by cause](odd_cases.md)
+- [Overlaps between live builds](overlap_log.md)
 
 `workshop stats --by-arm` splits each step on [trial](trial.md) by arm. It counts the bugs found after the review too.
 
@@ -75,3 +76,4 @@ These features add their own lines:
 - `test_minutes_by_step`: step to `minutes` and `calls` ([test minutes](test_minutes.md)).
 - `ladder_rungs`: rung to `taken`, `fixed` and `open` ([effort ladder](ladder.md)).
 - `finding_causes`: cause to a count of `blocking` findings, `unknown` included ([odd cases](odd_cases.md)).
+- `overlaps`: `total` and `found`, a list of `repo`, `runs`, `parts`, `seen` and `lead_seconds`. `lead_seconds` is null with no PR yet ([overlap log](overlap_log.md)).
