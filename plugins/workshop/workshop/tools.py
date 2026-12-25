@@ -52,6 +52,9 @@ LINE_WATCH = 'while kill -0 "$1" 2>/dev/null && [ ! -e "$2" ]; do [ -s "$5" ] &&
 USAGE_TIMEOUT = 30
 CHAT_TIMEOUT = 120
 COMPARE_TIMEOUT = 60
+# How git's log of HEAD words a commit it wrote here, unlike one it only moved to.
+WRITTEN = re.compile(r"(?:commit|revert|am)\b|cherry-pick: (?!fast-forward)|(?:merge|pull)\b.*: Merge made by|(?:rebase|pull)[^(]*\((?:pick|continue|reword|edit|squash|fixup|skip)\)")
+AUTHORED = re.compile(r"commit(?: \((?:initial|merge)\))?:|revert:|(?:merge|pull)\b.*: Merge made by")  # and with an author of its own, as a replay or an amend keeps the old one
 # 100 reviews, as each reply you make to a thread is a review too.
 WRITERS = ("OWNER", "MEMBER", "COLLABORATOR")  # the author_association of someone with a part in the repo
 APPROVAL_REVIEWS = "reviews(last: 100) { nodes { state createdAt author { login __typename } commit { oid } } }"
@@ -377,6 +380,14 @@ class Conflict(ToolError):
     """A branch couldn't move onto the one below it without a person's or an agent's call."""
 
     reason_code = "conflict"
+
+
+class Lost(NamedTuple):
+    """Someone else's commit whose change a push would remove, and the command that puts it back."""
+
+    commit: str
+    author: str
+    back: str
 
 
 def slug(key: str) -> str:
@@ -2817,6 +2828,52 @@ class Tools:
     def made_here(self, work: Path, commit: str) -> bool:
         """Whether this worktree's HEAD has been on the commit, as it has for any an agent made and pushed here."""
         return commit in self._been_on(work, "HEAD")
+
+    def lost_work(self, work: Path, branch: str, tip: str, known: list[str]) -> list[Lost]:
+        """The commits of someone else at `tip` whose change the local `branch` lacks, the oldest first. What `known` reaches is on another branch. Raises where git can't tell. What counts as kept: docs/reference/safety.md."""
+
+        def ask(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["git", *args], cwd=work, capture_output=True, text=True)
+
+        def rows(*args: str) -> list[list[str]]:
+            return [line.split("\x1f") for line in run("git", "log", *args, "--", cwd=work).split("\n") if line]
+
+        ref, who = f"refs/heads/{branch}", "%an%x1f%ae%x1f%at"
+        known = [k for k in known if k and ask("rev-parse", "--verify", "--quiet", f"{k}^{{commit}}").returncode == 0]
+        found = rows("--reverse", "--topo-order", f"--format=%H%x1f%h%x1f%P%x1f{who}", tip, "--not", ref, *known)
+        if not found:
+            return []
+        log = [row for at in ("HEAD", ref) for row in rows("--walk-reflogs", f"--format=%H%x1f{who}%x1f%gs", at)]
+        written = {row[0] for row in log if WRITTEN.match(row[4])}
+        authored = {tuple(row[1:4]) for row in log if AUTHORED.match(row[4])}
+        found = [row for row in found if row[0] not in written or tuple(row[3:]) not in authored]
+        if not found:
+            return []
+        unlike = ("--cherry-pick", "--no-merges", f"{ref}...{tip}")  # no commit on the other side makes the same change
+        missing = {sha for sha, in rows("--right-only", "--format=%H", *unlike)}
+        rewritten = Counter(tuple(row) for row in rows("--left-only", f"--format={who}", *unlike))
+        ours = self.head(work, f"{ref}^{{tree}}")
+
+        def merged(*args: str) -> str:
+            """The tree of a clean merge, or "" where it conflicts."""
+            done = ask("merge-tree", "--write-tree", *args)
+            if done.returncode not in (0, 1):
+                raise ToolError(f"git merge-tree failed: {done.stderr.strip()}")
+            return "" if done.returncode else done.stdout.split()[0]
+
+        lost = []
+        for sha, short, above, *author in found:
+            parents = above.split()
+            if len(parents) < 2 and sha not in missing or len(parents) == 2 and merged(*parents) == self.head(work, f"{sha}^{{tree}}"):
+                continue
+            if rewritten[tuple(author)]:
+                rewritten[tuple(author)] -= 1
+                continue
+            # The parent that is on the base, so putting a merge back doesn't bring the base along.
+            side = next((n for n, p in enumerate(parents) if not run("git", "rev-list", "--max-count=1", p, "--not", *known, cwd=work).strip()), 0)
+            if not parents or merged(f"--merge-base={parents[side]}", ref, sha) != ours:
+                lost.append(Lost(short, author[0], f"git cherry-pick {f'-m {side + 1} ' if len(parents) > 1 else ''}{short}"))
+        return lost
 
     def tip(self, work: Path, branch: str) -> str:
         run("git", "fetch", "--no-tags", "origin", tracking_refspec(branch), cwd=work)
