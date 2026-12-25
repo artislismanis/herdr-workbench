@@ -24,7 +24,7 @@ from collections import Counter
 from pathlib import Path, PurePath
 
 TABLES = Path(__file__).resolve().parent / "rename"
-SECTIONS = ("state", "states", "your_turn", "events", "marks", "added", "steps", "files", "fields", "run_fields", "event_fields", "roles", "config")
+SECTIONS = ("state", "states", "your_turn", "events", "marks", "added", "steps", "files", "fields", "run_fields", "event_fields", "acts", "roles", "config")
 PROC = Path("/proc")
 TIMERS = ("workshop-tick.timer", "workshop-sample.timer")
 OLD_FORMAT, NEW_FORMAT = 1, 2
@@ -174,6 +174,8 @@ class Names:
                 new[key] = self.tables["events"].get(value, value)
             elif key == "step" and kind == "spent" and value in self.tables["roles"]:
                 new[key] = self.tables["roles"][value]
+            elif key == "what" and kind == "intervened" and value in self.tables["acts"]:
+                new[key] = self.tables["acts"][value]
             elif isinstance(value, str) and (key in IN_EVENT or key in WITH_STEP and "step" in old):
                 new[key] = self.steps.get(value, value)
             elif key == "reason" and kind in self.tables["marks"] and isinstance(value, str):

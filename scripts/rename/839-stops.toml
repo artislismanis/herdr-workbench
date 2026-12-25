@@ -66,10 +66,6 @@
 [words]
 '| `waiting` | A run waits for the person, and still does |' = '| `held`, with a `held_as` of `wait` | A run waits for the person, and still does |'
 'send_back_cause sent_back sent_to shadow' = 'send_back_cause sent_to shadow'
-'type=~\"sent_back|sent_to\"' = 'type=\"sent_to\"'
-'type=~\"parked|waiting|intervened|answered|approved|rejected|retried|resumed|passed|unparked|dropped|claimed|landed\"' = 'type=~\"held|intervened|answered|approved|rejected|retried|resumed|overridden|unparked|dropped|claimed|landed\" | held_as!=\"limit\"'
-'type=\"held\"' = 'held_as=\"limit\"'
-"type IN ('parked', 'waiting')" = "type = 'held'"
 "--override" = "--over-cap"
 "workshop pass" = "workshop override"
 "/ai pass" = "/ai override"
@@ -78,7 +74,7 @@
 "pass <[repo/]key>" = "override <[repo/]key>"
 
 [keep]
-phrases = ["each `pass`, `fail`", "| `pass` |", "a `pass` row", "Original ticket", "(ticket)", "(repo, ticket", "(ticket, ", '\(ticket\)', "ticket: 1 judged", "ticket: 2 judged", "ticket: 5 judged", "ticket: 6 judged", "ticket: {judged}", "reset-auto r ticket", "ticket from yours", "ticket pipeline has no", "ticket: 4 judged", "ticket: workshop has no step called", "ticket\nfi", "Lead time", "class Lead", "Lead cost](", "Lead spend", "Lead cost", "Lead x", "Lead r--1", "Lead {", "Lead repo--", "Lead starts agents", "ticket pipeline:", "no pipeline called ticket", "ticket: steps is a list", "| ticket!=", "| ticket!~", "291 ticket", "283 ticket"]
+phrases = ["each `pass`, `fail`", "| `pass` |", "a `pass` row", "Original ticket", 'type=~\"sent_back|sent_to\"', "parked|waiting|intervened|answered|approved|rejected|retried|resumed|passed|unparked", "'parked', 'waiting'", "self-review|your-review", "(ticket)", "(repo, ticket", "(ticket, ", '\(ticket\)', "ticket: 1 judged", "ticket: 2 judged", "ticket: 5 judged", "ticket: 6 judged", "ticket: {judged}", "reset-auto r ticket", "ticket from yours", "ticket pipeline has no", "ticket: 4 judged", "ticket: workshop has no step called", "ticket\nfi", "Lead time", "class Lead", "Lead cost](", "Lead spend", "Lead cost", "Lead x", "Lead r--1", "Lead {", "Lead repo--", "Lead starts agents", "ticket pipeline:", "no pipeline called ticket", "ticket: steps is a list", "| ticket!=", "| ticket!~", "291 ticket", "283 ticket"]
 
 [saved.events]
 "passed" = "overridden"
@@ -88,3 +84,8 @@ phrases = ["each `pass`, `fail`", "| `pass` |", "a `pass` row", "Original ticket
 [saved.added]
 "by_verdict" = "check"
 "by_person" = "unknown"
+
+# What the person did, in `what` of an `intervened` event. An old `override` skipped the checks on a start.
+[saved.acts]
+"pass" = "override"
+"override" = "over-cap"
