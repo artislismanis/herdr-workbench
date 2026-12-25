@@ -470,7 +470,7 @@ class PreparingBySize(Sized):
                 self.assertEqual(self.started(), stage)
 
     def test_a_repo_can_name_its_own_medium_pipeline(self):
-        with cli_patch("load", return_value=load("prepare-medium")) as loaded:
+        with cli_patch("load", return_value=load("medium")) as loaded:
             cli.begin_prepare(self.engine, {"repos": {"r": {"path": "/x", "medium_pipeline": "mine"}}}, "r/7", "M")
         self.assertEqual(loaded.call_args.args[0], "mine")
 
@@ -536,7 +536,7 @@ class PreparingBySize(Sized):
         self.refused("already in delivery")
 
     def test_a_work_item_being_prepared_is_refused_before_any_label(self):
-        self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
+        self.engine.store.save(Run("r", "prep-7", "/x", "main", load("large"), preparing=True))
         self.refused("already being prepared")
 
     def test_a_high_risk_work_item_gets_one_talk_more(self):
@@ -701,7 +701,7 @@ class SizingAWorkItem(Sized):
         self.assertEqual(self.engine.start.call_args.args[1], "prep-greet-a-team")
 
     def test_a_work_item_being_prepared_isnt_read(self):
-        self.engine.store.save(Run("r", "prep-7", "/x", "main", load("prepare"), preparing=True))
+        self.engine.store.save(Run("r", "prep-7", "/x", "main", load("large"), preparing=True))
         with self.assertRaisesRegex(Park, "already being prepared"):
             cli.size_work_item(self.engine, self.CFG, "r/7", self.root)
         self.engine.tools.claude.assert_not_called()

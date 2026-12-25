@@ -524,7 +524,7 @@ class Recovers(Case):
 
     def test_a_worktree_removed_mid_talk_is_made_again_and_the_talk_starts_afresh(self):
         engine = Engine(self.tools, self.engine.store, lambda run: PrepareSource(FakeWorkItems(), {}), self.throttle, lambda: self.now)
-        run = engine.start("repo", "prep-1", self.root, "main", load("prepare"), PrepareSource(FakeWorkItems(), {}), preparing=True)
+        run = engine.start("repo", "prep-1", self.root, "main", load("large"), PrepareSource(FakeWorkItems(), {}), preparing=True)
         shutil.rmtree(self.tools.work)
         self.tools.branch_kept = False
         run = engine.advance(run)
@@ -833,7 +833,7 @@ class ModelAndEffort(Case):
         self.assertEqual(self.started(run.step_agent), ("sonnet", "medium", "", "5m"))
 
     def test_a_talk_keeps_the_hour_cache(self):
-        run = self.engine.start("repo", "DE-1", self.root, "main", load("prepare"), self.source)
+        run = self.engine.start("repo", "DE-1", self.root, "main", load("large"), self.source)
         self.assertEqual(self.started(run.step_agent), ("opus", "medium", "", "1h"))
 
     def test_a_step_of_your_own_gets_medium_effort(self):

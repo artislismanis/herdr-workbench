@@ -17,6 +17,7 @@ EFFORTS = ("low", "medium", "high", "xhigh")  # no max: the setting a resume rel
 SUBAGENT_MODEL = "sonnet"  # what an agent's own sub-agents run on, for a step that sets none
 FIGURES = ("cost", "minutes", "rounds", "stops", "later_bugs", "ci_failures")  # what can decide or guard a trial, where lower is better: features/trial.md
 EFFORT = "medium"  # for a step that sets none, so custom steps and ones workshop slots in get it too
+RENAMED = {"prepare": "large", "prepare-medium": "medium"}  # old pipeline names that a config may still use
 SECTIONS = ("Requirements", "Design")  # what a gate can write to a work item, in the order they read
 STAGES = ("planned", "designed")
 SIZES = ("S", "M", "L")  # how much preparing a new work item gets
@@ -486,18 +487,25 @@ def pipeline_source(name: str, path: Path | None = None, repo: str = "") -> str:
     return next((where for where, folder in folders("pipelines", path, repo) if (folder / f"{name}.toml").is_file()), "workshop")
 
 
+def renamed(name: str, path: Path | None = None, repo: str = "") -> str:
+    """The name a pipeline loads by: the new one for an old name, unless you have a file under the old one."""
+    return RENAMED[name] if name in RENAMED and pipeline_source(name, path, repo) == "workshop" else name
+
+
 def raw(name: str, path: Path | None = None, repo: str = "") -> dict[str, Any]:
-    """A pipeline file as written, before its steps are looked up."""
+    """A pipeline file as written, before its steps are looked up. An old name gets the file and the name of the new one."""
     if not re.fullmatch(r"[a-z][a-z0-9-]*", name):
         raise PipelineError(f"bad pipeline name: {name}")
+    asked, name = name, renamed(name, path, repo)
     where = pipeline_source(name, path, repo)
     file = (dict(folders("pipelines", path, repo))[where] if where != "workshop" else SHIPPED) / f"{name}.toml"
     if not file.exists():
         raise PipelineError(f"no pipeline called {name}")
     try:
-        return tomllib.loads(file.read_text(encoding="utf-8"))
+        found = tomllib.loads(file.read_text(encoding="utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as bad:
         raise PipelineError(f"{file}: {bad}") from bad  # their messages don't name the file
+    return found if name == asked else {"name": name} | found
 
 
 def load(name: str, path: Path | None = None, repo: str = "") -> dict[str, Any]:

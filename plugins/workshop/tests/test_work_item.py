@@ -209,7 +209,7 @@ class SavedRuns(Talk):
                 self.assertNotIn("TALK_LARGE", self.prompt())
 
     def test_a_work_item_an_old_step_planned_starts_at_the_design_and_reads_the_work_item(self):
-        steps = load("prepare")
+        steps = load("large")
         run = self.engine.start("r", "prep-7", self.root, "main", steps, self.source, preparing=True, at=1, until=2)
         self.assertEqual(run.current["id"], "interview-work-item-design")
         self.assertFalse((self.engine.store.files(run) / "requirements.md").exists())

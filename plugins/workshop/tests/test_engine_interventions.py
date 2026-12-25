@@ -590,7 +590,7 @@ class QueuedEntry(Case):
         super().setUp()
         self.queue, self.source.is_closed = [], True  # the work item has merged
         self.source.queued = lambda: self.queue
-        run = Run("repo", "prep-DE-1", str(self.root), "main", {"name": "prepare", "steps": []}, stands="finished", landed="queued", preparing=True)
+        run = Run("repo", "prep-DE-1", str(self.root), "main", {"name": "large", "steps": []}, stands="finished", landed="queued", preparing=True)
         self.engine.save(run)
         (self.engine.store.files(run) / "design.md").write_text("agreed", encoding="utf-8")
 
