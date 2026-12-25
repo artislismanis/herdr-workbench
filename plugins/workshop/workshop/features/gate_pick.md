@@ -34,12 +34,14 @@ Workshop saves each question and the words of your pick in `answers.md`. It does
 
 A repo can put a gate in its own [prepare pipeline](../../../../docs/reference/tickets.md#backlog). There the pick settles the plan and never queues the ticket. A yes to a design is no yes to a build.
 
-Where the gate has the label `designed`, workshop then asks whether to queue the ticket. An approve with no pick asks nothing. `workshop needs-you` gives the question a number, and the board has a row for it on Now. It holds the size and the risk. It also says what the ticket waits on and which runs share its files. A fact workshop can't read says `not known`, with the reason.
+Where the gate has the label `designed`, workshop then asks whether to queue the ticket. An approve with no pick asks nothing. `workshop needs-you` gives the question a number, and the board has a row for it on Now. It holds the size and the risk. It also says what the ticket waits on and which runs share its files.
 
 - `yes` queues the ticket, under the rules of `workshop queue`.
 - `no` leaves it at `designed`.
 - The question goes once someone queues, starts or closes the ticket some other way.
 - A pipeline that goes on to a `queue` step asks there instead.
+
+To find the runs that share files, workshop takes the list from the design talk. With no such list, it reads the `FILES:` line in the report you approved at the gate. A fact workshop can't read says `not known`, with the reason. The question still opens, with the other facts.
 
 ## Gates that take no pick as a yes
 

@@ -16,7 +16,7 @@ from .. import acting
 from .. import without_me as rules
 from ..engine import STOPS, Engine
 from ..card import bare, joined, spell
-from ..engine_base import at_gate, holding, sharing
+from ..engine_base import at_gate, holding, listed, sharing
 from ..launch import never_holds
 from ..pipeline import ID
 from ..shell import ToolError
@@ -57,14 +57,25 @@ def noted(call: object) -> str:
 # What workshop says of a ticket or a gate
 
 
+def unread(failed: Exception) -> str:
+    return f"not known, as it can't be read: {flat(failed).rstrip('.') or type(failed).__name__}"
+
+
+def titled(cfg: dict[str, Any], name: str, key: str) -> str:
+    return f"{name}/{key}: {flat(rules.prepare_source(cfg, name).get(key).title)}"
+
+
+def rated(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
+    size, risk = rules.rating(engine, cfg, name, {key: rules.prepare_source(cfg, name).ticket.labels(key)})
+    return f"Size: {size or 'not rated'}. Risk: {risk or 'not rated'}."
+
+
 def ticket_facts(engine: Engine, cfg: dict[str, Any], ref: str) -> dict[str, str]:
     """The title and the rating, which a click is tied to."""
     name, _, key = ref.partition("/")
     if name not in cfg["repos"]:
         raise ToolError(f"No repo is called {name}. Name the ticket as <repo>/<key>, with a repo from {', '.join(cfg['repos'])}.")
-    source = rules.prepare_source(cfg, name)
-    size, risk = rules.rating(engine, cfg, name, {key: source.ticket.labels(key)})
-    return {"title": f"{ref}: {flat(source.get(key).title)}", "rated": f"Size: {size or 'not rated'}. Risk: {risk or 'not rated'}."}
+    return {"title": titled(cfg, name, key), "rated": rated(engine, cfg, name, key)}
 
 
 def waits_on(cfg: dict[str, Any], name: str, key: str) -> str:
@@ -73,26 +84,26 @@ def waits_on(cfg: dict[str, Any], name: str, key: str) -> str:
         if isinstance(owner(source, key)[0], (CommandSource, MarkdownSource)):
             return "not known, as its source holds no blockers"
         why = source.guard(key)
-    except STOPS as failed:
-        return f"not known, as it can't be read: {flat(failed)}"
+    except asks.UNREADABLE as failed:
+        return unread(failed)
     found = re.fullmatch(r"blocked by (.+)\.", why)
     return found[1] if found else f"not known: {flat(why).rstrip('.')}" if why else "nothing"
 
 
-def clashes(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> str:
+def clashes(engine: Engine, cfg: dict[str, Any], name: str, key: str, plan: str = "") -> str:
     try:
-        if not (ours := talked(engine.store, name, key)):
+        if not (ours := talked(engine.store, name, key) or [path for line in re.findall(r"^FILES:(.*)$", plan, re.MULTILINE)[-1:] for path in listed([line])]):
             return "not known, as it has no list of files"
         runs = holding(engine.store, name, cfg["repos"][name].get("overlap_waits_for", "pr"), engine.tools)
         hits = [hit for hit in sharing(engine.store, engine.tools, runs, ours, {key}, engine.clock(), never_holds(cfg, name)) if not hit.left_out]
-    except STOPS as failed:
-        return f"not known, as it can't be read: {flat(failed)}"
+    except asks.UNREADABLE as failed:
+        return unread(failed)
     return ", ".join(f"{name}/{hit.run.key} over `{hit.path}`" for hit in hits) or "nothing"
 
 
-def before_queue(engine: Engine, cfg: dict[str, Any], name: str, key: str) -> list[str]:
-    """What a person needs to know before they queue a ticket, besides its title and rating."""
-    return [f"Waits on: {waits_on(cfg, name, key)}.", f"Clashes with: {clashes(engine, cfg, name, key)}."]
+def before_queue(engine: Engine, cfg: dict[str, Any], name: str, key: str, plan: str = "") -> list[str]:
+    """What a person needs to know before they queue a ticket, besides its title and rating. The `FILES:` line of `plan` stands in where no design talk kept a list."""
+    return [f"Waits on: {waits_on(cfg, name, key)}.", f"Clashes with: {clashes(engine, cfg, name, key, plan)}."]
 
 
 def gate_facts(engine: Engine, cfg: dict[str, Any], run: Run, one: asks.Found) -> dict[str, str]:

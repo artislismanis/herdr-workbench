@@ -6,7 +6,7 @@ from .. import without_me as rules
 from ..backlog import SNAPSHOT
 from ..boardview import name, rank
 from ..card import SETTLES, SETTLES_IF, STARTS, STARTS_IF, Card, joined, parse
-from ..engine import STOPS, Engine
+from ..engine import Engine
 from ..engine_base import at_gate
 from ..pipeline import contract_text
 from ..store import Run, read_state
@@ -44,12 +44,16 @@ def effect(run: Run, found: list[Card]) -> str:
     return (SETTLES if alone else SETTLES_IF) if run.preparing else STARTS if alone else STARTS_IF
 
 
+def plan_of(engine: Engine, run: Run, gate: dict[str, Any]) -> str:
+    report = engine._report(run, run.pipeline["steps"][run.index_of(gate["report"])])
+    return report.read_text(encoding="utf-8", errors="replace") if report.exists() else ""
+
+
 def settled(engine: Engine, run: Run, words: str) -> str:
     """What `answers.md` says of a pick that approves the gate, or nothing for an approve with no pick. Raises where the words aren't the options the plan is built on now."""
     if not words.strip() or not counts(run, run.current):
         return ""
-    report = engine._report(run, run.pipeline["steps"][run.index_of(run.current["report"])])
-    _, found, problems = parse(report.read_text(encoding="utf-8", errors="replace") if report.exists() else "")
+    _, found, problems = parse(plan_of(engine, run, run.current))
     picks = [(card.ask, "approve", dict(card.options)[card.built_on]) for card in found] if not problems and effect(run, found) else []
     built = joined("", picks)[1] if len(picks) > 1 else "".join(said for _, _, said in picks)
     if not picks or question_guard.flat(words) != question_guard.flat(built):
@@ -63,28 +67,33 @@ def approve(engine: Engine, cfg: dict[str, Any], run: Run, words: str) -> Run:
     asks_next = run.preparing and bool(words.strip()) and steps[at : at + 1] and steps[at].get("label") == "designed" and not any(step.get("queues") for step in steps[at + 1 :])
     done = engine.approve(run, words)
     if asks_next:
-        ask_queue(engine, cfg, done)
+        ask_queue(engine, cfg, done, plan_of(engine, done, steps[at]))
     return done
 
 
 # The question on the queue
 
 
-def ask_queue(engine: Engine, cfg: dict[str, Any], run: Run) -> None:
+def ask_queue(engine: Engine, cfg: dict[str, Any], run: Run, plan: str) -> None:
     """Saves the question with its facts, as the list reads files alone. It shows once the run has left the ticket designed."""
-    ref = f"{run.repo}/{run.ticket}"
+    ref, lines = f"{run.repo}/{run.ticket}", []
     try:
-        facts = question_guard.ticket_facts(engine, cfg, ref)
-    except STOPS as failed:
-        facts = {"title": ref, "rated": f"Size and risk: not known, as they can't be read: {question_guard.flat(failed)}"}
-    lines = [facts["rated"], *question_guard.before_queue(engine, cfg, run.repo, run.ticket)]
+        title = question_guard.titled(cfg, run.repo, run.ticket)
+    except asks.UNREADABLE as failed:
+        title = ref
+        lines.append(f"Title: {question_guard.unread(failed)}.")
+    try:
+        lines.append(question_guard.rated(engine, cfg, run.repo, run.ticket))
+    except asks.UNREADABLE as failed:
+        lines.append(f"Size: {question_guard.unread(failed)}. Risk: {question_guard.unread(failed)}.")
+    lines += question_guard.before_queue(engine, cfg, run.repo, run.ticket, plan)
     try:
         if run.ticket in rules.prepare_source(cfg, run.repo).queued():
             return
-    except STOPS as failed:
-        lines.append(f"In the queue already: not known, as it can't be read: {question_guard.flat(failed)}")
+    except asks.UNREADABLE as failed:
+        lines.append(f"In the queue already: {question_guard.unread(failed)}.")
     with asks.locked_state(engine) as state:
-        state["queue"] = _kept(state) | {ref: {"ask": f"Queue {facts['title']}?", "why_now": lines, "begun": run.begun, "at": engine.clock()}}
+        state["queue"] = _kept(state) | {ref: {"ask": f"Queue {title}?", "why_now": lines, "begun": run.begun, "at": engine.clock()}}
 
 
 def _kept(state: dict[str, Any]) -> dict[str, Any]:

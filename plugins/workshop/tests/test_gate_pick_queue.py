@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fakes import FakeTickets  # noqa: E402
 from test_gate_pick import Gate, card, report  # noqa: E402
+from workshop import workstreams  # noqa: E402
 from workshop.board import Board  # noqa: E402
 from workshop.features import asks, without_me  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
@@ -91,8 +92,52 @@ class Settles(Planning):
         self.tickets.labels = self.tickets.guard = mock.Mock(side_effect=ToolError("GitHub is down"))
         self.act("approve", f"r/{run.key}", WORDS)
         [one] = self.questions()
+        unread = "not known, as it can't be read: GitHub is down."
+        self.assertEqual(one.ask, "Queue r/7: Title?")
+        self.assertEqual(one.why_now, [f"Size: {unread} Risk: {unread}", f"Waits on: {unread}", "Clashes with: not known, as it has no list of files."])
+
+    def test_a_title_that_cant_be_read_hides_no_other_fact(self):
+        self.designs()
+        self.tickets.guard_reason = "blocked by #5."
+        self.tickets.get = mock.Mock(side_effect=ToolError("GitHub is down."))
+        self.act("approve", "r/prep-7", WORDS)
+        [one] = self.questions()
         self.assertEqual(one.ask, "Queue r/7?")
-        self.assertEqual(one.why_now[:2], ["Size and risk: not known, as they can't be read: GitHub is down", "Waits on: not known, as it can't be read: GitHub is down."])
+        self.assertEqual(one.why_now[:3], ["Title: not known, as it can't be read: GitHub is down.", "Size: M. Risk: low.", "Waits on: #5."])
+
+    def test_the_question_names_each_run_that_shares_its_files(self):
+        for kept, text in ((["src/a.py"], ""), ([], "\nFILES: src/c.py `src/a.py` (high confidence)\n")):
+            with self.subTest(kept=kept, text=text):
+                self.setUp()
+                self.designs(text=text)
+                workstreams.keep_one(self.engine.store, "r", "7", kept)
+                for key, path in (("8", "src/b.py"), ("9", "src/a.py")):
+                    other = self.engine.start("r", key, self.root, "main", {"name": "x", "steps": [{"id": "implement", "kind": "agent", "prompt": "implement.md"}]}, self.tickets)
+                    other.files_planned = [path]
+                    self.engine.store.save(other)
+                self.act("approve", "r/prep-7", WORDS)
+                self.assertEqual(self.questions()[0].why_now[-1], "Clashes with: r/9 over `src/a.py`.")
+
+    def test_the_question_opens_whatever_a_read_fails_with(self):
+        for file in ("planned.json", "workstreams/r--7/record.json"):
+            for text in ("{", "[]"):
+                with self.subTest(file=file, text=text):
+                    self.setUp()
+                    self.designs()
+                    path = Path(self.engine.store.root) / file
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(text, encoding="utf-8")
+                    self.act("approve", "r/prep-7", WORDS)
+                    self.assertRegex(self.questions()[0].why_now[-1], r"^Clashes with: not known, as it can't be read: .+\.$")
+        for failed in (TypeError("'NoneType' object is not subscriptable"), TimeoutError()):
+            with self.subTest(failed=failed):
+                self.setUp()
+                self.designs()
+                self.tickets.get = self.tickets.labels = self.tickets.guard = self.tickets.ready = mock.Mock(side_effect=failed)
+                self.act("approve", "r/prep-7", WORDS)
+                why = " ".join(self.questions()[0].why_now)
+                for fact in ("Title", "Size", "Risk", "Waits on", "In the queue already"):
+                    self.assertIn(f"{fact}: not known, as it can't be read: {str(failed) or 'TimeoutError'}.", why)
 
     def test_a_run_that_asks_later_or_took_no_pick_gets_no_question(self):
         self.designs({"id": "queue", "kind": "agent", "prompt": "queue.md", "queues": True})
