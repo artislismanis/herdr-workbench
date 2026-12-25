@@ -92,7 +92,7 @@ def _tries(log: list[dict[str, Any]], before: float) -> list[Try]:
             last.analysis = e["cell"].startswith("analysis-")
         elif e["type"] == "spent" and spent_at(e) < before and not PR_RUN.fullmatch(e["key"]):  # `_merges` gives those to a merge by PR number
             last.spent.append(e)
-        elif e["type"] == "merged" or not last.end and (ended_as(e) == "analysed" or ended_as(e) == "dropped" and not (preparing and last.built)):
+        elif e["type"] == "merged" or not last.end and (ended_as(e) == "analysed" and not preparing or ended_as(e) == "dropped" and not (preparing and last.built)):
             last.end = e
     return [one for tries in found.values() for one in tries]
 
