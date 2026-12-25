@@ -60,6 +60,41 @@ Raise `FORMAT` in `plugins/workshop/workshop/store.py` where an older workshop w
 
 A new field with a default needs no raise. An older workshop ignores the field, and its next save drops it.
 
+## Moving saved runs to the new names
+
+`scripts/move_state.py` moves saved runs and events to the names in `scripts/rename/`. With no flag it prints each change and writes nothing. `--apply` makes the move.
+
+Don't use `--apply` on real runs while the script has no `--undo`. An older workshop refuses the moved files too, so the code with the new names has to be there first.
+
+Then do this once on each machine:
+
+1. Settle the merge offer of each independent review. The move changes the time on its report, so workshop would refuse the offer.
+2. Run `workshop schedule off`. Close the board, the Lead and each agent, idle ones too.
+3. Update workshop to the code with the new names.
+4. Run the script with no flag. Keep what it prints, as it lists what to change in your config.
+5. Run it with `--apply`. After a cut-off, run it again.
+6. Change your config by that list. Then run `workshop schedule 5min`.
+
+## Names, paths and events in a move
+
+The move writes run files in format 2. It renames reports and prompts in the folder of each run, and each path to them. A stop with no reason code gets `unknown`. In `events.jsonl` each line keeps its place.
+
+The events `parked` and `waiting` become `held`. A new field on each moved line, `held_as`, says what it was. The figures need it to count each kind apart.
+
+| `held_as` | The old event |
+|---|---|
+| `stop` | `parked`, where something went wrong |
+| `wait` | `waiting`, where it stopped for you as planned |
+| `limit` | `held`, where a usage limit began or ended |
+
+A `rejected` event keeps its name. The script lists the other state files that hold an old name, and leaves them alone.
+
+## The backup of the move
+
+The old files go in `before-move-<time>` in the state folder, at the paths they had. `list.json` in that folder gives the old and new path of each file. It also has the hash of the old content and of the new. `events_size` in it is the size of `events.jsonl` right after the move.
+
+`moved.json` in the state folder says when the move ended. With that file there, `--apply` changes nothing.
+
 ## The outcome of a run
 
 `outcome` in the file of a run says how the run ended. `outcome_text` says more in plain words, such as why you dropped it. Both are empty until the run ends.

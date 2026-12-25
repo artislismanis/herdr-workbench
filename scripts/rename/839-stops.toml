@@ -3,3 +3,7 @@
 "--override" = "--over-cap"
 "workshop pass" = "workshop override"
 "/ai pass" = "/ai override"
+
+[saved.events]
+"passed" = "overridden"
+"sent_back" = "sent_to"

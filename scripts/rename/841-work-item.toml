@@ -54,3 +54,16 @@
 [files]
 "ticket_copy" = "work_item_copy"
 "brief" = "work-item"
+
+[saved.fields]
+"ticket_stage" = "work_item_stage"
+
+[saved.files]
+"brief" = "work-item"
+
+# The step of a `spent` line, where a role and no step spent it.
+[saved.roles]
+"lead-chat" = "principal"
+"workstream-lead" = "lead"
+"lead" = "operator"
+"lead-stops" = "operator"
