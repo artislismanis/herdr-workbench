@@ -122,7 +122,7 @@ Each row also counts what went wrong after the review:
 
 ### Read the verdict
 
-Below the rows, each trial has both arms side by side. The gap is the mean of the trial arm minus the mean of the main arm. Beside it is the likely range of that gap, at 95%. Lower is better for each figure:
+Below the rows, each trial has both arms side by side. Every figure below prints for each trial, but `stops` only where it decides or guards. The gap is the mean of the trial arm minus the mean of the main arm. Beside it is the likely range of that gap, at 95%. Lower is better for each figure:
 
 - `cost` and `minutes`: the whole run, as a weak build costs more in later steps.
 - `rounds` and `stops`: the step on trial.
@@ -155,6 +155,8 @@ A verdict is advice, and the trial runs on until you end it. Set `decides` and `
 - A changed `model`, `effort`, `prompt`, `again` or `later` in `trial` makes a new trial. An edit inside a prompt file does not. Nor does a change to the step outside `trial`.
 - Some runs logged no hash of their trial. They can join the first trial of that step with no `effort` and no `later`. If any of them had the `trial` arm, they all wait. They join once that trial runs one of their models on its `trial` arm.
 
-Each print logs a `trial_verdict` event for each trial. `--json` lists the verdicts in `trials`, with each figure.
+Each print logs a `trial_verdict` event for each trial. With `--json`, the print lists the verdicts in `trials`, with each figure.
+
+The first tick of a UTC day logs the same events, for [the Trials page in Grafana](../../../../docs/how-to/see-what-to-fix-next.md#compare-the-arms-of-one-trial). This does not count as a read for the warning of `workshop doctor`.
 
 To end a trial, delete the `trial` key. Runs already going keep their copy of the pipeline. One that has no arm yet still draws one at that step.

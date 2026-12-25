@@ -1,0 +1,445 @@
+{
+  "title": "Trials",
+  "uid": "workshop-trials",
+  "schemaVersion": 39,
+  "timezone": "utc",
+  "time": {
+    "from": "now-14d",
+    "to": "now"
+  },
+  "timepicker": {
+    "hidden": true
+  },
+  "refresh": "5m",
+  "tags": [
+    "workshop"
+  ],
+  "links": [
+    {
+      "title": "Six questions",
+      "type": "link",
+      "url": "/d/workshop-questions",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "title": "Delivery over time",
+      "type": "link",
+      "url": "/d/workshop-delivery",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": false,
+      "tags": [],
+      "tooltip": ""
+    },
+    {
+      "title": "Claude Code usage",
+      "type": "link",
+      "url": "/d/claude-code-usage",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "asDropdown": false,
+      "includeVars": true,
+      "keepTime": false,
+      "tags": [],
+      "tooltip": ""
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "host",
+        "label": "host",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": {
+          "label": "host",
+          "stream": "{service_name=\"workshop\"}",
+          "type": 1
+        },
+        "refresh": 2,
+        "multi": false,
+        "includeAll": false,
+        "sort": 1
+      },
+      {
+        "name": "trial",
+        "label": "trial",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "query": {
+          "label": "trial_name",
+          "stream": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\"",
+          "type": 2,
+          "refId": "trial"
+        },
+        "refresh": 2,
+        "multi": false,
+        "includeAll": false,
+        "sort": 1
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Both arms side by side",
+      "description": "The mean of each arm, over its ended runs. Lower is better for each figure.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format figure=\"Cost of the run\", main=`{{ if .main_cost }}{{ .main_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}`, trial=`{{ if .trial_cost }}{{ .trial_cost | float64 | printf \"$%.2f\" }}{{ else }}none{{ end }}` | keep figure, main, trial",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format figure=\"Minutes of the run\", main=`{{ if .main_minutes }}{{ .main_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}`, trial=`{{ if .trial_minutes }}{{ .trial_minutes | float64 | printf \"%.0f\" }}{{ else }}none{{ end }}` | keep figure, main, trial",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format figure=\"Rounds of the step\", main=`{{ if .main_rounds }}{{ .main_rounds | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, trial=`{{ if .trial_rounds }}{{ .trial_rounds | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | keep figure, main, trial",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format figure=\"Later bugs for each checked PR\", main=`{{ if .main_later_bugs }}{{ .main_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, trial=`{{ if .trial_later_bugs }}{{ .trial_later_bugs | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | keep figure, main, trial",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format figure=\"CI failures for each PR\", main=`{{ if .main_ci_failures }}{{ .main_ci_failures | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}`, trial=`{{ if .trial_ci_failures }}{{ .trial_ci_failures | float64 | printf \"%.2f\" }}{{ else }}none{{ end }}` | keep figure, main, trial",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": true
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "figure": 0,
+              "main": 1,
+              "trial": 2
+            },
+            "renameByName": {},
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No figures yet. The first tick of each UTC day logs them.",
+          "custom": {
+            "align": "left",
+            "filterable": false,
+            "inspect": false,
+            "wrapHeaderText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "figure"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Figure"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "main"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Main arm"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "trial"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Trial arm"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": []
+      },
+      "links": [],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 14,
+        "h": 9
+      }
+    },
+    {
+      "id": 2,
+      "title": "What is the verdict?",
+      "description": "A verdict comes from workshop stats --by-arm. Each look at one that says too early risks a false winner, so wait for the runs still needed.",
+      "type": "table",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format fact=\"Verdict\", said=`{{ .verdict }}` | keep fact, said",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format fact=\"Runs still needed\", said=`{{ .runs_to_come }}` | keep fact, said",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format fact=\"Figure that decides\", said=`{{ .decides }}` | keep fact, said",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format fact=\"Runs, main arm\", said=`{{ .main_runs }}` | keep fact, said",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        },
+        {
+          "refId": "E",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{service_name=\"workshop\"} | host=\"$host\" | type=\"trial_verdict\" | trial_name=\"$trial\" | label_format fact=\"Runs, trial arm\", said=`{{ .trial_runs }}` | keep fact, said",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1
+        }
+      ],
+      "transformations": [
+        {
+          "id": "extractFields",
+          "options": {
+            "source": "labels",
+            "format": "json",
+            "replace": true
+          }
+        },
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "fact": 0,
+              "said": 1
+            },
+            "renameByName": {},
+            "excludeByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No figures yet. The first tick of each UTC day logs them.",
+          "custom": {
+            "align": "left",
+            "filterable": false,
+            "inspect": false,
+            "wrapHeaderText": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fact"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "With a verdict: keep the winner and end the trial"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "said"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "So far"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "too early": {
+                        "index": 0,
+                        "text": "Too early",
+                        "color": "transparent"
+                      },
+                      "keep the trial": {
+                        "index": 1,
+                        "text": "Keep the trial",
+                        "color": "green"
+                      },
+                      "keep main": {
+                        "index": 2,
+                        "text": "Keep main",
+                        "color": "orange"
+                      },
+                      "no difference": {
+                        "index": 3,
+                        "text": "No difference",
+                        "color": "blue"
+                      }
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "color": "transparent",
+                      "value": null
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": []
+      },
+      "links": [],
+      "gridPos": {
+        "x": 14,
+        "y": 0,
+        "w": 10,
+        "h": 9
+      }
+    }
+  ]
+}

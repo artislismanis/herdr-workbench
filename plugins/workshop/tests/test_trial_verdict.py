@@ -182,11 +182,24 @@ class Trials(unittest.TestCase):
         mains = [e for e in before if e["key"].endswith("0")]
         self.assertEqual([(one["main_runs"], one["trial_runs"]) for one in verdict.trials([*mains, *other])], [(10, 1)])
 
+    def test_two_trials_with_no_hash_have_a_name_each_and_the_newest_run_ranks_first(self):
+        other = [e | ({"step": "ai-review"} if e.get("step") == "implement" else {}) for e in run("2", "main", on=old("main"))]
+        found = {one["trial_name"]: one["rank"] for one in map(verdict.logged, verdict.trials([*run("1", "main", on=old("main")), *other]))}
+        self.assertEqual(found, {"implement, no hash": 2, "ai-review, no hash": 1})
+
     def test_what_makes_a_new_trial(self):
         base = {"model": "opus", "effort": "low", "prompt": "a.md", "again": "b.md", "share": 50}
         for key, new, differs in (("model", "fable", True), ("effort", "high", True), ("prompt", "c.md", True), ("again", "c.md", True), ("later", True, True), ("later", False, False), ("share", 10, False), ("runs", 9, False), ("decides", "stops", False), ("guards", [], False)):
             with self.subTest(key=key, new=new):
                 self.assertEqual(trial.trial_id(base | {key: new}) != trial.trial_id(base), differs)
+
+
+def judged_before(one):
+    """`_judged` as it was with only the figures that decide or guard, kept here to compare with."""
+    decides, guards = one.line.get("decides", trial.DECIDES), list(one.line.get("guards", trial.GUARDS))
+    figures = {name: verdict._gap(one.values["main"][name], one.values["trial"][name]) for name in dict.fromkeys([decides, *guards, *trial.GUARDS])}
+    said, more = verdict._verdict(one, figures, decides, guards)
+    return {"step": one.step, "trial": one.id, "verdict": said, "decides": decides, **{key: figures[decides][key] for key in ("gap", "low", "high")}, "runs_to_come": more}
 
 
 class AlwaysHolds(unittest.TestCase):
@@ -213,6 +226,12 @@ class AlwaysHolds(unittest.TestCase):
             for one in first:
                 self.assertEqual(one["runs_to_come"] > 0, one["verdict"] == "too early")
                 self.assertIsInstance(one["runs_to_come"], int)
+
+    def test_the_figures_for_the_page_change_no_verdict(self):
+        for log, _ in self.logs(60):
+            with mock.patch.object(verdict, "_judged", judged_before):
+                before = verdict.trials(log)
+            self.assertEqual([{key: new[key] for key in old} for new, old in zip(verdict.trials(log), before, strict=True)], before)
 
     def test_runs_with_no_hash_join_only_a_trial_of_their_model_and_none_is_lost(self):
         joined = 0
@@ -262,7 +281,14 @@ class Printed(unittest.TestCase):
         self.assertLessEqual({"step", "trial", "verdict", "decides", "gap", "low", "high", "main_runs", "trial_runs", "runs_to_come"}, sent)
         table = text.partition("Trial on implement")[2].splitlines()
         self.assertIn("main on sonnet at high, trial on opus at medium", table[0])
-        for row, said in zip(table[1:6], ("main (20 runs)  trial (20 runs)  gap     likely range", "$12.00 from 20  $6.00 from 20    -$6.00  -$6.90 to -$5.10", "0.00 from 20", "0.00 from 20", "Verdict: keep the trial"), strict=True):
+        for name in verdict.PAIRED:  # the event, the JSON and the print agree on both arms
+            row = next(row for row in table if row.strip().startswith(verdict.SAID[name]))
+            for arm in ("main", "trial"):
+                value = found["trials"][0]["figures"][name][arm]
+                self.assertEqual(lines[0][f"{arm}_{name}"], value)
+                self.assertIn(f"{verdict._said(name, value)} from 20", row)
+                self.assertIn(f"{arm}_{name}", sent)
+        for row, said in zip(table[1:8], ("main (20 runs)  trial (20 runs)  gap     likely range", "$12.00 from 20  $6.00 from 20    -$6.00  -$6.90 to -$5.10", "0.00 from 20", "0.00 from 20", "2.00 from 20", "1.00 from 20", "Verdict: keep the trial"), strict=True):
             self.assertIn(said, row)
 
 
