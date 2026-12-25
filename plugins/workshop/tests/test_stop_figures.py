@@ -29,6 +29,7 @@ WAITS = [
     ("qa asks: Which API?", "question"),
     ("qa asks: Which API?" + refused_note(["git push"], "/w"), "denied"),
     ("The report needs your go: r.md\nTicket: u", "gate"),
+    ("The report needs your go: r.md\nWork item: u", "gate"),
     ("tasks needs your approval.", "gate"),
     ("Ask: Approve and merge u at abc?", "gate"),
     ("Ask: u merged with a fault its review found. Will you fix it?", "question"),

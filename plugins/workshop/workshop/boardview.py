@@ -1424,7 +1424,7 @@ def running_at(folder: Path, name: str, run: Run, events: list[dict[str, Any]], 
 
 def work_item_rows(run: Run, files: list[str], staged: bool, room: int) -> list[Line]:
     """What the run started from. There's no step for it yet, so it leads the timeline. Everything people added sits with it."""
-    start = "PR" if run.on_a_pr else "brief" if run.sweeping else "ticket"
+    start = "PR" if run.on_a_pr else "backlog" if run.sweeping else "work item"
     stage = run.pipeline.get("work_item_stage") or (start[0].upper() + start[1:] if staged else "")  # a staged timeline starts under a heading too, so nothing hangs loose
     heading = [Line([Span(f" {stage} ", "on-green"), Span("  done", "green")])] if stage else []
     rows = [file_row([Span(branch(staged, bool(stage), index == len(files) - 1), "dim"), Span("● ", "green")], path, room, FILE_NOTES.get(path.rsplit("/", 1)[-1], path.rsplit("/", 1)[-1]) if index else start) for index, path in enumerate(files)]  # nothing but where it started and what people added gets here
