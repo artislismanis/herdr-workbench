@@ -47,6 +47,8 @@ A card at a gate can name the option [the plan is built on](gate_pick.md). Each 
 
 You can type the label of an option in place of its number, with or without that text. `talk it through` counts as `talk`. Other words you type at a gate reject it, apart from `yes` and `talk`. `decide` refuses words such as "approve the plan". It knows a list of them, so check how you phrase a change. For `Drop it` or a send back, it names the command to run.
 
+What `decide` sends counts as the word of the person. That holds when the Principal runs it. It [marks the text of some other commands](note.md#text-the-principal-sends-on-its-own) that the Principal sends on its own.
+
 An answer can wait while workshop is busy. A run can ask something new in that time. `decide` then sends the run nothing. It says the decision is gone. A merge sends the commit in the list instead.
 
 Some choices wait for your own key. Once you have tried `decide`, the entry names that key in `your_key`:

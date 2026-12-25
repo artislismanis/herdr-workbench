@@ -72,6 +72,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
         self.person = False  # a person gave this command, set by the command line. features/without_me.md
         self.via = ""  # `board` where a key there gave this command, set by the command line
+        self.principal = False  # the words of this command are the Principal's own, set by the command line
+        self.deciding = False  # `decide` runs another command, which holds what the person said
         self.comment = False  # the answer being acted on came as a work item comment
         self.acts: frozenset[str] = frozenset()  # `[lead] act`, set from the config by the command line and the tick
 

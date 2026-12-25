@@ -354,7 +354,8 @@ def by_person(engine: Any, run: Run, found: dict[str, dict[str, str]]) -> None:
 
     def ruled(work_item: str, risk: str) -> dict[str, Any]:
         said = named(found.get(work_item, {}))
-        return {"by": "person", "pick": said if said in (run.key, work_item) else "", "risk": risk, "why": "by the person, in `answers.md`"}
+        who = "the Principal, an agent," if state.get("principal") else "the person,"
+        return {"by": "person", "pick": said if said in (run.key, work_item) else "", "risk": risk, "why": f"by {who} in `answers.md`"}
 
     for clash in list(state.get("open", [])):
         clash["ruling"] = ruled(clash["ticket"], clash["ruling"]["risk"])
@@ -369,6 +370,7 @@ def by_person(engine: Any, run: Run, found: dict[str, dict[str, str]]) -> None:
 
 def ask(engine: Any, run: Run, brief: str) -> None:
     run.plan_clash["asked"] = True
+    run.plan_clash.pop("principal", None)  # who answers is for this ask alone
     run.hold_back("")
     run.wake_at, run.started_at = 0.0, engine.clock()
     engine.ask_again(run, brief, "clash")

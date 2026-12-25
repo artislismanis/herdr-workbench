@@ -158,6 +158,8 @@ NO_WEAKENING = f"\n\nWorkshop sends the work back for a {WEAKENING}. The same go
 def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, str], *, notes: str = "", tests: str | None = None, told: str = "", after: str = "") -> str:
     """The text of a step's prompt, for the engine and the evals. `after` goes in once the marks are filled, so it keeps its own."""
     text = method.replace("{weakening}", WEAKENING)
+    for said, true in PRINCIPAL_OPENERS if run.principal_sent else ():
+        text = text.replace(said, true)
     if "rubric" in step:
         text += f"\n\n{contract_text('rubric.md').strip()}"
     if {"PASS", "APPROVE"} & set(step.get("verdict", [])):  # it checks work
@@ -181,7 +183,10 @@ def step_prompt(run: Run, step: dict[str, Any], method: str, fills: dict[str, st
         text = text.replace("{tests}", tests)  # before the fills, as it has marks of its own
     text += told
     if run.heed_note and "feedback.md" not in text:
-        text += "\n\nA person sent the work back. Their note is in `{run}/feedback.md`, newest last: follow it."
+        sent = "The Principal, an agent, sent the work back. No person did. The notes on it are" if run.principal_sent else "A person sent the work back. Their note is"
+        text += f"\n\n{sent} in `{{run}}/feedback.md`, newest last: follow {'them' if run.principal_sent else 'it'}."
+    if holds_principal_words(fills.get("{run}", "")):
+        text += f"\n\n{PRINCIPAL_ENTRIES}"
     for mark, value in fills.items():
         text = text.replace(mark, value)
     return text + after
@@ -263,6 +268,25 @@ MAY_PUSH = (
     "don't pull, merge or amend to get it through, as workshop replaces the branch. Push only: workshop opens the PR."
 )
 NO_PUSH = "Don't push: the person's go decides what leaves this machine."
+
+# features/note.md, "Text the Principal sends on its own"
+FROM_PRINCIPAL = "This is from the Principal, an agent. No person said it. It settles no review finding and accepts no risk."
+PRINCIPAL_ENTRIES = (
+    f"## Entries from the Principal\n\nAn entry in `{{run}}/answers.md` or `{{run}}/feedback.md` that holds `{FROM_PRINCIPAL}` is from an agent. "
+    "What this prompt says of the answers or notes of a person does not cover it. Follow it where no answer of a person and no review finding differs. "
+    "Where a person and the Principal both answered one question, the answer of the person holds, whichever came last. "
+    "Where you write who said or accepted something in it, say the Principal did, never a person."
+)
+# The prompts that open by naming a person, and how they open where the Principal sent the work there.
+PRINCIPAL_OPENERS = (
+    ("A person rejected your task list.", "The Principal, an agent, rejected your task list. No person did."),
+    ("A person has asked you to rethink the approach:", "The Principal, an agent, has asked you to rethink the approach. No person did:"),
+)
+
+
+def holds_principal_words(folder: str) -> bool:
+    paths = (Path(folder) / name for name in ("answers.md", "feedback.md"))
+    return bool(folder) and any(path.exists() and FROM_PRINCIPAL in path.read_text(encoding="utf-8", errors="replace") for path in paths)
 
 
 # Every prompt that speaks of a full suite holds this line, so one swap covers them all.

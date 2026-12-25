@@ -9,7 +9,7 @@ from typing import Any
 from . import answers, features, hidden, stops, work_item_copy
 from .card import parse
 from .cost import figures, summary
-from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, YOUR_REVIEW_FILES, SIDE_FILES, STOPS, WORK_ITEM_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, at_gate, awaits_files, counted, drop_merge, fix_step, gate_code, holding, no_rule, on_change, sharing, spoken, delivers, files_of, planned, unbuilt, usual
+from .engine_base import DATA_GATES, DATA_WAIT, EDIT_FILE, FROM_PRINCIPAL, MOVED, OTHERS, OUTLINE, PLACES, PLACES_ANSWER, RETHINK, RETHINK_OPEN, REVIEW_CALL, YOUR_REVIEW_FILES, SIDE_FILES, STOPS, WORK_ITEM_CLOSED, WAITING, Park, _agreed_as, _at_cap, _review_files, _sorts_findings, at_gate, awaits_files, counted, drop_merge, fix_step, gate_code, holding, no_rule, on_change, sharing, spoken, delivers, files_of, planned, unbuilt, usual
 from .engine_proof import DEPARTURES, DISPUTED
 from .findings import FILE as FINDINGS
 from .pipeline import blocks, moves_branch
@@ -172,10 +172,18 @@ class Interventions:
         run.cut_step, run.resumes_at = "", 0.0
         run.qa_failed_tree = ""
 
+    def _said(self, text: str) -> str:
+        """The words of a command, with the line that says who sent them where no person did."""
+        return f"{FROM_PRINCIPAL}\n\n{text}" if self.principal and text else text
+
     def _keep_guidance(self, run: Run, note: str) -> None:
         """No agent is waiting for it, so it goes where the next one reads."""
         if note:
-            self._note(run, "answers.md", f"Q: {self._for_builder(run, run.reason)}\n\nA: {note}")
+            self._note(run, "answers.md", f"Q: {self._for_builder(run, run.reason)}\n\nA: {self._said(note)}")
+
+    def _keep_pass(self, run: Run, note: str) -> None:
+        """A pass with no note of the Principal is kept too, or the PR text can give it to the person."""
+        self._keep_guidance(run, note or ("It passed this stop, with no note." if self.principal else ""))
 
     def _let_go(self, run: Run, keep: bool = True) -> None:
         self._ask_file(run).unlink(missing_ok=True)
@@ -306,7 +314,7 @@ class Interventions:
         if step["kind"] == "proof":
             run.hidden_rewriting, run.hidden_owed = [], False  # a pass on past here leaves nothing to come back for
             again = {red["line"] for red in run.hidden_red}  # by text, as a rewritten test has a new key
-            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": note} for red in run.hidden_red]
+            run.passed_lines = [line for line in run.passed_lines if line["line"] not in again or line["key"] in {self._line_key(run, entry) for entry in self._hidden_tests(run)}] + [{"key": red["key"], "line": red["line"], "note": self._said(note)} for red in run.hidden_red]
             run.hidden_red = []
             try:
                 self._take_out_hidden(run)
@@ -319,7 +327,7 @@ class Interventions:
         if _sorts_findings(step):
             try:
                 self._restore_proof(run)  # a pass can land while a finding's test runs
-                self._record_findings(run, step, "waved", note or "passed by hand", theirs=note)
+                self._record_findings(run, step, "waved", self._said(note or "passed by hand"), theirs=note)
                 self._forget_tests(run, step)
             except STOPS as failed:  # the numbers never stop a pass
                 self.store.event(run, "check_failed", reason=f"finding outcomes: {failed}")
@@ -370,7 +378,7 @@ class Interventions:
         self._post(run, f"Passed {step['id']} by hand. {left}{spoken(note)}".strip())
         for one in taken:
             self._pass_step(run, one, note)
-        self._keep_guidance(run, note)
+        self._keep_pass(run, note)
         self._let_go(run)
         run.stands, run.reason, run.blocked_at, run.cut_step, run.wake_at, run.ci_owed = "working", "", 0.0, "", 0.0, False
         if step["id"] != "restack":  # its saved prompt is for the step after it
@@ -426,7 +434,7 @@ class Interventions:
         self._rearm(run)
         self._post(run, f"Carrying on {'after' if run.phase else 'with'} {step['id']}. {spoken(note)}".strip())  # no phase: it has yet to start
         self.store.event(run, "budget", step=step["id"], passed=True, note=spoken(note))
-        self._keep_guidance(run, note)
+        self._keep_pass(run, note)
         run.stands, run.reason, run.blocked_at = "working", "", 0.0
         self._move(run, "working")
         self.save(run)
@@ -698,7 +706,8 @@ class Interventions:
         if step.get("proposals"):
             return self._answer(run, note)
         self._post(run, f"Rejected. {spoken(note)}")
-        self._note(run, "feedback.md", note)
+        self._note(run, "feedback.md", self._said(note))
+        run.principal_sent = self.principal
         self.store.event(run, "rejected", note=spoken(note))
         self._lose_go(run, "was rejected and is back at work")
         run.ended(step["id"], "REJECTED")
@@ -709,7 +718,7 @@ class Interventions:
             if rule := no_rule(run, step):
                 self._follow(run, step, rule, "REJECTED", "See the work item.")
             else:
-                raise Park(f"Rejected at {step['id']}: {note}", "gate")
+                raise Park(f"Rejected at {step['id']}: {self._said(note)}", "gate")
         except Park as stop:
             self._park(run, str(stop), code_of(stop), yours=True)
         self.save(run)
@@ -767,7 +776,8 @@ class Interventions:
 
             diff_rules.release(run)
         if note:
-            self._note(run, "feedback.md", note)
+            self._note(run, "feedback.md", self._said(note))
+        run.principal_sent = self.principal
         later = [] if found else run.pipeline["steps"][at:]
         if any(s["id"] == hidden.STEP for s in later):  # the new tests may go to other paths, and the old copies would run in the next proof
             self._take_out_hidden(run)
@@ -861,6 +871,10 @@ class Interventions:
         if person:
             self._intervened(run, "answer", said=text if who == "A person" else None)  # not workshop's words on your go
         asked = self._for_builder(run, run.reason)
+        if who == "A person" and self.principal:  # any other `who` is workshop's own words
+            who, text = "The Principal, an agent,", self._said(text)
+            if run.plan_clash.get("asked"):
+                run.plan_clash["principal"] = True
         if left := self._leave_edit(run):
             text = f"{text}\n\n{left}"
         self._note(run, "answers.md", f"Q: {asked}\n\nA: {text}")
