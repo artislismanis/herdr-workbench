@@ -75,6 +75,14 @@ class Command(unittest.TestCase):
     def child(self):
         return self.source().child("cmd")
 
+    def test_every_open_ticket_of_several_sources_has_the_claimed_ones_a_source_can_list(self):
+        (self.intents / "claimed").mkdir()
+        (self.intents / "claimed" / "dark-mode.md").write_text("# Dark mode\n\nAdd it.\n")
+        source = make_source("r", self.repo, {})
+        self.assertEqual([i.key for i in source.backlog()], ["cmd:err-42"])
+        self.assertEqual([i.key for i in source.backlog(every=True)], ["cmd:err-42", "md:dark-mode"])
+        self.assertEqual(source.failed, {})
+
     def test_one_tick_lists_claims_and_starts_the_item_and_its_close_waits_for_the_merge(self):
         runs, skipped = self.start_ready()
         self.assertEqual((list(runs), skipped), (["cmd:err-42"], {}))

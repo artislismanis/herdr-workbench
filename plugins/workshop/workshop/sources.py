@@ -273,15 +273,15 @@ class GitHubSource:
         only = f"&labels={urllib.parse.quote(self.label, safe='')}"
         return sorted((str(i["number"]) for i in self._open(NUMBERS, only, stored=stored)), key=int)
 
-    def _open(self, shape: Any, only: str = "", *, stored: bool) -> list[dict[str, Any]]:
-        """The open issues, the newest 200 at most. GitHub lists PRs among them, so a page of 100 can hold fewer."""
+    def _open(self, shape: Any, only: str = "", *, stored: bool, every: bool = False) -> list[dict[str, Any]]:
+        """The open issues, the newest 200 at most unless `every` is set. GitHub lists PRs among them, so a page of 100 can hold fewer."""
         found: dict[int, dict[str, Any]] = {}  # by number, as a new issue between two reads moves one onto the next page
         for page in itertools.count(1):
             listed = etags.read(f"repos/{{owner}}/{{repo}}/issues?state=open&per_page=100&page={page}{only}", shape, self.repo, stored=stored)
             found |= {i["number"]: i for i in listed if "pull_request" not in i}
-            if len(listed) < 100 or len(found) >= 200:
+            if len(listed) < 100 or (len(found) >= 200 and not every):
                 break
-        return list(found.values())[:200]
+        return list(found.values())[: None if every else 200]
 
     def _issue(self, key: str) -> dict[str, Any]:
         return etags.read(f"repos/{{owner}}/{{repo}}/issues/{key}", ISSUE, self.repo)
@@ -289,9 +289,9 @@ class GitHubSource:
     def closed(self, key: str) -> bool:
         return self._issue(key)["state"] == "closed"
 
-    def backlog(self, *, stored: bool = True) -> list[Item]:
-        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open(ISSUES, stored=stored)]
-        found = [Item(i.key, i.title, i.labels, self.label in i.labels, i.url) for i in items if f"{self.label}-claimed" not in i.labels]
+    def backlog(self, *, stored: bool = True, every: bool = False) -> list[Item]:
+        items = [Item(str(i["number"]), i["title"], [n["name"] for n in i["labels"]], False, i["html_url"]) for i in self._open(ISSUES, stored=stored, every=every)]
+        found = [Item(i.key, i.title, i.labels, self.label in i.labels, i.url) for i in items if every or f"{self.label}-claimed" not in i.labels]
         return sorted(found, key=lambda i: (not i.queued, int(i.key) if i.queued else 0))  # queued ones as `ready` has them
 
     def body(self, key: str) -> str:
@@ -527,11 +527,15 @@ class JiraSource:
     def closed(self, key: str) -> bool:
         return self._call("GET", f"issue/{key}?fields=status")["fields"]["status"]["statusCategory"]["key"] == "done"
 
-    def backlog(self) -> list[Item]:
+    def backlog(self, *, every: bool = False) -> list[Item]:
         # The repo's label is the scope, so new tickets show before anyone is assigned.
-        jql = f'labels = "{self.repo_name}" AND labels != "{self.label}-claimed" AND statusCategory != Done ORDER BY updated DESC'
-        query = urllib.parse.urlencode({"jql": jql, "fields": "summary,labels,priority", "maxResults": 100})
-        issues = self._call("GET", f"search/jql?{query}")["issues"]
+        unclaimed = "" if every else f'labels != "{self.label}-claimed" AND '
+        asked = {"jql": f'labels = "{self.repo_name}" AND {unclaimed}statusCategory != Done ORDER BY updated DESC', "fields": "summary,labels,priority", "maxResults": 100}
+        page = self._call("GET", f"search/jql?{urllib.parse.urlencode(asked)}")
+        issues = page["issues"]
+        while every and (token := page.get("nextPageToken")):
+            page = self._call("GET", f"search/jql?{urllib.parse.urlencode(asked | {'nextPageToken': token})}")
+            issues += page["issues"]
         items = [Item(i["key"], i["fields"]["summary"], i["fields"]["labels"], self.label in i["fields"]["labels"], f"{self.base}/browse/{i['key']}") for i in issues]
         ranks = {i["key"]: int((i["fields"].get("priority") or {}).get("id", sys.maxsize)) for i in issues}
         # Queued ones as `ready` has them. Jira gives its own priorities ids from 1, the highest.
@@ -853,10 +857,11 @@ class MarkdownSource:
         """Matched against the files there, as an idea's words can't safely make a path."""
         return any(path.stem == key for pattern in ("*.md", "claimed/*.md", "held/*.md") for path in self.folder.glob(pattern))
 
-    def backlog(self) -> list[Item]:
+    def backlog(self, *, every: bool = False) -> list[Item]:
         ready = [Item(key, self.get(key).title, [], True, str(self.folder / f"{key}.md")) for key in self.ready()]
+        claimed = sorted(p.stem for p in (self.folder / "claimed").glob("*.md") if every and not p.name.endswith(".log.md"))  # `report` keeps its log beside the ticket
         # Held proposals are listed so a sweep doesn't propose them again, but they aren't queued: nothing will build them until you move them.
-        return ready + [Item(key, self.get(key).title, [], False, str(self._file(key))) for key in self.triage()]
+        return ready + [Item(key, self.get(key).title, [], False, str(self._file(key))) for key in dict.fromkeys([*self.triage(), *claimed])]
 
     def _claimed(self, key: str) -> Path:
         return self.folder / "claimed" / f"{key}.md"
@@ -1690,8 +1695,8 @@ class MultiSource:
     def held(self) -> list[str]:
         return [self.key(prefix, bare) for prefix, bare in self._each(lambda source: source.held() if hasattr(source, "held") else [])]
 
-    def backlog(self, *, stored: bool = True) -> list[Item]:
-        return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: _backlog(source, stored=stored))]
+    def backlog(self, *, stored: bool = True, every: bool = False) -> list[Item]:
+        return [Item(self.key(prefix, i.key), i.title, i.labels, i.queued, i.url) for prefix, i in self._each(lambda source: _backlog(source, stored=stored, every=every))]
 
     def create(self, title: str, body: str, into: str = "", hold: bool = False, **more: Any) -> str:
         """In the source `into` names, or the first one listed. With hold, a Markdown source keeps it from being ready work."""
@@ -1852,9 +1857,10 @@ def _ready_now(source: Any) -> list[str]:
     return source.ready_now() if isinstance(source, GitHubSource | MultiSource) else source.ready()
 
 
-def _backlog(source: Any, *, stored: bool) -> list[Item]:
-    """The open tickets. Only GitHub's list can come from a saved answer."""
-    return source.backlog(stored=stored) if isinstance(source, GitHubSource | MultiSource) else source.backlog()
+def _backlog(source: Any, *, stored: bool, every: bool = False) -> list[Item]:
+    """The open tickets. Only GitHub's list can come from a saved answer. With `every`, claimed ones and those past the usual cap are in it, where the source can list them."""
+    saved = {"stored": stored} if isinstance(source, GitHubSource | MultiSource) else {}
+    return source.backlog(**saved, **({"every": True} if every and not isinstance(source, CommandSource) else {}))
 
 
 def left_queue(source: Any, key: str) -> str:

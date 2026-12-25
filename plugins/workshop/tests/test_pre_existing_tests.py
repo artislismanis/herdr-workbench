@@ -555,6 +555,15 @@ class Tickets(Old):
         self.filed("old-bug")
         self.assertEqual(len(self.held()), 1)
 
+    def test_a_ticket_another_run_has_claimed_is_linked_and_its_log_is_no_ticket(self):
+        (self.inbox / "claimed").mkdir()
+        (self.inbox / "claimed" / "other.md").write_text("# Rows go missing\n\nx\n", encoding="utf-8")
+        (self.inbox / "claimed" / "other.log.md").write_text("Draft PR ready\n", encoding="utf-8")
+        self.filed("other")
+        self.assertEqual((self.held(), self.kind()), ([], "pre-existing"))
+        self.assertEqual(list(pre_existing.lines(self.engine, self.run_).values()), ["- `other`: Rows go missing"])
+        self.assertIn("<open_tickets>\n- other: Rows go missing\n</open_tickets>", self.tools.asked[-1]["prompt"])
+
     def test_no_ticket_means_it_blocks_after_one_try(self):
         for name, patch in (("refused", mock.patch("workshop.sources.MarkdownSource.hand_on_new", side_effect=ToolError("HTTP 403"))), ("unread", mock.patch("workshop.followups.failures", return_value=[ToolError("HTTP 502")])), ("no draft", None)):
             with self.subTest(name):
@@ -694,6 +703,19 @@ class OnGitHub(Old):
         with mock.patch.object(followups, "_backlog", return_value=[Item("12", "Rows go missing", [], False)]):
             entry = followups.file_old(self.engine, run, {"id": "ai-review"}, {"id": "F1", "summary": "An old fault"}, "a.py:3", "It drops a row.", TEST, {PATH: COPY})
         self.assertEqual((entry["link"], entry["title"]), ("#12", "Rows go missing"))
+
+    def test_a_claimed_issue_past_the_newest_200_is_linked(self):
+        run = Run(repo=self.NAME, key="7", repo_path=str(self.repo), base="main", worktree=str(self.work), pipeline=pipeline(*self.STEPS))
+        self.engine.store.save(run)
+        self.tools.replies[:] = [json.dumps(self.drafts_of(duplicate="12"))]
+        issue = lambda n, *labels: {"number": n, "title": f"T{n}", "html_url": f"u/{n}", "labels": [{"name": name} for name in labels]}  # noqa: E731
+        pages = [[issue(n) for n in range(500, 400, -1)], [issue(n) for n in range(400, 300, -1)], [issue(12, "ai-claimed"), issue(7, "ai-claimed")]]
+        with mock.patch("workshop.etags.read", side_effect=pages):
+            entry = followups.file_old(self.engine, run, {"id": "ai-review"}, {"id": "F1", "summary": "An old fault"}, "a.py:3", "It drops a row.", TEST, {PATH: COPY})
+        self.assertEqual((entry["link"], entry["title"]), ("#12", "T12"))
+        self.assertIn("- 12: T12\n", self.tools.asked[-1]["prompt"])
+        self.assertNotIn("- 7: T7\n", self.tools.asked[-1]["prompt"])
+        self.assertNotIn(["issue", "create"], [call[:2] for call in self.gh_calls()])
 
 
 class Always(Old):

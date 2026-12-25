@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from collections import Counter
 from pathlib import Path
 from unittest import mock
@@ -145,6 +146,17 @@ class Jira(unittest.TestCase):
         self.assertEqual([i.key for i in found], ["DE-7", "DE-5", "DE-1", "DE-3", "DE-4", "DE-2", "DE-6"])
         self.assertIn("priority", call.call_args.args[1])
         call.assert_called_once()
+
+    def test_every_open_ticket_has_the_claimed_ones_and_each_page(self):
+        source = JiraSource("etl", "ai", [], {"base_url": "https://x.test/", "email": "a@b", "token": "t"})
+        issue = lambda key, *labels: {"key": key, "fields": {"summary": key, "labels": ["etl", *labels]}}  # noqa: E731
+        pages = [{"issues": [issue("DE-1")], "nextPageToken": "a+b"}, {"issues": [issue("DE-2", "ai-claimed")], "isLast": True}]
+        with mock.patch.object(source, "_call", side_effect=pages) as call:
+            found = source.backlog(every=True)
+        self.assertEqual([i.key for i in found], ["DE-1", "DE-2"])
+        first, second = (urllib.parse.parse_qs(c.args[1].partition("?")[2]) for c in call.call_args_list)
+        self.assertEqual(first["jql"], ['labels = "etl" AND statusCategory != Done ORDER BY updated DESC'])
+        self.assertEqual(second, first | {"nextPageToken": ["a+b"]})
 
 
 class Tick(unittest.TestCase):

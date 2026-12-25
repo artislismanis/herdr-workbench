@@ -65,7 +65,7 @@ Workshop tries once a round. The PR text lists each ticket under `## Old faults`
 
 In a public repo, the PR text leaves out the title of a linked ticket. The tracker can be private. A GitHub issue keeps its title.
 
-The search for an open ticket leaves out one that a run has claimed on GitHub. A second ticket can then be filed for it.
+To find an open ticket for the fault, workshop reads all of them, claimed ones too. A `command` source stops listing a ticket once a run claims it. Workshop can't find that one, and can file a second.
 
 ## Which lines git blame checks
 

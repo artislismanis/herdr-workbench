@@ -247,13 +247,13 @@ def file_old(engine: Engine, run: Run, step: dict[str, Any], finding: dict[str, 
     source = engine.source_for(replace(origins[0], preparing=True))
     if not isinstance(source, PrepareSource):
         source = engine.outlet(run, PrepareSource(source, {}))
-    tickets = {item.key: item for item in _backlog(source.ticket, stored=False) if item.key != origins[0].key}
+    tickets = {item.key: item for item in _backlog(source.ticket, stored=False, every=True) if item.key != origins[0].key}
     if failed := failures(source.ticket):
         raise ToolError(together(failed))
     entry = next((d for d in filings if d["finding"] == key and d["summary"] == finding["summary"] and not d.get("ticket")), None)
     there = next((item for item in tickets.values() if entry and item.title == entry["title"] and entry["mark"] in source.ticket.body(item.key)), None)
     if not entry:
-        prompt = DRAFT.format(found=f"- {key} (pre-existing, {step['id']}): {finding['summary']}", reports=said, tickets="\n".join(f"- {k}: {item.title}" for k, item in list(tickets.items())[:TICKETS]) or "None.")
+        prompt = DRAFT.format(found=f"- {key} (pre-existing, {step['id']}): {finding['summary']}", reports=said, tickets="\n".join(f"- {k}: {item.title}" for k, item in tickets.items()) or "None.")
         reply = engine.tools.claude(prompt, lead.MODEL, [], tags={"repo": run.repo, "ticket": run.key, "step": step["id"]})
         engine.store.event(run, "spent", step=step["id"], check=True, **{k: v for k, v in reply.items() if k != "result"})
         if not (made := judged({"reply": reply["result"], "open": tickets}, run, {key: {"step": step["id"]}}, 1)):
