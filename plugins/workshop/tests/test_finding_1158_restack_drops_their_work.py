@@ -315,6 +315,25 @@ class RestackDropsTheirWork(Case):
             self.engine._push(run, self.work)
         self.assertEqual(self.tip(), moved)
 
+    def test_a_copy_of_a_commit_titled_exactly_fast_forward_stops_with_nothing_lost(self):
+        """Git logs this pick with the words of a pick that makes no commit, so the push stops: docs/reference/safety.md."""
+        theirs = self.commit(self.other, "fast-forward", "theirs")
+        self.take_theirs()
+        run = self.run_on_top("working")
+        git(self.work, "reset", "-q", "--hard", self.pushed)
+        git(self.work, "cherry-pick", "-x", theirs)
+        self.assertEqual(git(self.work, "reflog", "-1", "--format=%gs"), "cherry-pick: fast-forward")
+        self.commit(self.work, "fast-forward", "edited after")
+        with self.assertRaisesRegex(Park, rf"{theirs[:7]}\w* by `other`") as stopped:
+            self.engine._push(run, self.work)
+        self.assertEqual(self.tip(), theirs)
+        self.assertEqual(self.follow(str(stopped.exception)), 1)
+        (self.work / "fast-forward").write_text("edited after", encoding="utf-8")
+        git(self.work, "add", "fast-forward")
+        git(self.work, "commit", "-q", "--allow-empty", "--no-edit")
+        self.engine._push(run, self.work)
+        self.assertEqual(self.tip(), git(self.work, "rev-parse", "HEAD"))
+
     def test_their_change_already_in_the_branch_below_isnt_lost(self):
         self.commit(self.other, "theirs")
         self.take_theirs()

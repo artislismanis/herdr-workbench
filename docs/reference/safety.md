@@ -35,6 +35,8 @@ A change of theirs counts as kept in one of these cases:
 
 Workshop reads the reflog to learn which commit each copy was made from. Only a new commit counts as a copy. Where a rebase leaves an earlier copy unchanged, workshop keeps the source it has for it.
 
+A cherry-pick of a commit titled exactly `fast-forward` can stop the push for no reason. Git logs it like a cherry-pick that makes no commit. To clear it, run the command in the stop. Where that hits a conflict, keep your version and finish with `git commit --allow-empty`.
+
 After a rebase, a copy has the author, date and title of its source. Two commits of theirs can share all three. If the rebase skipped one of those two, workshop can't tell which. It then takes both as lost, unless the files already hold the change.
 
 The stop lists each lost commit, its author and the command that puts it back. It cuts an author name at 40 characters. Run the command in the worktree, then retry. The `-x` in the command writes the id of their commit into the message of the copy. Without it, workshop can't tell where the copy came from.
