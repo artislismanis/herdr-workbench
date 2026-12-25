@@ -74,6 +74,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         self.wait: Callable[[float], None] = time.sleep  # for the few seconds a step can't leave to the next tick
         self.person = False  # a person gave this command, set by the command line. features/without_me.md
         self.via = ""  # `board` where a key there gave this command, set by the command line
+        self.principal = False  # the words of this command are the Principal's own, set by the command line
+        self.deciding = False  # `decide` runs another command, which holds what the person said
         self.expected: str | None = None  # the stop the board drew its card from, set by the command line
         self.comment = False  # the answer being acted on came as a work item comment
         self.acts: frozenset[str] = frozenset()  # `[lead] act`, set from the config by the command line and the tick
@@ -441,7 +443,8 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             run.hidden_red = []  # a stop before the next proof starts would let a pass take them
             for name, module in features.having("sent_back").items():
                 self._feature_hook(run, name, "sent_back", partial(module.sent_back, self, run, step, run.pipeline["steps"][target], verdict))
-            self.store.event(run, "sent_to", step=rule["goto"], by=self.answered_by() if verdict == "REJECTED" else "check", sender=step["id"], verdict=verdict)
+            no = verdict == "REJECTED"  # a person's or the Principal's, and no check's
+            self._take_back(run, self._by() if no else "", rule["goto"], self.answered_by() if no else "check", step["id"], verdict)
             if step["kind"] == "copilot":
                 self.store.event(run, "send_back_cause", source="copilot", causes=["other"])
             elif step["id"] == "ai-review":
@@ -537,7 +540,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             return
         # An agent may have pushed before a move, so origin can hold old commits of the layers it sat on.
         on_branch = [r for r in self.store.all() if (r.repo, r.branch) == (run.repo, run.branch)]
-        sat = [*known, *(e[k] for r in on_branch for e in self.store.events(r) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
+        sat = [*known, *(r.below_head for r in on_branch), *(e[k] for r in on_branch for e in self.store.events(r) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
         if not run.held_theirs:
             if not any(r.held_theirs for r in on_branch) and not self.tools.made_elsewhere(work, run.branch, tip, sat):
                 return

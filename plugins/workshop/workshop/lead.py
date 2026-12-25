@@ -14,6 +14,7 @@ from .pipeline import workflow_files, workflow_source
 from .engine_base import RETRY_AFTER
 from .reason_codes import PERSON, UNKNOWN, at_round_cap, own_code, refused
 from .review import finding_blocks, findings
+from .said import PERSON as BY_PERSON
 from .shell import ToolError
 from .store import Run, write_json
 from .tools import UsageLimit
@@ -101,7 +102,7 @@ Reply with only a JSON object:
 {{"retry": true or false, "why": "what is left and what you'd do, in two sentences"}}"""
 
 
-PROPOSE = """You are the lead engineer on a team. Below is what a person answered the team's runs. Propose a standing decision only where similar answers recur, or where one answer is plainly a rule that holds beyond its work item. A standing decision is one line that would settle the same question next time. An answer about one work item's own content is not one. Most looks should propose nothing.
+PROPOSE = """You are the lead engineer on a team. Below is {opening}. Propose a standing decision only where similar answers recur, or where one answer is plainly a rule that holds beyond its work item. A standing decision is one line that would settle the same question next time. An answer about one work item's own content is not one. Most looks should propose nothing.
 
 Never propose a line that approves plans or designs, merges, posts to people, overrides a reviewer, spends money or touches preprod or prod.
 
@@ -372,7 +373,7 @@ def resume(engine: Engine, run: Run) -> Run:
     write(files, seen_of(files) | {"resumed": [*seen_of(files).get("resumed", []), at]})
     engine.store.event(run, "lead_acted", act="resume", step=run.current["id"] if run.current else "")
     try:
-        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False, attempt=False)
+        return engine.retry(run, "The usage limit has reset, so the step runs again.", person=False, attempt=False, who="Workshop")
     except STOPS as failed:  # one run's resume never stops the tick for the rest
         engine.store.event(run, "check_failed", reason=f"lead resume: {failed}")
         return engine.store.load(run.repo, run.key)
@@ -400,7 +401,7 @@ def settle_stopped(engine: Engine, run: Run, found: dict[str, Any]) -> Run:
     else:
         said = " ".join(part for part in (f"The Operator: {seen['suggest']}", note) if part)
     try:
-        return engine.retry(run, said, person=False, posted=found.get("posted"))
+        return engine.retry(run, said, person=False, posted=found.get("posted"), who="The Operator")
     except STOPS as failed:  # one run's retry never stops the tick for the rest
         engine.store.event(run, "check_failed", reason=f"Operator retry: {failed}")
         return engine.store.load(run.repo, run.key)
@@ -491,14 +492,15 @@ def consult_proposals(engine: Engine, settings: dict[str, Any]) -> dict[str, Any
     """One look for decisions to propose, when you've answered something since the last. It writes nothing but its spend, so it can run outside the lock."""
     if settings.get("enabled") is False:
         return None
-    state, log = engine.store.read(PROPOSED), answers.entries(engine.store)
+    state, log = engine.store.read(PROPOSED), answers.not_principals(engine.store)
     if not log or log[-1]["id"] <= state.get("looked", 0) or state.get("after", 0) > engine.clock() or spent_today(engine) >= settings.get("daily_usd", DAILY_USD):
         return None
     shown = [{"id": e["id"], "repo": e["repo"], "ticket": e["key"], "date": e["at"][:10], "act": e["act"], "question": e["question"][:PART], "answer": e["answer"][:PART]} for e in log[-RECENT:]]
     known = "\n".join(one["line"] for one in state.get("proposals", []))
+    opening = "what a person answered the team's runs" if all(e.get("by") == BY_PERSON for e in log[-RECENT:]) else "how the stops of the team's runs were answered"
     found: dict[str, Any] = {"looked": log[-1]["id"], "proposals": []}
     try:
-        reply = engine.tools.claude(PROPOSE.format(answers=json.dumps(shown, indent=1), known=known or "None."), settings.get("model", MODEL), ["Read"], tags={"role": "operator", "step": "operator"})
+        reply = engine.tools.claude(PROPOSE.format(opening=opening, answers=json.dumps(shown, indent=1), known=known or "None."), settings.get("model", MODEL), ["Read"], tags={"role": "operator", "step": "operator"})
         engine.store.note("workshop", "lead", "spent", step="operator", **{k: v for k, v in reply.items() if k != "result"})
         found["proposals"] = [one for one in loads(reply["result"])["proposals"] if isinstance(one, dict)]
     except UsageLimit as limited:
@@ -513,7 +515,7 @@ def settle_proposals(engine: Engine, found: dict[str, Any]) -> None:
     """Keeps what the answers back and you haven't been asked: the model judges what's alike, and this holds it to the rest."""
     state = engine.store.read(PROPOSED) | {key: found[key] for key in ("looked", "after") if key in found}
     proposals = state.setdefault("proposals", [])
-    log = {str(e["id"]): e for e in answers.entries(engine.store)}
+    log = {str(e["id"]): e for e in answers.not_principals(engine.store)}
     new = 0
     for one in found.get("proposals", []):
         line, cites = one.get("line"), one.get("answers")
@@ -549,7 +551,7 @@ def pending(engine: Engine) -> list[dict[str, Any]]:
 
 def cards(engine: Engine) -> str:
     """Each proposal you haven't answered, with the answers it came from."""
-    log = {str(e["id"]): e for e in answers.entries(engine.store)}
+    log = {str(e["id"]): e for e in answers.not_principals(engine.store)}
     said = lambda text: " ".join(learn.masked(text).split())[:PART]  # noqa: E731
     found = []
     for one in pending(engine):

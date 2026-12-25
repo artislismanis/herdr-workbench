@@ -111,6 +111,7 @@ from .without_me import by_person, label_guard, off_list, start_check
 
 # Commands here that print JSON on --json. Only these, and a feature command with `json=True`, take the flag out of argv: retry, pass and drop join the rest into a note, which the flag mustn't lose a word from.
 JSON_COMMANDS = {"needs-you", "explain", "list", "follow-ups"}
+WORDED_COMMANDS = {"note", "override", "answer", "retry", "rethink", "send-to"}
 SIZE_FLAGS = {"--small": "S", "--medium": "M", "--large": "L"}
 RISK_FLAGS = {f"--{level}-risk": level for level in RISKS}
 # Each command and how many arguments it needs.
@@ -202,7 +203,7 @@ def suggest_cause(engine: Engine, root: Path, run: Run) -> str:
     if not notes:
         raise ToolError(f"{run.key} has no note from you to read.")
     try:
-        answer = engine.tools.claude(causes.prompt(max(notes, key=lambda path: path.stat().st_mtime).read_text(encoding="utf-8")), sizing.MODEL, [], tags={"repo": run.repo, "ticket": run.key, "step": "cause"})
+        answer = engine.tools.claude(causes.prompt(max(notes, key=lambda path: path.stat().st_mtime).read_text(encoding="utf-8"), run.sent_back_by), sizing.MODEL, [], tags={"repo": run.repo, "ticket": run.key, "step": "cause"})
     except STOPS as failed:
         return f"No suggestion: {failed}"
     waited(root, lambda: engine.store.event(run, "spent", step="cause", **{k: v for k, v in answer.items() if k != "result"}), saving=True)
@@ -321,10 +322,10 @@ def main(argv: list[str]) -> int:
             record(code)
 
 
-def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, still: Callable[[], None] = lambda: None) -> int:
+def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, still: Callable[[], None] = lambda: None, decided: bool = False) -> int:
     """One command. `after` takes what to run with its exit code. A command run by another gets none, so an answer is logged once.
 
-    `still` runs under the lock, before the command acts, and raises to stop it. `merge` skips it, as it names its commit. A command that answers a stop also checks there that its run is still at it: features/asks.md.
+    `still` runs under the lock, before the command acts, and raises to stop it. `merge` skips it, as it names its commit. A command that answers a stop also checks there that its run is still at it: features/asks.md. `decided` is for one `decide` sends, which holds what the person said.
     """
     command = argv[0] if argv else ""
     via = os.environ.pop("WORKSHOP_VIA", "")  # popped, so nothing this run starts inherits it
@@ -507,11 +508,12 @@ def dispatch(argv: list[str], after: list[Callable[[int], None]] | None = None, 
     engine.person = by_person(command, via, os.environ)
     set_room(engine, cfg)
     engine.via, engine.environ, engine.expected = via, os.environ, expected
+    engine.principal = command in WORDED_COMMANDS and not engine.person and not decided and acting.sent_by_principal(root)
 
     def again(*args: str, still: Callable[[], None] = still) -> int:
         if via:
             os.environ["WORKSHOP_VIA"] = via
-        return dispatch(list(args), still=still)
+        return dispatch(list(args), still=still, decided=engine.deciding)
 
     engine.dispatch = again
 

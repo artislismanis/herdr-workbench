@@ -278,7 +278,7 @@ class FixingCi(OnAPr):
 
     def test_someone_elses_push_stops_it_rather_than_go_on(self):
         run = self.agent_says(self.start(), "FIXED")
-        self.tools.ci, self.tools.ci_head = self.GREEN, "theirs1"
+        self.tools.ci, self.tools.ci_head, self.tools.absent = self.GREEN, "theirs1", frozenset({"theirs1"})
         run = self.later(run)
         self.assertEqual(run.stands, "stop")
         self.assertIn("someone else has pushed", run.reason)
@@ -337,13 +337,14 @@ class FixingCi(OnAPr):
     def test_a_push_beside_workshops_update_still_stops_it(self):
         run = self.pushed()
         self.update(parents=[self.tools.ci_head, "theirs1"])
+        self.tools.absent = frozenset({"merged1"})
         run = self.later(run)
         self.assertEqual(run.stands, "stop")
         self.assertIn("someone else has pushed", run.reason)
 
     def stopped(self):
         run = self.pushed()
-        self.tools.ci, self.tools.ci_head = self.GREEN, "theirs1"
+        self.tools.ci, self.tools.ci_head, self.tools.absent = self.GREEN, "theirs1", frozenset({"theirs1"})
         return self.later(run)
 
     def test_retry_goes_on_from_the_prs_head(self):

@@ -532,6 +532,7 @@ def decide(engine: Engine, cfg: dict[str, Any], number: str, choice: str) -> int
     one = next((found for found in listing(engine, cfg) if str(found.number) == number), None)
     if one is None or engine.expected not in (None, one.ident):  # its number can go to another question
         raise gone(number)
+    engine.deciding = True  # what this sends is what the person said
     try:
         return decide_one(engine, cfg, number, one, choice.strip())
     except ToolError as failed:

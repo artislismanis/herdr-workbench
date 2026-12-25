@@ -17,7 +17,7 @@ The card says which of these stopped the build:
 | The report lacks its plan or its two last lines | `## Rework plan`, `Changes files:` and `Changes a done line:` |
 | The plan changes a done line | `Changes a done line: yes`, as the agent wrote it |
 | The plan changes a protected file | `.mcp.json`, or anything in a `.claude` folder |
-| You sent a plan of this run back | The log of the run |
+| You or the Principal sent a plan of this run back | The log of the run, with who sent it where that is saved |
 | Workshop can't pick one delivery run for the PR | The run files |
 | The delivery run is [on hold](hold.md) | The run files, as the plan arrives |
 | The work item has no done lines | `tasks.md` of the delivery run |

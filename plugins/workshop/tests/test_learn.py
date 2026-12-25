@@ -268,8 +268,8 @@ class Gathering(unittest.TestCase):
 
     def test_your_rejections_passes_and_rework_are_rounds(self):
         a_run(self.store, self.root, "11", files=[("feedback.md", "Use the tenant helper.", NOW - 50), ("rework-plan.md", "Redo the query.", NOW - 40), ("prompt-build-1.md", "Method.\n\nVERDICT: FAILED\n", NOW - 30)])
-        log(self.store, "11", "rejected", NOW - 50, note="No tenant check")
-        log(self.store, "11", "overridden", NOW - 20, step="ai-review", note="That finding is wrong")
+        log(self.store, "11", "rejected", NOW - 50, note="No tenant check", by="person")
+        log(self.store, "11", "overridden", NOW - 20, step="ai-review", note="That finding is wrong", by="person")
         new = self.gather()[0]
         for found in ("Use the tenant helper.", "Redo the query.", "No tenant check", "you passed the stopped ai-review step", "That finding is wrong"):
             self.assertIn(found, new)
@@ -369,7 +369,7 @@ class Gathering(unittest.TestCase):
     def test_every_round_of_the_window_is_listed_in_one_index_or_the_other(self):
         a_run(self.store, self.root, "11", files=[("ai-review-1.md", FINDING, NOW - 3 * DAY), ("security.md", ONE_OFF, NOW - 50), ("feedback.md", "Use the helper.", NOW - 40), ("ai-review-0.md", FINDING, NOW - 91 * DAY)])
         log(self.store, "11", "held", NOW - 3 * DAY, held_as="stop", reason="qa ran past its time limit")
-        log(self.store, "11", "rejected", NOW - 30, note="No tenant check")
+        log(self.store, "11", "rejected", NOW - 30, note="No tenant check", by="person")
         log(self.store, "sweep-learn-1", "claimed", NOW - DAY)
         log(self.store, "sweep-learn-1", "swept", NOW - DAY + 1)
         self.gather()

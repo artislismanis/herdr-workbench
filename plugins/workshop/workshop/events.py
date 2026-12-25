@@ -57,11 +57,12 @@ ENDED = {"outcome": Field("how the run ended, on the event that ended it: `merge
 MOVE = {name: Field(meaning, "2026-12-17", mark) for name, mark, meaning in (("below", ID, "the key of the layer it sat on"), ("was", ID, "the commit of that layer it sat on"), ("now", ID, "the commit it moved, or tried to move, onto"), ("merged", NUMBER, "whether that layer had merged"))}
 ONTO = Field("the branch it moved onto, or tried to", mark=ID)
 PROPOSAL = Field("the proposal's number in its run, from 1", mark=NUMBER)
+BY = {"by": Field("`person` or `principal`, for who did it. Empty where workshop or the Operator did", "2026-12-25", mark=NAME)}  # on `answered` and each event with a NOTE, for said.py
 
 EVENTS = {
     "adrs_written": Event("2026-12-16", "Workshop committed the glossary entries and ADRs a work item's design talk agreed, before its builder started.", {"paths": Field("the files written")}),
     "after_merge": Event("2026-11-23", "A PR merged and lists checks to make after the merge, so its run went back to make them."),
-    "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the work item or the Operator.", optional={"where": Field("`pane` when you answered in the agent's pane", mark=NAME), **ENDED}),
+    "answered": Event("2026-10-31", "A run's question was answered: by you, a comment on the work item or the Operator.", optional={"where": Field("`pane` when you answered in the agent's pane", mark=NAME), **BY, **ENDED}),
     "approvals_lost": Event("2026-12-04", "A PR lost an approval it had before a push of workshop's.", {"pr": Field("the PR's URL", mark=ID), "who": Field("a list of those whose approval went")}),
     "approved": Event("2026-10-31", "You said yes at a gate."),
     "auto_approved": Event(
@@ -92,13 +93,14 @@ EVENTS = {
     ),
     "budget": Event(
         "2026-11-29",
-        "A run passed 80% of its budget, or 100% of one that only warns, or you carried on from a budget stop. A notice has `spent` and `limit`, and a carry-on the other three.",
+        "A run passed 80% of its budget, or 100% of one that only warns, or you carried on from a budget stop. A notice has `spent` and `limit`, and a carry-on the other four.",
         optional={
             "spent": Field("what the run had spent, in API-equivalent dollars", mark=NUMBER),
             "limit": Field("the spend it stops at, in the same dollars", mark=NUMBER),
             "step": STEP,
             "passed": Field("true when you carried on", mark=NUMBER),
             "note": NOTE,
+            **BY,
         },
     ),
     "checked": Event(
@@ -211,7 +213,7 @@ EVENTS = {
     "part_filed": Event("2026-12-23", "A sign-off filed one of the work items a split needs.", {"part": Field("its key", mark=ID)}),
     "stalled": Event("2026-12-21", "A working agent made no commit for `stall_minutes`, so the board marks the run. It logs once for each stall and never stops the run.", {"step": STEP, "minutes": Field("the `stall_minutes` setting", mark=NUMBER)}),
     "unanswered": Event("2026-12-17", "herdr gave no answer about an agent or its pane, which is not a death, so the step stays where it was for the next tick.", {"step": STEP, "reason": REASON}),
-    "overridden": Event("2026-10-31", "A step was taken as good enough by hand: the one the run stopped at, or one that `send-to` went past.", {"step": STEP, "note": NOTE}),
+    "overridden": Event("2026-10-31", "A step was taken as good enough by hand: the one the run stopped at, or one that `send-to` went past.", {"step": STEP, "note": NOTE}, BY),
     "posted": Event("2026-11-01", "A review was posted to its PR.", optional=ENDED),
     "pr_body_updated": Event("2026-12-06", "A new PR description a reply run drafted went out on your go, before its replies."),
     "premise_checked": Event("2026-12-13", "A diagnostic run after two fixes failed on one premise was checked, before any third fix.", {"step": STEP, "supported": Field("whether the fix went ahead", mark=NUMBER), "reason": Field("why, from the judge or workshop's own check")}),
@@ -259,7 +261,7 @@ EVENTS = {
     ),
     "queued": Event("2026-11-01", "A talk about a work item settled its place in the queue, or took it out.", {"place": Field("`out`, or the place agreed as text, counted from 1")}),
     "ready": Event("2026-10-31", "You marked a draft PR ready for review."),
-    "rejected": Event("2026-10-31", "You said no at a gate.", {"note": NOTE}),
+    "rejected": Event("2026-10-31", "You or the Principal said no at a gate.", {"note": NOTE}, BY),
     "released": Event("2026-12-13", "The run that got a work item quarantined was dropped by you or finished, so the quarantine was lifted.", {"reason": REASON}),
     "replied": Event("2026-11-01", "Your replies went out to a PR's comments.", {"replies": Field("how many have gone out", mark=NUMBER)}, ENDED),
     "report_failed": Event("2026-10-31", "A comment couldn't be posted on the work item or PR.", {"reason": REASON}),
@@ -275,7 +277,7 @@ EVENTS = {
     ),
     "restacked": Event("2026-11-23", "A stacked branch was moved to follow the one below it.", {"onto": ONTO, **MOVE, "head": Field("the branch's own head after the move", "2026-12-17", mark=ID)}),
     "resumed": Event("2026-10-31", "A held run was set going again."),
-    "retried": Event("2026-10-31", "A stopped step was set to run again.", {"note": NOTE}),
+    "retried": Event("2026-10-31", "A stopped step was set to run again.", {"note": NOTE}, BY),
     "review": Event("2026-10-31", "A run's review was loaded into hunk.", {"notes": Field("notes placed on the diff", mark=NUMBER), "outside": Field("notes that fit no line of it", mark=NUMBER)}),
     "review_failed": Event("2026-10-31", "hunk couldn't be opened or loaded.", {"reason": REASON}),
     "reverted": Event("2026-12-01", "A merged PR was reverted on its base within 14 days.", {"pr": Field("the reverted PR's URL", mark=ID), "commit": Field("the first commit that reverts it", mark=ID)}),
@@ -293,7 +295,7 @@ EVENTS = {
         {"until": Field("when it tries again, 0 for at once, or for CI pending when the longer watch ends, in seconds since 1970. Not on a rerun of checks", mark=NUMBER)},
     ),
     "send_back_cause": Event("2026-12-20", "Why work came back: the causes you chose for a your-review send-back, or the ones read from the findings of a reviewer or Copilot that sent it back.", {"source": Field("`your-review`, `ai-review` or `copilot`", mark=NAME), "causes": Field("a list from `missed requirement`, `wrong approach`, `tests`, `scope`, `style or conventions`, `docs` and `other`. On `ai-review`, from `plan`, `build`, `test`, `ticket`, `narrow format` and `unknown`, or on older lines the first list", mark=NAME)}),
-    "sent_to": Event("2026-12-24", "A run was sent to another step: back by a check, or either way by a person.", {"step": Field("the step it went to", mark=ID), "by": Field("`check` for a step's verdict, `note` for `workshop note`, else how a person sent it: `terminal`, `board`, `session` or `comment`. `unknown` on a moved line that doesn't say", mark=NAME), "sender": Field("the step or gate it left, `your-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` where a person or a note sent it back, or `PASSED` where a person sent it on", mark=NAME)}),
+    "sent_to": Event("2026-12-24", "A run was sent to another step: back by a check, or either way by a person.", {"step": Field("the step it went to", mark=ID), "by": Field("`check` for a step's verdict, `note` for `workshop note`, else how a person sent it: `terminal`, `board`, `session` or `comment`. `unknown` on a moved line that doesn't say", mark=NAME), "sender": Field("the step or gate it left, `your-review`, or `note` for a note no builder had read", mark=NAME), "verdict": Field("what that step said, `REJECTED` where a person or a note sent it back, or `PASSED` where a person sent it on", mark=NAME)}, {"who": Field("on a send-back, who sent it: `person` or `principal`, else empty", "2026-12-25", mark=NAME)}),
     "scored": Event(
         "2026-12-14",
         "A scorer graded a sampled delivery. Nothing acts on it.",

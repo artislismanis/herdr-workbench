@@ -404,6 +404,7 @@ def settle(engine: Engine, cfg: dict[str, Any], run: Run, command: str, words: s
         raise ToolError(f"{ref} has changed since the person clicked, so that click doesn't count. {box}")
     if (command, hide(words.strip())) != (click["command"], click["words"]):
         raise ToolError(f"The person picked `{click['said']}` for {ref}, and this command sends something else. Run `{line_of(click)}`. For any other answer they click again. {box}")
+    engine.principal = False  # the click holds what the person picked
     with using(engine, [click]):
         return act(run)
 

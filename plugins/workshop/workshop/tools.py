@@ -1895,9 +1895,9 @@ class Tools:
         """The names that only the checks commit_checks leaves out go by."""
         return _commit_checks(repo, sha)[1]
 
-    def health(self, url: str) -> dict[str, Any]:
-        """What the watch looks at, in one read. mergeable is UNKNOWN until GitHub has worked it out."""
-        if (hit := self._warmed("health", url)) is not None:
+    def health(self, url: str, fresh: bool = False) -> dict[str, Any]:
+        """What the watch looks at, in one read. mergeable is UNKNOWN until GitHub has worked it out. `fresh` is as in `pr_state`."""
+        if not fresh and (hit := self._warmed("health", url)) is not None:
             return hit
         self.reads[owner_repo(url)] += 1
         return _health(run_json("gh", "pr", "view", url, "--json", "state,isDraft,mergeable,headRefOid,statusCheckRollup"))

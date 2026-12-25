@@ -315,15 +315,25 @@ class Keeping:
             return
         if self.clock() - run.started_at < CI_SETTLE:
             return
-        health = self.tools.health(run.pr)
+        health, ours = self.tools.health(run.pr), self.tools.head(work)
+        if health["head"] != ours:
+            health = self.tools.health(run.pr, fresh=True)  # the tick can have read it before the push
         head, checks = health["head"], health["checks"]
-        self._note_checks(run, checks)
-        if head != (ours := self.tools.head(work)):
-            if not self._workshops_update(run, head, lambda sha: sha == ours):
-                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.", "changed")
-            self._move_to(run, work, head)
-            return
         deadline = max(run.started_at + step.get("minutes", CI_MINUTES) * 60, run.watch_until)
+        if head != ours:
+            if self._workshops_update(run, head, lambda sha: sha == ours):
+                self._move_to(run, work, head)
+                return
+            if not (self.tools.contains(work, head) and self.tools.remote_tip(work, run.branch) == ours):
+                raise Park(f"The PR's head is {head[:7]}, not the fix workshop pushed, so {MOVED}. Look before going on.", "changed")
+            if self.clock() > deadline:
+                raise Park(f"GitHub still has the old head of the PR, {head[:7]}, {int(deadline - run.started_at) // 60} minutes after workshop pushed {ours[:7]}. That push is on origin. Retry to wait again.", "broken")
+            run.stale_head = ours
+            return
+        self._note_checks(run, checks)
+        if run.stale_head == ours:  # the time GitHub took isn't time its checks had to start
+            run.stale_head, run.started_at = "", self.clock()
+            return
         if health["mergeable"] == "CONFLICTING" and self._clashes(run, work, deadline):
             return
         state = ci_state(checks)
