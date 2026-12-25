@@ -590,7 +590,7 @@ class QueuedEntry(Case):
         super().setUp()
         self.queue, self.source.is_closed = [], True  # the work item has merged
         self.source.queued = lambda: self.queue
-        run = Run("repo", "prep-DE-1", str(self.root), "main", {"name": "prepare", "steps": []}, stands="finished", landed="queued", preparing=True)
+        run = Run("repo", "prep-DE-1", str(self.root), "main", {"name": "large", "steps": []}, stands="finished", landed="queued", preparing=True)
         self.engine.save(run)
         (self.engine.store.files(run) / "design.md").write_text("agreed", encoding="utf-8")
 
@@ -687,7 +687,8 @@ class Facts(Case):
         run = self.gate()
         facts = self.engine.facts(run)
         self.assertEqual(set(facts), FACTS)
-        self.assertEqual(set(facts["files"]), {"folder", "brief", "reports"})
+        self.assertEqual(set(facts["files"]), {"folder", "work_item", "reports"})
+        self.assertEqual(facts["files"]["work_item"], str(self.kept() / "work-item.md"))
         self.assertEqual(facts["report"], str(self.kept() / "tasks.md"))
         self.assertEqual(set(facts["choices"]), {"options", "typed"})
         self.assertEqual([set(o) for o in facts["choices"]["options"]], [{"label", "command", "words"}])

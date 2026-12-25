@@ -805,7 +805,7 @@ class Prepare(unittest.TestCase):
         self.engine.off_list_for = lambda run, keys: off_list(self.engine, cfg, run.repo, keys, it=run.key.removeprefix("prep-"))
 
     def start(self, at=0):
-        return self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=at)
+        return self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, at=at)
 
     def agree(self, run, name="requirements", text="## Decision\n\nAsk: B?\nWhy now: It matters.\nOption 1: Yes. Fine.\nRecommendation: 1, as it is fine.\n\n### What\n\nA thing.\n\nVERDICT: READY\n"):
         (self.engine.store.files(run) / f"{name}.md").write_text(text)
@@ -983,7 +983,7 @@ class Prepare(unittest.TestCase):
         self.assertEqual(forwarded, [("7", "designed")])
 
     def medium(self, text):
-        return self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "interview-work-item", text)
+        return self.agree(self.engine.start("r", "prep-7", self.root, "main", load("medium"), self.source, preparing=True, until=1), "interview-work-item", text)
 
     def test_a_medium_talks_yes_signs_off_the_design_and_queues_with_no_plan_label(self):
         forwarded = []
@@ -1043,7 +1043,7 @@ class Prepare(unittest.TestCase):
     def test_your_go_on_a_draft_writes_what_the_talks_yes_does(self):
         report = "### How\n\nLike so.\n\nHANDOFF: 9 | Do the rest.\nESTIMATE: Small\nPR: One\nPR: Two\nQUEUE: 1\nVERDICT: READY\n"
         seen = []
-        for pipeline, step in (("prepare-medium", "interview-work-item"), ("prepare-draft", "write-work-item")):
+        for pipeline, step in (("medium", "interview-work-item"),("prepare-draft", "write-work-item")):
             self.setUp()
             calls = []
             self.work_item.forward = lambda key, move: calls.append(("forward", key, move))
@@ -1098,7 +1098,7 @@ class Prepare(unittest.TestCase):
             if staged:
                 run = self.agree(self.staged("TOPIC: settled | All | Is it known?\nVERDICT: READY\n"), "join", report)
             else:
-                run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare-medium"), self.source, preparing=True, until=1), "interview-work-item", report)
+                run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("medium"), self.source, preparing=True, until=1), "interview-work-item", report)
             seen.append((self.written(), calls, run.stands, run.landed_as))
         self.assertEqual(seen[0], seen[1])
         self.assertEqual({call[0] for call in seen[1][1]}, {"forward", "hand_on", "add_part", "estimate"})
@@ -1154,7 +1154,7 @@ class Prepare(unittest.TestCase):
         return self.design("### How\n\nLike so.\n\nQUEUE: hold\nVERDICT: READY\n")
 
     def design(self, text):
-        return self.agree(self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2)), "design", text)
+        return self.agree(self.agree(self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=2)), "design", text)
 
     def splitting(self, fail_on=0):
         filed, sized = [], []
@@ -1318,14 +1318,14 @@ class Prepare(unittest.TestCase):
         self.lists("S-low")
         self.work_item.labels = lambda key: held.setdefault(key, [])
         held["7"], held["99"] = ["size-s", "risk-low"], ["size-l", "risk-low"]
-        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2)
+        run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=2)
         (self.engine.store.files(run) / "parts.json").write_text('["99"]', encoding="utf-8")
         self.agree(self.agree(run), "design", "### How\n\nIn two.\n\nPR: Tests\nPR: Docs | S\nQUEUE: 1\nVERDICT: READY\n")
         self.assertEqual((held["99"], self.engine.store.parts("r", "7")), (["size-l", "risk-low"], ["8"]))
 
     def refused(self, report):
         """The design talk's yes on `report`: the run, and whether it left the work item as the requirements talk did."""
-        run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2))
+        run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=2))
         before = (list(self.work_item.reports), self.work_item.text)
         run = self.agree(run, "design", report)
         return run, (self.work_item.reports, self.work_item.text) == before
@@ -1498,7 +1498,7 @@ class Prepare(unittest.TestCase):
     def stopped_at_its_handover(self):
         self.handing()
         self.work_item.hand_on = mock.Mock(side_effect=ToolError("GitHub down"))
-        run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=1), text="### What\n\nA.\n\nHANDOFF: 9 | Do B.\nVERDICT: READY\n")
+        run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=1), text="### What\n\nA.\n\nHANDOFF: 9 | Do B.\nVERDICT: READY\n")
         self.assertEqual((run.stands, self.work_item.text), ("stop", "Body"))
         self.work_item.hand_on = mock.Mock()
         return run, len(self.tools.prompts)
@@ -1559,17 +1559,17 @@ class Prepare(unittest.TestCase):
         self.splitting()
         self.design(self.owning(["One", "Two"], "1 a.py", "2 b.py"))
         self.assertEqual(len([t for t in self.record()["tickets"] if t.get("owns")]), 2)
-        self.agree(self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2, restart=True)), "design", "### How\n\nIn one PR.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n")
+        self.agree(self.agree(self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=2, restart=True)), "design", "### How\n\nIn one PR.\n\nPR: One\nQUEUE: hold\nVERDICT: READY\n")
         self.assertEqual([t.get("owns") for t in self.record()["tickets"]], [None, None])
 
     def test_a_talk_that_asks_for_no_split_leaves_the_files_a_split_kept(self):
         self.splitting()
         self.design(self.owning(["One", "Two", "Three"], "1 a.py", "2 b.py", "3 c.py"))
-        self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=1, restart=True))  # the requirements talk
+        self.agree(self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=1, restart=True))  # the requirements talk
         self.assertEqual([t.get("owns") for t in self.record()["tickets"]], [["a.py"], ["b.py"], ["c.py"]])
 
     def test_a_record_that_cant_be_read_does_not_stop_a_sign_off_in_one_pr(self):
-        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=2)
+        run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=2)
         run = self.agree(run)
         bad = self.engine.store.root / "workstreams" / "other"
         bad.mkdir(parents=True)
@@ -1706,7 +1706,7 @@ class Prepare(unittest.TestCase):
         self.engine.store.write("queue.json", {"r": ["3"]})
         if talk == "design":
             return self.design(f"### How\n\nLike so.\n\nQUEUE: {answer}\nVERDICT: READY\n")
-        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, at=2, until=3)
         return self.agree(run, "queue", f"QUEUE: {answer}\nVERDICT: READY\n")
 
     def test_a_talk_queues_only_what_the_repo_lists(self):
@@ -1771,7 +1771,7 @@ class Prepare(unittest.TestCase):
         return held
 
     def requeue(self, meanwhile=lambda: None):
-        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, at=2, until=3)
         meanwhile()
         return self.agree(run, "queue", "QUEUE: 1\nVERDICT: READY\n")
 
@@ -1806,13 +1806,13 @@ class Prepare(unittest.TestCase):
 
     def test_the_talk_sees_what_is_queued(self):
         self.work_item.label, self.work_item.queue = "ai", ["3"]
-        self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, at=2, until=3)
         self.assertIn("1. 3:", self.tools.prompts[-1][1])
 
     def test_the_queue_talk_is_not_asked_for_a_split(self):
         self.source.estimate_choices = lambda key: ["Small (3 Days)"]
         self.work_item.label, self.work_item.queue = "ai", ["3"]
-        self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, at=2, until=3)
         prompt = self.tools.prompts[-1][1]
         self.assertIn("1. 3:", prompt)
         for asked in ("`PR:`", "`OWNS:`", "`ESTIMATE:`"):
@@ -1821,7 +1821,7 @@ class Prepare(unittest.TestCase):
     def queue_talk(self, answer):
         self.work_item.label, self.work_item.queue, self.work_item.tags = "ai", ["3", "7", "4"], ["ai"]
         self.engine.store.write("queue.json", {"r": ["3", "7", "4"]})
-        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, at=2, until=3)
         return self.agree(run, "queue", f"QUEUE: {answer}\nVERDICT: READY\n")
 
     def test_a_queued_work_item_can_move_to_any_place(self):
@@ -1841,14 +1841,14 @@ class Prepare(unittest.TestCase):
     def test_leaving_the_queue_talk_holds(self):
         self.work_item.label, self.work_item.queue, self.work_item.tags = "ai", ["3", "7"], ["ai"]
         self.engine.store.write("queue.json", {"r": ["3", "7"]})
-        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=2, until=3)
+        run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, at=2, until=3)
         self.tools.statuses.pop(run.step_agent, None)
         run = self.engine.advance(run)
         self.assertEqual((run.stands, run.your_turn, self.work_item.tags), ("finished", False, ["ai"]))
         self.assertEqual(self.engine.store.read("queue.json"), {"r": ["3", "7"]})
 
     def test_leaving_a_design_talk_still_stops(self):
-        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, at=1, until=2)
+        run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, at=1, until=2)
         self.tools.statuses.pop(run.step_agent, None)
         run = self.engine.advance(run)
         self.assertEqual(run.stands, "stop")
@@ -1862,7 +1862,7 @@ class Prepare(unittest.TestCase):
         self.assertFalse([r for r in self.work_item.reports if "Draft PR" in r])
 
     def test_one_stage_ends_as_that_stage(self):
-        run = self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=1)
+        run = self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=1)
         run = self.agree(run)
         self.assertEqual((run.stands, run.label, run.worktree), ("finished", "planned", ""))
         self.assertIn("Workshop: prep-7 planned", self.tools.notes)

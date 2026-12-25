@@ -211,7 +211,7 @@ class Logged(unittest.TestCase):
         self.board.record.opened(self.board.runs[0], "reports")
         self.board.record.opened(self.board.runs[0], "reports")
         self.board.press(ord("g"))
-        self.board.record.opened(self.board.runs[0], "tickets")
+        self.board.record.opened(self.board.runs[0], "work_items")
         self.board.press(27)
         found = self.answer()
         self.assertEqual((found["reports"], found["diffs"], found["work_items"]), (2, 1, 1))
@@ -227,6 +227,16 @@ class Logged(unittest.TestCase):
         self.board.press(27)
         found = self.answer()
         self.assertEqual((found["reports"], found["diffs"], found["work_items"]), (1, 2, 0))
+
+    def test_o_on_a_backlog_row_counts_as_its_work_item(self):
+        self.board.snapshot = {"repos": {"r": {"items": [{"key": "1", "title": "New one", "url": "https://example.test/1", "column": "new"}]}}}
+        self.board.open = ("#work-item", "r/1")
+        self.board.engine.tools.open_link.return_value = ""
+        self.board.press(ord("o"))
+        self.board.open = None
+        self.board.engine.tools.open_link.assert_called_once_with("https://example.test/1")
+        found = self.answer()
+        self.assertEqual((found["reports"], found["diffs"], found["work_items"]), (0, 0, 1))
 
     def test_no_line_holds_what_you_typed_or_an_option_label(self):
         self.board.begin_note(Ask("r/1", SECRET, (SECRET,), ((SECRET, "retry", SECRET), ("Talk", "talk", "")), "Say", "retry", counted=True))
@@ -277,7 +287,7 @@ class Logged(unittest.TestCase):
 class Figures(unittest.TestCase):
     def log(self):
         def ask(key, **fields):
-            return event("board_ask", key, **{"what": "answered", "options": 2, "reports": 0, "diffs": 0, "tickets": 0, **fields})
+            return event("board_ask", key, **{"what": "answered", "options": 2, "reports": 0, "diffs": 0, "work_items": 0, **fields})
         session = {"repo": "workshop", "key": "board"}
         return [
             {**event("board_session"), **session, "what": "opened"},

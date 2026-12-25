@@ -93,7 +93,7 @@ class Prompt(Clashes):
 
     def test_the_design_comes_from_the_planning_run(self):
         self.ends(self.begin("DE-1"), plan())
-        prep = Run("repo", "prep-DE-1", str(self.root), "main", {"name": "prepare", "steps": [{"id": "design", "kind": "agent", "section": "Design"}]}, preparing=True, stands="finished")
+        prep = Run("repo", "prep-DE-1", str(self.root), "main", {"name": "large", "steps": [{"id": "design", "kind": "agent", "section": "Design"}]}, preparing=True, stands="finished")
         self.engine.store.save(prep)
         self.engine.store.files(prep).mkdir(parents=True, exist_ok=True)
         path = self.engine.store.files(prep) / "design.md"

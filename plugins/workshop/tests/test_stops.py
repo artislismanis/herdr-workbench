@@ -331,7 +331,7 @@ class Table(test_send_to.Sends):
 
     def test_a_command_that_worked_at_a_stop_before_it_took_an_answer_still_works(self):
         dice, seen = random.Random(1257), {}
-        for turn in range(250):
+        for turn in range(500):
             pipeline = dice.choice(PIPELINES)
             step, status = dice.choice([*(one["id"] for one in load(pipeline)["steps"]), ""]), dice.choice(("stop", "stop", "wait"))
             fields = {

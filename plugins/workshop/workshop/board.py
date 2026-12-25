@@ -148,7 +148,7 @@ class Board:
         self.worked: dict[str, tuple[tuple[Any, ...], Any]] = {}  # what `from_log` keeps, each with what it was worked out from
         self.chosen: tuple[list[Line] | None, list[tuple[str, str]]] = (None, [])  # the last list asked about, and its choices
         self.put_off = False  # a notification waits for the open card to close
-        self.titles: dict[tuple[str, str], tuple[tuple[int, int, int], str]] = {}  # by run, with its brief as it was read
+        self.titles: dict[tuple[str, str], tuple[tuple[int, int, int], str]] = {}  # by run, with its `work-item.md` as it was read
         self.tab, self.offset = NOW, 0
         self.picked: tuple[str, str] | None = None
         self.open: tuple[str, str] | None = None
@@ -296,19 +296,19 @@ class Board:
         return [{w.ref for w in found if TABS[tab] in ("Now", w.tab)} for tab in range(len(TABS))]
 
     def title(self, run: Run) -> str:
-        """Read again only where the brief has changed, as a list asks for each row's on every draw."""
-        brief = self.store.folder(run) / "work-item.md"
+        """Read again only where `work-item.md` has changed, as a list asks for each row's on every draw."""
+        path = self.store.folder(run) / "work-item.md"
         try:
-            info = os.stat(brief)
+            info = os.stat(path)
         except FileNotFoundError:
             return ""
         mark = (info.st_mtime_ns, info.st_size, info.st_ino)
         if (kept := self.titles.get((run.repo, run.key))) is None or kept[0] != mark:
-            first = brief.read_text(encoding="utf-8").partition("\n")[0]
+            first = path.read_text(encoding="utf-8").partition("\n")[0]
             kept = self.titles[run.repo, run.key] = (mark, first.removeprefix("# ").removeprefix(f"{run.key}: "))
         return kept[1]
 
-    def brief(self, run: Run) -> str:
+    def work_item_text(self, run: Run) -> str:
         path = self.store.files(run) / "work-item.md"
         return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
 
@@ -353,7 +353,7 @@ class Board:
         return (*found, ("run", ""))
 
     def work_item(self, ref: tuple[str, str] | None) -> dict[str, Any] | None:
-        if not ref or ref[0] != "#ticket":
+        if not ref or ref[0] != "#work-item":
             return None
         repo, _, key = ref[1].partition("/")
         return next((i for i in self.snapshot.get("repos", {}).get(repo, {}).get("items", []) if i["key"] == key), None)
@@ -400,7 +400,7 @@ class Board:
         if run is None:
             return []
         events = list(self.log.by_run.get(ref, ()))
-        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run, events) if run.stands == "finished" else "", self.brief(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run, events), self.merging.get(run.pr))
+        return drill(run, events, self.title(run), "", str(self.store.files(run)), width, self.reports(run), self.stop_report(run), self.earlier, self.engine.handover(run, events) if run.stands == "finished" else "", self.work_item_text(run), self.alive(run, width), suggestion(self.engine, run), self.budget(run, events), self.merging.get(run.pr))
 
     def budget(self, run: Run, events: list[dict[str, Any]]) -> str:
         found = self.engine.budget(run, events)
@@ -705,12 +705,12 @@ class Board:
         elif key == ord("o") and (url := self.link(lines)):
             self.open_link(url)
             ref = self.open or self.selected(lines)
-            self.record.opened(self.owner(ref), "tickets" if self.work_item(ref) else "diffs")
+            self.record.opened(self.owner(ref), "work_items" if self.work_item(ref) else "diffs")
         return True
 
     def owner(self, ref: tuple[str, str] | None) -> Run | None:
         """The run a row, PR or work item belongs to."""
-        return self.run_of(tuple(ref[1].split("/", 1)) if ref and ref[0] == "#ticket" else ref)  # type: ignore[arg-type]
+        return self.run_of(tuple(ref[1].split("/", 1)) if ref and ref[0] == "#work-item" else ref)  # type: ignore[arg-type]
 
     def link(self, lines: list[Line]) -> str:
         ref = self.open or self.selected(lines)

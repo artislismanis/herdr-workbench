@@ -128,7 +128,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
                 self._cut_off_attempt(old, run)
                 run.guidance = [one | {"planned": False} for one in old.guidance if not one["read"]]
                 run.replan = True
-            run.work_item_changed = old.work_item_changed  # work sent back reads the brief again
+            run.work_item_changed = old.work_item_changed  # work sent back reads the work item again
             run.old_reports = [path.stat().st_mtime_ns for path in self.store.files(run).glob("*") if path.is_file()]
             run.bug = old.bug  # a redo from later on never reads the tasks
             if run.analysing:  # its cell has no risk, and its PR can still be open: features/second_check.md
@@ -162,7 +162,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if old and not (carried and old.pr == run.pr):
             self._lose_go(old, "was restarted")
         if below:
-            workstreams.stacked(self.store, run)  # before its first brief
+            workstreams.stacked(self.store, run)  # before its first `work-item.md`
         self._close_findings(run, "the run was restarted")
         self._keep_earlier(self.store.files(run) / FINDINGS)  # a new claim settles nothing from the last
         self._keep_earlier(self.store.files(run) / OLD_FAULTS)
@@ -173,7 +173,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             if run.replying:
                 self._keep_earlier(self.store.files(run) / "work-item.md")  # what people said last time, for the learn sweep
             self._keep_earlier(self.store.files(run) / "context.md")  # so a stranger's words from last time don't carry over
-            if run.worktree:  # a new checkout gets its brief when it's made
+            if run.worktree:  # a new checkout gets its `work-item.md` when it's made
                 self._write_work_item(run)
         self.store.event(run, "claimed", override=override, restart=restart, queued_at=queued_at, version=version, parts=parts)
         if override:

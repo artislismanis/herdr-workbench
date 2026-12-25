@@ -81,7 +81,7 @@ class Run:
     rules_hit: dict[str, bool] = field(default_factory=dict)  # what a diff rule matched, and whether you accepted it
     hooks_accepted: list[str] = field(default_factory=list)  # those you retried as they were, so they no longer stop it
     next_prompt: str = ""
-    work_item_changed: bool = False  # the brief changed, by a sibling's merge or a move onto its base, which the next prompt says
+    work_item_changed: bool = False  # `work-item.md` changed, by a sibling's merge or a move onto its base, which the next prompt says
     sent_back: str = ""  # the step that sent the work back, so the next prompt can point at its findings
     together: bool = False  # `security` reads before `ai-review` sends anything back. False for a run begun before that
     reads: dict[str, list[str]] = field(default_factory=dict)  # by reviewer's step id, the [tree, verdict] of its last read, until the findings go back
@@ -626,7 +626,7 @@ class Store:
         return self.root / "runs" / f"{run.repo}--{run.key}"
 
     def files(self, run: Run) -> Path:
-        """Briefs, reports and notes: the plugin's, so they outlive the worktree."""
+        """The work item, reports and notes: the plugin's, so they outlive the worktree."""
         path = self.folder(run)
         path.mkdir(exist_ok=True)
         return path

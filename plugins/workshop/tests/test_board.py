@@ -731,7 +731,7 @@ class PRs(unittest.TestCase):
     def test_a_run_of_one_stage_shows_the_whole_journey(self):
         steps = [{"id": name, "stage": name.title(), "kind": "agent"} for name in ("requirements", "design", "queue")]
         talk = run("prep-7", "finished", landed="designed", step=2, until=2)
-        talk.pipeline = {"name": "prepare", "steps": steps}
+        talk.pipeline = {"name": "large", "steps": steps}
         files = ("/x/work-item.md", "/x/requirements.md", "/x/design.md")
         lines = [line.text for line in timeline(talk, [], files, WIDE)]
         text = "\n".join(lines)

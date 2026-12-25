@@ -18,7 +18,7 @@ from workshop.pipeline import expand, load, prompt_text, standards, write_standa
 from workshop.store import Run  # noqa: E402
 from workshop.tools import Tools  # noqa: E402
 
-PIPELINES = {"interview-work-item-requirements": "prepare", "interview-work-item": "prepare-medium"}  # the steps the ticket pipeline has none of
+PIPELINES = {"interview-work-item-requirements": "large", "interview-work-item": "medium"}  # the steps the ticket pipeline has none of
 
 
 def render(name: str, run: Path, since: str, branch: str = "main", pipeline: str | dict = "", fixing: bool = False, **gathered) -> str:

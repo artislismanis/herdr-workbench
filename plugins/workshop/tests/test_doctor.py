@@ -705,7 +705,6 @@ class Prompts(unittest.TestCase):
             with mock.patch("workshop.doctor.pipelines", return_value=(Result("p", True), [])) as named, mock.patch("workshop.doctor.source_check", return_value=Result("s", True)):
                 _repo("r", {"path": tmp}, {}, [])
         self.assertLessEqual({"small", "medium", "large"}, set(named.call_args.args[2]))
-        self.assertFalse({"prepare", "prepare-medium"} & set(named.call_args.args[2]))
 
     def test_a_staged_prepare_loads_and_finds_its_prompts(self):
         tmp = Path(tempfile.mkdtemp())

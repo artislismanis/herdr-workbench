@@ -437,7 +437,7 @@ class SignOff(test_engine_planning.Prepare):
             return real(*args, **kwargs)
 
         with mock.patch.object(target, name, limited):
-            run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("prepare"), self.source, preparing=True, until=1), text="### What\n\nA.\n\nVERDICT: READY\n")
+            run = self.agree(self.engine.start("r", "prep-7", self.root, "main", load("large"), self.source, preparing=True, until=1), text="### What\n\nA.\n\nVERDICT: READY\n")
             self.assertEqual((run.stands, met), ("working", [at]), run.reason)
             waited_in, prompts = run.phase, len(self.tools.prompts)
             run = self.engine.advance(run)

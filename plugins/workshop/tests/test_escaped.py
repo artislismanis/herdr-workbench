@@ -188,8 +188,8 @@ class Escaped(unittest.TestCase):
         copy(self.folder, body, "Count the lines")
         self.assertNotIn("left out", self.ran(PR)[1])
 
-    def test_it_knows_each_part_workshop_adds_to_a_brief(self):
-        code = inspect.getsource(Engine._write_work_item) + inspect.getsource(workstreams.for_brief)
+    def test_it_knows_each_part_workshop_adds_to_a_work_item(self):
+        code = inspect.getsource(Engine._write_work_item) + inspect.getsource(workstreams.for_work_item)
         starts = re.findall(r'"\\n(##? [^\\]+|The tracker[^\\]+)\\n', code)
         self.assertEqual(len(starts), 6)
         for start in starts:
