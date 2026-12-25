@@ -64,7 +64,7 @@ A new field with a default needs no raise. An older workshop ignores the field, 
 
 `scripts/move_state.py` moves saved runs and events to the names in `scripts/rename/`. With no flag it prints each change and writes nothing. `--apply` makes the move.
 
-An older workshop refuses the moved files, so the code with the new names has to be there first. Lines in `events.jsonl` change in size. The move corrects the places in `otel.json` to match, so each event still goes out once.
+An older workshop refuses the moved files, so the code with the new names has to be there first. `otel.json` says how far into `events.jsonl` the sends to your telemetry store have got. The move changes the size of lines in that log. It corrects `otel.json` to match, so each event goes out once.
 
 Then do this once on each machine:
 
@@ -80,8 +80,8 @@ Then do this once on each machine:
 
 `scripts/move_state.py --undo <backup>` puts the backup of the last move back. `<backup>` is the path that the move printed. With no `--apply` it prints each file and changes nothing.
 
-1. Run `workshop schedule off` and `systemctl --user stop workshop-sample.timer`. Close the board, the Lead and each agent.
-2. Run the script with `--undo <backup>`. Read what goes.
+1. Run `workshop schedule off` and `systemctl --user stop workshop-sample.timer`. Close the board, the Lead and each agent, idle ones too.
+2. Run the script with `--undo <backup>`. It lists what it would put back, save and remove.
 3. Run it again with `--apply` added. After a cut-off, run the same command again.
 4. Put the old code and the old config back by hand. Do it before workshop starts.
 5. Run `workshop schedule 5min` and `systemctl --user start workshop-sample.timer`.
@@ -90,13 +90,15 @@ Never start workshop on half an undo. The code with the new names doesn't notice
 
 ## What you lose in an undo
 
-The old workshop can't read what came after the move. The undo saves these in `after-move-<time>` in the state folder before they go:
+The undo takes out what came after the move. It first saves these in `after-move-<time>` in the state folder:
 
-- Each line that `events.jsonl` gained, in `new-events.jsonl`. If its moved part has changed, the undo saves the whole log.
-- Each moved file that has changed since, and each new file under an old name.
-- Each run file made since. One in format 1 stays.
+- Each line that `events.jsonl` gained, in `new-events.jsonl`. If someone edited the lines from before, the undo saves the whole log.
+- Each moved file that has changed since.
+- Each file made since at the old path of a moved file.
+- Each run file made since, apart from those in format 1. The old workshop can read those, so they stay.
+- `otel.json`, where it has changed since. The file stays, corrected to match the old log.
 
-Reports made since stay. A place in `otel.json` past the old end of the log goes back to where the old log ends. A deleted `otel.json` stays gone, as an old copy sends events twice.
+Any other report made since stays. A deleted `otel.json` stays gone, as an old copy sends events twice.
 
 ## Names, paths and events in a move
 
