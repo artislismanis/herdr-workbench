@@ -1,8 +1,28 @@
 # The step names. The grill and draft-plan steps move onto steps that exist, so they are hand edits.
 [names]
+'to_implement' = 'to_build'
+'implement' = 'build'
+'IMPLEMENT' = 'BUILD'
+'Implement' = 'Build'
+'implement_on_trial' = 'build_on_trial'
+'implement_sent' = 'build_sent'
+'t_implement' = 't_build'
+'SELF_REVIEW_FILES' = 'YOUR_REVIEW_FILES'
+'SELF_REVIEW_KEY' = 'YOUR_REVIEW_KEY'
+'self_review_rounds' = 'your_review_rounds'
+'_cost_self_review' = '_cost_your_review'
 "self_review" = "your_review"
 
 [words]
+'parked-fix' = 'held-fix'
+'ws-fd420d-de-1-implement-' = 'ws-fd420d-de-1-build-'
+'ws-fd420d-de-1-implement-1' = 'ws-fd420d-de-1-build-1'
+'ws-fd420d-de-1-implement-2' = 'ws-fd420d-de-1-build-2'
+'ws-fd420d-de-1-implement-3' = 'ws-fd420d-de-1-build-3'
+'ws-c2652c-850-implement-12' = 'ws-c2652c-850-build-12'
+'implement-rules' = 'build-rules'
+'held-implement' = 'held-build'
+'held-implement.md' = 'held-build.md'
 "implement" = "build"
 "self-review" = "your-review"
 "independent-review" = "second-ai-review"
@@ -50,3 +70,23 @@
 
 [saved.config]
 "independent_review" = "second_ai_review"
+
+[strings]
+'-implement-' = '-build-'
+
+[folders]
+'parked-fix' = 'held-fix'
+'implement' = 'build'
+
+[tests]
+'implement' = 'build'
+'an_implement' = 'a_build'
+'self_review' = 'your_review'
+'independent_review' = 'second_ai_review'
+'an_independent_review' = 'a_second_ai_review'
+
+[code]
+'"Top item r/1 has no live run: fix at implement"' = '"Top item r/1 has no live run: held at build"'
+'spent(5, "1", "build", 1.0), spent(5, "1", "tasks", 1.0, model="claude-opus-9")' = 'spent(5, "1", "mine", 1.0), spent(5, "1", "tasks", 1.0, model="claude-opus-9")'
+'("tasks.md", "implement.md", "ai-review.md", "security.md", "qa.md")' = '("tasks.md", "build.md", "/ai-review.md", "security.md", "qa.md")'
+'"fix at implement"' = '"held at build"'

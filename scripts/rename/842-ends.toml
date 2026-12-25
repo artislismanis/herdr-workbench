@@ -6,3 +6,9 @@
 [saved.config]
 "pause_new_at" = "hold_new_at"
 "pause_steps_at" = "hold_steps_at"
+
+[code]
+'OLD_KEYS = {"pause_new_at": "hold_new_at", "pause_steps_at": "hold_steps_at", "independent_review": "second_ai_review"}' = 'OLD_KEYS = {"pause_new_at": "hold_new_at", "pause_steps_at": "hold_steps_at", "independent_review": "second_ai_review"}'
+
+[tests]
+'pause_new_at' = 'hold_new_at'
