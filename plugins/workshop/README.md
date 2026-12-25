@@ -49,6 +49,7 @@ Each run gives its agent a folder of its own under `~/.local/state/workshop/runs
 | [Pairs of hand-copied values](workshop/features/pairs.md) | `workshop pairs` and its map, `.workshop/pairs.toml` or `pairs.toml` in your config folder |
 | [What happened since you last spoke](workshop/features/catch_up.md) | `workshop catch-up` and its JSON |
 | [The `Shipped` tab](workshop/features/shipped.md) | What gets a line · Fields on a line · The digest |
+| [The question first](workshop/features/question_first.md) | What the right side of the board opens with · Its keys · A stop a guard made · Clicks that count |
 | [Effort ladder](workshop/features/ladder.md) | The model and effort a build or CI fix climbs to |
 | [The check of a hidden test that fails twice](workshop/features/hidden_check.md) | A rewrite costs the builder nothing · One rewrite for each done line · Reasons that quote a test · What gets counted |
 | [Cost and trust](../../docs/reference/cost-and-trust.md) | Cost · Shadow verdict · Auto-approve eligibility · Scorers |

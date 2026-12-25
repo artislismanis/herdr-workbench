@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import collections
 import curses
+import random
 import sys
 import tempfile
 import unittest
@@ -9,12 +10,13 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop.backlog import SNAPSHOT  # noqa: E402
 from workshop.board import ANSWER, Ask, Board  # noqa: E402
 from workshop.engine import Engine  # noqa: E402
 from workshop.stats import stats, stats_data  # noqa: E402
 from workshop.store import Store  # noqa: E402
 from workshop.usage import stamp  # noqa: E402
-from board_fakes import event, run  # noqa: E402
+from board_fakes import event, pr, run  # noqa: E402
 from test_board_keys import Screen  # noqa: E402
 
 STOP = "2026-10-31T12:30:00Z"
@@ -99,6 +101,70 @@ class Logged(unittest.TestCase):
         self.board.mouse(left, top, curses.BUTTON1_RELEASED, 100)
         self.assertEqual(self.board.open, ("r", "1"))
         self.assertEqual([e["what"] for e in self.logged("board_ask")], ["shown", "peeked"])
+
+    def peeked(self):
+        return [e["key"] for e in self.logged("board_ask") if e["what"] == "peeked"]
+
+    def click(self, ref):
+        self.drawn(170)
+        x, y = next((left, top) for top, left, _, action in self.board.regions if action == ref)
+        self.board.mouse(x, y, curses.BUTTON1_PRESSED, 169)
+        self.board.mouse(x, y, curses.BUTTON1_RELEASED, 169)
+
+    def test_a_click_that_picks_a_question_on_a_wide_window_is_one_peek(self):
+        self.stop("2")
+        self.store.save(run("3", "running"))
+        self.board.seen = None
+        self.board.reload()
+        for key, wanted in (("2", ["2"]), ("2", ["2"]), ("3", ["2"]), ("1", ["2", "1"]), ("1", ["2", "1"])):
+            self.click(("r", key))
+            self.assertEqual((self.peeked(), self.board.open), (wanted, None))
+        self.board.press(curses.KEY_DOWN, 169)
+        self.board.press(curses.KEY_UP, 169)
+        self.assertEqual(self.peeked(), ["2", "1"])
+
+    def test_a_click_on_the_row_already_picked_never_counts_again(self):
+        """Many orders of clicks, each made twice."""
+        rng = random.Random(1158)
+        self.stop("2")
+        self.store.save(run("3", "running"))
+        self.board.seen = None
+        self.board.reload()
+        wanted, last = [], ""
+        for key in rng.choices("123", k=60):
+            wanted += [key] * (key != last and key != "3")
+            last = key
+            for _ in range(2):
+                self.click(("r", key))
+                self.assertEqual(self.peeked(), wanted)
+
+    def test_a_click_on_the_row_on_show_as_the_board_opens_never_counts(self):
+        self.stop("2")
+        self.drawn(170)
+        first = self.board.selected(self.board.lines(169))
+        self.assertIsNone(self.board.picked)
+        self.click(first)
+        self.assertEqual((self.board.picked, self.peeked()), (first, []))
+
+    def test_a_click_on_a_pr_counts_for_the_run_that_asks(self):
+        url = "https://github.com/o/r/pull/7"
+        self.store.write(SNAPSHOT, {"repos": {}, "prs": {"polled_at": 1.0, "error": "", "items": [pr(url, mine=True, state="open"), pr(url[:-1] + "8", number=8)]}})
+        self.store.save(run("1", "parked", reason="Stuck", replying=True, pr=url))
+        self.board.seen = None
+        self.board.reload()
+        self.click(("#pr", url[:-1] + "8"))
+        self.assertEqual(self.peeked(), [])
+        self.click(("#pr", url))
+        self.assertEqual(self.peeked(), ["1"])
+
+    def test_a_click_on_a_run_that_waits_for_a_talk_never_counts(self):
+        """Its row has a question, but `a` has no answer to take."""
+        self.store.save(run("2", "running", your_turn=True))
+        self.board.seen = None
+        self.board.reload()
+        self.click(("r", "2"))
+        self.assertIn("2 waits for you to talk", self.board.panel(169)[0].text)
+        self.assertEqual(self.peeked(), [])
 
     def test_esc_on_the_card_is_a_peek(self):
         self.board.press(ANSWER)

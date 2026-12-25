@@ -29,7 +29,7 @@ from .engine_writes import Writes
 from .findings import FILE as FINDINGS
 from .pipeline import PipelineError, prompt_text, prompts_of
 from .publishers import PAGE, add_link, for_lead, links_of, name_of, publish, unposted
-from .reason_codes import checked, code_of, is_cap
+from .reason_codes import PUSHED_OVER, checked, code_of, is_cap
 from .review import decisions, proposed_places
 from .shell import Limited, Offline, Unanswered, calling, github_held, limited_by
 from .sources import Source, for_readers, owner, short_summary
@@ -510,13 +510,22 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
         if (on := self.tools.current_branch(work)) and on != run.branch:
             raise Park(f"The worktree is on {on}, not {run.branch}, so a push would leave out the commits on {on}. Move {run.branch} to that work, check it out, then retry.", "changed")
         tip = self.tools.remote_tip(work, run.branch) if self._owned(run) else ""  # an agent can push before there's a PR
-        if tip and not self.tools.contains(work, tip):
-            if tip != run.pushed and not self.tools.made_here(work, tip):
-                raise Park(f"Someone else pushed to {run.branch}, so workshop won't replace it. Look before going on.", "changed")
+        if self._overwrites(run, work, tip):
             self.tools.force_push(work, run.branch, tip)
         else:
             self.tools.push(work, run.branch)
         run.pushed = self.tools.head(work)
+
+    def _overwrites(self, run: Run, work: Path, tip: str) -> bool:
+        """Whether a push from here drops `tip`, the commit on origin. It stops where someone else pushed that."""
+        if not tip:
+            return False
+        if self.tools.contains(work, tip):
+            run.origin_held = tip  # kept, as a rebase rewrites the commits you merged: docs/reference/safety.md
+            return False
+        if tip not in (run.pushed, run.origin_held) and not self.tools.made_here(work, tip):
+            raise Park(f"{PUSHED_OVER} {run.branch}, so workshop won't replace it. Look before going on.", "changed")
+        return True
 
     def _owned(self, run: Run) -> bool:
         return not run.on_a_pr or run.branch.startswith("workshop/")

@@ -12,9 +12,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from workshop import stopcards  # noqa: E402
 from workshop.__main__ import advance_all  # noqa: E402
 from workshop.engine import PREFIX, PROMPT_MINUTES, STEP_TIMEOUT, Engine, Park  # noqa: E402
 from workshop.pipeline import expand, load, validate  # noqa: E402
+from workshop.reason_codes import PUSHED_OVER  # noqa: E402
 from workshop.shell import Offline, ToolError  # noqa: E402
 from workshop.sources import PrepareSource  # noqa: E402
 from workshop.store import Run, Store  # noqa: E402
@@ -365,6 +367,20 @@ class PushAfterRebase(Case):
         with self.assertRaisesRegex(Park, "Someone else pushed"):
             self.engine._push(run, self.root)
         self.assertFalse(getattr(self.tools, "forced", []))
+
+    def test_a_retry_over_someone_elses_push_stops_again_as_its_card_says(self):
+        run, self.tools.ancestor = self.opened(), False
+        self.tools.tips = {"workshop/de-1": "theirs"}
+        stopped = f"{PUSHED_OVER} {run.branch}, so workshop won't replace it. Look before going on."
+        run.step, run.status, run.reason = run.index_of("open-pr"), "parked", stopped
+        run.stopped_by("changed")
+        label, command, _ = stopcards.cards(self.engine, run)[0].options[0]
+        self.assertEqual((label, command), (f"Run it again: {stopcards.STOPS_AGAIN}", "retry"))
+        self.engine.retry(run)
+        self.assertEqual((run.status, run.reason, self.tools.pushes, getattr(self.tools, "forced", [])), ("parked", stopped, 0, []))
+        self.tools.ancestor = True
+        self.engine.retry(run)
+        self.assertEqual(self.tools.pushes, 1)
 
     def test_a_worktree_on_another_branch_parks_before_the_push(self):
         run = self.opened()

@@ -2349,6 +2349,51 @@ class Stacked(Case):
         self.assertEqual(self.tools.forced, [run.branch])
         self.assertEqual((run.base, run.below_head), ("workshop/de-0", "new"))
 
+    def pushed_below_and_beside(self, **changes):
+        """A stacked PR with new commits below it, and a commit on its own branch on origin that the checkout doesn't hold."""
+        run = self.stacked(pr="https://example.test/pr/1", **changes)
+        self.tools.tips = {"workshop/de-0": "new", run.branch: "beside"}
+        self.tools.ancestor = False
+        return run
+
+    def test_a_restack_names_the_commit_it_replaces(self):
+        run = self.pushed_below_and_beside()
+        self.tools.made = ["beside"]  # an agent's own push, which `run.pushed` doesn't hold
+        self.engine.restack(run)
+        self.assertEqual((self.tools.forced, self.tools.leases), ([run.branch], ["beside"]))
+
+    def test_a_push_by_someone_else_parks_a_waiting_layer(self):
+        run = self.engine.restack(self.pushed_below_and_beside(status="waiting"))
+        self.assertEqual((run.status, run.reason_code, hasattr(self.tools, "moved"), hasattr(self.tools, "forced")), ("parked", "changed", False, False))
+        self.assertIn(f"Someone else pushed to {run.branch}", run.reason)
+
+    def test_a_push_by_someone_else_is_told_once_on_a_finished_layer(self):
+        run = self.pushed_below_and_beside()
+        self.engine.restack(run)
+        self.engine.restack(run)
+        self.assertEqual((run.status, hasattr(self.tools, "moved"), hasattr(self.tools, "forced")), ("done", False, False))
+        (body,) = [b for b in self.tools.bodies if "Someone else pushed to" in b]
+        self.assertIn(run.branch, body)
+
+    def refused_after_your_merge(self, **changes):
+        """A stacked PR whose checkout holds `theirs`, the tip on origin, when its forced push fails. The move has then written your merge again."""
+        run = self.stacked(pr="https://example.test/pr/1", **changes)
+        self.tools.tips = {"workshop/de-0": "new", run.branch: "theirs"}
+        with mock.patch.object(self.tools, "force_push", side_effect=ToolError("GitHub is down")):
+            self.engine.restack(run)
+        self.tools.ancestor = False
+        return self.engine.store.load(run.repo, run.key)
+
+    def test_a_forced_push_that_failed_is_tried_again_after_your_merge(self):
+        run = self.engine.restack(self.refused_after_your_merge())
+        self.assertEqual((run.status, self.tools.leases), ("done", ["theirs"]))
+
+    def test_a_commit_pushed_after_your_merge_still_stops_the_move(self):
+        run = self.refused_after_your_merge(status="waiting")
+        self.tools.tips[run.branch] = "newer"
+        run = self.engine.restack(run)
+        self.assertEqual((run.status, hasattr(self.tools, "forced")), ("parked", False))
+
     def test_nothing_moves_while_the_pr_below_stays_put(self):
         run = self.stacked()
         self.tools.tips = {"workshop/de-0": "abc123"}

@@ -136,14 +136,14 @@ class Stopped(Case):
 
     def test_the_leads_decide_runs_a_retry_that_accepts_nothing(self):
         self.stopped()
-        code, _, err = self.run_main("decide", self.decision(), "yes")
+        code, _, err = self.run_main("decide", self.decision(), "1")
         self.assertEqual(code, 0, err)
         self.assertIn("retried", [e["type"] for e in self.engine.store.history()])
         self.assert_nothing_accepted()
 
     def test_the_same_option_picked_on_the_board_accepts_them(self):
         self.stopped()
-        code, _, err = self.run_main("decide", self.decision(), "yes", **BOARD)
+        code, _, err = self.run_main("decide", self.decision(), "1", **BOARD)
         self.assertEqual(code, 0, err)
         self.assertEqual((self.now_at().status, len(self.accepted())), ("running", 1))
 

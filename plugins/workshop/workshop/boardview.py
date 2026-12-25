@@ -73,6 +73,9 @@ WHO_WIDTH = 100  # narrower than this, the who column goes, as the title says mo
 STALE_AMBER = 3600  # working seconds waiting on you
 
 
+HOLDS_PLACE = "\0"  # in no text that `clean` has read
+
+
 class Span(NamedTuple):
     text: str
     style: str = ""
@@ -137,7 +140,10 @@ def plain(text: str = "", style: str = "") -> Line:
 
 def wrapped(text: str, width: int, style: str = "") -> list[Line]:
     """For the detail views: lists stay one line per row, so the full text lives here."""
-    return [plain(part, style) for part in textwrap.wrap(clean(text), max(width, 20), break_on_hyphens=False)]
+    text, room = clean(text), max(width, 20)
+    if not text.isascii() and any(width_of(c) == 2 for c in text):  # `textwrap` counts letters, so a wide one holds a spare place
+        text, room = "".join(c + HOLDS_PLACE * (width_of(c) - 1) for c in text), room - 1
+    return [plain(part.replace(HOLDS_PLACE, ""), style) for part in textwrap.wrap(text, room, break_on_hyphens=False)]
 
 
 def clean(text: str) -> str:
@@ -614,7 +620,7 @@ def pull_rank(pr: dict[str, Any], run: Run | None) -> tuple[int, str]:
 
 
 def run_for(runs: list[Run], ref: tuple[str, str] | None) -> Run | None:
-    """The run behind a row. On a PR, what's working on it now comes before the delivery that made it."""
+    """The run behind a row, whose question it has and which its keys act on. On a PR, what's working on it now comes before the delivery that made it."""
     found = [r for r in runs if ref in ((r.repo, r.key), ("#pr", r.pr))]
     return next((r for r in found if r.on_a_pr and not r.landed), found[0] if found else None)
 
@@ -775,6 +781,7 @@ class Standing:
         """`whole` takes `items` as the PRs to list, as a caller has already chosen them. Without `rows` it only works out what has settled. `last` is `moved_at(events)`, for a caller that has it already."""
         self.now, self.hold, self.last, self.whole = now, hold or Hold(), moved_at(events) if last is None else last, whole
         self.events, self.admin, self.landing = events, admin, landing or Landing()
+        self.runs = runs
         self.window = {"Operate": operate} | {tab: hours for tab in ("Backlog", "Delivery", "Review")}
         self.prs = {p["url"]: p for p in items}
         self.settled: dict[tuple[str, str], float] = {}
@@ -932,10 +939,17 @@ class Standing:
     def take(self, found: list[Any]) -> "Standing":
         """Gives each row its decision from the numbered list, and each open question that no run or PR asks a row on Now."""
         runs = {(one.run.repo, one.run.key): one for one in found if one.run}
-        urls = {url: one for one in sorted(found, key=lambda one: not one.run) for url in one.names}
+        urls = {url: one for one in found if not one.run for url in one.names}
+        behind: dict[tuple[str, str], list[Run]] = {}
+        for run in self.runs:  # by row, so each row isn't a scan of all the runs
+            for ref in ((run.repo, run.key), ("#pr", run.pr)):
+                behind.setdefault(ref, []).append(run)
         for row in self.rows:
             if row.group in ("Needs you", "Snoozed"):
-                row.asked = runs.get((row.run.repo, row.run.key)) if row.run and heading(row.run) == "Needs you" else urls.get(row.url)
+                run = None if row.red else run_for(behind.get(row.ref, []), row.ref)
+                row.asked = runs.get((run.repo, run.key)) if run else None
+                if not row.asked and not live(run):
+                    row.asked = urls.get(row.url)  # of the PR, never of another run: features/question_first.md
         for one in (one for one in found if one.kind in ("lead", "queue")):
             entry = self.hold.snoozed.get(one.ident)
             aside = bool(entry) and asleep(entry, one.ident, self.now)
@@ -1508,12 +1522,6 @@ def document(path: str, text: str, width: int) -> list[Line]:
 
 def briefing(handover: str, width: int) -> list[Line]:
     return [plain(), Line([Span("▌ Handover", "green")]), *(plain("  " + part.text) for item in handover.splitlines() for part in wrapped(item, width - 2))] if handover else []
-
-
-def lead_story(one: Any, width: int) -> list[Line]:
-    """A question from the Lead in full, as its row has room for the ask alone."""
-    options = [line for n, text, _, _ in one.options for line in wrapped(f"{n}. {text}{' (recommended)' if n == one.picked else ''}", width)]
-    return [*wrapped(one.ask, width, "bold"), plain(), *(line for why in one.why_now for line in wrapped(f"Why now: {why}", width)), plain(), *options, plain(), *wrapped(f"Recommendation: {one.why}" if one.why else "", width), *wrapped(f"Holds up: {one.holds_up}", width, "dim")]
 
 
 def merging_line(pending: dict[str, Any] | None, width: int) -> list[Line]:

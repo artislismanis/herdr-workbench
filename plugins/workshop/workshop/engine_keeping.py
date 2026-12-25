@@ -45,12 +45,15 @@ class Keeping:
             if (tip == run.below_head and not merged) or self.tools.tracked_changes(work):
                 return run
             self.tools.look_alikes(Path(run.repo_path), run.base, self._root_base(run), run.branch, onto)
+            there = self.tools.remote_tip(work, run.branch) if run.pr else ""
+            self._overwrites(run, work, there)  # before the move, so your merge of their commits moves with it
+            self.save(run)
             if not self.tools.contains(work, tip):  # a conflict's agent may have moved it already
                 self.tools.move_onto(work, onto, run.below_head)
             head = self.tools.head(work)
             if run.pr:
                 self._hold_approvals(run.repo, run.key, run.pr)
-                self.tools.force_push(work, run.branch)
+                self.tools.force_push(work, run.branch, there)
                 run.pushed = head
                 if merged:
                     self.tools.retarget(work, run.pr, onto)  # GitHub does it when the branch below is deleted, but not every repo deletes it
@@ -61,7 +64,7 @@ class Keeping:
                 return run
             self._resolve(run, onto, (layer, was, tip, merged))
             return run
-        except Shadowed as found:
+        except (Shadowed, Park) as found:
             if run.status == "done":  # parked, a retry would hand it over again, so it moves at a later tick
                 since = self.store.events(run)
                 since = since[max((n for n, e in enumerate(since) if e["type"] == "restacked"), default=0):]

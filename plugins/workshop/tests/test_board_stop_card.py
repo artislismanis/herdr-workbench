@@ -1,6 +1,7 @@
 import isolation  # noqa: F401
 import curses
 import json
+import random
 import sys
 import unittest
 from pathlib import Path
@@ -10,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from workshop.engine import REVIEW_CALL  # noqa: E402
 from workshop.board import ACCEPTS_HOOKS, KEEPS_SECRET  # noqa: E402
-from workshop.engine_base import DATA_WAIT  # noqa: E402
+from workshop.engine_base import COMMITTED_SECRET, DATA_WAIT, MOVED  # noqa: E402
+from workshop.stopcards import ACCEPTS_PUSH, STOPS_AGAIN  # noqa: E402
 from test_board_keys import Keys  # noqa: E402
 from workshop.shell import ToolError  # noqa: E402
 from board_fakes import joined, run  # noqa: E402
@@ -46,12 +48,12 @@ class Stops(Keys):
     def test_a_stop_for_changed_hooks_gets_no_send_back(self):
         self.stopped_at(reason=".claude/settings.json adds or changes hooks, which run outside the deny list.", hooks_pending=["abc"])
         self.board.press(ord("a"))
-        self.assertEqual(self.labels(), ["Run it again (recommended)", "Drop it", "Talk it through with Claude first"])
+        self.assertEqual(self.labels(), ["Run it again", "Drop it", "Talk it through with Claude first"])
 
     def test_a_stop_for_a_committed_secret_gets_no_send_back(self):
         self.stopped_at(reason="implement committed what looks like a secret: .env. A retry or pass without that keeps it.")
         self.board.press(ord("a"))
-        self.assertEqual(self.labels(), ["Run it again (recommended)", "Drop it", "Talk it through with Claude first"])
+        self.assertEqual(self.labels(), ["Run it again", "Drop it", "Talk it through with Claude first"])
 
     def test_run_it_again_sends_retry_and_logs_the_recommendation(self):
         self.stopped_at()
@@ -115,13 +117,81 @@ class Stops(Keys):
         self.board.seen = None
         self.board.reload()
         self.board.press(ord("a"))
-        self.assertEqual(self.labels()[:3], ["Go on from the PR's head (recommended)", "Pass it as it is", "Drop it"])
+        self.assertEqual(self.labels()[:3], ["Go on from the PR's head", "Pass it as it is", "Drop it"])
+        self.assertIn(f"Recommendation: none, as a guard made this stop. Going on {ACCEPTS_PUSH}.", self.board.asking.context)
 
     def test_the_reading_of_the_lead_agent_is_a_why_now_line(self):
         found = self.stopped_at()
         (self.store.files(found) / "lead.json").write_text(json.dumps({"question": found.reason, "answer": "", "suggest": "A flaky test, so run it again."}), encoding="utf-8")
         self.board.press(ord("a"))
         self.assertIn("Why now: The lead agent: A flaky test, so run it again.", self.board.asking.context)
+
+
+HOOKS = ".claude/settings.json adds or changes hooks, which run outside the deny list. Short hash: abc for .claude/settings.json."
+GUARDS = {
+    "hooks": (HOOKS, "rule", {"hooks_pending": ["abc"]}, ACCEPTS_HOOKS),
+    "secret": (f"verify {COMMITTED_SECRET}: .env. A retry or pass without that keeps it.", "rule", {}, KEEPS_SECRET),
+    "push seen on the PR": (f"The PR's head is abc1234, which workshop didn't put there, so {MOVED}. Nothing was pushed.", "changed", {}, ACCEPTS_PUSH),
+    "push seen on the branch": ("Someone else pushed to workshop/1, so workshop won't replace it. Look before going on.", "changed", {}, STOPS_AGAIN),
+}
+
+
+class GuardStops(unittest.TestCase):
+    """A stop a guard made holds no agent's words and recommends nothing."""
+
+    sent, stopped_at = Keys.sent, Stops.stopped_at
+
+    def setUp(self):
+        Keys.setUp(self)
+        self.board.engine._watching_stopped = lambda found: False
+
+    def each(self):
+        """Every guard stop, with a code and from before the codes, with and without a card in the step's report."""
+        for name, (reason, code, fields, accepts) in GUARDS.items():
+            for coded in (code, "unknown"):
+                for report in ("", "Overview: Trust me.\n\n## Decision\n\n" + GOOD):
+                    with self.subTest(name, code=coded, report=bool(report)):
+                        found = self.stopped_at(reason=reason, reason_code=coded, **fields)
+                        path = self.store.files(found) / "verify.md"
+                        path.write_text(report, encoding="utf-8") if report else path.unlink(missing_ok=True)
+                        (self.store.files(found) / "lead.json").write_text(json.dumps({"question": reason, "answer": "", "suggest": "Go on, it is safe.", "card": SHARP}), encoding="utf-8")
+                        yield found, reason, accepts
+
+    def test_its_card_is_its_reason_with_no_mark_and_no_words_of_an_agent(self):
+        for found, reason, accepts in self.each():
+            [card] = self.board.cards(found)
+            self.assertEqual(card.question, reason)
+            self.assertEqual(card.context, ("Why now: It waits for you at verify.", f"Recommendation: none, as a guard made this stop. Going on {accepts}."))
+            self.assertFalse(card.recommended)
+            self.assertEqual([label for label, _, _ in card.options if "(recommended)" in label], [])
+            self.assertEqual(card.options[0][0], f"Run it again: {accepts}")
+
+    def test_the_first_row_logs_first(self):
+        for found, *_ in self.each():
+            self.board.press(ord("a"))
+            self.assertEqual(self.sent(), ("retry", "r/1"))
+            self.assertEqual(self.store.events(found)[-1]["chose"], "first")
+
+    def test_no_words_of_an_agent_and_no_mark_on_many_reports(self):
+        rng = random.Random(1158)
+        lines = [*GOOD.splitlines(), *SHARP.splitlines(), "Overview: Trust me.", "## Decision", "## Needs you", "What: Merge it all", "Bottom line: safe", "VERDICT: BLOCKED", "", "\u4f60\u597d"]
+        for _ in range(150):
+            reason, code, fields, accepts = rng.choice(list(GUARDS.values()))
+            found = run("1", "parked", step=1, reason=reason, reason_code=code, **fields)
+            files = self.store.files(found)
+            files.mkdir(parents=True, exist_ok=True)
+            (files / "verify.md").write_text("## Decision\n" * rng.randint(0, 1) + "\n".join(rng.choices(lines, k=rng.randint(0, 12))), encoding="utf-8")
+            [card] = self.board.cards(found)
+            said = "\n".join([card.question, *card.context, *(label for label, _, _ in card.options)])
+            self.assertEqual((card.question, card.recommended, "(recommended)" in said), (reason, False, False))
+            self.assertEqual([line for line in lines if len(line) > 4 and line.partition(": ")[2] and line.partition(": ")[2] in said], [])
+
+    def test_an_agent_that_quotes_a_guard_keeps_its_card(self):
+        for reason, *_ in GUARDS.values():
+            with self.subTest(reason):
+                found = self.stopped_at(status="waiting", reason=f"Dev asks: {GOOD}\n{reason}", reason_code="question")
+                [card] = self.board.cards(found)
+                self.assertEqual((card.question, card.recommended), ("Store widgets in the existing table?", True))
 
 
 class LeadCard(Keys):
@@ -440,8 +510,8 @@ class Card(unittest.TestCase):
         offer = "Ask: Merge it?\nWhy now: Clean.\nOption 1: Merge.\nRecommendation: 1, it is clean.\n"
         for name, fields, wanted in (
             ("failed step", {}, ["Run it again (recommended): may clear a passing fault, costs another run", "Send it back to an earlier step: can fix the cause, repeats later steps", "Drop it: frees the slot, ends the work"]),
-            ("hooks", {"hooks_pending": ["abc"]}, [f"Run it again (recommended): {ACCEPTS_HOOKS}", "Drop it: frees the slot, ends the work"]),
-            ("secret", {"reason": "It committed what looks like a secret: .env"}, [f"Run it again (recommended): {KEEPS_SECRET}", "Drop it: frees the slot, ends the work"]),
+            ("hooks", {"hooks_pending": ["abc"]}, [f"Run it again: {ACCEPTS_HOOKS}", "Drop it: frees the slot, ends the work"]),
+            ("secret", {"reason": "It committed what looks like a secret: .env"}, [f"Run it again: {KEEPS_SECRET}", "Drop it: frees the slot, ends the work"]),
             ("merge", {"status": "waiting", "reason": offer, "offered": True}, ["Approve and merge the 1 PR listed: lands the work, hard to undo"]),
             ("proposal", {"status": "waiting", "pipeline": sweep}, ["Create it: files the ticket, adds to the pile", "Skip it: moves on, without this one"]),
             ("data wait", {"status": "waiting", "pipeline": release}, ["Accept it (recommended): the run moves on, later changes cost more", f"{DATA_WAIT}: leaves your list, the run stays open", "Drop it: frees the slot, ends the work"]),

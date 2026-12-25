@@ -18,7 +18,7 @@ from typing import Any, Protocol
 from . import followups, hidden, stopcards, ticket_copy
 from .backlog import SNAPSHOT
 from .boardlog import OWN, Record, stopped_at
-from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Landing, Line, Row, Span, Standing, Work, ago, backlog, log_figures, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, latest_name, lead_story, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, red_advice, red_merges, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
+from .boardview import APPLY, ASK_AGAIN, DONE_HOURS, OPERATE_HOURS, RESPOND, SIGNS, Landing, Line, Row, Span, Standing, Work, ago, backlog, log_figures, moved_at, cell, checks_hold, clean, columns, deliveries, document, drill, files_name, full_pile, latest_name, merging_line, number_of, pulse, now_view, only, operations, plain, pr_rows, pull, pull_story, pulls, refs, rule, run_for, ticket_view, timeline, usage_line, usage_view, watch_notes, wrapped
 from .transcripts import transcripts
 from .launch import load_held
 from .lead import asked_of, left, question, suggestion
@@ -32,7 +32,7 @@ from .review import read_agent_file
 from .prs import FAILING
 from . import settle
 from .settle import SETTLED, SNOOZED, Hold
-from .stopcards import ACCEPTS_HOOKS, ANSWERS, APPLY_EDIT, BRIEF, CARRY_ON, DROP_IT, GO_ON, KEEPS_SECRET, MERGE_ROW, PROPOSAL_LINES, SEND_BACK, TALK, TALK_ROW, USUAL, WEIGHED, Ask, named, numbered, weighed  # noqa: F401  # tests import some from here
+from .stopcards import ACCEPTS_HOOKS, ANSWERS, APPLY_EDIT, BRIEF, CARRY_ON, DROP_IT, GO_ON, KEEPS_SECRET, MERGE_ROW, PROPOSAL_LINES, SEND_BACK, TALK, TALK_ROW, USUAL, WEIGHED, Ask, named, numbered, weighed, with_talk  # noqa: F401  # tests import some from here
 from .shell import ToolError
 from .store import FOCUS, HERDR, SIZING, Log, Run
 from .system import Meter
@@ -92,6 +92,8 @@ RENEWED = ("re-review", "new commits")
 LINK_KEYS = {"report": (18, "^R"), "diff": (4, "^D"), "run": (7, "^G")}  # control codes, as a letter or digit would type into your answer
 ENTERS = (10, 13, curses.KEY_ENTER)
 BACKSPACES = (8, 127, curses.KEY_BACKSPACE)
+TALK_FIRST = ord("t")
+REPORT = ord("v")
 Action = str | tuple[str, str]
 
 
@@ -355,16 +357,41 @@ class Board:
         return next((i for i in self.snapshot.get("repos", {}).get(repo, {}).get("items", []) if i["key"] == key), None)
 
     def detail(self, ref: tuple[str, str] | None, width: int) -> list[Line]:
+        """What it asks of you, then the rest of it."""
+        from .features import asks, question_first  # here, as `workshop update` loads no feature file
+
+        one = question_first.asked(self.standing(), ref)
+        if one is None:
+            keys = question_first.key_line(self.question_keys(ref, None))
+            return [*keys, *[plain()] * bool(keys), *self.story(ref, width)]
+        rest: list[Line] = []
+        if one.kind not in question_first.WHOLE:
+            try:
+                rest = self.story(ref, width)
+            except asks.UNREADABLE as failed:
+                rest = wrapped(f"The rest can't be read: {failed}", width, "yellow")
+        about = f"{named(one.run)}  {self.title(one.run)}" if one.run else one.ref
+        return question_first.view(one, about, self.question_keys(ref, one), rest, width)
+
+    def question_keys(self, ref: tuple[str, str] | None, one: Any) -> list[tuple[str, int]]:
+        """The keys under a question, for the run they act on. None while you type, as a click would add its letter."""
+        if self.asking or self.finding:
+            return []
+        if one and one.kind == "lead":
+            return [("a answer", ANSWER)]
+        run, row = self.run_of(ref), self.standing().row_of(ref)
+        if run is None or ANSWER not in self.run_actions(run) or (one.run is None if one else row is None or row.group not in ("Needs you", "Snoozed")):
+            return []
+        code, key = LINK_KEYS["diff"]
+        return [*[("a answer", ANSWER), ("t talk", TALK_FIRST)] * bool(one is None or one.cards), *[("v report", REPORT)] * bool(self.step_file(run)), *[(f"{key} diff", code)] * bool(run.worktree and run.pane)]
+
+    def story(self, ref: tuple[str, str] | None, width: int) -> list[Line]:
         if (item := self.ticket(ref)) and ref:
             return ticket_view(ref[1], item, self.skipped, width)
-        if row := self.lead_row(ref):
-            return lead_story(row.asked, width)
         if ref and ref[0] == "#shipped":
             from .features import shipped  # here, as `workshop update` loads no feature file
 
             return shipped.gone(self, ref, width)
-        if ref and ref[0] == "#pr" and (entry := red_merges(self.bases).get(ref[1])):
-            return [*wrapped(red_advice(entry), width, "red"), plain(), plain(ref[1], "dim")]
         if pr := next((p for p in self.pr_items() if ("#pr", p["url"]) == ref), None):
             return pull(pr, width, [*merging_line(self.merging.get(pr["url"]), width), *self.pull_context(pr, width)], self.linked(pr))
         run = next((r for r in self.runs if (r.repo, r.key) == ref), None)
@@ -442,7 +469,7 @@ class Board:
         return list(self.log.by_run.get((run.repo, run.key), ()))
 
     def panel(self, width: int) -> list[Line]:
-        """The selected item beside the list. Its actions are on the bottom row, as everywhere."""
+        """The selected item beside the list. Its actions are on the bottom row, as everywhere, and those on its question are under that too."""
         size = width - self.list_width(width) - 3
         lines = self.lines(width)
         if self.viewing:
@@ -584,6 +611,9 @@ class Board:
                 self.begin_series(run)
             else:
                 self.begin_note(self.drop_ask(run))
+            return True
+        if run and ANSWER in self.run_actions(run) and key in (TALK_FIRST, REPORT, LINK_KEYS["diff"][0]):
+            {TALK_FIRST: self.talk_first, REPORT: self.open_report}.get(key, self.open_diff)(run)
             return True
         if key == AI_REVIEW and (pr := self.fixable(lines)):
             self.send("fix-ci", pr)
@@ -865,10 +895,8 @@ class Board:
         return Ask(named(run), f"Drop {run.key}?", (), (("Drop it", "drop", ""),), "Drop it, and say why", "drop", stop=self.stop_of(run))
 
     def answers(self, run: Run) -> list[Ask]:
-        """Each card can also open a talk about it, for when one answer isn't enough."""
-        talk = ((TALK_ROW, TALK, ""),)
         links, stop = self.links(run), self.stop_of(run)
-        return [found._replace(options=(*found.options, *talk), counted=True, links=links, stop=stop) for found in self.cards(run)]
+        return [with_talk(found)._replace(counted=True, links=links, stop=stop) for found in self.cards(run)]
 
     def cards(self, run: Run) -> list[Ask]:
         return stopcards.cards(self.engine, run)
@@ -945,10 +973,34 @@ class Board:
             self.series = True
             self.begin_note(first)
             return
-        first, *self.queue = self.answers(run)
+        from .features import asks  # here, as `workshop update` loads no feature file
+
+        try:
+            first, *self.queue = self.answers(run)
+        except asks.UNREADABLE as failed:
+            self.say(f"The card of {named(run)} can't be read: {failed}")
+            return
         self.given = []
         self.series = bool(self.queue)
         self.begin_note(first)
+
+    def talk_first(self, run: Run) -> None:
+        """Its card with the talk picked, so a slip sends nothing."""
+        self.begin_series(run)
+        if self.asking:
+            self.choice = [command for _, command, _ in self.asking.options].index(TALK)
+
+    def open_report(self, run: Run) -> None:
+        if path := self.step_file(run):
+            self.viewing, self.offset, self.side = str(path), 0, 0
+            self.record.opened(run, "reports")
+
+    def open_diff(self, run: Run) -> None:
+        """Git is asked at the key, as for a card, and never as the board draws."""
+        if "diff" in dict(self.links(run)):
+            self.jump((run.repo, run.key), diff=True)
+        else:
+            self.say(f"{named(run)} has no diff to open.")
 
     def carry_on(self) -> None:
         """An answer doesn't end the conversation: the same run's next question opens by itself. When it's done, you're told, and left on what needs you next, but never answering for another run on a stray enter."""
@@ -1485,12 +1537,21 @@ class Board:
                 continue
             if isinstance(action, tuple):
                 if self.panelled(width) and action[0] != "#file":
+                    self.peek(action, width)
                     self.picked, self.viewing, self.side, self.earlier = action, "", 0, False  # the panel shows it, so there's nothing to open
                 else:
                     self.enter(action)
                 return True
             return self.click_action(action, width)
         return True
+
+    def peek(self, ref: tuple[str, str], width: int) -> None:
+        """A click that picks another row counts for the run whose question it brings up."""
+        from .features import question_first  # here, as `workshop update` loads no feature file
+
+        one = question_first.asked(self.standing(), ref) if ref != self.selected(self.lines(width)) else None
+        if one and one.run and ANSWER in self.run_actions(one.run):
+            self.record.peeked(one.run)
 
     def click_action(self, action: str, width: int = 120) -> bool:
         kind, _, value = action.partition(":")
