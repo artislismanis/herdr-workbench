@@ -540,7 +540,7 @@ class Engine(Steps, Rules, Interventions, Landing, Keeping, Planning, Reviews, S
             return
         # An agent may have pushed before a move, so origin can hold old commits of the layers it sat on.
         on_branch = [r for r in self.store.all() if (r.repo, r.branch) == (run.repo, run.branch)]
-        sat = [*known, *(e[k] for r in on_branch for e in self.store.events(r) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
+        sat = [*known, *(r.below_head for r in on_branch), *(e[k] for r in on_branch for e in self.store.events(r) if e["type"] == "restacked" for k in ("was", "now") if e.get(k))]
         if not run.held_theirs:
             if not any(r.held_theirs for r in on_branch) and not self.tools.made_elsewhere(work, run.branch, tip, sat):
                 return
