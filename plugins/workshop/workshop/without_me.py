@@ -148,9 +148,11 @@ def review_hold(engine: Engine, name: str, url: str, cell: str, head: str, now: 
         return "its ai-review was passed by hand"
     whole = [r for r in runs if not (r.replying or r.fixing)]  # those two review only their own commits
     reviewed = said[-1:] == ["PASS"] or any(r.passed.get("ai-review", ["", ""])[1] == head for r in whole)
-    if reviewed or cell.endswith("-low") and head == left:
-        return ""
-    return "someone else pushed to it, and no AI review passed on that commit" if cell.endswith("-low") else "no AI review passed on this commit"
+    if not (reviewed or cell.endswith("-low") and head == left):
+        return "someone else pushed to it, and no AI review passed on that commit" if cell.endswith("-low") else "no AI review passed on this commit"
+    if said[-1:] != ["PASS"] and engine.unread_fix(runs, history):
+        return "an agent worked on a conflict, and no AI review has passed since"
+    return ""
 
 
 def off_list(engine: Engine, cfg: dict[str, Any], name: str, keys: list[str], given: tuple[str, ...] = (), it: str = "") -> str:

@@ -98,7 +98,8 @@ Each of these stops at self-review:
 - a verdict that asks, or a failed check
 - a check left red or rerunning when [`ci` passed](pipelines.md#a-red-check-the-base-doesnt-require), though the base doesn't require it
 - a handover after rework, even before a restart
-- a run with a [clash fixed at `ci`](pipelines.md#a-clash-at-ci), as no review saw the fix
+- a run with a [clash fixed at `ci`](pipelines.md#a-clash-at-ci)
+- a run where an agent took on a `restack` conflict, reviewed later or not
 - a commit with a line or a file that looks like a secret
 - an agent that changed its own Claude settings or reached the hidden acceptance tests, even before a restart
 

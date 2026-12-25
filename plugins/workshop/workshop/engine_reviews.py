@@ -484,6 +484,8 @@ class Reviews:
         events = self.store.events(run) if events is None else events
         said = [*said, *(f"- {line}" for line in pre_existing.handover(self, run, events))]
         # From what workshop saw, as an agent's report can leave it out.
+        if self.unread_fix([run], events):
+            said = [*said, "- An agent worked on a conflict, and no `ai-review` of this run has passed since."]
         if restored := next((e for e in reversed(events) if e["type"] == "settings_restored"), None):
             said = [*said, f"- {LOCAL_SETTINGS} changed during the run, so workshop put its own back. The changed one: {restored['copy'] or 'deleted'}"]
         said = [*said, *(f"- {note}" for note in hidden_notes(events))]
@@ -500,6 +502,20 @@ class Reviews:
             labels = (("rules", "Sets rules"), ("checks", "Changes checks"), ("held", "Not committed, looks like a secret"), ("secrets", "In the branch's commits, looks like a secret"))
             said += [f"- {label}: {', '.join(found[name])}" for name, label in labels if found.get(name)]
         return "\n".join(said)
+
+    def unread_fix(self, runs: list[Run], events: list[dict[str, Any]]) -> bool:
+        """Whether an agent worked on a conflict in these runs, and no `ai-review` has passed since. A fix or a reply reviews only its own commits, so its pass reads only its own work."""
+        keys = {r.key for r in runs}
+        whole = {r.key for r in runs if not (r.replying or r.fixing)}
+        unread: set[str] = set()
+        for e in events:
+            if e["type"] != "step" or e["key"] not in keys:
+                continue
+            if e["step"] in ("restack", "fix-conflict"):
+                unread.add(e["key"])
+            elif e["step"] == "ai-review" and e.get("verdict") == "PASS":
+                unread = set() if e["key"] in whole else unread - {e["key"]}
+        return bool(unread)
 
     def _shown_in_app(self, run: Run) -> list[str]:
         """Where the evidence step's captures are, and each criterion it had nothing to see for."""
@@ -532,8 +548,8 @@ class Reviews:
         return self.store.sized(run.repo, run.key)
 
     def _auto_approves(self, run: Run, verdict: str) -> str:
-        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with no red check left by `ci`, with nothing in the branch that looks like a secret, and no clash fix, rework or warning in the whole run that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
-        if verdict != "passes" or run.on_a_pr or run.clashes or run.left_red:  # no review saw a clash fix
+        """The source, where workshop marks this draft ready for you: the first handover of a claim, in cell `S-low` with size and risk you chose at prepare, passed by its own verdict, with no red check left by `ci`, with nothing in the branch that looks like a secret, and in the whole run no restack conflict given to an agent, no clash fix at `ci`, no rework and no warning that an agent changed its settings or reached the hidden tests, from a source you switched on that is eligible now."""
+        if verdict != "passes" or run.on_a_pr or run.clashes or run.left_red:  # an agent wrote code to get past a conflict
             return ""
         events = self.store.events(run)
         claimed = max((n for n, e in enumerate(events) if e["type"] == "claimed"), default=0)

@@ -149,7 +149,8 @@ class Run:
     kept_branch: str = ""  # why a drop left the branch
     resolving: bool = False  # a fix for your PR's conflict with its base, rather than for its CI
     base_tip: str = ""  # the base's commit when a conflict fix started, which has to be merged in before anything is pushed
-    clashes: int = 0  # conflict fixes `ci` has started for this run
+    clashes: int = 0  # conflicts with the base that `ci` started a fix for, and conflicts in a restack that an agent was given
+    restack_clashes: int = 0  # the restacks among `clashes`, which the limit on fixes at `ci` leaves out
     clash_head: str = ""  # the branch's head when the last of those started
     fix_read: bool = False  # both reviewers have read this conflict fix, so the run skips its steps
     below: str = ""  # the ticket whose open PR this branch sits on, until that PR merges
