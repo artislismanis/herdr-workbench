@@ -557,7 +557,7 @@ class MergeListed(unittest.TestCase):
 
     def test_a_pr_held_after_its_go_ended_is_not_merged_when_another_finishes(self):
         self.asked(dict(self.heads) | {"held": {self.ONE: "DE-9 was rejected and is back at work"}})
-        said = self.go(old_go=True)
+        said = self.go(ready=self.TWO)
         self.assertEqual([c.args[0] for c in self.engine.tools.merge.call_args_list], [self.TWO])
         self.assertIn(f"Not merged: {self.ONE}: DE-9 was rejected and is back at work", said)
 

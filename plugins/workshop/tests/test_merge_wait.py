@@ -543,6 +543,96 @@ class Ends(Waits):
                 self.assertEqual((self.merged, self.saved()), (merged, None))
 
 
+class CarriedOn(Case):
+    """A list of two PRs into main, of which LOWER waits for its checks. Each has a base and a head of its own."""
+
+    def setUp(self):
+        super().setUp()
+        self.landed, self.bases, self.heads = [], {URL: "main", LOWER: "main"}, {URL: "a1", LOWER: "a1"}
+        self.cfg = {"repos": {"repo": {"merge": "admin", "path": str(self.root)}}}
+        self.tools.required, self.tools.open_threads, self.tools.approve = ("ci",), lambda url: 0, lambda url, body: None
+        self.tools.pr_state = lambda url, fresh=False: {"state": "MERGED" if url in dict(self.landed) else "OPEN", "isDraft": False, "baseRefName": self.bases[url], "reviewDecision": ""}
+        self.tools.checks = lambda url: (self.heads[url], [check("ci", "SUCCESS")])
+        self.tools.against_base = lambda url, head: {"behind": 0, "base": "base1", "branch": self.bases[url], "mergeable": "MERGEABLE"}
+        self.tools.merge = lambda url, admin, sha: self.landed.append((url, self.bases[url]))
+        self.engine.person, self.engine.wait, self.engine.answer, self.engine.ask_again = True, lambda seconds: None, mock.Mock(), mock.Mock()
+        patch = cli_patch("repo_of", return_value=("repo", "9"))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.lister = self.engine.start("repo", "DE-0", self.root, "main", to_draft(), self.source)
+        self.folder = self.engine.store.files(self.lister)
+        (self.folder / "merges.md").write_text(f"{LOWER}\n{URL}\n", encoding="utf-8")
+        (self.folder / "merge-heads.json").write_text(json.dumps({URL: "a1", LOWER: "a1"}), encoding="utf-8")
+
+    def waits(self, url, run="", since=0):
+        entry = {"approved": self.heads[url], "from": self.heads[url], "base": "base1", "branch": "main", "checks": ["ci"], "since": self.now - since, "rounds": 0, "run": run, "ready": True}
+        self.engine.store.write(MERGING, self.engine.store.read(MERGING) | {url: entry})
+
+    def go(self):
+        return merge_listed(self.engine, self.cfg, self.lister)
+
+    def cancel_other(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            cancel(self.engine, self.cfg, LOWER)
+
+    def test_a_pr_with_no_saved_merge_is_told_of_and_never_merged(self):
+        self.waits(LOWER, "repo/DE-0")  # the command was killed before it reached URL
+        self.cancel_other()
+        self.assertEqual(self.landed, [])
+        self.assertIn(f"{URL}: your go for it ended before it merged", self.engine.answer.call_args.args[1])
+
+    def test_a_refused_pr_is_asked_about_at_the_head_it_has_by_then(self):
+        self.waits(LOWER)
+        self.heads[URL] = "b2"
+        self.go()
+        self.heads[URL] = "c3"
+        self.cancel_other()
+        self.assertEqual((self.landed, json.loads((self.folder / "merge-heads.json").read_text())[URL]), ([], "c3"))
+        self.assertIn("#9 at c3", self.engine.ask_again.call_args.args[1])
+
+    def test_a_new_go_takes_up_a_refused_pr_again(self):
+        self.waits(LOWER)
+        self.heads[URL] = "b2"
+        self.go()
+        self.heads[URL], self.bases[URL] = "a1", "release"
+        self.go()
+        self.assertEqual(self.landed, [(URL, "release")])
+
+    def test_your_own_go_on_a_refused_pr_stands_apart_from_the_list(self):
+        self.waits(LOWER)
+        self.heads[URL] = "b2"
+        self.go()
+        self.waits(URL)  # M at the new head
+        self.cancel_other()
+        self.assertEqual(self.engine.store.read(MERGING)[URL]["run"], "")
+        self.now += CI_SETTLE
+        finish_merges(self.engine, self.cfg)
+        self.assertEqual(self.landed, [(URL, "main")])
+
+    def test_each_target_is_read_before_any_of_them_merges(self):
+        def lands(url, admin, sha):
+            self.landed.append((url, self.bases[url]))
+            self.bases[URL] = "release"
+
+        self.tools.merge = lands
+        self.go()
+        self.assertEqual(self.landed, [(LOWER, "main")])
+        self.assertIn("the PR now goes into release", self.engine.answer.call_args.args[1])
+
+    def test_a_target_that_cant_be_read_merges_nothing(self):
+        found, fails = self.tools.pr_state, iter([Offline("no network")])
+
+        def pr_state(url, fresh=False):
+            if url == URL and (failure := next(fails, None)):
+                raise failure
+            return found(url)
+
+        self.tools.pr_state = pr_state
+        self.go()
+        self.assertEqual(self.landed, [(LOWER, "main")])
+        self.assertIn(f"{URL}: no network", self.engine.answer.call_args.args[1])
+
+
 class Process(Waits):
     def test_it_starts_in_a_session_of_its_own_with_nothing_of_the_board(self):
         with mock.patch("workshop.finishing.subprocess.Popen") as popen, mock.patch("workshop.merging.on_its_own", on_its_own):
